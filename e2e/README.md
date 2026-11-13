@@ -97,6 +97,17 @@ the running daemon with `ctr plugins list`. They require a healthy CRI plugin
 and reject both the containerd 1.x and 2.x restart plugins. This checks that
 the plugin is disabled in the running daemon, not just in its config file.
 
+### Linux root slices
+
+Common Linux validation rejects live root slices other than `system.slice`,
+`kubepods.slice`, and `kubereserved.slice`, regardless of whether Node Hardening
+is enabled. It does not require these slices to exist. Nested slices are allowed;
+inactive unit files and non-slice cgroups such as `init.scope` are not checked.
+The check uses the unified cgroupv2 root or the cgroupv1 systemd hierarchy.
+An unexpected root slice fails validation with its name and a reminder to move
+its system services under `system.slice` and review the `systemReserved.memory`
+budget.
+
 ### PIS GPU coverage
 
 `Ubuntu2404_ManagedGPU_VHDCaching` and `AzureLinuxV3_ManagedGPU_VHDCaching`
