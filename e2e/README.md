@@ -100,8 +100,10 @@ the plugin is disabled in the running daemon, not just in its config file.
 ### Linux root slices
 
 Common Linux validation rejects populated root slices other than `system.slice`,
-`kubepods.slice`, `kubereserved.slice`, and `user.slice`, regardless of whether Node
-Hardening is enabled. `user.slice` is allowed for user sessions, including SSH.
+`kubepods.slice`, `kubereserved.slice`, and `user.slice`. `user.slice` is allowed
+for user sessions, including SSH. Without Node Hardening, the legacy root slices
+`azure.slice`, `localdns.slice`, and `aks.slice` are also allowed. With Node
+Hardening, waagent's live cgroup must be under `/system.slice`.
 Additional root slices are allowed if they contain no processes, including in
 their descendants. This is a point-in-time check, not a guarantee that an empty
 slice will remain empty. It does not require any slice to exist. Nested slices are allowed;
