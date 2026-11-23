@@ -1667,7 +1667,7 @@
                 "k8sVersion": "1.36",
                 "renovateTag": "OCI_registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kubelet-sysext",
                 "latestVersion": "v1.36.6-9-azlinux3",
-                "previousLatestVersion": "v1.36.5-16-azlinux3"
+                "previousLatestVersion": "v1.36.5-17-azlinux3"
               }
             ],
             "downloadURL": "mcr.microsoft.com/oss/v2/kubernetes/kubelet-sysext:${version}-${SYSTEMD_ARCH}"
