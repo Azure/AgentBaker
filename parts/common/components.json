@@ -1655,19 +1655,19 @@
                 "k8sVersion": "1.34",
                 "renovateTag": "OCI_registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kubelet-sysext",
                 "latestVersion": "v1.34.13-8-azlinux3",
-                "previousLatestVersion": "v1.34.12-10-azlinux3"
+                "previousLatestVersion": "v1.34.12-19-azlinux3"
               },
               {
                 "k8sVersion": "1.35",
                 "renovateTag": "OCI_registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kubelet-sysext",
                 "latestVersion": "v1.35.10-9-azlinux3",
-                "previousLatestVersion": "v1.35.9-4-azlinux3"
+                "previousLatestVersion": "v1.35.9-15-azlinux3"
               },
               {
                 "k8sVersion": "1.36",
                 "renovateTag": "OCI_registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kubelet-sysext",
                 "latestVersion": "v1.36.6-9-azlinux3",
-                "previousLatestVersion": "v1.36.5-5-azlinux3"
+                "previousLatestVersion": "v1.36.5-16-azlinux3"
               }
             ],
             "downloadURL": "mcr.microsoft.com/oss/v2/kubernetes/kubelet-sysext:${version}-${SYSTEMD_ARCH}"
@@ -1777,19 +1777,19 @@
                 "k8sVersion": "1.34",
                 "renovateTag": "OCI_registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kubectl-sysext",
                 "latestVersion": "v1.34.13-8-azlinux3",
-                "previousLatestVersion": "v1.34.12-10-azlinux3"
+                "previousLatestVersion": "v1.34.12-19-azlinux3"
               },
               {
                 "k8sVersion": "1.35",
                 "renovateTag": "OCI_registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kubectl-sysext",
                 "latestVersion": "v1.35.10-9-azlinux3",
-                "previousLatestVersion": "v1.35.9-4-azlinux3"
+                "previousLatestVersion": "v1.35.9-15-azlinux3"
               },
               {
                 "k8sVersion": "1.36",
                 "renovateTag": "OCI_registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kubectl-sysext",
                 "latestVersion": "v1.36.6-9-azlinux3",
-                "previousLatestVersion": "v1.36.5-5-azlinux3"
+                "previousLatestVersion": "v1.36.5-16-azlinux3"
               }
             ],
             "downloadURL": "mcr.microsoft.com/oss/v2/kubernetes/kubectl-sysext:${version}-${SYSTEMD_ARCH}"
