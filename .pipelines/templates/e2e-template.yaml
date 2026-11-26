@@ -30,6 +30,10 @@ parameters:
     type: boolean
     displayName: Resolve VHDs from metadata artifacts produced by this pipeline
     default: false
+  - name: bootTrace
+    type: boolean
+    displayName: Capture first boot on each ftrace image
+    default: false
   - name: rcv1pTagsAutoInjected
     type: boolean
     displayName: |
@@ -138,6 +142,14 @@ jobs:
             E2E_VHD_METADATA_FILE: $(E2E_VHD_METADATA_FILE)
           COSI_ARTIFACTS_DIR: $(COSI_ARTIFACTS_DIR)
           ACL_BASE_IMAGE_SIGNED: $(ACL_BASE_IMAGE_SIGNED)
+          ${{ if parameters.bootTrace }}:
+            E2E_BOOT_TRACE: "true"
+            E2E_PARALLEL: "2"
+            E2E_RESOURCE_GROUP_PREFIX: abe2e-trace-$(Build.BuildId)-$(System.JobAttempt)
+            BLOB_STORAGE_ACCOUNT_PREFIX: bt$(Build.BuildId)$(System.JobAttempt)
+            DEFAULT_VM_SKU: Standard_D2ds_v5
+            TAGS_TO_RUN: "Name=Ubuntu2604Minimal_BootTrace_ftrace,Name=AzureLinuxV3_BootTrace_ftrace"
+            TAGS_TO_SKIP: ""
 
       - task: PublishTestResults@2
         displayName: Upload test results

@@ -275,7 +275,7 @@ func createVMSSRecreatingOnOutboundCSEFlake(ctx context.Context, s *Scenario) (*
 		if err == nil {
 			return vm, nil
 		}
-		if attempt >= maxOutboundCSERetries || s.IsWindows() || config.Config.KeepVMSS {
+		if attempt >= maxOutboundCSERetries || s.IsWindows() || config.Config.KeepVMSS || s.BootTraceBackend != "" {
 			return vm, err
 		}
 		// The VMExtensionProvisioningError returned by the create operation does not reliably
@@ -544,7 +544,20 @@ func createVMSSModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachin
 
 	cse = nodeBootstrapping.CSE
 	customData = nodeBootstrapping.CustomData
-	if s.Config.ANCHotfixFlowFixture {
+	if s.BootTraceBackend != "" {
+		if !scriptlessProvisioningEnabled || s.Config.ANCHotfixFlowFixture || s.Config.ScriptHotfixFixture != nil {
+			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("boot-trace command instrumentation requires scriptless provisioning without ANC hotfix fixtures")
+		}
+		logging.Logf(ctx, "boot tracing builds a test-only ANC with CSE command entry timing (including when normal scriptless compilation is disabled)")
+		binaryURL, err := cachedCompileAndUploadBootTraceANC(ctx, s.VHD.Arch)
+		if err != nil {
+			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("compile instrumented boot-trace ANC: %w", err)
+		}
+		customData, err = CustomDataWithNBCCmdHack(customData, binaryURL)
+		if err != nil {
+			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("inject instrumented boot-trace ANC: %w", err)
+		}
+	} else if s.Config.ANCHotfixFlowFixture {
 		if !enableScriptlessCompilation(s) {
 			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf(
 				"ANC hotfix flow fixture requires scriptless ANC compilation",
@@ -593,7 +606,8 @@ func createVMSSModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachin
 		}
 	}
 	if len(s.Config.CustomDataWriteFiles) > 0 {
-		customData, err = injectWriteFilesEntriesToCustomData(customData, s.Config.CustomDataWriteFiles)
+		entries := s.Config.CustomDataWriteFiles
+		customData, err = injectWriteFilesEntriesToCustomData(customData, entries)
 		if err != nil {
 			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("inject customData write_files entries: %w", err)
 		}
@@ -726,7 +740,7 @@ func CreateVMSSWithRetry(ctx context.Context, s *Scenario) (*ScenarioVM, error) 
 		}
 
 		// not a retryable error
-		if !isRetryableVMSSCreationError(err) {
+		if s.BootTraceBackend != "" || !isRetryableVMSSCreationError(err) {
 			return vm, err
 		}
 
@@ -786,6 +800,18 @@ func createVMSS(
 	dialSSH func(context.Context, *Bastion, string, []byte) (*SSHClient, error),
 ) (*ScenarioVM, error) {
 	vm := &ScenarioVM{}
+	if s.BootTraceBackend != "" {
+		if model.Properties == nil || model.Properties.VirtualMachineProfile == nil ||
+			model.Properties.VirtualMachineProfile.StorageProfile == nil ||
+			model.Properties.VirtualMachineProfile.StorageProfile.ImageReference == nil ||
+			model.Properties.VirtualMachineProfile.StorageProfile.ImageReference.ID == nil {
+			return vm, errors.New("boot-trace VMSS requires an ARM image version reference")
+		}
+		imageID := *model.Properties.VirtualMachineProfile.StorageProfile.ImageReference.ID
+		if !bootTraceImageVersion.MatchString(imageID) {
+			return vm, errors.New("boot-trace VMSS must reference an exact image version, not latest")
+		}
+	}
 	operation, err := config.Azure.VMSS.BeginCreateOrUpdate(
 		ctx,
 		resourceGroupName,
@@ -806,6 +832,17 @@ func createVMSS(
 	vm.PrivateIP, err = getPrivateIPFromVMSSVM(ctx, resourceGroupName, s.Runtime.VMSSName, *vm.VM.InstanceID)
 	if err != nil {
 		return vm, errors.Join(pollVMSSCreation(ctx, operation), fmt.Errorf("failed to get VM private IP address: %w", err))
+	}
+
+	if s.BootTraceBackend != "" {
+		vm.SSHClient, err = dialSSH(ctx, s.Runtime.Cluster.Bastion, vm.PrivateIP, config.VMSSHPrivateKey)
+		if err != nil {
+			return vm, fmt.Errorf("boot-trace early Bastion connection: %w", err)
+		}
+		imageID := model.Properties.VirtualMachineProfile.StorageProfile.ImageReference.ID
+		if err := collectBootTrace(ctx, s, vm, *imageID); err != nil {
+			return vm, err
+		}
 	}
 
 	// NOTE: teardown (log extraction + VMSS deletion) is registered once by the caller
@@ -837,7 +874,7 @@ func createVMSS(
 		}
 		logRCV1PAwareTags(ctx, s, "VMSS", "creation", s.Runtime.VMSSName, vmssID, vmssResp.Tags, weSetRCV1PTag, false)
 	}
-	if !s.Config.SkipSSHConnectivityValidation && (provisionErr == nil || vmssVMRunningAfterFailure(ctx, s, vm.VM)) {
+	if vm.SSHClient == nil && !s.Config.SkipSSHConnectivityValidation && (provisionErr == nil || vmssVMRunningAfterFailure(ctx, s, vm.VM)) {
 		var bastErr error
 		vm.SSHClient, bastErr = dialSSH(ctx, s.Runtime.Cluster.Bastion, vm.PrivateIP, config.VMSSHPrivateKey)
 		if bastErr != nil {
@@ -862,6 +899,7 @@ func createVMSS(
 	logRCV1PAwareTags(ctx, s, "VM instance", "running", *vm.VM.InstanceID, vmInstanceID, vm.VM.Tags, weSetRCV1PTag, true)
 
 	return &ScenarioVM{
+		KubeName:  vm.KubeName,
 		VMSS:      &vmssResp.VirtualMachineScaleSet,
 		PrivateIP: vm.PrivateIP,
 		VM:        vm.VM,
@@ -1737,7 +1775,11 @@ func injectWriteFilesEntriesToBoothookCustomData(decoded []byte, entries []Custo
 	insertPos = strings.LastIndex(boothookStr[:insertPos], "\n") + 1
 
 	boothookStr = boothookStr[:insertPos] + entryBlock + boothookStr[insertPos:]
-	return base64.StdEncoding.EncodeToString([]byte(boothookStr)), nil
+	encoded := base64.StdEncoding.EncodeToString([]byte(boothookStr))
+	if len(encoded) > agent.MaxCustomDataLength {
+		return "", fmt.Errorf("customData exceeds Azure limit after fixture injection: %d encoded characters, maximum %d", len(encoded), agent.MaxCustomDataLength)
+	}
+	return encoded, nil
 }
 
 func boothookInsertionPoint(boothookStr string) int {
@@ -1774,9 +1816,17 @@ func renderBoothookWriteFilesEntries(entries []CustomDataWriteFile) (string, err
 		}
 
 		quotedPath := shellSingleQuote(entry.Path)
+		var compressed bytes.Buffer
+		writer := gzip.NewWriter(&compressed)
+		if _, err := writer.Write([]byte(entry.Content)); err != nil {
+			return "", fmt.Errorf("compress boothook fixture %s: %w", entry.Path, err)
+		}
+		if err := writer.Close(); err != nil {
+			return "", fmt.Errorf("close compressed boothook fixture %s: %w", entry.Path, err)
+		}
 		entryBuilder.WriteString(fmt.Sprintf("mkdir -p \"$(dirname %s)\"\n", quotedPath))
-		entryBuilder.WriteString(fmt.Sprintf("cat <<'EOF' | base64 -d > %s\n", quotedPath))
-		entryBuilder.WriteString(base64.StdEncoding.EncodeToString([]byte(entry.Content)))
+		entryBuilder.WriteString(fmt.Sprintf("cat <<'EOF' | base64 -d | gzip -d > %s\n", quotedPath))
+		entryBuilder.WriteString(base64.StdEncoding.EncodeToString(compressed.Bytes()))
 		entryBuilder.WriteString("\nEOF\n")
 		entryBuilder.WriteString(fmt.Sprintf("chmod %s %s\n", shellSingleQuote(permissions), quotedPath))
 		entryBuilder.WriteString(fmt.Sprintf("chown %s %s\n\n", shellSingleQuote(owner), quotedPath))

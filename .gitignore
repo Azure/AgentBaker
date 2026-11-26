@@ -57,9 +57,13 @@ e2e/scenario-logs/
 
 # vhdbuilder generated prefetch scripts
 vhdbuilder/packer/prefetch.sh
+vhdbuilder/packer/boot-trace.generated.json
 
 # ignore mise configs (https://mise.jdx.dev/)
 .mise
 
 # Ignore AI related configs
 .claude
+
+# Local Orca workspace artifacts
+.orca/

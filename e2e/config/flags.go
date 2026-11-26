@@ -49,6 +49,7 @@ func Flags() []cli.Flag {
 		&cli.StringFlag{Name: "network-isolated-nsg-name", Value: defaults.NetworkIsolatedNSGName, Destination: &Config.NetworkIsolatedNSGName, Sources: cli.EnvVars("NETWORK_ISOLATED_NSG_NAME")},
 		&cli.IntFlag{Name: "parallel", Value: defaults.Parallel, Destination: &Config.Parallel, Sources: cli.EnvVars("E2E_PARALLEL", "PARALLEL")},
 		&cli.IntFlag{Name: "retries", Value: defaults.Retries, Destination: &Config.Retries, Sources: cli.EnvVars("E2E_FAILED_TESTS_RETRY_COUNT")},
+		&cli.StringFlag{Name: "resource-group-prefix", Value: defaults.ResourceGroupPrefix, Destination: &Config.ResourceGroupPrefix, Sources: cli.EnvVars("E2E_RESOURCE_GROUP_PREFIX"), Usage: "Use a dedicated prefix to isolate all E2E infrastructure"},
 		&cli.StringFlag{Name: "junit-file", Value: defaults.JUnitFile, Destination: &Config.JUnitFile, Sources: cli.EnvVars("E2E_JUNIT_FILE")},
 		&cli.StringFlag{Name: "output", Value: defaults.OutputMode, Destination: &Config.OutputMode, Sources: cli.EnvVars("E2E_OUTPUT")},
 		&cli.StringFlag{Name: "sig-version-tag-name", Value: defaults.SIGVersionTagName, Destination: &Config.SIGVersionTagName, Sources: cli.EnvVars("SIG_VERSION_TAG_NAME")},

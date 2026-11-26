@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+captures/
+reports/
+*.dat
+*.ctf/
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.key
+*.pem
+kubeconfig
+kubeconfig.*

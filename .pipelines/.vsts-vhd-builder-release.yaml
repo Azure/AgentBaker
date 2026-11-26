@@ -34,6 +34,22 @@ parameters:
     displayName: Branch in aks-rp to use for overrides
     type: string
     default: master
+  - name: bootTraceCanonicalBaseVersion
+    displayName: Exact Canonical Ubuntu 26.04 Minimal version for the ftrace image
+    type: string
+    default: "26.04.202610280"
+  - name: bootTraceAzureLinuxBaseVersion
+    displayName: Exact Azure Linux 3 Gen2 version for the experimental ftrace image
+    type: string
+    default: "3.20261105.01"
+  - name: buildAzureLinuxV3gen2BootTraceFtrace
+    displayName: Build Azure Linux 3 Gen2 Boot Trace ftrace
+    type: boolean
+    default: false
+  - name: runBootTraceE2E
+    displayName: Collect boot trace E2E (2 vCPU)
+    type: boolean
+    default: false
   - name: buildAzureLinuxV3gen1
     displayName: Build AzureLinuxV3 Gen1
     type: boolean
@@ -146,6 +162,10 @@ parameters:
     displayName: Build 2604 Minimal Gen2 Containerd
     type: boolean
     default: true
+  - name: build2604minimalgen2containerdBootTraceFtrace
+    displayName: Build 2604 Minimal Gen2 Boot Trace ftrace
+    type: boolean
+    default: false
   - name: build2604minimalarm64gen2containerd
     displayName: Build 2604 Minimal ARM64 Gen2 Containerd
     type: boolean
@@ -191,8 +211,95 @@ variables:
 stages:
   - stage: build
     jobs:
+      - ${{ if parameters.runBootTraceE2E }}:
+        - job: validateBootTraceE2E
+          steps:
+            - bash: |
+                echo "Boot trace E2E requires SKIP_E2E_TESTS=false" >&2
+                exit 1
+              condition: eq(variables.SKIP_E2E_TESTS, 'true')
+              displayName: Validate boot trace E2E selection
+      - job: build2604minimalgen2containerd_ftrace
+        condition: and(succeeded(), or(eq('${{ parameters.build2604minimalgen2containerdBootTraceFtrace }}', true), eq('${{ parameters.runBootTraceE2E }}', true)))
+        ${{ if parameters.runBootTraceE2E }}:
+          dependsOn: validateBootTraceE2E
+        ${{ else }}:
+          dependsOn: []
+        timeoutInMinutes: 360
+        variables:
+          OS_SKU: Ubuntu
+          OS_VERSION: "26.04"
+          IMG_PUBLISHER: Canonical
+          IMG_OFFER: ubuntu-26_04-lts
+          IMG_SKU: minimal
+          IMG_VERSION: ${{ parameters.bootTraceCanonicalBaseVersion }}
+          HYPERV_GENERATION: V2
+          AZURE_VM_SIZE: Standard_D16ds_v5
+          FEATURE_FLAGS: minimal
+          ARCHITECTURE: X86_64
+          ENABLE_FIPS: "False"
+          ENABLE_TRUSTED_LAUNCH: "False"
+          TRUSTED_LAUNCH_SUPPORTED: "True"
+          BUILDER: packer
+          BOOT_TRACE_BACKEND: ftrace
+          SIG_IMAGE_NAME: 2604minimalgen2containerd-boot-trace-ftrace
+          GENERATE_PUBLISHING_INFO: "False"
+          RUN_PREFETCH_OPTIMIZATION: "False"
+          USE_SHALLOW_REPLICATION: "true"
+          REPLICATIONS: ""
+        steps:
+          - bash: |
+              set -euo pipefail
+              if [[ ! "$IMG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "Supply an exact Canonical image version" >&2
+                exit 1
+              fi
+            displayName: Require a fixed Ubuntu base image
+          - template: ./templates/.builder-release-template.yaml
+            parameters:
+              artifactName: 2604-minimal-gen2-boot-trace-ftrace
+      - job: buildAzureLinuxV3gen2_ftrace
+        condition: and(succeeded(), or(eq('${{ parameters.buildAzureLinuxV3gen2BootTraceFtrace }}', true), eq('${{ parameters.runBootTraceE2E }}', true)))
+        ${{ if parameters.runBootTraceE2E }}:
+          dependsOn: validateBootTraceE2E
+        ${{ else }}:
+          dependsOn: []
+        timeoutInMinutes: 360
+        variables:
+          OS_SKU: AzureLinux
+          OS_VERSION: V3
+          IMG_PUBLISHER: MicrosoftCBLMariner
+          IMG_OFFER: azure-linux-3
+          IMG_SKU: azure-linux-3-gen2
+          IMG_VERSION: ${{ parameters.bootTraceAzureLinuxBaseVersion }}
+          HYPERV_GENERATION: V2
+          AZURE_VM_SIZE: Standard_D16ds_v5
+          FEATURE_FLAGS: None
+          ARCHITECTURE: X86_64
+          ENABLE_FIPS: "False"
+          ENABLE_TRUSTED_LAUNCH: "False"
+          TRUSTED_LAUNCH_SUPPORTED: "False"
+          ENABLE_CGROUPV2: "True"
+          BUILDER: packer
+          BOOT_TRACE_BACKEND: ftrace
+          SIG_IMAGE_NAME: AzureLinuxV3gen2-boot-trace-ftrace
+          GENERATE_PUBLISHING_INFO: "False"
+          RUN_PREFETCH_OPTIMIZATION: "False"
+          USE_SHALLOW_REPLICATION: "true"
+          REPLICATIONS: ""
+        steps:
+          - bash: |
+              set -euo pipefail
+              if [[ ! "$IMG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "Supply an exact Azure Linux 3 Gen2 Marketplace image version" >&2
+                exit 1
+              fi
+            displayName: Require a fixed Azure Linux base image
+          - template: ./templates/.builder-release-template.yaml
+            parameters:
+              artifactName: azurelinuxv3-gen2-boot-trace-ftrace
       - job: buildAzureLinuxV3gen1
-        condition: eq('${{ parameters.buildAzureLinuxV3gen1 }}', true)
+        condition: and(eq('${{ parameters.buildAzureLinuxV3gen1 }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -216,7 +323,7 @@ stages:
             parameters:
               artifactName: azurelinuxv3-gen1
       - job: buildAzureLinuxV3gen2
-        condition: eq('${{ parameters.buildAzureLinuxV3gen2 }}', true)
+        condition: and(eq('${{ parameters.buildAzureLinuxV3gen2 }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -240,7 +347,7 @@ stages:
             parameters:
               artifactName: azurelinuxv3-gen2
       - job: buildAzureLinuxV3gen1fips
-        condition: eq('${{ parameters.buildAzureLinuxV3gen1fips }}', true)
+        condition: and(eq('${{ parameters.buildAzureLinuxV3gen1fips }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -264,7 +371,7 @@ stages:
             parameters:
               artifactName: azurelinuxv3-gen1-fips
       - job: buildAzureLinuxV3gen2fips
-        condition: eq('${{ parameters.buildAzureLinuxV3gen2fips }}', true)
+        condition: and(eq('${{ parameters.buildAzureLinuxV3gen2fips }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -288,7 +395,7 @@ stages:
             parameters:
               artifactName: azurelinuxv3-gen2-fips
       - job: buildAzureLinuxV3ARM64
-        condition: eq('${{ parameters.buildAzureLinuxV3ARM64 }}', true)
+        condition: and(eq('${{ parameters.buildAzureLinuxV3ARM64 }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -312,7 +419,7 @@ stages:
             parameters:
               artifactName: azurelinuxv3-gen2-arm64
       - job: buildAzureLinuxV3ARM64gen2fips
-        condition: eq('${{ parameters.buildAzureLinuxV3ARM64gen2fips }}', true)
+        condition: and(eq('${{ parameters.buildAzureLinuxV3ARM64gen2fips }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -336,7 +443,7 @@ stages:
             parameters:
               artifactName: azurelinuxv3-gen2-arm64-fips
       - job: buildAzureLinuxV3gen2kata
-        condition: eq('${{ parameters.buildAzureLinuxV3gen2kata }}', true)
+        condition: and(eq('${{ parameters.buildAzureLinuxV3gen2kata }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -362,7 +469,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: azurelinuxv3-gen2-kata
       - job: buildAzureLinuxV3gen2katacc
-        condition: eq('${{ parameters.buildAzureLinuxV3gen2katacc }}', true)
+        condition: and(eq('${{ parameters.buildAzureLinuxV3gen2katacc }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -389,7 +496,7 @@ stages:
               artifactName: azurelinuxv3-gen2-kata-cc
               kataCC: true
       - job: buildAzureLinuxV3gen2TrustedLaunch
-        condition: eq('${{ parameters.buildAzureLinuxV3gen2TrustedLaunch }}', true)
+        condition: and(eq('${{ parameters.buildAzureLinuxV3gen2TrustedLaunch }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -415,7 +522,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: azurelinuxv3-gen2-trustedlaunch
       - job: buildAzureLinuxV3cvmgen2
-        condition: eq('${{ parameters.buildAzureLinuxV3cvmgen2 }}', true)
+        condition: and(eq('${{ parameters.buildAzureLinuxV3cvmgen2 }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -441,7 +548,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: azurelinuxv3-cvm-gen2
       - job: buildAzureLinuxOSGuardV3gen2fipsTL
-        condition: eq('${{ parameters.buildAzureLinuxOSGuardV3gen2fipsTL }}', true)
+        condition: and(eq('${{ parameters.buildAzureLinuxOSGuardV3gen2fipsTL }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -470,7 +577,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: azurelinuxosguardv3-gen2-fips-trustedlaunch
       - job: build2004fipscontainerd
-        condition: eq('${{ parameters.build2004fipscontainerd }}', true)
+        condition: and(eq('${{ parameters.build2004fipscontainerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -495,7 +602,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2004-fips-containerd
       - job: build2004fipsgen2containerd
-        condition: eq('${{ parameters.build2004fipsgen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2004fipsgen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -520,7 +627,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2004-fips-gen2-containerd
       - job: build2204fipscontainerd
-        condition: eq('${{ parameters.build2204fipscontainerd }}', true)
+        condition: and(eq('${{ parameters.build2204fipscontainerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -546,7 +653,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2204-fips-containerd
       - job: build2204fipsgen2containerd
-        condition: eq('${{ parameters.build2204fipsgen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2204fipsgen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -572,7 +679,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2204-fips-gen2-containerd
       - job: build2204fipstlgen2containerd
-        condition: eq('${{ parameters.build2204fipstlgen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2204fipstlgen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -598,7 +705,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2204-fips-tl-gen2-containerd
       - job: build2204arm64gen2containerd
-        condition: eq('${{ parameters.build2204arm64gen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2204arm64gen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -623,7 +730,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2204-arm64-gen2-containerd
       - job: build2404arm64gen2containerd
-        condition: eq('${{ parameters.build2404arm64gen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2404arm64gen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -648,7 +755,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2404-arm64-gen2-containerd
       - job: build2204containerd
-        condition: eq('${{ parameters.build2204containerd }}', true)
+        condition: and(eq('${{ parameters.build2204containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -673,7 +780,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2204-containerd
       - job: build2204gen2containerd
-        condition: eq('${{ parameters.build2204gen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2204gen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -698,7 +805,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2204-gen2-containerd
       - job: build2404containerd
-        condition: eq('${{ parameters.build2404containerd }}', true)
+        condition: and(eq('${{ parameters.build2404containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -723,7 +830,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2404-containerd
       - job: build2404cvmgen2containerd
-        condition: eq('${{ parameters.build2404cvmgen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2404cvmgen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -748,7 +855,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2404-cvm-gen2-containerd
       - job: build2404gen2containerd
-        condition: eq('${{ parameters.build2404gen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2404gen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -773,7 +880,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2404-gen2-containerd
       - job: build2404tlgen2containerd
-        condition: eq('${{ parameters.build2404tlgen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2404tlgen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -798,7 +905,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2404-tl-gen2-containerd
       - job: build2004cvmgen2containerd
-        condition: eq('${{ parameters.build2004cvmgen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2004cvmgen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -823,7 +930,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2004-cvm-gen2-containerd
       - job: build2204tlgen2containerd
-        condition: eq('${{ parameters.build2204tlgen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2204tlgen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -848,7 +955,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2204-tl-gen2-containerd
       - job: build2604minimalgen2containerd
-        condition: eq('${{ parameters.build2604minimalgen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2604minimalgen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -873,7 +980,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2604-minimal-gen2-containerd
       - job: build2604minimalarm64gen2containerd
-        condition: eq('${{ parameters.build2604minimalarm64gen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2604minimalarm64gen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -898,7 +1005,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2604-minimal-arm64-gen2-containerd
       - job: build2604minimalcvmgen2containerd
-        condition: eq('${{ parameters.build2604minimalcvmgen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2604minimalcvmgen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -922,7 +1029,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2604-minimal-cvm-gen2-containerd
       - job: buildacltlgen2
-        condition: eq('${{ parameters.buildacltlgen2 }}', true)
+        condition: and(eq('${{ parameters.buildacltlgen2 }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -950,7 +1057,7 @@ stages:
               artifactName: acl-tl-gen2
               ENABLE_COSI_PUBLISHING: true
       - job: buildaclcvmgen2
-        condition: eq('${{ parameters.buildaclcvmgen2 }}', true)
+        condition: and(eq('${{ parameters.buildaclcvmgen2 }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -976,7 +1083,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: acl-cvm-gen2
       - job: buildaclcvmfipstlgen2
-        condition: eq('${{ parameters.buildaclcvmfipstlgen2 }}', true)
+        condition: and(eq('${{ parameters.buildaclcvmfipstlgen2 }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -1001,7 +1108,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: acl-cvm-fips-gen2
       - job: buildaclarm64tlgen2
-        condition: eq('${{ parameters.buildaclarm64tlgen2 }}', true)
+        condition: and(eq('${{ parameters.buildaclarm64tlgen2 }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -1029,7 +1136,7 @@ stages:
               artifactName: acl-arm64-tl-gen2
               ENABLE_COSI_PUBLISHING: true
       - job: buildaclfipstlgen2
-        condition: eq('${{ parameters.buildaclfipstlgen2 }}', true)
+        condition: and(eq('${{ parameters.buildaclfipstlgen2 }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -1057,7 +1164,7 @@ stages:
               artifactName: acl-fips-tl-gen2
               ENABLE_COSI_PUBLISHING: true
       - job: buildaclarm64fipstlgen2
-        condition: eq('${{ parameters.buildaclarm64fipstlgen2 }}', true)
+        condition: and(eq('${{ parameters.buildaclarm64fipstlgen2 }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -1117,7 +1224,7 @@ stages:
           ENABLE_FIPS: true
           ARTIFACT_NAME: acl-arm64-fips-tl-gen2
       - job: build2404arm64gbgen2containerd
-        condition: eq('${{ parameters.build2404arm64gbgen2containerd }}', true)
+        condition: and(eq('${{ parameters.build2404arm64gbgen2containerd }}', true), eq('${{ parameters.runBootTraceE2E }}', false))
         dependsOn: [ ]
         timeoutInMinutes: 360
         steps:
@@ -1142,7 +1249,7 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2404-arm64-gb-gen2-containerd
   - stage: e2e
-    condition: and(succeeded(), ne(variables.SKIP_E2E_TESTS, 'true'))
+    condition: and(succeeded(), ne(variables.SKIP_E2E_TESTS, 'true'), eq('${{ parameters.runBootTraceE2E }}', 'False'))
     variables:
       VHD_BUILD_ID: $(Build.BuildId)
       TAGS_TO_SKIP: "os=windows"
@@ -1164,3 +1271,21 @@ stages:
               - "cosi-publishing-info-acl-fips-tl-gen2"
             - ${{ if eq(parameters.buildaclarm64fipstlgen2, true) }}:
               - "cosi-publishing-info-acl-arm64-fips-tl-gen2"
+
+  - ${{ if parameters.runBootTraceE2E }}:
+    - stage: bootTraceE2E
+      dependsOn: build
+      variables:
+        VHD_BUILD_ID: $(Build.BuildId)
+        E2E_BOOT_TRACE: "true"
+        E2E_PARALLEL: 2
+        TAGS_TO_SKIP: ""
+        DISABLE_SCRIPTLESS_COMPILATION: true
+      jobs:
+        - template: ./templates/e2e-template.yaml
+          parameters:
+            IgnoreScenariosWithMissingVhd: false
+            useVhdMetadataArtifacts: true
+            failedTestsRetryCount: 0
+            bootTrace: true
+            jobTimeoutInMinutes: 210
