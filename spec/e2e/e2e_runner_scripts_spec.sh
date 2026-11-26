@@ -141,4 +141,40 @@ EOF
     The contents of file "${COMMAND_LOG}" should include '<--retries> <0>'
   End
 
+  It 'isolates 2-vCPU boot-trace log artifacts'
+    When run env \
+      SUBSCRIPTION_ID='test-subscription' \
+      DefaultWorkingDirectory="${TEST_REPO}" \
+      BUILD_SRC_DIR="${TEST_REPO}" \
+      E2E_BOOT_TRACE_LABEL='2cpu' \
+      bash "${ROOT_DIR}/.pipelines/scripts/e2e_run.sh"
+    The status should be success
+    The output should include 'scenario-logs-boottrace-2cpu-12345'
+    The contents of file "${COMMAND_LOG}" should include '<--log-dir> <scenario-logs-boottrace-2cpu-12345>'
+  End
+
+  It 'isolates 4-vCPU boot-trace log artifacts'
+    When run env \
+      SUBSCRIPTION_ID='test-subscription' \
+      DefaultWorkingDirectory="${TEST_REPO}" \
+      BUILD_SRC_DIR="${TEST_REPO}" \
+      E2E_BOOT_TRACE_LABEL='4cpu' \
+      bash "${ROOT_DIR}/.pipelines/scripts/e2e_run.sh"
+    The status should be success
+    The output should include 'scenario-logs-boottrace-4cpu-12345'
+    The contents of file "${COMMAND_LOG}" should include '<--log-dir> <scenario-logs-boottrace-4cpu-12345>'
+  End
+
+  It 'rejects unknown boot-trace log labels'
+    When run env \
+      SUBSCRIPTION_ID='test-subscription' \
+      DefaultWorkingDirectory="${TEST_REPO}" \
+      BUILD_SRC_DIR="${TEST_REPO}" \
+      E2E_BOOT_TRACE_LABEL='other' \
+      bash "${ROOT_DIR}/.pipelines/scripts/e2e_run.sh"
+    The status should be failure
+    The stdout should include 'Using subscription test-subscription'
+    The stderr should include 'Invalid E2E_BOOT_TRACE_LABEL'
+    The contents of file "${COMMAND_LOG}" should not include 'go <test>'
+  End
 End

@@ -10,6 +10,7 @@ func Flags() []cli.Flag {
 		&cli.StringFlag{Name: "acr-target-repository", Value: defaults.AzureContainerRegistrytargetRepository, Destination: &Config.AzureContainerRegistrytargetRepository, Sources: cli.EnvVars("ACR_TARGET_REPOSITORY")},
 		&cli.StringFlag{Name: "blob-container", Value: defaults.BlobContainer, Destination: &Config.BlobContainer, Sources: cli.EnvVars("BLOB_CONTAINER")},
 		&cli.StringFlag{Name: "blob-storage-account-prefix", Value: defaults.BlobStorageAccountPrefix, Destination: &Config.BlobStorageAccountPrefix, Sources: cli.EnvVars("BLOB_STORAGE_ACCOUNT_PREFIX")},
+		&cli.BoolFlag{Name: "boot-trace-waves", Destination: &Config.BootTraceWaves, Sources: cli.EnvVars("E2E_BOOT_TRACE_WAVES"), Usage: "Run the complete CA matrix as three successive seven-variant waves; requires --parallel 7 --retries 0"},
 		&cli.StringFlag{Name: "build-id", Value: defaults.BuildID, Destination: &Config.BuildID, Sources: cli.EnvVars("BUILD_ID")},
 		&cli.StringFlag{Name: "location", Value: defaults.DefaultLocation, Destination: &Config.DefaultLocation, Sources: cli.EnvVars("E2E_LOCATION")},
 		&cli.DurationFlag{Name: "poll-interval", Value: defaults.DefaultPollInterval, Destination: &Config.DefaultPollInterval, Sources: cli.EnvVars("DEFAULT_POLL_INTERVAL")},

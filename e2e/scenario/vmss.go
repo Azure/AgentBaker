@@ -607,6 +607,12 @@ func createVMSSModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachin
 	}
 	if len(s.Config.CustomDataWriteFiles) > 0 {
 		entries := s.Config.CustomDataWriteFiles
+		if s.BootTraceExperiment != nil {
+			entries, err = bootTraceMatrixWriteFiles(ctx, s)
+			if err != nil {
+				return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("prepare boot-trace matrix fixtures: %w", err)
+			}
+		}
 		customData, err = injectWriteFilesEntriesToCustomData(customData, entries)
 		if err != nil {
 			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("inject customData write_files entries: %w", err)

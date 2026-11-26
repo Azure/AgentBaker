@@ -40,6 +40,50 @@ import (
 const traceTestBootID = "11111111-1111-1111-1111-111111111111"
 const traceTestPrefix = "azure:///subscriptions/test/resourceGroups/nodes/providers/Microsoft.Compute/virtualMachineScaleSets/trace/virtualMachines/"
 
+func TestBootTraceMatrixResolvesOnlyItsPrivateFixtureCopy(t *testing.T) {
+	upload := cachedUploadBootTraceFixture
+	previousConfig := config.Config
+	t.Cleanup(func() {
+		cachedUploadBootTraceFixture = upload
+		config.Config = previousConfig
+	})
+	t.Setenv("E2E_BOOT_TRACE_MATRIX_DIR", t.TempDir())
+	config.Config = config.DefaultConfiguration()
+	config.Config.ResourceGroupPrefix = "abe2e-ca-test"
+	config.Config.SubscriptionID = "test-subscription"
+	cachedUploadBootTraceFixture = func(_ context.Context, input bootTraceFixtureUpload) (string, error) {
+		require.Equal(t, "test-digest", input.SHA256)
+		require.Equal(t, filepath.Join(os.Getenv("E2E_BOOT_TRACE_MATRIX_DIR"), "update-ca-certificates-rs"), input.Path)
+		return "https://private.blob.core.windows.net/abe2e/test-fixture", nil
+	}
+	s := &Scenario{
+		Config: Config{
+			BootTraceExperiment: &BootTraceExperiment{RustSHA256: "test-digest"},
+			CustomDataWriteFiles: []CustomDataWriteFile{
+				{Path: "/opt/aks-node-boot-trace/prepare-fixture.sh", Content: "@RUST_URL@ @IDENTITY_RESOURCE_ID@"},
+				{Path: "/unchanged", Content: "unchanged"},
+			},
+		},
+	}
+	s.Location = "westus3"
+	entries, err := bootTraceMatrixWriteFiles(context.Background(), s)
+	require.NoError(t, err)
+	require.Contains(t, entries[0].Content, "https://private.blob.core.windows.net/abe2e/test-fixture")
+	require.Contains(t, entries[0].Content, "abe2e-ca-test-westus3")
+	require.NotContains(t, entries[0].Content, "@")
+	require.Equal(t, s.CustomDataWriteFiles[1], entries[1])
+	require.Equal(t, "@RUST_URL@ @IDENTITY_RESOURCE_ID@", s.CustomDataWriteFiles[0].Content)
+}
+
+func TestBootTraceMatrixRejectsMissingOrChangedBinaryBeforeUpload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "update-ca-certificates-rs")
+	_, err := cachedUploadBootTraceFixture(context.Background(), bootTraceFixtureUpload{Path: path, SHA256: "unexpected"})
+	require.ErrorContains(t, err, "read CI-built")
+	require.NoError(t, os.WriteFile(path, []byte("changed"), 0o600))
+	_, err = cachedUploadBootTraceFixture(context.Background(), bootTraceFixtureUpload{Path: path, SHA256: "different"})
+	require.ErrorContains(t, err, "SHA-256 mismatch")
+}
+
 func TestBootTraceCommandInstrumentation(t *testing.T) {
 	root, err := findRepoRoot()
 	require.NoError(t, err)
@@ -140,6 +184,38 @@ func TestBootTraceCommandMarkerRunsBeforeCommandAndPreservesExitStatus(t *testin
 				require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 			})
 		}
+	}
+}
+
+func TestBootTraceExperimentRejectsMissingOrWrongCAWork(t *testing.T) {
+	base := "{\"task\":\"AKS.CSE.rcv1p.retrieveCerts\",\"exit_status\":0}\n" +
+		"{\"task\":\"AKS.CSE.rcv1p.installCertsToTrustStore\",\"exit_status\":0}\n"
+	update := "{\"task\":\"AKS.CSE.bootTrace.updateCaCertificates\",\"exit_status\":0}\n"
+	skip := "{\"task\":\"AKS.CSE.bootTrace.skippedUpdateCaCertificates\",\"exit_status\":0}\n"
+	for _, test := range []struct {
+		name, data, mode string
+		os               config.OS
+		ok               bool
+	}{
+		{"original", base + update, "enabled", config.OSUbuntu, true},
+		{"rust", base + update, "rust", config.OSUbuntu, true},
+		{"skip", base + skip, "skip-update-ca-certificates", config.OSUbuntu, true},
+		{"azurelinux", base, "enabled", config.OSAzureLinux, true},
+		{"not_opted_in", update, "enabled", config.OSUbuntu, false},
+		{"wrong_skip", base + update, "skip-update-ca-certificates", config.OSUbuntu, false},
+		{"duplicate", base + update + update, "rust", config.OSUbuntu, false},
+		{"failed", strings.ReplaceAll(base+update, "\"exit_status\":0", "\"exit_status\":1"), "enabled", config.OSUbuntu, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "cloud-timings.jsonl")
+			require.NoError(t, os.WriteFile(path, []byte(test.data), 0o600))
+			err := validateBootTraceExperimentTimings(path, test.mode, test.os)
+			if test.ok {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
 	}
 }
 

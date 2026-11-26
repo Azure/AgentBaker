@@ -50,6 +50,7 @@ type Configuration struct {
 	AzureContainerRegistrytargetRepository string
 	BlobContainer                          string
 	BlobStorageAccountPrefix               string
+	BootTraceWaves                         bool
 	BuildID                                string
 	DefaultLocation                        string
 	DefaultPollInterval                    time.Duration

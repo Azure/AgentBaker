@@ -11,6 +11,12 @@ import (
 
 // Each image requires a fresh node to capture its first boot.
 func init() {
+	if directory := os.Getenv("E2E_BOOT_TRACE_MATRIX_DIR"); directory != "" {
+		if err := registerBootTraceMatrix(directory); err != nil {
+			panic(err)
+		}
+		return
+	}
 	for _, trial := range []struct {
 		name  string
 		image *config.Image

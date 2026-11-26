@@ -290,8 +290,18 @@ func collectBootTrace(ctx context.Context, s *Scenario, vm *ScenarioVM, imageID 
 		"ca_update_mode":              "enabled",
 		"cse_command_instrumentation": "test-only ANC build downloaded before command entry",
 	}
+	if s.BootTraceSkipCAUpdate {
+		configuration["ca_update_mode"] = "skip-update-ca-certificates"
+	}
 	if s.VHD.OS == config.OSAzureLinux {
 		configuration["os_sku"] = "AzureLinux"
+	}
+	if experiment := s.BootTraceExperiment; experiment != nil {
+		configuration["ca_update_mode"] = experiment.CAUpdateMode
+		configuration["retrieve_mode"] = experiment.RetrieveMode
+		configuration["experiment_variant"] = experiment.Variant
+		configuration["init_sha256"] = experiment.InitSHA256
+		configuration["rust_sha256"] = experiment.RustSHA256
 	}
 	readiness := map[string]any{
 		"node": node.Name, "node_uid": node.UID, "provider_id": node.Spec.ProviderID,
@@ -373,6 +383,11 @@ func collectBootTrace(ctx context.Context, s *Scenario, vm *ScenarioVM, imageID 
 	}
 	if err := collectBootTraceCSR(ctx, s, bundle, node.Name); err != nil {
 		return err
+	}
+	if s.BootTraceExperiment != nil {
+		if err := collectBootTraceExperiment(ctx, s, vm, bundle); err != nil {
+			return err
+		}
 	}
 	if err := os.Remove(archivePath); err != nil {
 		return err

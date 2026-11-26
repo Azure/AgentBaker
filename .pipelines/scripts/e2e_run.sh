@@ -39,7 +39,11 @@ go version
 
 # specify the logging directory so logs go to the right place
 DefaultWorkingDirectory="${DefaultWorkingDirectory:?DefaultWorkingDirectory must be set}"
-LOGGING_DIR="scenario-logs-$(date +%s)"
+case "${E2E_BOOT_TRACE_LABEL:-}" in
+  "") LOGGING_DIR="scenario-logs-$(date +%s)" ;;
+  2cpu | 4cpu) LOGGING_DIR="scenario-logs-boottrace-${E2E_BOOT_TRACE_LABEL}-$(date +%s)" ;;
+  *) echo "Invalid E2E_BOOT_TRACE_LABEL: ${E2E_BOOT_TRACE_LABEL}" >&2; exit 1 ;;
+esac
 export LOGGING_DIR
 echo "setting logging dir to $LOGGING_DIR"
 # tell DevOps to set the variable so later pipeline steps can use it.

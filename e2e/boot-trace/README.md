@@ -7,15 +7,16 @@ viewer repository consumes the collected artifacts.
 ## Scope
 
 - Ubuntu 26.04 Minimal Gen2 x64 and Azure Linux 3 Gen2 x64 ftrace VHD paths.
-- One fresh-node E2E capture for each ftrace image.
-- CA retrieval, CA update, CSE task and runtime event markers.
+- Fresh-node E2E capture matrices for 2-vCPU and 4-vCPU VM sizes.
+- CA retrieval, CA update, Rust updater, and CSE task experiment markers.
 - Raw bundle transfer, metadata, readiness, ftrace, diagnostics, and JUnit artifacts.
 
 ## Collection
 
-Enable `runBootTraceE2E` in the manual VHD release pipeline.
-The E2E stage publishes capture bundles as pipeline artifacts.
+Enable `runBootTraceE2E` or `runBootTraceE2E4CPU` in the manual VHD release pipeline.
+The E2E stage publishes matrix fixtures and capture bundles as pipeline artifacts.
 No standalone HTML report stage is run by this repository.
+Alternatively, `runBootTraceCollectionE2E` runs one baseline capture per image.
 
 The guest bundle includes files such as:
 
@@ -63,6 +64,7 @@ that do not understand the new kind.
 
 ```bash
 python3 -B e2e/boot-trace/prepare_vhd.py --help
+python3 -B e2e/boot-trace/prepare_matrix.py --help
 python3 -B e2e/boot-trace/trace_boot.py collect --help
 python3 -B e2e/boot-trace/trace_boot.py import-cse --help
 ```
