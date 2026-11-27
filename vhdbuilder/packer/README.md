@@ -36,7 +36,17 @@ An explicit boundary must be valid and at or below the current build version.
 
 # Signed Windows PowerShell scripts
 
-The Windows build queues the PowerShell signing pipeline at the same source commit.
+Production signing uses pipeline 491013 (`powershell-script-signing.yaml`,
+OneBranch Official). Test signing uses pipeline 491023
+(`powershell-script-signing-test.yaml`, OneBranch NonOfficial). Both entry points
+use `templates/.powershell-script-signing-stages.yaml` with the same
+`external_distribution` profile, signing inputs, and artifact layout.
+
+The PR build entry point always uses test signing, even on release branches.
+The release entry point uses production signing for non-PR, non-dry-run builds
+on `windows/vYYYYMMDD` branches and TME release candidates with publishing info
+enabled. Other runs use test signing. The Windows build queues the selected
+PowerShell signing pipeline at the same source commit.
 Each VHD build downloads the CSE ZIP and signed Packer scripts directly from that
 signing run. Before invoking Packer, `windows_build_vhd.sh` replaces the non-test
 PowerShell scripts under `vhdbuilder/packer/windows` with their signed copies.
@@ -52,15 +62,19 @@ also published individually under `signed-powershell-scripts` in the artifact.
 Packer uploads the signed `expand-volume.ps1` to `C:\k`. VHD configuration copies
 it unchanged into `C:\aks-tools` for the startup task, preserving its signature
 instead of generating an unsigned script. Package-provided WCN scripts are unchanged.
-The signing pipeline uses OneBranch Official production certificates with the
-`external_distribution` signing profile.
+Classify pipeline 491013 as Production and pipeline 491023 as Non-Production in
+Product Catalog. Restrict production pipeline queue/edit permissions and authorize
+only the intended production branches in OneBranch; YAML routing is not an
+authorization boundary.
 
 The VHD cache test validates Authenticode signatures on the four retained Packer
 scripts under `C:\k` and every `.ps1` and `.psm1` inside the cached CSE ZIP. It uses
 the build's configured ZIP filename and fails on missing files, missing script or
 module payloads, extraction errors, or any signature status other than `Valid`.
 The validation VM must trust the signing certificate chain; invalid or untrusted
-signatures are not exempted from validation.
+signatures are not exempted from validation. Test runs still require a trusted
+test-certificate chain on their validation VM; this split does not install test
+certificates or bypass the `Valid` requirement.
 
 # Linux build steps
 

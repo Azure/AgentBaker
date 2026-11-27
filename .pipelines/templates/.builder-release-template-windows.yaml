@@ -98,7 +98,7 @@ steps:
     inputs:
       source: specific
       project: $(System.TeamProjectId)
-      definition: 491013
+      definition: $(CSE_SIGNING_PIPELINE_ID)
       buildVersionToDownload: specific
       pipelineId: $(CSE_SIGNING_BUILD_ID)
       artifactName: windows-cse-package
@@ -111,7 +111,7 @@ steps:
     inputs:
       source: specific
       project: $(System.TeamProjectId)
-      definition: 491013
+      definition: $(CSE_SIGNING_PIPELINE_ID)
       buildVersionToDownload: specific
       pipelineId: $(CSE_SIGNING_BUILD_ID)
       artifactName: windows-cse-package

@@ -54,6 +54,9 @@ parameters:
   - name: csePublishDir
     type: string
     default: $(Build.ArtifactStagingDirectory)/packages
+  - name: allowProductionSigning
+    type: boolean
+    default: false
 stages:
   - stage: Package
     displayName: "Sign and package Windows CSE"
@@ -70,13 +73,31 @@ stages:
           pwsh: true
           script: |
             $ErrorActionPreference = 'Stop'
+            function Get-WindowsSigningPipelineId {
+              param (
+                [bool]$AllowProductionSigning,
+                [bool]$DryRun,
+                [string]$SourceBranch,
+                [string]$BuildReason,
+                [string]$Environment,
+                [bool]$GeneratePublishingInfo
+              )
+              $isReleaseBranch = $SourceBranch -match '^refs/heads/windows/v[0-9]{8}$'
+              $isReleaseCandidate = $SourceBranch -like 'refs/heads/*' -and $Environment -eq 'tme' -and $GeneratePublishingInfo
+              if ($AllowProductionSigning -and -not $DryRun -and $BuildReason -ne 'PullRequest' -and ($isReleaseBranch -or $isReleaseCandidate)) {
+                return 491013
+              }
+              return 491023
+            }
             if ([string]::IsNullOrWhiteSpace($env:SYSTEM_ACCESSTOKEN)) {
               throw 'System.AccessToken is required to queue the signing pipeline.'
             }
             $headers = @{ Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN" }
+            $signingPipelineId = Get-WindowsSigningPipelineId -AllowProductionSigning ($env:ALLOW_PRODUCTION_SIGNING -eq 'True') -DryRun ($env:DRY_RUN -eq 'True') -SourceBranch $env:BUILD_SOURCEBRANCH -BuildReason $env:BUILD_REASON -Environment $env:ENVIRONMENT -GeneratePublishingInfo ($env:GENERATE_PUBLISHING_INFO -eq 'True')
+            Write-Host "Selected signing pipeline $signingPipelineId for $($env:BUILD_SOURCEBRANCH)."
             $buildsUri = "$($env:SYSTEM_COLLECTIONURI)$($env:SYSTEM_TEAMPROJECTID)/_apis/build/builds"
             $body = @{
-              definition = @{ id = 491013 }
+              definition = @{ id = $signingPipelineId }
               sourceBranch = $env:BUILD_SOURCEBRANCH
               sourceVersion = $env:BUILD_SOURCEVERSION
               templateParameters = @{ cseFileName = $env:CSE_FILE_NAME }
@@ -96,10 +117,15 @@ stages:
               throw "Signing pipeline run $buildId finished with result: $($build.result)"
             }
             Write-Host "Signing pipeline run $buildId succeeded."
+            Write-Host "##vso[task.setvariable variable=SIGNING_PIPELINE_ID;isOutput=true]$signingPipelineId"
             Write-Host "##vso[task.setvariable variable=SIGNING_BUILD_ID;isOutput=true]$buildId"
         env:
           SYSTEM_ACCESSTOKEN: $(System.AccessToken)
           CSE_FILE_NAME: ${{ parameters.cseFileName }}
+          ALLOW_PRODUCTION_SIGNING: ${{ parameters.allowProductionSigning }}
+          DRY_RUN: ${{ parameters.dryrun }}
+          ENVIRONMENT: $(ENVIRONMENT)
+          GENERATE_PUBLISHING_INFO: $(GENERATE_PUBLISHING_INFO)
   - template: ./.build-and-test-windows-vhd-template.yaml
     parameters:
       stageName: win_2022_v1

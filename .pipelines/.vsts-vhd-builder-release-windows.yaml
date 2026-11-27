@@ -78,6 +78,7 @@ parameters:
 stages:
   - template: ./templates/.build-and-test-windows-vhds-template.yaml
     parameters:
+      allowProductionSigning: true
       vhddebug: ${{ parameters.vhddebug }}
       dryrun: ${{ parameters.dryrun }}
       buildVmSize: ${{ parameters.buildVmSize }}
