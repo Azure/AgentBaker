@@ -52,14 +52,15 @@ also published individually under `signed-powershell-scripts` in the artifact.
 Packer uploads the signed `expand-volume.ps1` to `C:\k`. VHD configuration copies
 it unchanged into `C:\aks-tools` for the startup task, preserving its signature
 instead of generating an unsigned script. Package-provided WCN scripts are unchanged.
-The signing pipeline currently uses OneBranch NonOfficial test certificates.
+The signing pipeline uses OneBranch Official production certificates with the
+`external_distribution` signing profile.
 
 The VHD cache test validates Authenticode signatures on the four retained Packer
 scripts under `C:\k` and every `.ps1` and `.psm1` inside the cached CSE ZIP. It uses
 the build's configured ZIP filename and fails on missing files, missing script or
 module payloads, extraction errors, or any signature status other than `Valid`.
-The validation VM must trust the signing certificate chain; NonOfficial test
-certificates are not implicitly trusted or exempted from validation.
+The validation VM must trust the signing certificate chain; invalid or untrusted
+signatures are not exempted from validation.
 
 # Linux build steps
 
