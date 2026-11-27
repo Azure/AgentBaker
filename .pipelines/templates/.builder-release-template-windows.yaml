@@ -200,6 +200,7 @@ steps:
       SKIP_EXTENSION_CHECK: ${{ parameters.skipExtensionCheck }}
       INSTALL_OPEN_SSH_SERVER: ${{ parameters.installOpenSshServer }}
       SKIPVALIDATEREOFFERUPDATE: $(SKIPVALIDATEREOFFERUPDATE)
+      WINDOWS_CSE_PACKAGE_FILE_NAME: ${{ parameters.csePackageFileName }}
       OS_TYPE: "Windows"
       ENABLE_TRUSTED_LAUNCH: ${{ parameters.enableTrustedLaunch }}
       TRUSTED_LAUNCH_SUPPORTED: ${{ parameters.trustedLaunchSupported }}

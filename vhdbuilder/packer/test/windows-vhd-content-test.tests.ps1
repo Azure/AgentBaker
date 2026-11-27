@@ -14,6 +14,111 @@ BeforeAll {
     Invoke-Expression $content
 }
 
+Describe 'Test-WindowsPowerShellSignature' {
+    BeforeAll {
+        function global:Get-AuthenticodeSignature {
+            [CmdletBinding()]
+            param([string]$LiteralPath)
+        }
+    }
+
+    AfterAll {
+        $ExecutionContext.SessionState.InvokeProvider.Item.Remove('Function:\Get-AuthenticodeSignature', $false)
+    }
+
+    BeforeEach {
+        $script:extractDirectory = $null
+        Mock Write-OutputWithTimestamp {}
+        Mock Test-Path { $true } -ParameterFilter { $LiteralPath -like 'C:\*' }
+        Mock Expand-Archive {
+            $script:extractDirectory = $DestinationPath
+            $debugDirectory = Join-Path $DestinationPath 'debug'
+            New-Item -ItemType Directory -Path $debugDirectory | Out-Null
+            Set-Content -LiteralPath (Join-Path $DestinationPath 'provision.ps1') -Value '# script'
+            Set-Content -LiteralPath (Join-Path $debugDirectory 'helper.psm1') -Value '# module'
+        }
+        Mock Get-AuthenticodeSignature {
+            [PSCustomObject]@{ Path = $LiteralPath; Status = 'Valid'; StatusMessage = 'Valid signature' }
+        }
+    }
+
+    AfterEach {
+        if ($script:extractDirectory) {
+            Test-Path -LiteralPath $script:extractDirectory | Should -BeFalse
+        }
+    }
+
+    It 'validates retained scripts and nested CSE modules from the configured ZIP' {
+        Test-WindowsPowerShellSignature -CsePackageFileName 'custom-signed-cse.zip'
+
+        Should -Invoke Expand-Archive -Times 1 -Exactly -ParameterFilter {
+            $LiteralPath -eq 'C:\akse-cache\custom-signed-cse.zip' -and $ErrorAction -eq 'Stop'
+        }
+        Should -Invoke Get-AuthenticodeSignature -Times 6 -Exactly
+        Should -Invoke Get-AuthenticodeSignature -Times 1 -Exactly -ParameterFilter { $LiteralPath -eq 'C:\k\expand-volume.ps1' }
+        Should -Invoke Get-AuthenticodeSignature -Times 1 -Exactly -ParameterFilter { $LiteralPath -like '*helper.psm1' }
+    }
+
+    It 'rejects a CSE module with signature status <Status>' -ForEach @(
+        @{ Status = 'NotSigned' }
+        @{ Status = 'HashMismatch' }
+        @{ Status = 'NotTrusted' }
+        @{ Status = 'UnknownError' }
+    ) {
+        $script:invalidStatus = $Status
+        Mock Get-AuthenticodeSignature {
+            $signatureStatus = if ($LiteralPath -like '*.psm1') { $script:invalidStatus } else { 'Valid' }
+            [PSCustomObject]@{ Path = $LiteralPath; Status = $signatureStatus; StatusMessage = 'Signature error' }
+        }
+
+        { Test-WindowsPowerShellSignature -CsePackageFileName 'custom-signed-cse.zip' } | Should -Throw "*$Status*"
+    }
+
+    It 'rejects a tampered retained Packer script' {
+        Mock Get-AuthenticodeSignature {
+            [PSCustomObject]@{ Path = $LiteralPath; Status = 'HashMismatch'; StatusMessage = 'Script changed' }
+        } -ParameterFilter { $LiteralPath -eq 'C:\k\windows-vhd-configuration.ps1' }
+
+        { Test-WindowsPowerShellSignature -CsePackageFileName 'custom-signed-cse.zip' } |
+            Should -Throw '*windows-vhd-configuration.ps1*HashMismatch*'
+    }
+
+    It 'fails when required file <Path> is missing' -ForEach @(
+        @{ Path = 'C:\k\expand-volume.ps1' }
+        @{ Path = 'C:\akse-cache\custom-signed-cse.zip' }
+    ) {
+        $script:missingPath = $Path
+        Mock Test-Path { $false } -ParameterFilter { $LiteralPath -eq $script:missingPath }
+
+        { Test-WindowsPowerShellSignature -CsePackageFileName 'custom-signed-cse.zip' } | Should -Throw '*Missing file*'
+
+        Should -Invoke Expand-Archive -Times 0 -Exactly
+    }
+
+    It 'rejects a CSE ZIP with no <Extension> payload' -ForEach @(
+        @{ Extension = '.ps1' }
+        @{ Extension = '.psm1' }
+    ) {
+        $script:missingExtension = $Extension
+        Mock Expand-Archive {
+            $script:extractDirectory = $DestinationPath
+            $otherFile = if ($script:missingExtension -eq '.ps1') { 'helper.psm1' } else { 'provision.ps1' }
+            Set-Content -LiteralPath (Join-Path $DestinationPath $otherFile) -Value '# script'
+        }
+
+        { Test-WindowsPowerShellSignature -CsePackageFileName 'custom-signed-cse.zip' } | Should -Throw "*No $Extension files*"
+    }
+
+    It 'fails on an unreadable archive and cleans up the extraction directory' {
+        Mock Expand-Archive {
+            $script:extractDirectory = $DestinationPath
+            throw 'Invalid ZIP archive'
+        }
+
+        { Test-WindowsPowerShellSignature -CsePackageFileName 'custom-signed-cse.zip' } | Should -Throw '*Invalid ZIP archive*'
+    }
+}
+
 Describe 'Test-PrivatePackageSignature' {
     BeforeEach {
         Mock Write-ErrorWithTimestamp {}

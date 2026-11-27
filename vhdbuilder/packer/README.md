@@ -54,6 +54,13 @@ it unchanged into `C:\aks-tools` for the startup task, preserving its signature
 instead of generating an unsigned script. Package-provided WCN scripts are unchanged.
 The signing pipeline currently uses OneBranch NonOfficial test certificates.
 
+The VHD cache test validates Authenticode signatures on the four retained Packer
+scripts under `C:\k` and every `.ps1` and `.psm1` inside the cached CSE ZIP. It uses
+the build's configured ZIP filename and fails on missing files, missing script or
+module payloads, extraction errors, or any signature status other than `Valid`.
+The validation VM must trust the signing certificate chain; NonOfficial test
+certificates are not implicitly trusted or exempted from validation.
+
 # Linux build steps
 
 The pipeline's `Build Go binaries` step runs `make -f packer.mk -j4 build-tools`

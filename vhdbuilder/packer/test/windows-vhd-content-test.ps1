@@ -8,7 +8,8 @@
 param (
     $windowsSKU,
     $skipValidateReofferUpdate,
-    $validatecontainerBaseImageFromUrl = $false
+    $validatecontainerBaseImageFromUrl = $false,
+    $csePackageFileName
 )
 
 # On a rare occasion, these functions aren't imported properly. So let's pre-define them.
@@ -269,6 +270,60 @@ function Get-UnsignedBinariesInDirectory {
     return (Get-ChildItem -Path $Directory -Recurse -File -Include $IncludeList |
             ForEach-Object { Get-AuthenticodeSignature $_.FullName } |
             Where-Object { $_.Status -ne "Valid" })
+}
+
+function Test-WindowsPowerShellSignature {
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$CsePackageFileName
+    )
+
+    if ([IO.Path]::GetFileName($CsePackageFileName) -ne $CsePackageFileName -or
+        -not $CsePackageFileName.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Expected a CSE ZIP filename, got '$CsePackageFileName'."
+    }
+
+    $scriptPaths = @(
+        'C:\k\windows-vhd-configuration.ps1',
+        'C:\k\components_json_helpers.ps1',
+        'C:\k\containerd_helpers.ps1',
+        'C:\k\expand-volume.ps1'
+    )
+    $packagePath = "C:\akse-cache\$CsePackageFileName"
+    foreach ($path in ($scriptPaths + $packagePath)) {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "Missing file for PowerShell signature validation: $path"
+        }
+    }
+
+    $extractDirectory = Join-Path ([IO.Path]::GetTempPath()) "aks-powershell-signatures-$([Guid]::NewGuid())"
+    New-Item -ItemType Directory -Path $extractDirectory -ErrorAction Stop | Out-Null
+    try {
+        Expand-Archive -LiteralPath $packagePath -DestinationPath $extractDirectory -ErrorAction Stop
+        $cseScripts = @(Get-ChildItem -LiteralPath $extractDirectory -Recurse -ErrorAction Stop |
+            Where-Object { -not $_.PSIsContainer -and $_.Extension -in @('.ps1', '.psm1') })
+        foreach ($extension in @('.ps1', '.psm1')) {
+            if (@($cseScripts | Where-Object Extension -EQ $extension).Count -eq 0) {
+                throw "No $extension files found in cached CSE package $packagePath."
+            }
+        }
+        $scriptPaths += $cseScripts.FullName
+
+        $invalidFiles = @()
+        foreach ($path in $scriptPaths) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
+            if ($signature.Status -ne 'Valid') {
+                $invalidFiles += "$path ($($signature.Status): $($signature.StatusMessage))"
+            }
+        }
+        if ($invalidFiles.Count -ne 0) {
+            throw "PowerShell signature validation failed: $($invalidFiles -join ', ')"
+        }
+        Write-OutputWithTimestamp "Validated signatures on $($scriptPaths.Count) PowerShell scripts and modules."
+    }
+    finally {
+        Remove-Item -LiteralPath $extractDirectory -Recurse -Force -ErrorAction Stop
+    }
 }
 
 function Test-PrivatePackageSignature {
@@ -869,3 +924,6 @@ Test-ValidateImageBinarySignature
 
 Write-OutputWithTimestamp "Test: PrivatePackageSignature"
 Test-PrivatePackageSignature
+
+Write-OutputWithTimestamp "Test: WindowsPowerShellSignature"
+Test-WindowsPowerShellSignature -CsePackageFileName $csePackageFileName
