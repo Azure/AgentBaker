@@ -600,11 +600,12 @@ shutdown to clean up resources. Old VMs are deleted on startup unless created wi
 In Azure DevOps runs (`TF_BUILD=True`), setup checks `deletion_due_time` on both shared
 `abe2e-{location}` resource groups and the selected clusters' node resource groups. An existing
 UTC Saturday deadline stays unchanged, even if it has expired, falls within the suite, or has a
-time other than 08:00. Repeated runs do not postpone Saturday expiry.
+time other than 04:00. Repeated runs do not postpone Saturday expiry.
 
-For missing or non-Saturday deadlines, setup selects the first Saturday at **08:00 UTC** at or
+For missing or non-Saturday deadlines, setup selects the first Saturday at **04:00 UTC** at or
 after the suite-and-cleanup window and any existing deadline. This is outside normal weekday
-office hours in the US, New Zealand, and Australia. Updates are best-effort and preserve unrelated
+office hours in the US, New Zealand, and Australia, and clear of the scheduled E2E pipelines
+(08:00-10:00 UTC). Updates are best-effort and preserve unrelated
 tags. The external garbage collector can delete expired groups later, including during office
 hours or an active test run.
 

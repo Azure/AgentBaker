@@ -16,6 +16,12 @@ import (
 
 const deletionDueTimeTag = "deletion_due_time"
 
+// Saturday 04:00 UTC avoids weekday office hours in the US, NZ, and AU. GC
+// deletes the shared RG within about an hour, so the deadline must stay clear
+// of the scheduled E2E pipelines (08:00-10:00 UTC); at 08:00 every Saturday run
+// failed with "RG is deleting".
+const gcDeadlineHourUTC = 4
+
 func ensureResourceGroup(ctx context.Context, azure *config.AzureClient, cfg *config.Configuration, location string) (armresources.ResourceGroup, error) {
 	name := config.ResourceGroupName(location)
 	response, err := azure.ResourceGroup.Get(ctx, name, nil)
@@ -128,8 +134,7 @@ func extendResourceGroupDeadline(ctx context.Context, azure *config.AzureClient,
 func saturdayDeadline(due time.Time) time.Time {
 	due = due.UTC()
 	days := (int(time.Saturday) - int(due.Weekday()) + 7) % 7
-	// Saturday 08:00 UTC avoids weekday office hours in the US, NZ, and AU.
-	deadline := due.Truncate(24*time.Hour).AddDate(0, 0, days).Add(8 * time.Hour)
+	deadline := due.Truncate(24*time.Hour).AddDate(0, 0, days).Add(gcDeadlineHourUTC * time.Hour)
 	if deadline.Before(due) {
 		deadline = deadline.AddDate(0, 0, 7)
 	}

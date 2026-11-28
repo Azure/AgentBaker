@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -22,6 +25,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/containerservice/armcontainerservice/v8"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources/v3"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 type gcTestCredential struct{}
@@ -391,20 +395,20 @@ func TestSaturdayDeadline(t *testing.T) {
 	for _, tt := range []struct {
 		name, earliest, want string
 	}{
-		{"Sunday", "2026-10-18T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Monday", "2026-10-19T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Tuesday", "2026-10-20T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Wednesday", "2026-10-21T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Thursday", "2026-10-22T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Friday", "2026-10-23T23:59:59.999999999Z", "2026-10-24T08:00:00Z"},
-		{"Saturday midnight", "2026-10-24T00:00:00Z", "2026-10-24T08:00:00Z"},
-		{"before cutoff", "2026-10-24T07:59:59.999999999Z", "2026-10-24T08:00:00Z"},
-		{"at cutoff", "2026-10-24T08:00:00Z", "2026-10-24T08:00:00Z"},
-		{"after cutoff", "2026-10-24T08:00:00.000000001Z", "2026-10-31T08:00:00Z"},
-		{"Saturday end", "2026-10-24T23:59:59.999999999Z", "2026-10-31T08:00:00Z"},
-		{"local Saturday UTC Friday", "2026-10-24T01:00:00+13:00", "2026-10-24T08:00:00Z"},
-		{"local Sunday UTC Saturday", "2026-10-25T01:00:00+13:00", "2026-10-31T08:00:00Z"},
-		{"year boundary", "2026-12-31T12:00:00Z", "2027-01-02T08:00:00Z"},
+		{"Sunday", "2026-10-18T12:00:00Z", "2026-10-24T04:00:00Z"},
+		{"Monday", "2026-10-19T12:00:00Z", "2026-10-24T04:00:00Z"},
+		{"Tuesday", "2026-10-20T12:00:00Z", "2026-10-24T04:00:00Z"},
+		{"Wednesday", "2026-10-21T12:00:00Z", "2026-10-24T04:00:00Z"},
+		{"Thursday", "2026-10-22T12:00:00Z", "2026-10-24T04:00:00Z"},
+		{"Friday", "2026-10-23T23:59:59.999999999Z", "2026-10-24T04:00:00Z"},
+		{"Saturday midnight", "2026-10-24T00:00:00Z", "2026-10-24T04:00:00Z"},
+		{"before cutoff", "2026-10-24T03:59:59.999999999Z", "2026-10-24T04:00:00Z"},
+		{"at cutoff", "2026-10-24T04:00:00Z", "2026-10-24T04:00:00Z"},
+		{"after cutoff", "2026-10-24T04:00:00.000000001Z", "2026-10-31T04:00:00Z"},
+		{"Saturday end", "2026-10-24T23:59:59.999999999Z", "2026-10-31T04:00:00Z"},
+		{"local Saturday UTC Friday", "2026-10-24T01:00:00+13:00", "2026-10-24T04:00:00Z"},
+		{"local Sunday UTC Saturday", "2026-10-25T01:00:00+13:00", "2026-10-31T04:00:00Z"},
+		{"year boundary", "2026-12-31T12:00:00Z", "2027-01-02T04:00:00Z"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -418,6 +422,42 @@ func TestSaturdayDeadline(t *testing.T) {
 	}
 }
 
+// On 2026-11-28 GC issued the DELETE within 2 minutes of the deadline and the
+// RG was recreated within about 75 minutes. A run that starts within 2h after
+// the deadline can find the RG deleting; one that starts within 2h before it
+// can lose its clusters mid-run (e2e_run.sh defaults to an 80m go test timeout).
+func TestSaturdayDeadlineAvoidsScheduledE2E(t *testing.T) {
+	files, err := filepath.Glob("../../.pipelines/e2e*.yaml")
+	require.NoError(t, err)
+	require.NotEmpty(t, files)
+	scheduled := 0
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		require.NoError(t, err)
+		var pipeline struct {
+			Schedules []struct {
+				Cron string `yaml:"cron"`
+			} `yaml:"schedules"`
+		}
+		require.NoError(t, yaml.Unmarshal(data, &pipeline), file)
+		for _, schedule := range pipeline.Schedules {
+			fields := strings.Fields(schedule.Cron)
+			require.Len(t, fields, 5, "%s: %q", file, schedule.Cron)
+			require.Equal(t, []string{"*", "*", "*"}, fields[2:], "%s: only daily schedules are checked: %q", file, schedule.Cron)
+			minute, err := strconv.Atoi(fields[0])
+			require.NoError(t, err, "%s: %q", file, schedule.Cron)
+			hour, err := strconv.Atoi(fields[1])
+			require.NoError(t, err, "%s: %q", file, schedule.Cron)
+			start := time.Duration(hour)*time.Hour + time.Duration(minute)*time.Minute
+			gap := (start - gcDeadlineHourUTC*time.Hour + 24*time.Hour) % (24 * time.Hour)
+			require.True(t, gap >= 2*time.Hour && gap <= 22*time.Hour,
+				"%s: schedule %q starts within 2h of the Saturday %02d:00 UTC GC deadline", file, schedule.Cron, gcDeadlineHourUTC)
+			scheduled++
+		}
+	}
+	require.NotZero(t, scheduled)
+}
+
 func TestADOResourceGroupDeadline(t *testing.T) {
 	for _, shared := range []bool{false, true} {
 		kind := "node"
@@ -429,23 +469,23 @@ func TestADOResourceGroupDeadline(t *testing.T) {
 			create               bool
 			elapsed              time.Duration
 		}{
-			{name: "missing", want: "2000-01-08T08:00:00Z"},
-			{name: "expired", existing: "1999-12-31T00:00:00Z", want: "2000-01-08T08:00:00Z"},
-			{name: "later weekday", existing: "2000-01-09T12:00:00Z", want: "2000-01-15T08:00:00Z"},
-			{name: "equal", existing: "2000-01-08T08:00:00Z", want: "2000-01-08T08:00:00Z"},
+			{name: "missing", want: "2000-01-08T04:00:00Z"},
+			{name: "expired", existing: "1999-12-31T00:00:00Z", want: "2000-01-08T04:00:00Z"},
+			{name: "later weekday", existing: "2000-01-09T12:00:00Z", want: "2000-01-15T04:00:00Z"},
+			{name: "equal", existing: "2000-01-08T04:00:00Z", want: "2000-01-08T04:00:00Z"},
 			{name: "Saturday before cutoff", existing: "2000-01-08T00:00:00Z", want: "2000-01-08T00:00:00Z"},
 			{name: "Saturday after cutoff", existing: "2000-01-08T12:00:00Z", want: "2000-01-08T12:00:00Z"},
-			{name: "expired Saturday", existing: "2000-01-01T08:00:00Z", want: "2000-01-01T08:00:00Z"},
-			{name: "Saturday expires during suite", elapsed: 7*24*time.Hour + 7*time.Hour, existing: "2000-01-08T08:00:00Z", want: "2000-01-08T08:00:00Z"},
+			{name: "expired Saturday", existing: "2000-01-01T04:00:00Z", want: "2000-01-01T04:00:00Z"},
+			{name: "Saturday expires during suite", elapsed: 7*24*time.Hour + 3*time.Hour, existing: "2000-01-08T04:00:00Z", want: "2000-01-08T04:00:00Z"},
 			{name: "local Friday UTC Saturday", existing: "2000-01-07T23:00:00-02:00", want: "2000-01-07T23:00:00-02:00"},
 			{name: "local Sunday UTC Saturday", existing: "2000-01-09T01:00:00+13:00", want: "2000-01-09T01:00:00+13:00"},
-			{name: "local Saturday UTC Friday", existing: "2000-01-08T01:00:00+13:00", want: "2000-01-08T08:00:00Z"},
-			{name: "later Saturday", existing: "2000-01-15T08:00:00Z", want: "2000-01-15T08:00:00Z"},
-			{name: "new shared RG", create: true, want: "2000-01-08T08:00:00Z"},
-			{name: "suite crosses into Saturday", elapsed: 6*24*time.Hour + 23*time.Hour, want: "2000-01-08T08:00:00Z"},
-			{name: "suite ends at cutoff", elapsed: 7*24*time.Hour + 6*time.Hour, want: "2000-01-08T08:00:00Z"},
-			{name: "suite crosses cutoff", elapsed: 7*24*time.Hour + 6*time.Hour + time.Nanosecond, want: "2000-01-15T08:00:00Z"},
-			{name: "suite crosses into Sunday", elapsed: 7*24*time.Hour + 23*time.Hour, want: "2000-01-15T08:00:00Z"},
+			{name: "local Saturday UTC Friday", existing: "2000-01-08T01:00:00+13:00", want: "2000-01-08T04:00:00Z"},
+			{name: "later Saturday", existing: "2000-01-15T04:00:00Z", want: "2000-01-15T04:00:00Z"},
+			{name: "new shared RG", create: true, want: "2000-01-08T04:00:00Z"},
+			{name: "suite crosses into Saturday", elapsed: 6*24*time.Hour + 23*time.Hour, want: "2000-01-08T04:00:00Z"},
+			{name: "suite ends at cutoff", elapsed: 7*24*time.Hour + 2*time.Hour, want: "2000-01-08T04:00:00Z"},
+			{name: "suite crosses cutoff", elapsed: 7*24*time.Hour + 2*time.Hour + time.Nanosecond, want: "2000-01-15T04:00:00Z"},
+			{name: "suite crosses into Sunday", elapsed: 7*24*time.Hour + 23*time.Hour, want: "2000-01-15T04:00:00Z"},
 		} {
 			if tt.create && !shared {
 				continue
