@@ -31,6 +31,10 @@ set +x
 configure_windows_build_mode() {
   local environment="${ENVIRONMENT:-}"
   local generate_publishing_info="${GENERATE_PUBLISHING_INFO:-False}"
+  local is_tme_release_candidate="False"
+  if [ "${environment,,}" = "tme" ] && [ "${generate_publishing_info,,}" = "true" ]; then
+    is_tme_release_candidate="True"
+  fi
 
   echo "Checking SourceBranch: ${BRANCH}"
 
@@ -59,6 +63,14 @@ configure_windows_build_mode() {
       echo "The branch ${BRANCH} is not a release branch. Please use a branch with the format windows/vYYYYMMDD."
       return 1
     fi
+    # TME release candidates are tested from the builder gallery by AgentBaker E2E, so the
+    # builder SIG image must not be deleted by cleanup. Builder gallery GC removes it later.
+    if [ "${is_tme_release_candidate}" = "True" ]; then
+      echo "This is a TME release-candidate build from a release branch. Retaining the builder SIG image."
+      export SIG_FOR_PRODUCTION="False"
+      echo "##vso[task.setvariable variable=SIG_FOR_PRODUCTION]False"
+      return
+    fi
     export SIG_FOR_PRODUCTION="True"
     echo "##vso[task.setvariable variable=SIG_FOR_PRODUCTION]True"
     return
@@ -67,7 +79,7 @@ configure_windows_build_mode() {
   export SIG_FOR_PRODUCTION="False"
   echo "##vso[task.setvariable variable=SIG_FOR_PRODUCTION]False"
 
-  if [ "${environment,,}" = "tme" ] && [ "${generate_publishing_info,,}" = "true" ]; then
+  if [ "${is_tme_release_candidate}" = "True" ]; then
     echo "This is a TME release-candidate build. Preserving DRY_RUN=${DRY_RUN} and retaining the builder SIG image."
     return
   fi
