@@ -57,6 +57,9 @@ parameters:
   - name: allowProductionSigning
     type: boolean
     default: false
+  - name: sigForProduction
+    type: boolean
+    default: false
 stages:
   - stage: Package
     displayName: "Sign and package Windows CSE"
@@ -76,6 +79,7 @@ stages:
             function Get-WindowsSigningPipelineId {
               param (
                 [bool]$AllowProductionSigning,
+                [bool]$SigForProduction,
                 [bool]$DryRun,
                 [string]$SourceBranch,
                 [string]$BuildReason,
@@ -84,7 +88,7 @@ stages:
               )
               $isReleaseBranch = $SourceBranch -match '^refs/heads/windows/v[0-9]{8}$'
               $isReleaseCandidate = $SourceBranch -like 'refs/heads/*' -and $Environment -eq 'tme' -and $GeneratePublishingInfo
-              if ($AllowProductionSigning -and -not $DryRun -and $BuildReason -ne 'PullRequest' -and ($isReleaseBranch -or $isReleaseCandidate)) {
+              if ($AllowProductionSigning -and $SigForProduction -and -not $DryRun -and $BuildReason -ne 'PullRequest' -and ($isReleaseBranch -or $isReleaseCandidate)) {
                 return 491013
               }
               return 491023
@@ -93,7 +97,7 @@ stages:
               throw 'System.AccessToken is required to queue the signing pipeline.'
             }
             $headers = @{ Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN" }
-            $signingPipelineId = Get-WindowsSigningPipelineId -AllowProductionSigning ($env:ALLOW_PRODUCTION_SIGNING -eq 'True') -DryRun ($env:DRY_RUN -eq 'True') -SourceBranch $env:BUILD_SOURCEBRANCH -BuildReason $env:BUILD_REASON -Environment $env:ENVIRONMENT -GeneratePublishingInfo ($env:GENERATE_PUBLISHING_INFO -eq 'True')
+            $signingPipelineId = Get-WindowsSigningPipelineId -AllowProductionSigning ($env:ALLOW_PRODUCTION_SIGNING -eq 'True') -SigForProduction ($env:SIG_FOR_PRODUCTION -eq 'True') -DryRun ($env:DRY_RUN -eq 'True') -SourceBranch $env:BUILD_SOURCEBRANCH -BuildReason $env:BUILD_REASON -Environment $env:ENVIRONMENT -GeneratePublishingInfo ($env:GENERATE_PUBLISHING_INFO -eq 'True')
             Write-Host "Selected signing pipeline $signingPipelineId for $($env:BUILD_SOURCEBRANCH)."
             $buildsUri = "$($env:SYSTEM_COLLECTIONURI)$($env:SYSTEM_TEAMPROJECTID)/_apis/build/builds"
             $body = @{
@@ -123,6 +127,7 @@ stages:
           SYSTEM_ACCESSTOKEN: $(System.AccessToken)
           CSE_FILE_NAME: ${{ parameters.cseFileName }}
           ALLOW_PRODUCTION_SIGNING: ${{ parameters.allowProductionSigning }}
+          SIG_FOR_PRODUCTION: ${{ parameters.sigForProduction }}
           DRY_RUN: ${{ parameters.dryrun }}
           ENVIRONMENT: $(ENVIRONMENT)
           GENERATE_PUBLISHING_INFO: $(GENERATE_PUBLISHING_INFO)

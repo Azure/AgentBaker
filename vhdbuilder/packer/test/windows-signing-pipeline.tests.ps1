@@ -29,7 +29,15 @@ Describe 'Get-WindowsSigningPipelineId' {
         @{ Scenario = 'manual builds of PR refs'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/pull/10206/merge'; Environment = 'tme'; GeneratePublishingInfo = $true } }
         @{ Scenario = 'malformed release branch names'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/windows/v20261110-extra' } }
     ) {
+        if ($Inputs.AllowProductionSigning) {
+            $Inputs.SigForProduction = $true
+        }
         Get-WindowsSigningPipelineId @Inputs | Should -Be $Expected
+    }
+
+    It 'uses test signing for a test-mode release even when its branch and publishing flags qualify for production' {
+        Get-WindowsSigningPipelineId -AllowProductionSigning $true -SigForProduction $false -SourceBranch 'refs/heads/windows/v20261110' -Environment 'tme' -GeneratePublishingInfo $true |
+            Should -Be 491023
     }
 }
 
@@ -45,6 +53,7 @@ Describe 'Signing queue artifact outputs' {
             BUILD_REASON = 'Manual'
             CSE_FILE_NAME = 'custom-cse.zip'
             ALLOW_PRODUCTION_SIGNING = 'True'
+            SIG_FOR_PRODUCTION = 'True'
             DRY_RUN = 'False'
             ENVIRONMENT = 'test'
             GENERATE_PUBLISHING_INFO = 'False'
@@ -66,10 +75,12 @@ Describe 'Signing queue artifact outputs' {
     }
 
     It 'queues <Mode> and emits matching definition/run IDs with the original commit and ZIP name' -ForEach @(
-        @{ Mode = 'production'; Reason = 'Manual'; Expected = 491013 }
-        @{ Mode = 'test'; Reason = 'PullRequest'; Expected = 491023 }
+        @{ Mode = 'production'; Reason = 'Manual'; Production = 'True'; Expected = 491013 }
+        @{ Mode = 'test-mode release'; Reason = 'Manual'; Production = 'False'; Expected = 491023 }
+        @{ Mode = 'PR'; Reason = 'PullRequest'; Production = 'True'; Expected = 491023 }
     ) {
         $env:BUILD_REASON = $Reason
+        $env:SIG_FOR_PRODUCTION = $Production
         $output = Invoke-Expression $script:queueScript 6>&1 | Out-String
 
         $script:queuedBuild.definition.id | Should -Be $Expected

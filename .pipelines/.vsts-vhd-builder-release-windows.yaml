@@ -9,7 +9,7 @@ variables:
     value: $(Build.BuildId)
   # if SIG_FOR_PRODUCTION is true, then the VHDs are deleted from the gallery before the e2e tests are run.
   - name: SIG_FOR_PRODUCTION
-    value: False
+    value: ${{ parameters.SIG_FOR_PRODUCTION }}
   - name: skipExtensionCheck
     ${{ if eq(variables.SKIP_EXTENSION_CHECK, '') }}:
       value: false
@@ -17,6 +17,10 @@ variables:
       value: ${{ variables.SKIP_EXTENSION_CHECK }}
 
 parameters:
+  - name: SIG_FOR_PRODUCTION
+    displayName: Build a production VHD
+    type: boolean
+    default: False
   - name: build2022containerd
     displayName: Build 2022 containerd
     type: boolean
@@ -79,8 +83,9 @@ stages:
   - template: ./templates/.build-and-test-windows-vhds-template.yaml
     parameters:
       allowProductionSigning: true
+      sigForProduction: ${{ parameters.SIG_FOR_PRODUCTION }}
       vhddebug: ${{ parameters.vhddebug }}
-      dryrun: ${{ parameters.dryrun }}
+      dryrun: ${{ or(parameters.dryrun, not(parameters.SIG_FOR_PRODUCTION)) }}
       buildVmSize: ${{ parameters.buildVmSize }}
       build2022containerd: ${{ parameters.build2022containerd }}
       build2022containerdgen2: ${{ parameters.build2022containerdgen2 }}

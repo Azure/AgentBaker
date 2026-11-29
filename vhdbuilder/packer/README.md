@@ -43,9 +43,12 @@ use `templates/.powershell-script-signing-stages.yaml` with the same
 `external_distribution` profile, signing inputs, and artifact layout.
 
 The PR build entry point always uses test signing, even on release branches.
-The release entry point uses production signing for non-PR, non-dry-run builds
+The release entry point has a `SIG_FOR_PRODUCTION` boolean parameter, defaulting
+to `False`. Set it to `True` to request production signing for non-PR, non-dry-run builds
 on `windows/vYYYYMMDD` branches and TME release candidates with publishing info
-enabled. Other runs use test signing. The Windows build queues the selected
+enabled. Test mode (`SIG_FOR_PRODUCTION=False`) forces a dry run so the VHD build
+cannot subsequently promote a test-signed image to production. Other runs use
+test signing. The Windows build queues the selected
 PowerShell signing pipeline at the same source commit.
 Each VHD build downloads the CSE ZIP and signed Packer scripts directly from that
 signing run. Before invoking Packer, `windows_build_vhd.sh` replaces the non-test
@@ -75,6 +78,72 @@ The validation VM must trust the signing certificate chain; invalid or untrusted
 signatures are not exempted from validation. Test runs still require a trusted
 test-certificate chain on their validation VM; this split does not install test
 certificates or bypass the `Valid` requirement.
+
+## OneBranch public test certificate
+
+`test/TestAzureEngBuildCodeSign.cer` contains only the public, DER-encoded
+OneBranch test certificate. It is self-signed, so there are no intermediates.
+It was exported from the authenticated Azure DevOps package for
+`onebranch.pipeline.signing` version `1.0.141360`, not from a script being tested.
+
+| Property | Value |
+| --- | --- |
+| Subject and issuer | `CN=TestAzureEngBuildCodeSign` |
+| Expires (UTC) | `2030-07-17 00:04:09` |
+| SHA-1 thumbprint | `E8BBB9E04C7DD3682DC75960C247FAF310C94465` |
+| SHA-256 of the `.cer` file | `9d3f269b10584be3d9730504ae3b6b144b4c42bf2fe7a9ef1a29c62cb0ce43a2` |
+
+The certificate is a test asset only; committing it does not install trust.
+Any future installation must be restricted to disposable validation VMs using
+test signing, after VM creation, never to production validation or the built VHD.
+
+### Replacing the certificate
+
+Replace it when OneBranch rotates its test certificate or before it expires.
+
+1. Check the [OneBranch test-signing documentation](https://aka.ms/OneBranch/TestSign)
+   and identify the signing task version used by the non-production signing run.
+2. Download that version's task ZIP from the authenticated Azure DevOps API:
+   `https://dev.azure.com/msazure/_apis/distributedtask/tasks/c28c17b6-a490-448b-8354-01a8ec5210af/<version>?api-version=7.1-preview.1`.
+   Replace `<version>` with the exact version, for example `1.0.141360`.
+   For API authentication, Azure CLI can acquire a bearer token for resource
+   `499b84ac-1321-427f-aa17-267ca6975798`; do not print or commit the token.
+3. Extract the ZIP into a temporary directory. The current package contains
+   `tools/TestAzureEngBuildCodeSign.pfx`; its test password is the
+   `process.env.TestSignPwd` string in `sign_runner.js`. Read the value without
+   executing the bundled JavaScript. If the package layout or certificate chain
+   changes, consult OneBranch rather than trusting a certificate from the payload.
+4. On Windows, export only the public certificate. Adjust the PFX path below and
+   enter the package's password at the prompt. `EphemeralKeySet` keeps the private
+   key out of persistent key storage; this does not install certificate trust.
+
+   ```powershell
+   $pfxPath = 'C:\temp\onebranch-signing-task\tools\TestAzureEngBuildCodeSign.pfx'
+   $password = Read-Host 'TestSignPwd from the downloaded task' -AsSecureString
+   $certificate = $null
+   try {
+       $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
+           $pfxPath, $password,
+           [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
+       $certificate | Format-List Subject, Issuer, Thumbprint, NotBefore, NotAfter
+       Export-Certificate -Cert $certificate -Type CERT -ErrorAction Stop `
+           -FilePath 'C:\temp\TestAzureEngBuildCodeSign.replacement.cer'
+       Get-FileHash 'C:\temp\TestAzureEngBuildCodeSign.replacement.cer' -Algorithm SHA256
+   }
+   finally {
+       if ($null -ne $certificate) { $certificate.Dispose() }
+       $password.Dispose()
+   }
+   ```
+
+5. Verify the replacement's identity, code-signing usage, validity period, and
+   chain against the official task package and current OneBranch guidance.
+   Replace `test/TestAzureEngBuildCodeSign.cer` and update the version, identity,
+   expiry, and hashes above in the same reviewed commit. Verify signatures on
+   files from that signing task using an isolated validation VM before rollout.
+6. Delete the temporary task ZIP, extracted PFX, and other extraction files.
+   Never commit a PFX, private key, or password, and never automatically trust a
+   signer certificate extracted from a script under test.
 
 # Linux build steps
 
