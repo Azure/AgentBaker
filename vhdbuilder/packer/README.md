@@ -146,8 +146,11 @@ Replace it when OneBranch rotates its test certificate or before it expires.
 
 1. Check the [OneBranch test-signing documentation](https://aka.ms/OneBranch/TestSign)
    and identify the signing task version used by the non-production signing run.
-2. Download that version's task ZIP from the authenticated Azure DevOps API:
-   `https://dev.azure.com/msazure/_apis/distributedtask/tasks/c28c17b6-a490-448b-8354-01a8ec5210af/<version>?api-version=7.1-preview.1`.
+2. Download that version's task ZIP from your organization's authenticated
+   Azure DevOps task API using the relative path:
+   `/_apis/distributedtask/tasks/c28c17b6-a490-448b-8354-01a8ec5210af/<version>?api-version=7.1-preview.1`.
+   Obtain the organization endpoint and access instructions from internal
+   OneBranch documentation.
    Replace `<version>` with the exact version, for example `1.0.141360`.
    For API authentication, Azure CLI can acquire a bearer token for resource
    `499b84ac-1321-427f-aa17-267ca6975798`; do not print or commit the token.
