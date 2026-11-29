@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Azure/agentbaker/aks-node-controller/config"
 	"github.com/Azure/agentbaker/aks-node-controller/pkg/nodeconfigutils"
@@ -242,9 +243,41 @@ func (g *Generalizer) deprovisionAgent(ctx context.Context, _ map[string]string)
 		return fmt.Errorf("read %s: %w", stateDir, err)
 	}
 	if len(entries) > 0 {
+		g.logLeftoverAgentState(ctx, stateDir)
 		return fmt.Errorf("waagent deprovision exited 0 but %s is not empty (contains %q)", stateDir, entries[0].Name())
 	}
 	return nil
+}
+
+// logLeftoverAgentState logs what is left in stateDir and the running processes, to find the process
+// that writes there after deprovision. It is best effort. ps omits args: during a build, command lines
+// can contain SAS URLs, and this output goes to the build logs.
+func (g *Generalizer) logLeftoverAgentState(ctx context.Context, stateDir string) {
+	const maxDepth = 3
+	_ = filepath.WalkDir(stateDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			slog.Error("waagent state leftover: walk", "path", path, "error", err)
+			return nil
+		}
+		if path == stateDir {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			slog.Error("waagent state leftover: stat", "path", path, "error", err)
+			return nil
+		}
+		slog.Error("waagent state leftover", "mtime", info.ModTime().UTC().Format(time.RFC3339Nano),
+			"uid", fileUID(info), "size", info.Size(), "mode", info.Mode().String(), "path", path)
+		rel, _ := filepath.Rel(stateDir, path)
+		if d.IsDir() && strings.Count(rel, string(filepath.Separator))+1 >= maxDepth {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	if _, err := g.runCmd(ctx, "ps", "-eo", "pid,ppid,etimes,unit,comm"); err != nil {
+		slog.Error("waagent state leftover: list processes", "error", err)
+	}
 }
 
 // removeNvPCRCredentials removes top-level anchor files and symlinks in dir. A missing dir is not an error.

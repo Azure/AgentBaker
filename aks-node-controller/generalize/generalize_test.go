@@ -3,12 +3,16 @@
 package generalize
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -294,10 +298,20 @@ func TestGeneralizeImage(t *testing.T) {
 	t.Run("fails when waagent deprovision leaves agent state but exits 0", func(t *testing.T) {
 		f := newImageModeFixture(t, "ID=ubuntu\n")
 		f.keepAgentState = true
-		writeUnderRoot(t, f.root, "/var/lib/waagent/Certificates.pem", "cert")
+		cert := writeUnderRoot(t, f.root, "/var/lib/waagent/Certificates.pem", "cert")
+		depth3 := writeUnderRoot(t, f.root, "/var/lib/waagent/events/a/b/too-deep.json", "x")
+		var logs bytes.Buffer
+		orig := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		t.Cleanup(func() { slog.SetDefault(orig) })
 
-		assert.ErrorContains(t, f.g.Run(context.Background()), "is not empty")
+		assert.ErrorContains(t, f.g.Run(context.Background()), "waagent deprovision exited 0 but "+filepath.Join(f.root, walinuxagentStateDir)+" is not empty")
 		assert.NoDirExists(t, filepath.Join(f.root, walinuxagentStateDir, "WALinuxAgent-"+testWALinuxAgentVersion))
+		assert.Equal(t, "ps -eo pid,ppid,etimes,unit,comm", f.cmds[len(f.cmds)-1])
+		out := logs.String()
+		assert.Regexp(t, fmt.Sprintf(`mtime=\S+ uid=%d size=4 mode=\S+ path=%s\n`, os.Getuid(), regexp.QuoteMeta(cert)), out)
+		assert.Contains(t, out, "path="+filepath.Dir(depth3)+"\n")
+		assert.NotContains(t, out, depth3, "the listing stops at depth 3")
 	})
 
 	t.Run("fails when the pinned agent cannot be downloaded", func(t *testing.T) {
