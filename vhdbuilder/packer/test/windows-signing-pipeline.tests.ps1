@@ -64,7 +64,7 @@ Describe 'Signing queue artifact outputs' {
         }
         Mock Invoke-RestMethod {
             $script:queuedBuild = $Body | ConvertFrom-Json
-            [PSCustomObject]@{ id = 123; status = 'completed'; result = 'succeeded'; _links = @{ web = @{ href = 'https://example.invalid/build/123' } } }
+            [PSCustomObject]@{ id = 123; state = 'completed'; result = 'succeeded'; resources = @{ repositories = @{ agentbaker = @{ version = 'test-commit' } } }; _links = @{ web = @{ href = 'https://example.invalid/build/123' } } }
         }
     }
 
@@ -83,10 +83,71 @@ Describe 'Signing queue artifact outputs' {
         $env:SIG_FOR_PRODUCTION = $Production
         $output = Invoke-Expression $script:queueScript 6>&1 | Out-String
 
-        $script:queuedBuild.definition.id | Should -Be $Expected
-        $script:queuedBuild.sourceVersion | Should -Be 'test-commit'
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Post' -and $Uri -eq "https://example.invalid/test-project/_apis/pipelines/$Expected/runs?api-version=7.1"
+        }
+        $script:queuedBuild.resources.repositories.agentbaker.version | Should -Be 'test-commit'
+        $script:queuedBuild.resources.repositories.agentbaker.refName | Should -Be $env:BUILD_SOURCEBRANCH
+        $script:queuedBuild.resources.repositories.PSObject.Properties.Name | Should -Not -Contain 'self'
         $script:queuedBuild.templateParameters.cseFileName | Should -Be 'custom-cse.zip'
         $output | Should -Match "variable=SIGNING_PIPELINE_ID;isOutput=true\]$Expected"
         $output | Should -Match 'variable=SIGNING_BUILD_ID;isOutput=true\]123'
+    }
+
+    It 'polls the selected pipeline until completion' {
+        Mock Start-Sleep {}
+        Mock Invoke-RestMethod {
+            [PSCustomObject]@{ id = 123; state = 'inProgress' }
+        } -ParameterFilter { $Method -eq 'Post' }
+        Mock Invoke-RestMethod {
+            [PSCustomObject]@{ id = 123; state = 'completed'; result = 'succeeded'; resources = @{ repositories = @{ agentbaker = @{ version = 'test-commit' } } } }
+        } -ParameterFilter { $Method -eq 'Get' }
+
+        $output = Invoke-Expression $script:queueScript 6>&1 | Out-String
+
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Get' -and $Uri -eq 'https://example.invalid/test-project/_apis/pipelines/491013/runs/123?api-version=7.1'
+        }
+        $output | Should -Match 'variable=SIGNING_BUILD_ID;isOutput=true\]123'
+    }
+
+    It 'rejects a successful signing run with a different or missing AgentBaker commit' -ForEach @(
+        @{ Version = 'wrong-commit' }
+        @{ Version = $null }
+    ) {
+        $script:returnedVersion = $Version
+        Mock Invoke-RestMethod {
+            [PSCustomObject]@{ id = 123; state = 'completed'; result = 'succeeded'; resources = @{ repositories = @{ agentbaker = @{ version = $script:returnedVersion } } } }
+        }
+
+        { Invoke-Expression $script:queueScript } | Should -Throw '*did not use AgentBaker commit*'
+    }
+
+    It 'rejects a completed run with result <Result>' -ForEach @(
+        @{ Result = 'failed' }
+        @{ Result = 'canceled' }
+    ) {
+        $script:returnedResult = $Result
+        Mock Invoke-RestMethod {
+            [PSCustomObject]@{ id = 123; state = 'completed'; result = $script:returnedResult }
+        }
+
+        { Invoke-Expression $script:queueScript } | Should -Throw "*finished with result: $Result*"
+    }
+
+    It 'rejects a queue response without a run ID' {
+        Mock Invoke-RestMethod { [PSCustomObject]@{} }
+
+        { Invoke-Expression $script:queueScript } | Should -Throw '*did not return a build ID*'
+    }
+
+    It 'does not queue signing when <Field> is missing' -ForEach @(
+        @{ Field = 'BUILD_SOURCEBRANCH' }
+        @{ Field = 'BUILD_SOURCEVERSION' }
+    ) {
+        [Environment]::SetEnvironmentVariable($Field, '')
+
+        { Invoke-Expression $script:queueScript } | Should -Throw '*source branch and commit are required*'
+        Should -Invoke Invoke-RestMethod -Times 0 -Exactly
     }
 }

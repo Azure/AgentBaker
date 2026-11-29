@@ -36,11 +36,17 @@ An explicit boundary must be valid and at or below the current build version.
 
 # Signed Windows PowerShell scripts
 
+Signing pipeline YAML lives in the `aks-rp` repository under `.pipelines/agentbaker`.
 Production signing uses pipeline 491013 (`powershell-script-signing.yaml`,
 OneBranch Official). Test signing uses pipeline 491023
 (`powershell-script-signing-test.yaml`, OneBranch NonOfficial). Both entry points
 use `templates/.powershell-script-signing-stages.yaml` with the same
 `external_distribution` profile, signing inputs, and artifact layout.
+
+For manual runs, both signing pipelines expose an `agentbakerBranch` parameter
+that defaults to `main`. Enter the branch name without `refs/heads/`, for example
+`dev` or `windows/vYYYYMMDD`. Automated VHD builds still pin the repository
+resource to the parent build's exact branch and commit.
 
 The PR build entry point always uses test signing, even on release branches.
 The release entry point has a `SIG_FOR_PRODUCTION` boolean parameter, defaulting
@@ -49,7 +55,11 @@ on `windows/vYYYYMMDD` branches and TME release candidates with publishing info
 enabled. Test mode (`SIG_FOR_PRODUCTION=False`) forces a dry run so the VHD build
 cannot subsequently promote a test-signed image to production. Other runs use
 test signing. The Windows build queues the selected
-PowerShell signing pipeline at the same source commit.
+PowerShell signing pipeline using the Pipelines Runs API. Its `agentbaker`
+repository resource is pinned to the parent build's AgentBaker branch and commit;
+the signing pipeline's own `aks-rp` YAML uses its definition's default branch.
+The parent rejects a successful signing run if its AgentBaker resource commit
+does not match the requested commit.
 Each VHD build downloads the CSE ZIP and signed Packer scripts directly from that
 signing run. Before invoking Packer, `windows_build_vhd.sh` replaces the non-test
 PowerShell scripts under `vhdbuilder/packer/windows` with their signed copies.
@@ -72,12 +82,44 @@ authorization boundary.
 
 After OneBranch publishes `windows-cse-package`, the production signing pipeline
 runs a dependent validation job. It downloads that artifact from the current run
-and uses `test/windows-powershell-artifact-test.ps1` to validate every `.ps1` and
+and uses `aks-rp/.pipelines/agentbaker/tests/windows-powershell-artifact-test.ps1`
+to validate every `.ps1` and
 `.psm1` in both `signed-powershell-scripts` and the extracted CSE ZIP. Missing
 files or script/module payloads, extraction errors, and any Authenticode status
 other than `Valid` fail the signing run, so the parent VHD build cannot consume it.
 The test signing pipeline does not run this validation. The VHD cache test no
 longer checks PowerShell signatures; its executable-signature checks are unchanged.
+
+## Moving the ADO signing definitions to aks-rp
+
+Publishing the YAML does not change an existing ADO definition's repository.
+Coordinate this cutover with the AgentBaker caller changes; pause and drain Windows VHD
+builds during the transition so old callers do not queue AgentBaker commits
+as revisions of `aks-rp`.
+
+1. Publish the new `.pipelines/agentbaker` signing files and validator in `aks-rp`
+   on the branch intended for these definitions, normally `master` after merge.
+2. Reconfigure the existing definitions in `msazure/CloudNativeCompute` to use
+   the Azure Repos Git repository `aks-rp`, keeping their definition IDs:
+   production 491013 uses `.pipelines/agentbaker/powershell-script-signing.yaml`;
+   test 491023 uses `.pipelines/agentbaker/powershell-script-signing-test.yaml`.
+   Set their default branch to the branch containing the new YAML, not an
+   AgentBaker branch. If new definitions are necessary, update the IDs in
+   `Get-WindowsSigningPipelineId` and its tests together.
+3. Authorize both definitions to use the existing `github.com_Azure (5)` GitHub
+   service connection (`636beecb-0e71-4756-951a-536b4ef58f19`) for `Azure/AgentBaker`.
+   Keep production queue/edit and branch authorization restricted. Confirm the
+   definitions' Product Catalog classifications; repository migration alone is
+   not proof of production classification.
+   Review authorization for the external AgentBaker resource as well: the
+   pipeline's `aks-rp` YAML branch is no longer the branch of the scripts being signed.
+4. Publish the AgentBaker caller changes and removal of the old signing YAMLs.
+   Validate a test run and an authorized production run, including the exact
+   AgentBaker resource commit and artifact downloads, before resuming VHD builds.
+
+For a standalone run, select the AgentBaker repository resource version in ADO's
+Run pipeline resource picker. Automated VHD builds supply both `refName` and
+`version` explicitly and do not fall back to the current AgentBaker branch tip.
 
 ## OneBranch public test certificate
 
