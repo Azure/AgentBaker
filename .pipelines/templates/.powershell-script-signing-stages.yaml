@@ -1,6 +1,9 @@
 parameters:
   - name: cseFileName
     type: string
+  - name: validateSignatures
+    type: boolean
+    default: false
 
 stages:
   - stage: powershell_script_signing
@@ -83,3 +86,37 @@ stages:
             displayName: Generate Windows CSE package manifest
             inputs:
               BuildDropPath: $(ob_outputDirectory)
+      - ${{ if parameters.validateSignatures }}:
+          - job: validate_signed_artifact
+            displayName: Validate published PowerShell signatures
+            dependsOn: sign_scripts
+            pool:
+              type: windows
+            variables:
+              ob_outputDirectory: '$(Pipeline.Workspace)/signed-artifact-validation'
+              ob_pipelineartifacts_enabled: false
+            steps:
+              - checkout: self
+                path: s/AgentBaker
+                fetchDepth: 1
+                fetchTags: false
+                fetchFilter: blob:none
+                sparseCheckoutDirectories: vhdbuilder/packer/test
+                env:
+                  ob_restore_phase: true
+              - task: DownloadPipelineArtifact@2
+                displayName: Download published Windows CSE artifact
+                inputs:
+                  buildType: current
+                  artifactName: windows-cse-package
+                  targetPath: $(ob_outputDirectory)
+              - task: PowerShell@2
+                displayName: Validate downloaded PowerShell signatures
+                inputs:
+                  targetType: inline
+                  pwsh: true
+                  script: |
+                    & "$(Pipeline.Workspace)/s/AgentBaker/vhdbuilder/packer/test/windows-powershell-artifact-test.ps1" -ArtifactDirectory $env:ARTIFACT_DIRECTORY -CsePackageFileName $env:CSE_FILE_NAME
+                env:
+                  ARTIFACT_DIRECTORY: $(ob_outputDirectory)
+                  CSE_FILE_NAME: ${{ parameters.cseFileName }}

@@ -70,14 +70,14 @@ Product Catalog. Restrict production pipeline queue/edit permissions and authori
 only the intended production branches in OneBranch; YAML routing is not an
 authorization boundary.
 
-The VHD cache test validates Authenticode signatures on the four retained Packer
-scripts under `C:\k` and every `.ps1` and `.psm1` inside the cached CSE ZIP. It uses
-the build's configured ZIP filename and fails on missing files, missing script or
-module payloads, extraction errors, or any signature status other than `Valid`.
-The validation VM must trust the signing certificate chain; invalid or untrusted
-signatures are not exempted from validation. Test runs still require a trusted
-test-certificate chain on their validation VM; this split does not install test
-certificates or bypass the `Valid` requirement.
+After OneBranch publishes `windows-cse-package`, the production signing pipeline
+runs a dependent validation job. It downloads that artifact from the current run
+and uses `test/windows-powershell-artifact-test.ps1` to validate every `.ps1` and
+`.psm1` in both `signed-powershell-scripts` and the extracted CSE ZIP. Missing
+files or script/module payloads, extraction errors, and any Authenticode status
+other than `Valid` fail the signing run, so the parent VHD build cannot consume it.
+The test signing pipeline does not run this validation. The VHD cache test no
+longer checks PowerShell signatures; its executable-signature checks are unchanged.
 
 ## OneBranch public test certificate
 
@@ -93,9 +93,10 @@ It was exported from the authenticated Azure DevOps package for
 | SHA-1 thumbprint | `E8BBB9E04C7DD3682DC75960C247FAF310C94465` |
 | SHA-256 of the `.cer` file | `9d3f269b10584be3d9730504ae3b6b144b4c42bf2fe7a9ef1a29c62cb0ce43a2` |
 
-The certificate is a test asset only; committing it does not install trust.
-Any future installation must be restricted to disposable validation VMs using
-test signing, after VM creation, never to production validation or the built VHD.
+The certificate is retained for local investigation of test-signed artifacts;
+neither signing pipeline nor the VHD cache test installs it. Do not install test
+trust in production validation or in the built VHD. Production artifact validation
+uses the production signing certificate chain, not this certificate.
 
 ### Replacing the certificate
 

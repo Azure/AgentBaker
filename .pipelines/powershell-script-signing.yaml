@@ -23,3 +23,4 @@ extends:
       - template: templates/.powershell-script-signing-stages.yaml
         parameters:
           cseFileName: ${{ parameters.cseFileName }}
+          validateSignatures: true
