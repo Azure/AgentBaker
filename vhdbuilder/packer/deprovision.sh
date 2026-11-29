@@ -6,7 +6,7 @@
 # bake-time agent state, logs and the build user in the image.
 deprovisionWALinuxAgent() {
     local lib_dir="${1:-/var/lib/waagent}"
-    local output leftover status=0
+    local output status=0
 
     # Azure Policy installs the Guest Configuration extension on build VMs. Its gcd.service
     # workers write to /var/lib/waagent/events, and KillMode=process leaves them alive on stop,
@@ -29,12 +29,10 @@ deprovisionWALinuxAgent() {
         echo "waagent deprovision failed but exited 0: it logged \"Failed to run 'deprovision\" (see its output above)" >&2
         return 1
     fi
-    leftover=$(sudo ls -A "${lib_dir}" 2>/dev/null) || true
-    if [ -n "${leftover}" ]; then
+    if [ -n "$(sudo ls -A "${lib_dir}" 2>/dev/null)" ]; then
         echo "waagent deprovision failed but exited 0: ${lib_dir} is not empty" >&2
-        printf '%s\n' "${leftover}" >&2
-        # Packer deletes the VM after this failure, so log what is left and which processes still run; omit args, which can hold secrets.
         sudo find "${lib_dir}" -mindepth 1 -maxdepth 3 -printf '%T+ %u %s %p\n' >&2 || true
+        # Process arguments can contain SAS URLs.
         ps -eo pid,ppid,etimes,unit,comm >&2 || true
         return 1
     fi
