@@ -69,7 +69,7 @@ stages:
       allowProductionSigning: false
       vhddebug: False
       skipExtensionCheck: true
-      dryrun: False
+      dryrun: True
       overrideBranch: master
       useOverrides: False
       enableBackfillCleanup: True
