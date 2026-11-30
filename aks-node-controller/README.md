@@ -34,6 +34,28 @@ not yet been validated and requires a rebuilt VHD containing this ANC binary.
 
 ## Usage
 
+### Experimental custom node settings
+
+RP's public `experimentalSettings` maps are converted to explicit internal fields
+in `KubeletConfigFileConfig` and `SysctlConfig`, not passed to ANC as maps or JSON
+fragments. RP owns allowlisting, string-to-type conversion, explicit typed-alias
+conflict checks, and the complete effective configuration for both direct and NBC
+builders. RP must enable kubelet configuration-file mode and remove competing
+command-line flags, which otherwise override file values.
+
+RP must reject values that cannot fit the destination proto type: integer parse
+errors, fractional integers, integer overflow, and invalid boolean text. It must
+not truncate, substitute zero, or drop failed conversions. String fields stay
+strings; using a string proto does not require duration, enum, or sysctl-vector
+validation. Optional scalars preserve explicit zero/false versus omission.
+Omitted fields retain baseline behavior, and sysctl rendering preserves the
+AKS-owned port reservation. The swap policy does not provision host swap.
+
+ANC does not add range, enum, dependency, capacity, or runtime-compatibility
+validation for these experimental settings. Kubelet/kernel application failures
+remain failures. RP preserves public strings for GET and implements omission,
+replacement, reset, eligibility, and rollout semantics.
+
 ### CustomData-only cloud-config-archive delivery
 
 With `CustomDataOnlyProvisioning` enabled, Ubuntu CustomData uses

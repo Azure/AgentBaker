@@ -122,6 +122,15 @@ attributes fail validation. Non-MIG DRA scenarios retain their existing scheduli
 
 ### Scriptless provisioning
 
+The existing `Ubuntu2204_CustomLinuxOSConfig_Taints_ANC` and
+`AzureLinuxV3_CustomLinuxOSConfig_ANC_Reboot` scenarios exercise explicit internal
+kubelet and sysctl fields used for experimental settings alongside existing settings.
+They check the kubelet file and live sysctls, including persistence across the
+Azure Linux reboot. They require a rebuilt ANC binary and opt out of legacy NBC
+sampling because that model cannot carry these ANC-only fields.
+These tests do not validate RP's public allowlist, map update/reset
+admission, or node-pool lifecycle orchestration.
+
 Linux scenarios use kubelet configuration-file mode by default, for both NBC/CSE
 and AKSNodeConfig/scriptless provisioning. NBC conversion preserves the effective
 kubelet settings, including scenario overrides and custom kubelet configuration.

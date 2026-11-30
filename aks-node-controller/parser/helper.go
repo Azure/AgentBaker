@@ -415,6 +415,12 @@ func getSysctlContent(s *aksnodeconfigv1.SysctlConfig) string {
 	if s.NetIpv4TcpRmem != nil {
 		m["net.ipv4.tcp_rmem"] = s.GetNetIpv4TcpRmem()
 	}
+	if s.NetIpv4TcpWmem != nil {
+		m["net.ipv4.tcp_wmem"] = s.GetNetIpv4TcpWmem()
+	}
+	if s.NetCoreBpfJitLimit != nil {
+		m["net.core.bpf_jit_limit"] = s.GetNetCoreBpfJitLimit()
+	}
 
 	if s.NetIpv4TcpKeepaliveTime != nil {
 		m["net.ipv4.tcp_keepalive_time"] = s.GetNetIpv4TcpKeepaliveTime()
@@ -497,6 +503,10 @@ func getSysctlContent(s *aksnodeconfigv1.SysctlConfig) string {
 
 	if s.VmVfsCachePressure != nil {
 		m["vm.vfs_cache_pressure"] = s.GetVmVfsCachePressure()
+	}
+
+	if s.VmNrHugepages != nil {
+		m["vm.nr_hugepages"] = s.GetVmNrHugepages()
 	}
 
 	return base64.StdEncoding.EncodeToString([]byte(createSortedKeyValuePairs(m, "\n") + "\n"))

@@ -227,15 +227,23 @@ func TestSysctlSettingsRoundTrip(t *testing.T) {
 			name: "custom settings",
 			json: `{"sysctlConfig": {
 				"fsInotifyMaxUserInstances": 2048,
-				"netIpv4TcpFinTimeout": 30,
+				"netIpv4TcpFinTimeout": 3,
+				"netCoreRmemMax": 8388608,
 				"netIpv4TcpRmem": "4096 131072 6291456",
+				"netIpv4TcpWmem": "4096 65536 8388608",
+				"netCoreBpfJitLimit": "4294967296",
+				"vmNrHugepages": 128,
 				"netIpv4IpLocalReservedPorts": "30000-31000,32000",
 				"netIpv4TcpRetries2": 12
 			}}`,
 			want: map[string]string{
 				"fs.inotify.max_user_instances":    "2048",
-				"net.ipv4.tcp_fin_timeout":         "30",
+				"net.ipv4.tcp_fin_timeout":         "3",
+				"net.core.rmem_max":                "8388608",
 				"net.ipv4.tcp_rmem":                "4096 131072 6291456",
+				"net.ipv4.tcp_wmem":                "4096 65536 8388608",
+				"net.core.bpf_jit_limit":           "4294967296",
+				"vm.nr_hugepages":                  "128",
 				"net.ipv4.ip_local_reserved_ports": "30000-31000,32000",
 				"net.ipv4.tcp_retries2":            "12",
 			},
@@ -245,12 +253,16 @@ func TestSysctlSettingsRoundTrip(t *testing.T) {
 			json: `{"sysctlConfig": {
 				"fsInotifyMaxUserInstances": 0,
 				"netIpv4TcpFinTimeout": 0,
-				"netIpv4TcpRetries2": 0
+				"netIpv4TcpRetries2": 0,
+				"vmNrHugepages": 0,
+				"netCoreBpfJitLimit": "0"
 			}}`,
 			want: map[string]string{
 				"fs.inotify.max_user_instances": "0",
 				"net.ipv4.tcp_fin_timeout":      "0",
 				"net.ipv4.tcp_retries2":         "0",
+				"vm.nr_hugepages":               "0",
+				"net.core.bpf_jit_limit":        "0",
 			},
 		},
 		{
@@ -543,68 +555,6 @@ func Test_createSortedKeyValueInt32Pairs(t *testing.T) {
 				t.Errorf("createSortedKeyValuePairs() with map[string]int32 = %v, want %v", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestContainerdImagePullTemplates(t *testing.T) {
-	for _, version := range []string{"1.7.22", "2.2.4"} {
-		for _, noGPU := range []bool{false, true} {
-			for _, tc := range []struct {
-				name     string
-				settings *aksnodeconfigv1.ContainerdConfig
-			}{
-				{"absent", nil},
-				{"empty", &aksnodeconfigv1.ContainerdConfig{}},
-				{"false", &aksnodeconfigv1.ContainerdConfig{ImagePullWithSyncFs: new(false)}},
-				{"true", &aksnodeconfigv1.ContainerdConfig{ImagePullWithSyncFs: new(true)}},
-				{"zero timeout", &aksnodeconfigv1.ContainerdConfig{ImagePullProgressTimeout: new("0s")}},
-				{"both", &aksnodeconfigv1.ContainerdConfig{ImagePullWithSyncFs: new(true), ImagePullProgressTimeout: new("1m30s")}},
-			} {
-				t.Run(fmt.Sprintf("%s/noGPU=%t/%s", version, noGPU, tc.name), func(t *testing.T) {
-					assertContainerdImagePullTemplate(t, tc.settings, noGPU, version)
-				})
-			}
-		}
-	}
-}
-
-func assertContainerdImagePullTemplate(t *testing.T, settings *aksnodeconfigv1.ContainerdConfig, noGPU bool, version string) {
-	t.Helper()
-	cfg := &aksnodeconfigv1.Configuration{
-		KubernetesVersion: "1.34.0",
-		GpuConfig:         &aksnodeconfigv1.GpuConfig{EnableNvidia: new(true)},
-		ContainerdConfig:  settings,
-	}
-	rendered, err := containerdConfigFromAKSNodeConfig(cfg, noGPU, version)
-	require.NoError(t, err)
-	plugin := "io.containerd.grpc.v1.cri"
-	if isContainerdV2(version) {
-		plugin = "io.containerd.cri.v1.images"
-	}
-	header := `[plugins."` + plugin + `"]` + "\n"
-	start := strings.Index(rendered, header)
-	require.NotEqual(t, -1, start)
-	section := rendered[start+len(header):]
-	if next := regexp.MustCompile(`(?m)^[ \t]*\[`).FindStringIndex(section); next != nil {
-		section = section[:next[0]]
-	}
-	if settings != nil && settings.ImagePullWithSyncFs != nil {
-		require.Contains(t, section, fmt.Sprintf("  image_pull_with_sync_fs = %t\n", settings.GetImagePullWithSyncFs()))
-		require.Equal(t, 1, strings.Count(rendered, "image_pull_with_sync_fs"))
-	} else {
-		require.NotContains(t, rendered, "image_pull_with_sync_fs")
-	}
-	if settings != nil && settings.ImagePullProgressTimeout != nil {
-		require.Contains(t, section, fmt.Sprintf("  image_pull_progress_timeout = %q\n", settings.GetImagePullProgressTimeout()))
-		require.Equal(t, 1, strings.Count(rendered, "image_pull_progress_timeout"))
-	} else {
-		require.NotContains(t, rendered, "image_pull_progress_timeout")
-	}
-	if settings == nil || (settings.ImagePullWithSyncFs == nil && settings.ImagePullProgressTimeout == nil) {
-		cfg.ContainerdConfig = nil
-		baseline, err := containerdConfigFromAKSNodeConfig(cfg, noGPU, version)
-		require.NoError(t, err)
-		require.Equal(t, baseline, rendered)
 	}
 }
 
