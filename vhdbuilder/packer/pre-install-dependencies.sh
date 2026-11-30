@@ -35,6 +35,20 @@ installJq || echo "WARNING: jq installation failed, VHD Build benchmarks will no
 capture_benchmark "${SCRIPT_NAME}_source_packer_files_and_declare_variables"
 
 copyPackerFiles
+if [ -f /home/packer/lps-cold-observe.py ]; then
+  # Test-only selected-image exclusion is in components.json, never a postboot purge.
+  install -d -m 0700 /opt/azure/containers/lps-default-image-cache-cold || exit 1
+  for experiment_file in observe.py hooks.sh expected-inventory.json cache-input-record.json; do
+    install -m 0600 "/home/packer/lps-cold-${experiment_file}" \
+      "/opt/azure/containers/lps-default-image-cache-cold/${experiment_file}" || exit 1
+  done
+  printf '%s\n' "${COMMIT:?}" > /opt/azure/containers/lps-default-image-cache-cold/source-commit
+  sha256sum /opt/azure/containers/{aks-node-controller,image-fetcher} \
+    /opt/azure/containers/lps-default-image-cache-cold/{observe.py,hooks.sh,expected-inventory.json,cache-input-record.json} \
+    > /opt/azure/containers/lps-default-image-cache-cold/baked-sha256sums || exit 1
+  echo "LPS selected-image-cold baked source: ${COMMIT}"
+  cat /opt/azure/containers/lps-default-image-cache-cold/baked-sha256sums
+fi
 
 # Install required dependencies needed to build minimal images if needed (currently only Ubuntu 26.04)
 if isMinimalImage && isUbuntu "$OS"; then

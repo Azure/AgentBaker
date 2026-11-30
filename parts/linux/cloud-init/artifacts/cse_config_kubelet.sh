@@ -416,6 +416,11 @@ EOF
     if ! systemctl daemon-reload; then
         exit $ERR_KUBELET_START_FAIL
     fi
+    if { [ "${ANC_IMAGE_CACHE_MODE:-}" = json ] || [ "${ANC_IMAGE_CACHE_MODE:-}" = nbc ]; } &&
+       [ -f /opt/azure/containers/lps-default-image-cache-cold/hooks.sh ]; then
+        source /opt/azure/containers/lps-default-image-cache-cold/hooks.sh
+        lpsColdObserve before-kubelet
+    fi
     # start kubelet.service without waiting for the main process to start, though check whether it has entered a failed state after enablement
     if ! systemctlEnableAndStartNoBlock kubelet 240; then
         # append kubelet status to CSE output to ensure we can see it

@@ -961,6 +961,10 @@ prepullImages() (
     if [ "${ANC_IMAGE_CACHE_MODE:-}" != "json" ] && [ "${ANC_IMAGE_CACHE_MODE:-}" != "nbc" ]; then
         return 0
     fi
+    if [ -f /opt/azure/containers/lps-default-image-cache-cold/hooks.sh ]; then
+        source /opt/azure/containers/lps-default-image-cache-cold/hooks.sh
+        lpsColdObserve before-prefetch
+    fi
     local image_cache_anc="${ANC_SELECTED_BIN_PATH:-/opt/azure/containers/aks-node-controller}"
     local variable
     local -a environment=()

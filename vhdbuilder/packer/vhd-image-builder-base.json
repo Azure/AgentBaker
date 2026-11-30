@@ -115,6 +115,26 @@
     },
     {
       "type": "file",
+      "source": "vhdbuilder/experiments/lps-default-image-cache-cold/observe.py",
+      "destination": "/home/packer/lps-cold-observe.py"
+    },
+    {
+      "type": "file",
+      "source": "vhdbuilder/experiments/lps-default-image-cache-cold/hooks.sh",
+      "destination": "/home/packer/lps-cold-hooks.sh"
+    },
+    {
+      "type": "file",
+      "source": "vhdbuilder/experiments/lps-default-image-cache-cold/expected-inventory.json",
+      "destination": "/home/packer/lps-cold-expected-inventory.json"
+    },
+    {
+      "type": "file",
+      "source": "vhdbuilder/experiments/lps-default-image-cache-cold/cache-input-record.json",
+      "destination": "/home/packer/lps-cold-cache-input-record.json"
+    },
+    {
+      "type": "file",
       "source": "parts/linux/cloud-init/artifacts/cloud-init-status-check.sh",
       "destination": "/home/packer/cloud-init-status-check.sh"
     },
