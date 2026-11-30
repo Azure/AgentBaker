@@ -16,6 +16,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestClusterAuthenticationChangesSharedClusterIdentity(t *testing.T) {
+	cluster := getBaseClusterModel("test", "westus3", "Standard_D2s_v3")
+	require.NotNil(t, cluster.Properties.EnableRBAC)
+	require.True(t, *cluster.Properties.EnableRBAC)
+	require.NotNil(t, cluster.Properties.AADProfile)
+	require.NotNil(t, cluster.Properties.AADProfile.Managed)
+	require.True(t, *cluster.Properties.AADProfile.Managed)
+
+	authenticatedHash := hash(cluster)
+	cluster.Properties.EnableRBAC = nil
+	cluster.Properties.AADProfile = nil
+	require.NotEqual(t, hash(cluster), authenticatedHash)
+}
+
 func TestVMSizeSKUReusesRegionalCatalogue(t *testing.T) {
 	// Each invocation needs a fresh region because the cache lives for the process.
 	location := "SkuCacheTest" + uuid.NewString()
