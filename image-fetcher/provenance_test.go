@@ -90,27 +90,28 @@ func TestBuildProvenanceCaptureAndArtifactOrder(t *testing.T) {
 	if err = json.Unmarshal(data, &builder); err != nil {
 		t.Fatal(err)
 	}
-	cleanup, capture, download, deprovision := -1, -1, -1, -1
-	for index, step := range builder.Provisioners {
-		text := string(step.Inline)
-		if strings.Contains(text, "/cleanup-vhd.sh") {
-			cleanup = index
-		}
-		if strings.Contains(text, "image-fetcher build-provenance") {
-			capture = index
-			if strings.Index(text, "/cleanup-vhd.sh") > strings.Index(text, "image-fetcher build-provenance") {
-				t.Fatal("provenance ran before final cleanup")
-			}
-		}
-		if step.Source == "/opt/azure/containers/node-image-provenance.json" && step.Destination == "node-image-provenance.json" {
-			download = index
-		}
-		if strings.Contains(text, "waagent -force -deprovision") {
-			deprovision = index
+	var sequence strings.Builder
+	for _, step := range builder.Provisioners {
+		sequence.Write(step.Inline)
+		sequence.WriteString("\n")
+		if step.Destination == "node-image-provenance.json" {
+			sequence.WriteString("download:" + step.Source + "\n")
 		}
 	}
-	if cleanup < 0 || capture < cleanup || download <= capture || deprovision <= download {
-		t.Fatalf("invalid capture order: cleanup=%d capture=%d download=%d deprovision=%d", cleanup, capture, download, deprovision)
+	last := -1
+	for _, marker := range []string{
+		"/cleanup-vhd.sh",
+		"image-fetcher build-provenance",
+		"sudo install -o packer -g packer -m 0600",
+		"download:/home/packer/node-image-provenance.json",
+		"rm -f /home/packer/node-image-provenance.json",
+		"waagent -force -deprovision",
+	} {
+		index := strings.Index(sequence.String(), marker)
+		if index <= last {
+			t.Fatalf("missing or out-of-order provenance step %q: position %d after %d", marker, index, last)
+		}
+		last = index
 	}
 	pipeline, err := os.ReadFile("../.pipelines/templates/.builder-release-template.yaml")
 	if err != nil {
