@@ -56,11 +56,12 @@ func TestImageCacheNormalCSEFailOpen(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			unit := fmt.Sprintf("image-cache-cse-%d-%d.service", os.Getpid(), time.Now().UnixNano())
+			runtime := strings.TrimSuffix(unit, ".service") + "-containerd.service"
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
-				_ = exec.CommandContext(ctx, systemctl, "--user", "stop", unit).Run()
-				_ = exec.CommandContext(ctx, systemctl, "--user", "reset-failed", unit).Run()
+				_ = exec.CommandContext(ctx, systemctl, "--user", "stop", unit, runtime).Run()
+				_ = exec.CommandContext(ctx, systemctl, "--user", "reset-failed", unit, runtime).Run()
 			})
 			write := func(name, data string) string {
 				path := filepath.Join(dir, name)
@@ -77,11 +78,14 @@ args=()
 for arg in "$@"; do
     case "$arg" in
         --unit=aks-image-prefetch) args+=("--unit=%s");;
+        --property=ExecStartPre=*)
+            arg="${arg//containerd.service/%s}"
+            args+=("${arg//systemctl /systemctl --user }");;
         *) args+=("$arg");;
     esac
 done
 exec %q --user "${args[@]}"
-`, unit, systemdRun))
+`, unit, runtime, systemdRun))
 			write("systemctl", fmt.Sprintf("#!/bin/sh\nexec %q --user \"$@\"\n", systemctl))
 			selected := write("selected-anc", fmt.Sprintf(`#!/bin/bash
 export PATH=%q:"$PATH"
@@ -117,8 +121,11 @@ nodePrep
 `, dir, bootstrap, selected, filepath.Join(dir, "events")+"/", functions, filepath.Join(dir, "kubelet-started")))
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
+			output, err := exec.CommandContext(ctx, systemdRun, "--user", "--unit="+runtime,
+				"--property=Type=oneshot", "--remain-after-exit", "true").CombinedOutput()
+			require.NoError(t, err, "%s", output)
 			start := time.Now()
-			output, err := exec.CommandContext(ctx, "bash", launcher).CombinedOutput()
+			output, err = exec.CommandContext(ctx, "bash", launcher).CombinedOutput()
 			require.NoError(t, err, "%s", output)
 			require.Less(t, time.Since(start), 5*time.Second, "normal CSE must wait only for launch acknowledgement")
 			require.FileExists(t, filepath.Join(dir, "kubelet-started"))

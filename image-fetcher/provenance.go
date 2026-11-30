@@ -102,7 +102,12 @@ func installedProvenanceFiles(root, runtimeBinary string, imports []string) ([]i
 	// Record absence explicitly: a normal VHD can receive its cluster-specific
 	// config only at nodePrep. Build-time defaults are not measured-node policy.
 	paths = append(paths, "/etc/containerd/config.toml")
-	patterns := append([]string{"/opt/azure/containers/*.sh", "/etc/containerd/certs.d/*/*"}, imports...)
+	patterns := append([]string{
+		"/opt/azure/containers/*.sh", "/etc/containerd/certs.d/*/*",
+		"/opt/azure/containers/lps-default-image-cache-cold/*.py",
+		"/opt/azure/containers/lps-default-image-cache-cold/*.sh",
+		"/opt/azure/containers/lps-default-image-cache-cold/*.json",
+	}, imports...)
 	matches, err := expandProvenancePaths(root, patterns)
 	if err != nil {
 		return nil, err

@@ -961,10 +961,6 @@ prepullImages() (
     if [ "${ANC_IMAGE_CACHE_MODE:-}" != "json" ] && [ "${ANC_IMAGE_CACHE_MODE:-}" != "nbc" ]; then
         return 0
     fi
-    if [ -f /opt/azure/containers/lps-default-image-cache-cold/hooks.sh ]; then
-        source /opt/azure/containers/lps-default-image-cache-cold/hooks.sh
-        lpsColdObserve before-prefetch
-    fi
     local image_cache_anc="${ANC_SELECTED_BIN_PATH:-/opt/azure/containers/aks-node-controller}"
     local variable
     local -a environment=()
@@ -979,8 +975,10 @@ prepullImages() (
     done
     echo "Default scriptless image prefetch; requesting imageCache/image-cache"
     # A separate service survives CSE exit; wait only for exec, never for image pulls.
+    # Finish readiness waiting before the outer launch deadline; no queued dependency can start later.
     if timeout --signal=TERM --kill-after=2s 15s systemd-run \
         --unit=aks-image-prefetch --property=Type=exec \
+        "--property=ExecStartPre=/usr/bin/timeout --kill-after=1s 12s /bin/sh -c 'until systemctl is-active --quiet containerd.service; do systemctl is-failed --quiet containerd.service && exit 1; sleep 0.1; done'" \
         "--property=ExecStopPost=${image_cache_anc} image-cache-unit-status" \
         --property=RuntimeMaxSec=330 --property=TimeoutStartSec=15 \
         --property=TimeoutStopSec=10 --property=KillMode=control-group \

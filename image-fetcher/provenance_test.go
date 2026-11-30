@@ -12,13 +12,17 @@ import (
 func TestBuildProvenanceInstalledHashesAndExtraction(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
-		"/opt/azure/containers/aks-node-controller":             "installed-anc",
-		"/opt/azure/containers/image-fetcher":                   "installed-fetcher",
-		"/opt/azure/containers/provision.sh":                    "installed-cse",
-		"/opt/azure/containers/provision_source.sh":             "installed-helpers",
-		"/opt/azure/containers/aks-node-controller-launcher.sh": "installed-launcher",
-		"/usr/bin/containerd":                                   "installed-containerd",
-		"/etc/containerd/conf.d/import.toml":                    "password = 'do-not-export'",
+		"/opt/azure/containers/aks-node-controller":                                  "installed-anc",
+		"/opt/azure/containers/image-fetcher":                                        "installed-fetcher",
+		"/opt/azure/containers/provision.sh":                                         "installed-cse",
+		"/opt/azure/containers/provision_source.sh":                                  "installed-helpers",
+		"/opt/azure/containers/aks-node-controller-launcher.sh":                      "installed-launcher",
+		"/usr/bin/containerd":                                                        "installed-containerd",
+		"/etc/containerd/conf.d/import.toml":                                         "password = 'do-not-export'",
+		"/opt/azure/containers/lps-default-image-cache-cold/observe.py":              "installed-cold-observer",
+		"/opt/azure/containers/lps-default-image-cache-cold/hooks.sh":                "installed-cold-hook",
+		"/opt/azure/containers/lps-default-image-cache-cold/expected-inventory.json": "installed-cold-inventory",
+		"/opt/azure/containers/lps-default-image-cache-cold/cache-input-record.json": "installed-cold-recipe",
 	}
 	for path, data := range files {
 		full := filepath.Join(root, path)

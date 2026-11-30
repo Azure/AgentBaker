@@ -217,7 +217,7 @@ Describe 'image pre-pull integration'
         End
     End
 
-    It 'launches after containerd is healthy and before kubelet starts'
+    It 'places launch after the containerd health check and before kubelet setup'
         ordering_is_valid() {
             containerd_line="$(grep -n 'checkServiceHealth containerd' parts/linux/cloud-init/artifacts/cse_main.sh | cut -d: -f1)"
             prepull_line="$(grep -n '^    logs_to_events "AKS.CSE.prepullImages.launch" prepullImages || true$' parts/linux/cloud-init/artifacts/cse_main.sh | cut -d: -f1)"
@@ -234,6 +234,8 @@ Describe 'image pre-pull integration'
         The output should include '/opt/azure/containers/selected-anc prepull-images --source image-cache'
         The output should include '--unit=aks-image-prefetch'
         The output should include '--property=Type=exec'
+        The output should include '--property=ExecStartPre='
+        The output should include 'systemctl is-active --quiet containerd.service'
         The output should include '--property=RuntimeMaxSec=330'
         The output should include '--property=TimeoutStopSec=10'
         The output should include '--property=KillMode=control-group'

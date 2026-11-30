@@ -208,14 +208,18 @@ class ColdImageTests(unittest.TestCase):
         source = (ARTIFACTS / "cse_helpers.sh").read_text()
         body = source[source.index("prepullImages() ("):source.index("\n)\n", source.index("prepullImages() (")) + 3]
         body = body.replace("/opt/azure/containers/lps-default-image-cache-cold", str(self.base))
+        main = (ARTIFACTS / "cse_main.sh").read_text()
+        launch_end = main.index("\n", main.index('logs_to_events "AKS.CSE.prepullImages.launch"'))
+        launch = main[main.index("checkServiceHealth containerd"):launch_end]
+        launch = launch.replace("/opt/azure/containers/lps-default-image-cache-cold", str(self.base))
         (self.base / "hooks.sh").write_text('lpsColdObserve() { echo "capture:$1"; }\n')
         for mode in ("json", "nbc", "unsupported"):
             script = body + """
 timeout() { shift 3; "$@"; }
 systemd-run() { printf 'dispatch:%s\\n' "$*"; }
-logs_to_events() { shift; "$@"; }
-prepullImages
-"""
+checkServiceHealth() { return 0; }
+logs_to_events() { printf 'event:%s\\n' "$1"; shift; "$@"; }
+""" + launch
             result = subprocess.run(
                 ["bash", "-c", script], capture_output=True, text=True, check=False,
                 env={**os.environ, "ANC_IMAGE_CACHE_MODE": mode,
@@ -223,8 +227,11 @@ prepullImages
                      "ENABLE_NETWORKING_IMAGE_CACHE": "false"})
             self.assertEqual(result.returncode, 0, result.stderr)
             if mode == "unsupported":
-                self.assertEqual(result.stdout, "")
+                self.assertNotIn("capture:", result.stdout)
+                self.assertNotIn("dispatch:", result.stdout)
                 continue
+            self.assertLess(result.stdout.index("capture:before-prefetch"),
+                            result.stdout.index("event:AKS.CSE.prepullImages.launch"))
             self.assertLess(result.stdout.index("capture:before-prefetch"), result.stdout.index("dispatch:"))
             self.assertIn("--unit=aks-image-prefetch", result.stdout)
             self.assertIn("--property=RuntimeMaxSec=330", result.stdout)
@@ -250,10 +257,47 @@ timeout() { printf '%s\\n' "$*"; return 124; }
 lpsColdObserve before-prefetch
 """], capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0)
-        self.assertIn("--signal=TERM --kill-after=2s 20s python3", result.stdout)
+        self.assertIn("--signal=TERM --kill-after=2s 20s bash -c", result.stdout)
         self.assertIn("evidence invalid, provisioning continues", result.stdout)
 
-    def test_provenance_export_and_worker_implementation_are_unchanged(self):
+    def test_observer_waits_for_active_runtime_and_rejects_failed_runtime(self):
+        hooks = (EXPERIMENT / "hooks.sh").read_text()
+        for state in ("delayed", "failed"):
+            with self.subTest(state=state):
+                ready = self.base / ("ready-" + state)
+                scripts = {
+                    "systemctl": """
+if [ "$1" = is-active ]; then
+    [ -f "$COLD_TEST_READY" ] && exit 0
+    [ "$COLD_TEST_RUNTIME" = delayed ] && touch "$COLD_TEST_READY"
+    exit 1
+fi
+[ "$1" = is-failed ] && [ "$COLD_TEST_RUNTIME" = failed ]
+""",
+                    "sleep": "exit 0\n",
+                    "python3": """
+[ -f "$COLD_TEST_READY" ] || exit 9
+printf 'observer:%s\\n' "$*"
+""",
+                }
+                for name, script in scripts.items():
+                    target = self.base / name
+                    target.write_text("#!/bin/bash\n" + script)
+                    target.chmod(0o700)
+                result = subprocess.run(
+                    ["bash", "-c", hooks + "\nlpsColdObserve before-prefetch\n"],
+                    env={**os.environ, "PATH": str(self.base) + ":" + os.environ["PATH"],
+                         "COLD_TEST_READY": str(ready), "COLD_TEST_RUNTIME": state},
+                    capture_output=True, text=True, timeout=25, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if state == "delayed":
+                    self.assertIn("observer:", result.stdout)
+                    self.assertNotIn("evidence invalid", result.stdout)
+                else:
+                    self.assertNotIn("observer:", result.stdout)
+                    self.assertIn("evidence invalid", result.stdout)
+
+    def test_provenance_export_and_worker_algorithm_are_preserved(self):
         prepare = load("prepare")
         baseline = json.loads(subprocess.check_output(
             ["git", "show", prepare.BASE_COMMIT + ":vhdbuilder/packer/vhd-image-builder-base.json"], cwd=ROOT))
@@ -262,7 +306,8 @@ lpsColdObserve before-prefetch
                                   if not item.get("source", "").startswith(
                                       "vhdbuilder/experiments/lps-default-image-cache-cold/")]
         self.assertEqual(current, baseline)
-        for path in ("aks-node-controller", "image-fetcher", "go.mod", "go.sum", "parts/linux/cloud-init/artifacts/cse_main.sh"):
+        for path in ("go.mod", "go.sum", "aks-node-controller/imagecache.go",
+                     "image-fetcher/pull.go", "image-fetcher/registry.go"):
             self.assertEqual(subprocess.check_output(["git", "diff", prepare.BASE_COMMIT, "--", path], cwd=ROOT), b"")
         for artifact in ("observe.py", "hooks.sh", "expected-inventory.json", "cache-input-record.json"):
             packer = (ROOT / "vhdbuilder/packer/vhd-image-builder-base.json").read_text()

@@ -25,6 +25,8 @@ func TestImageCacheSystemdLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	systemctl, err := exec.LookPath("systemctl")
 	require.NoError(t, err)
+	systemdNotify, err := exec.LookPath("systemd-notify")
+	require.NoError(t, err)
 	testBinary, err := os.Executable()
 	require.NoError(t, err)
 	source, err := os.ReadFile("../parts/linux/cloud-init/artifacts/cse_helpers.sh")
@@ -41,24 +43,29 @@ func TestImageCacheSystemdLifecycle(t *testing.T) {
 	function = "logs_to_events() {" + eventFunction + "\n}\n" + function
 
 	for _, test := range []struct {
-		name, mode, state string
-		exitCode          int
-		timeout           bool
+		name, mode, state, runtimeState string
+		exitCode                        int
+		timeout                         bool
 	}{
 		{name: "JSON survives launcher", mode: "json", state: "success"},
 		{name: "NBC survives launcher", mode: "nbc", state: "success"},
 		{name: "worker failure", mode: "json", state: "failed", exitCode: 7},
 		{name: "worker timeout", mode: "json", state: "failed", timeout: true},
+		{name: "delayed runtime JSON", mode: "json", runtimeState: "delayed"},
+		{name: "delayed runtime NBC", mode: "nbc", runtimeState: "delayed"},
+		{name: "failed runtime", mode: "json", runtimeState: "failed"},
+		{name: "never-ready runtime", mode: "json", runtimeState: "never-ready"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
 			id := fmt.Sprintf("image-cache-test-%d-%d", os.Getpid(), time.Now().UnixNano())
 			parent, worker := id+"-parent.service", id+"-worker.service"
+			runtime := id + "-containerd.service"
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
-				_ = exec.CommandContext(ctx, "systemctl", "--user", "stop", parent, worker).Run()
-				_ = exec.CommandContext(ctx, "systemctl", "--user", "reset-failed", parent, worker).Run()
+				_ = exec.CommandContext(ctx, systemctl, "--user", "stop", parent, worker, runtime).Run()
+				_ = exec.CommandContext(ctx, systemctl, "--user", "reset-failed", parent, worker, runtime).Run()
 			})
 			write := func(name, data string) string {
 				path := filepath.Join(dir, name)
@@ -76,11 +83,14 @@ for arg in "$@"; do
     case "$arg" in
         --unit=aks-image-prefetch) args+=("--unit=%s");;
         --property=RuntimeMaxSec=330) args+=("--property=RuntimeMaxSec=%d");;
+        --property=ExecStartPre=*)
+            arg="${arg//containerd.service/%s}"
+            args+=("${arg//systemctl /systemctl --user }");;
         *) args+=("$arg");;
     esac
 done
 exec %q --user "${args[@]}"
-`, worker, runtimeSeconds, systemdRun))
+`, worker, runtimeSeconds, runtime, systemdRun))
 			write("systemctl", fmt.Sprintf("#!/bin/sh\nexec %q --user \"$@\"\n", systemctl))
 			binary := write("selected-anc", fmt.Sprintf(`#!/bin/bash
 set -eu
@@ -109,11 +119,8 @@ EVENTS_LOGGING_DIR=%q
 %s
 logs_to_events "AKS.CSE.prepullImages.launch" prepullImages || true
 `, dir, test.mode, binary, filepath.Join(dir, "events")+"/", function))
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			output, err := exec.CommandContext(ctx, systemdRun, "--user", "--unit="+parent,
-				"--property=Type=exec", "--remain-after-exit", launcher).CombinedOutput()
-			require.NoError(t, err, "%s", output)
 			property := func(unit, name string) string {
 				readCtx, readCancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer readCancel()
@@ -124,13 +131,95 @@ logs_to_events "AKS.CSE.prepullImages.launch" prepullImages || true
 				}
 				return strings.TrimSpace(string(value))
 			}
+			runtimeExit := 0
+			if test.runtimeState == "failed" {
+				runtimeExit = 7
+			}
+			runtimeScript := write("containerd", fmt.Sprintf(`#!/bin/bash
+set -eu
+while [ ! -f %q ]; do sleep 0.05; done
+if [ %d -ne 0 ]; then exit %d; fi
+%q --ready
+exec sleep 60
+`, filepath.Join(dir, "runtime-ready"), runtimeExit, runtimeExit, systemdNotify))
+			if test.runtimeState == "" {
+				write("runtime-ready", "")
+			}
+			output, err := exec.CommandContext(ctx, systemdRun, "--user", "--unit="+runtime,
+				"--property=Type=notify", "--property=NotifyAccess=all",
+				"--property=TimeoutStartSec=45", "--no-block", runtimeScript).CombinedOutput()
+			require.NoError(t, err, "%s", output)
+			runtimeState := "activating"
+			if test.runtimeState == "" {
+				runtimeState = "active"
+			}
+			require.Eventually(t, func() bool {
+				return property(runtime, "ActiveState") == runtimeState
+			}, 3*time.Second, 25*time.Millisecond)
+			launchStart := time.Now()
+			output, err = exec.CommandContext(ctx, systemdRun, "--user", "--unit="+parent,
+				"--property=Type=exec", "--remain-after-exit", launcher).CombinedOutput()
+			require.NoError(t, err, "%s", output)
+			if test.runtimeState != "" {
+				require.Eventually(t, func() bool {
+					_, statErr := os.Stat(filepath.Join(dir, "started"))
+					return statErr == nil || property(worker, "SubState") == "start-pre"
+				}, 3*time.Second, 25*time.Millisecond)
+				require.NoFileExists(t, filepath.Join(dir, "started"),
+					"worker executed while containerd was still activating")
+				require.Equal(t, "start-pre", property(worker, "SubState"))
+				require.Equal(t, "activating", property(runtime, "ActiveState"))
+				if test.runtimeState != "never-ready" {
+					write("runtime-ready", "")
+				}
+			}
+			launchWait := 5 * time.Second
+			if test.runtimeState == "never-ready" {
+				launchWait = 17 * time.Second
+			}
 			require.Eventually(t, func() bool {
 				return property(parent, "SubState") == "exited"
-			}, 5*time.Second, 25*time.Millisecond, "launcher waited for blocked worker")
+			}, launchWait, 25*time.Millisecond, "launcher exceeded its bounded launch acknowledgement")
+			require.Less(t, time.Since(launchStart), 17*time.Second)
 			require.Equal(t, "0", property(parent, "ExecMainStatus"))
 			events, err := filepath.Glob(filepath.Join(dir, "events", "*.json"))
 			require.NoError(t, err)
 			require.Len(t, events, 2, "launch timing and outcome must be recorded before the worker finishes")
+			tasks := map[string]bool{}
+			for _, path := range events {
+				data, readErr := os.ReadFile(path)
+				require.NoError(t, readErr)
+				var event struct{ TaskName string }
+				require.NoError(t, json.Unmarshal(data, &event))
+				tasks[event.TaskName] = true
+			}
+			if test.runtimeState == "failed" || test.runtimeState == "never-ready" {
+				require.Equal(t, map[string]bool{
+					"AKS.CSE.prepullImages.launch":       true,
+					"AKS.CSE.prepullImages.launchFailed": true,
+				}, tasks)
+				require.NoFileExists(t, filepath.Join(dir, "started"))
+				if test.runtimeState == "failed" {
+					require.Equal(t, "failed", property(runtime, "ActiveState"))
+				} else {
+					require.Equal(t, "activating", property(runtime, "ActiveState"))
+					write("runtime-ready", "")
+					require.Eventually(t, func() bool {
+						return property(runtime, "ActiveState") == "active"
+					}, 3*time.Second, 25*time.Millisecond)
+					require.Never(t, func() bool {
+						_, statErr := os.Stat(filepath.Join(dir, "started"))
+						return statErr == nil
+					}, 500*time.Millisecond, 25*time.Millisecond,
+						"timed-out readiness check must not launch later when containerd becomes ready")
+				}
+				t.Logf("runtime=%s: bounded fail-open launch, no worker execution", test.runtimeState)
+				return
+			}
+			require.Equal(t, map[string]bool{
+				"AKS.CSE.prepullImages.launch":          true,
+				"AKS.CSE.prepullImages.launchSucceeded": true,
+			}, tasks)
 			require.Eventually(t, func() bool {
 				_, statErr := os.Stat(filepath.Join(dir, "started"))
 				return statErr == nil
@@ -143,6 +232,14 @@ logs_to_events "AKS.CSE.prepullImages.launch" prepullImages || true
 			require.Equal(t, runtimeProperty, property(worker, "RuntimeMaxUSec"))
 			require.Equal(t, "10s", property(worker, "TimeoutStopUSec"))
 			require.Equal(t, "control-group", property(worker, "KillMode"))
+			var runtimeReadyAt, workerStartedAt uint64
+			_, err = fmt.Sscan(property(runtime, "ActiveEnterTimestampMonotonic"), &runtimeReadyAt)
+			require.NoError(t, err)
+			_, err = fmt.Sscan(property(worker, "ExecMainStartTimestampMonotonic"), &workerStartedAt)
+			require.NoError(t, err)
+			require.Positive(t, runtimeReadyAt)
+			require.LessOrEqual(t, runtimeReadyAt, workerStartedAt)
+			t.Logf("containerd active=%d us, worker executed=%d us", runtimeReadyAt, workerStartedAt)
 			group := property(worker, "ControlGroup")
 			require.NotEmpty(t, group)
 			require.NotEqual(t, property(parent, "ControlGroup"), group)

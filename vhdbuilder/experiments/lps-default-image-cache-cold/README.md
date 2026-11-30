@@ -24,8 +24,10 @@ including sandbox/system images, is preserved. No runtime/cache purge exists.
 
 The bounded read-only observer is called at the two proven hook positions:
 
-1. `before-prefetch`: after containerd health, **before worker dispatch and
+1. `before-prefetch`: after containerd is active, **before worker dispatch and
    before kubelet access**. This is the single cold-at-start baseline.
+   It runs in `nodePrep`, outside the launch-acknowledgement event, so cold
+   instrumentation does not change that event's bounded contract.
 2. `before-kubelet`: immediately before kubelet starts, after any sandbox
    import. This is diagnostic only: content the independent worker has
    already fetched/unpacked is expected success, not a rejected cold baseline.
@@ -52,10 +54,19 @@ independent bounded systemd lifecycle, and registry implementation stay at the
 qualified base. The observer adds bounded measurement overhead, not a wait for
 prefetch completion. Do not compare timing as if observation overhead were zero.
 
+Runtime readiness and the read-only scan share each hook's existing 20-second
+deadline plus two-second kill grace. A failed runtime or timeout invalidates
+the evidence while provisioning continues. The independent prefetch unit also
+checks containerd readiness within its unchanged launch/start limits; neither
+guard waits for image downloads. Bootstrap provenance remains supplied by the
+separately admitted RP fixture; this observer does not overwrite that proof.
+
 The existing provenance export fix is unchanged. The four experiment inputs
-use normal Packer uploads and root-owned installation; they do not broaden or
-modify the provenance export path. Installed source/binary/input hashes are
-recorded alongside the hooks. An independent build can resolve a different
+use normal Packer uploads and root-owned installation. The installed-provenance
+enumeration also covers the observer directory's Python, shell and JSON files,
+binding the scripts, selected inventory and exclusion record after final image
+cleanup. Installed source/binary/input hashes are additionally recorded alongside
+the hooks. An independent build can resolve a different
 containerd package: do not infer equality with normal build
 `2.3.7-ubuntu24.04u6` or silently pin/change dependencies.
 

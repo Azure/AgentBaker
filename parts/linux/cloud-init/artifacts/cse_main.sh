@@ -636,6 +636,12 @@ function nodePrep {
         checkServiceHealth secure-tls-bootstrap || true
     fi
 
+    # Keep test-only cold observation outside the bounded launch acknowledgement.
+    if { [ "${ANC_IMAGE_CACHE_MODE:-}" = json ] || [ "${ANC_IMAGE_CACHE_MODE:-}" = nbc ]; } &&
+       [ -f /opt/azure/containers/lps-default-image-cache-cold/hooks.sh ]; then
+        source /opt/azure/containers/lps-default-image-cache-cold/hooks.sh
+        lpsColdObserve before-prefetch
+    fi
     logs_to_events "AKS.CSE.prepullImages.launch" prepullImages || true
 
     # Runs before ensureKubelet so the KMPP node label is in --node-labels at kubelet startup.
