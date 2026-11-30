@@ -120,6 +120,10 @@ stages:
             }
             $buildId = $build.id
             Write-Host "Signing pipeline run: $($build._links.web.href) (ID: $buildId)"
+            $signingRunUrl = "$($env:SYSTEM_COLLECTIONURI)$($env:SYSTEM_TEAMPROJECTID)/_build/results?buildId=$buildId"
+            $summaryPath = Join-Path $env:AGENT_TEMPDIRECTORY 'windows-powershell-signing.md'
+            "[PowerShell signing run $buildId (pipeline $signingPipelineId)]($signingRunUrl)" | Set-Content -LiteralPath $summaryPath -Encoding utf8 -ErrorAction Stop
+            Write-Host "##vso[task.addattachment type=Distributedtask.Core.Summary;name=Windows PowerShell signing;]$summaryPath"
             while ($build.state -ne 'completed') {
               Write-Host "Signing pipeline run $buildId state: $($build.state)"
               Start-Sleep -Seconds 15

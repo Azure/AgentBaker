@@ -48,6 +48,7 @@ Describe 'Signing queue artifact outputs' {
             SYSTEM_ACCESSTOKEN = 'test-token'
             SYSTEM_COLLECTIONURI = 'https://example.invalid/'
             SYSTEM_TEAMPROJECTID = 'test-project'
+            AGENT_TEMPDIRECTORY = $TestDrive
             BUILD_SOURCEVERSION = 'test-commit'
             BUILD_SOURCEBRANCH = 'refs/heads/windows/v20261110'
             BUILD_REASON = 'Manual'
@@ -92,6 +93,9 @@ Describe 'Signing queue artifact outputs' {
         $script:queuedBuild.templateParameters.cseFileName | Should -Be 'custom-cse.zip'
         $output | Should -Match "variable=SIGNING_PIPELINE_ID;isOutput=true\]$Expected"
         $output | Should -Match 'variable=SIGNING_BUILD_ID;isOutput=true\]123'
+        $summaryPath = Join-Path $TestDrive 'windows-powershell-signing.md'
+        Get-Content -LiteralPath $summaryPath -Raw | Should -Match "\[PowerShell signing run 123 \(pipeline $Expected\)\]\(https://example.invalid/test-project/_build/results\?buildId=123\)"
+        $output | Should -Match ([regex]::Escape("##vso[task.addattachment type=Distributedtask.Core.Summary;name=Windows PowerShell signing;]$summaryPath"))
     }
 
     It 'polls the selected pipeline until completion' {
@@ -100,6 +104,8 @@ Describe 'Signing queue artifact outputs' {
             [PSCustomObject]@{ id = 123; state = 'inProgress' }
         } -ParameterFilter { $Method -eq 'Post' }
         Mock Invoke-RestMethod {
+            $summaryPath = Join-Path $env:AGENT_TEMPDIRECTORY 'windows-powershell-signing.md'
+            Get-Content -LiteralPath $summaryPath -Raw | Should -Match 'buildId=123'
             [PSCustomObject]@{ id = 123; state = 'completed'; result = 'succeeded'; resources = @{ repositories = @{ agentbaker = @{ version = 'test-commit' } } } }
         } -ParameterFilter { $Method -eq 'Get' }
 
@@ -133,6 +139,7 @@ Describe 'Signing queue artifact outputs' {
         }
 
         { Invoke-Expression $script:queueScript } | Should -Throw "*finished with result: $Result*"
+        Get-Content -LiteralPath (Join-Path $TestDrive 'windows-powershell-signing.md') -Raw | Should -Match 'buildId=123'
     }
 
     It 'rejects a queue response without a run ID' {
