@@ -147,7 +147,7 @@ stages:
     parameters:
       stageName: win_2025_v2
       artifactName: 2025-gen2
-      imageName: windows-2025-gen2
+      imageName: windows-2025-gen2-cvmtest
       windowsSku: 2025-gen2
       hyperVGeneration: V2
       architecture: X86_64

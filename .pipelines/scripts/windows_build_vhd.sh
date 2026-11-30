@@ -114,6 +114,8 @@ else
     echo "At least on of the name, prefix or version are empty. Overwriting all values. "
     export SIG_IMAGE_VERSION="$(date +"%y%m%d").$(date +"%H%M%S").$RANDOM"
     export SIG_IMAGE_NAME="windows-${WINDOWS_SKU}"
+    # TEMP(do not merge): validate Windows CVM without migrating the shared staging definition.
+    if [ "${WINDOWS_SKU}" = "2025-gen2" ]; then export SIG_IMAGE_NAME="windows-2025-gen2-cvmtest"; fi
     export SIG_GALLERY_NAME="PackerSigGalleryEastUS"
 
     export WS_SKU=$(echo $WINDOWS_SKU | tr '-' '_')

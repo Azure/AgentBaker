@@ -299,7 +299,7 @@ var (
 	}
 
 	VHDWindows2025Gen2 = &Image{
-		Name:    "windows-2025-gen2",
+		Name:    "windows-2025-gen2-cvmtest",
 		OS:      OSWindows,
 		Arch:    "amd64",
 		Distro:  datamodel.AKSWindows2025Gen2,
