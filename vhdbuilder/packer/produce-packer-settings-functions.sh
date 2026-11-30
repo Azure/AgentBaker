@@ -40,13 +40,23 @@ function produce_ua_token() {
 	fi
 }
 
+# Images built on Standard VMs can also advertise Confidential VM support when their
+# marketplace base image does, so one image serves Standard, Trusted Launch and CVM nodes.
+function resolve_trusted_launch_supported_security_type() {
+	if [ "${CONFIDENTIAL_VM_SUPPORTED,,}" = "true" ]; then
+		echo "TrustedLaunchAndConfidentialVmSupported"
+	else
+		echo "TrustedLaunchSupported"
+	fi
+}
+
 function resolve_security_type_feature() {
 	if [ "${ENABLE_TRUSTED_LAUNCH,,}" = "true" ]; then
 		# TODO: remove once all relevant images have been updated to TrustedLaunchSupported
 		# Note that ordering matters here - ENABLE_TRUSTED_LAUNCH -> TrustedLaunch takes precedence over TRUSTED_LAUNCH_SUPPORTED -> TrustedLaunchSupported
 		SECURITY_TYPE_FEATURE="TrustedLaunch"
 	elif [ "${TRUSTED_LAUNCH_SUPPORTED,,}" = "true" ]; then
-		SECURITY_TYPE_FEATURE="TrustedLaunchSupported"
+		SECURITY_TYPE_FEATURE=$(resolve_trusted_launch_supported_security_type)
 	elif grep -q "cvm" <<<"$FEATURE_FLAGS"; then
 		SECURITY_TYPE_FEATURE="ConfidentialVMSupported"
 	else
@@ -474,9 +484,13 @@ function ensure_sig_trusted_launch_supported() {
 		return 1
 	fi
 
+	local target_security_type
+	target_security_type=$(resolve_trusted_launch_supported_security_type)
 	local security_type
 	security_type=$(jq -r '(.properties.features // []) | map(select(.name == "SecurityType")) | .[0].value // ""' <<<"${definition}")
-	if [ "${security_type}" = "TrustedLaunchSupported" ]; then
+	# TrustedLaunchAndConfidentialVmSupported includes TrustedLaunchSupported; never downgrade it.
+	if [ "${security_type}" = "${target_security_type}" ] ||
+		{ [ "${security_type}" = "TrustedLaunchAndConfidentialVmSupported" ] && [ "${target_security_type}" = "TrustedLaunchSupported" ]; }; then
 		# Existing staging definitions may advertise support without a version boundary.
 		if ! jq -e --arg version "${SIG_IMAGE_VERSION:-}" '
 			def gallery_version:
@@ -499,28 +513,29 @@ function ensure_sig_trusted_launch_supported() {
 	fi
 
 	local features
-	features=$(jq -c --arg version "${SIG_IMAGE_VERSION:?SIG_IMAGE_VERSION is required to update Trusted Launch support}" '
+	features=$(jq -c --arg version "${SIG_IMAGE_VERSION:?SIG_IMAGE_VERSION is required to update Trusted Launch support}" --arg security_type "${target_security_type}" '
 		((.properties.features // []) | map(select(.name != "SecurityType")))
-		+ [{name: "SecurityType", value: "TrustedLaunchSupported", startsAtVersion: $version}]
+		+ [{name: "SecurityType", value: $security_type, startsAtVersion: $version}]
 	' <<<"${definition}") || return 1
-	echo "Updating image definition ${definition_id} to TrustedLaunchSupported from version ${SIG_IMAGE_VERSION}"
+	echo "Updating image definition ${definition_id} to ${target_security_type} from version ${SIG_IMAGE_VERSION}"
 	if ! definition=$(az resource update --ids "${definition_id}" --api-version "${api_version}" \
 		--set properties.allowUpdateImage=true "properties.features=${features}" \
 		--remove properties.provisioningState -o json); then
 		echo "Failed to update Trusted Launch support for ${definition_id}" >&2
 		return 1
 	fi
-	if ! jq -e --arg version "${SIG_IMAGE_VERSION}" '.properties.provisioningState == "Succeeded" and
-		any(.properties.features[]; .name == "SecurityType" and .value == "TrustedLaunchSupported" and .startsAtVersion == $version)' \
+	if ! jq -e --arg version "${SIG_IMAGE_VERSION}" --arg security_type "${target_security_type}" '.properties.provisioningState == "Succeeded" and
+		any(.properties.features[]; .name == "SecurityType" and .value == $security_type and .startsAtVersion == $version)' \
 		<<<"${definition}" >/dev/null; then
-		echo "Image definition ${definition_id} did not converge to TrustedLaunchSupported from version ${SIG_IMAGE_VERSION}" >&2
+		echo "Image definition ${definition_id} did not converge to ${target_security_type} from version ${SIG_IMAGE_VERSION}" >&2
 		return 1
 	fi
 }
 
 function ensure_sig_vhd_exists() {
 	echo "SIG existence checking for $MODE"
-	local supported_features="DiskControllerTypes=SCSI,NVMe SecurityType=TrustedLaunchSupported"
+	local supported_features
+	supported_features="DiskControllerTypes=SCSI,NVMe SecurityType=$(resolve_trusted_launch_supported_security_type)"
 
 	is_need_create=true
 	state=$(az sig show --resource-group "${AZURE_RESOURCE_GROUP_NAME}" --gallery-name "${SIG_GALLERY_NAME}" | jq -r '.provisioningState') || state=""

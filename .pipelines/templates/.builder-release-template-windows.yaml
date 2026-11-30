@@ -64,6 +64,10 @@ parameters:
   - name: trustedLaunchSupported
     type: boolean
     displayName: Determines if the image is capable of supporting Trusted Launch
+  - name: confidentialVmSupported
+    type: boolean
+    displayName: Determines if the Trusted Launch capable image also supports Confidential VMs
+    default: False
 
 steps:
   - bash: |
@@ -134,6 +138,7 @@ steps:
       HYPERV_GENERATION: ${{ parameters.hyperVGeneration }}
       ENABLE_TRUSTED_LAUNCH: ${{ parameters.enableTrustedLaunch }}
       TRUSTED_LAUNCH_SUPPORTED: ${{ parameters.trustedLaunchSupported }}
+      CONFIDENTIAL_VM_SUPPORTED: ${{ parameters.confidentialVmSupported }}
       VNET_RESOURCE_GROUP_NAME: $(VNET_RESOURCE_GROUP_NAME)
       WINDOWS_PATCH_URL: $(WINDOWS_PATCH_URL)
       WINDOWS_BASE_IMAGE_URL: ${{ parameters.windowsBaseImageUrl }}

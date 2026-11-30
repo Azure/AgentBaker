@@ -18,6 +18,7 @@ Describe 'ensure_sig_trusted_launch_supported'
     INITIAL_DEFINITION='{"id":"definition-id","name":"windows-2025-gen2","type":"Microsoft.Compute/galleries/images","location":"eastus","tags":{"preserve":"true"},"properties":{"hyperVGeneration":"V2","provisioningState":"Succeeded","features":[{"name":"DiskControllerTypes","value":"SCSI,NVMe"}]}}'
     UPDATED_DEFINITION='{"properties":{"provisioningState":"Succeeded","features":[{"name":"SecurityType","value":"TrustedLaunchSupported","startsAtVersion":"26100.1.261006"}]}}'
     FAIL_OPERATION=""
+    CONFIDENTIAL_VM_SUPPORTED=""
   }
   BeforeEach 'setup'
 
@@ -55,7 +56,10 @@ Describe 'ensure_sig_trusted_launch_supported'
       'sig image-definition create')
         if [ "${FAIL_OPERATION}" = "create" ]; then return 23; fi
         local security_type="Standard"
-        case "$*" in *SecurityType=TrustedLaunchSupported*) security_type="TrustedLaunchSupported" ;; esac
+        case "$*" in
+          *SecurityType=TrustedLaunchSupported*) security_type="TrustedLaunchSupported" ;;
+          *SecurityType=TrustedLaunchAndConfidentialVmSupported*) security_type="TrustedLaunchAndConfidentialVmSupported" ;;
+        esac
         jq --arg security_type "${security_type}" '
           .properties.features += [{name: "SecurityType", value: $security_type}]
         ' <<<"${INITIAL_DEFINITION}" > "${TEST_DIR}/created-definition"
@@ -135,6 +139,65 @@ Describe 'ensure_sig_trusted_launch_supported'
     The contents of file "${AZ_CALLS}" should include '--set properties.allowUpdateImage=true properties.features='
     The value "$(grep -c '^resource show ' "${AZ_CALLS}")" should equal 1
     The value "$(jq -c '.' "${UPDATE_FEATURES}")" should equal '[{"name":"DiskControllerTypes","value":"SCSI,NVMe"},{"name":"SecurityType","value":"TrustedLaunchSupported","startsAtVersion":"26100.1.261006"}]'
+  End
+
+  It 'creates a new shared Windows definition with Confidential VM support directly'
+    MODE="windowsVhdMode"
+    ARCHITECTURE="x64"
+    FEATURE_FLAGS=""
+    HYPERV_GENERATION="V2"
+    OS_TYPE="Windows"
+    AZURE_LOCATION="eastus"
+    ENABLE_TRUSTED_LAUNCH="False"
+    TRUSTED_LAUNCH_SUPPORTED="True"
+    CONFIDENTIAL_VM_SUPPORTED="True"
+
+    When call ensure_sig_vhd_exists
+    The status should be success
+    The output should include 'Creating image definition windows-2025-gen2'
+    The output should not include 'Updating image definition'
+    The contents of file "${AZ_CALLS}" should include 'DiskControllerTypes=SCSI,NVMe SecurityType=TrustedLaunchAndConfidentialVmSupported'
+    The contents of file "${AZ_CALLS}" should not include 'resource update'
+    The value "$(jq -c '.properties.features' "${TEST_DIR}/created-definition")" should equal '[{"name":"DiskControllerTypes","value":"SCSI,NVMe"},{"name":"SecurityType","value":"TrustedLaunchAndConfidentialVmSupported"}]'
+  End
+
+  It 'migrates an existing Trusted Launch capable definition to Confidential VM support'
+    CONFIDENTIAL_VM_SUPPORTED="True"
+    INITIAL_DEFINITION=$(jq '.properties.features += [{name:"SecurityType",value:"TrustedLaunchSupported",startsAtVersion:"26100.1.260901"}]' <<<"${INITIAL_DEFINITION}")
+    UPDATED_DEFINITION='{"properties":{"provisioningState":"Succeeded","features":[{"name":"SecurityType","value":"TrustedLaunchAndConfidentialVmSupported","startsAtVersion":"26100.1.261006"}]}}'
+
+    When call ensure_sig_trusted_launch_supported "${DEFINITION_ID}"
+    The status should be success
+    The output should include 'to TrustedLaunchAndConfidentialVmSupported from version 26100.1.261006'
+    The value "$(jq -c '.' "${UPDATE_FEATURES}")" should equal '[{"name":"DiskControllerTypes","value":"SCSI,NVMe"},{"name":"SecurityType","value":"TrustedLaunchAndConfidentialVmSupported","startsAtVersion":"26100.1.261006"}]'
+  End
+
+  It 'rejects a Confidential VM migration that converges to Trusted Launch only'
+    CONFIDENTIAL_VM_SUPPORTED="True"
+    INITIAL_DEFINITION=$(jq '.properties.features += [{name:"SecurityType",value:"TrustedLaunchSupported"}]' <<<"${INITIAL_DEFINITION}")
+
+    When call ensure_sig_trusted_launch_supported "${DEFINITION_ID}"
+    The status should be failure
+    The output should include 'Updating image definition'
+    The stderr should include 'did not converge to TrustedLaunchAndConfidentialVmSupported'
+  End
+
+  Describe 'existing Confidential VM capable definition'
+    Parameters
+      'Confidential VM' True
+      'Trusted Launch only' False
+    End
+
+    It "is reused without a write when the build requires $1 support"
+      CONFIDENTIAL_VM_SUPPORTED="$2"
+      INITIAL_DEFINITION=$(jq '.properties.features += [{name:"SecurityType",value:"TrustedLaunchAndConfidentialVmSupported",startsAtVersion:"26100.1.260901"}]' <<<"${INITIAL_DEFINITION}")
+
+      When call ensure_sig_trusted_launch_supported "${DEFINITION_ID}"
+      The status should be success
+      The output should equal ''
+      The contents of file "${AZ_CALLS}" should not include 'resource update'
+      The file "${UPDATE_FEATURES}" should not be exist
+    End
   End
 
   It 'does not move the boundary of an already-supported definition'

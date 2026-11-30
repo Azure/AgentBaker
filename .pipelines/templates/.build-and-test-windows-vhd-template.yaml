@@ -36,6 +36,10 @@ parameters:
     type: boolean
     displayName: Enable Trusted Launch on the SIG image definition
     default: False
+  - name: confidentialVmSupported
+    type: boolean
+    displayName: Mark the Gen2 SIG image definition as also supporting Confidential VMs
+    default: False
   - name: skipExtensionCheck
     displayName: Skip Extension Check
     type: boolean
@@ -88,6 +92,7 @@ stages:
               architecture: ${{ parameters.architecture }}
               enableTrustedLaunch: ${{ parameters.enableTrustedLaunch }}
               trustedLaunchSupported: ${{ eq(parameters.hyperVGeneration, 'V2') }}
+              confidentialVmSupported: ${{ parameters.confidentialVmSupported }}
               buildVmSize: ${{ parameters.buildVmSize }}
               build: ${{ parameters.build }}
               vhddebug: ${{ parameters.vhddebug }}

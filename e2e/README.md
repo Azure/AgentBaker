@@ -231,14 +231,17 @@ Each caller decides whether an already-canceled context prevents its tasks from 
 ## Shared Windows Gen2 images
 
 The ordinary WS2022 and WS2025 Gen2 images are published as `TrustedLaunchSupported`.
+The WS2025 Gen2 image is published as `TrustedLaunchAndConfidentialVmSupported`, which
+also covers Trusted Launch.
 Each has a separate scenario that enables Secure Boot and vTPM on the VMSS:
 
-| Image | Standard scenario | Trusted Launch scenario |
-| --- | --- | --- |
-| `windows-2022-containerd-gen2` | `Windows2022Gen2AzureNetwork` | `Windows2022Gen2_TrustedLaunch_SharedImage` |
-| `windows-2025-gen2` | `Windows2025Gen2` | `Windows2025Gen2_TrustedLaunch_SharedImage` |
+| Image | Standard scenario | Trusted Launch scenario | Confidential VM scenario |
+| --- | --- | --- | --- |
+| `windows-2022-containerd-gen2` | `Windows2022Gen2AzureNetwork` | `Windows2022Gen2_TrustedLaunch_SharedImage` | |
+| `windows-2025-gen2` | `Windows2025Gen2` | `Windows2025Gen2_TrustedLaunch_SharedImage` | `Windows2025Gen2_CVM_SNP` |
 
-Separate nodes are needed because their VM security profiles differ. These direct
+Separate nodes are needed because their VM security profiles differ. The CVM scenario
+also needs a DC-series size in the CVM location and has the `cvm=true` tag. These direct
 image tests do not change AKS RP's OS eligibility checks.
 
 The builder reuses already-capable staging definitions without `startsAtVersion`

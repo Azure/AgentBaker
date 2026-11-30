@@ -426,6 +426,42 @@ func init() {
 	}
 }
 
+// The shared WS2025 Gen2 image also advertises Confidential VM support; a CVM needs
+// its own node because the VM size and security profile differ from the other scenarios.
+var _ = Register(&Scenario{
+	Name:        "Windows2025Gen2_CVM_SNP",
+	Description: "Windows Server 2025 Gen2 shared image on an AMD SEV-SNP Confidential VM",
+	Location:    cvmLocation,
+	Tags: Tags{
+		CVM: true,
+	},
+	Config: Config{
+		Cluster: ClusterAzureNetwork,
+		VHD:     config.VHDWindows2025Gen2,
+		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+			configureConfidentialVM(vmss, cvmSNPSKU, armcompute.SecurityEncryptionTypesVMGuestStateOnly)
+		},
+		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
+			configuration.AgentPoolProfile.VMSize = cvmSNPSKU
+			return Windows2025BootstrapConfigMutator(configuration)
+		},
+		Validator: func(ctx context.Context, s *Scenario) error {
+			return errors.Join(
+				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2025-gen2"),
+				ValidateWindowsProductName(ctx, s, "Windows Server 2025 Datacenter"),
+				ValidateWindowsDisplayVersion(ctx, s, "24H2"),
+				ValidateFileHasContent(ctx, s, "/k/kubeletstart.ps1", "--container-runtime=remote"),
+				ValidateKubeletArgs(ctx, s),
+				ValidateContainerdWindowsPriorityClass(ctx, s),
+				ValidateCiliumIsNotRunningWindows(ctx, s),
+				ValidateDotnetNotInstalledWindows(ctx, s),
+				ValidateWindowsSystemServicesRestartConfiguration(ctx, s),
+				ValidateCollectWindowsLogsScript(ctx, s),
+			)
+		},
+	},
+})
+
 var _ = Register(&Scenario{
 	Name:        "Windows2025Gen2_WindowsCiliumNetworking",
 	Description: "Windows Server 2025 Gen2 with Windows Cilium Networking (WCN) enabled",

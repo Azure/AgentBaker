@@ -151,6 +151,8 @@ stages:
       windowsSku: 2025-gen2
       hyperVGeneration: V2
       architecture: X86_64
+      # The WS2025 Gen2 marketplace base image supports Confidential VMs.
+      confidentialVmSupported: True
       buildVmSize: ${{ parameters.buildVmSize }}
       build: ${{ parameters.build2025gen2 }}
       vhddebug: ${{ parameters.vhddebug }}

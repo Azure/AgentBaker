@@ -22,13 +22,20 @@ Goal1: remove mariner workflow so things will be simplified.
 The Windows build template sets `trustedLaunchSupported` for every Gen2 image.
 Ordinary WS2022 and WS2025 Gen2 images advertise `TrustedLaunchSupported`, so the
 same image can serve Standard and Trusted Launch virtual machines. Gen1 is unchanged.
+The WS2025 Gen2 stage also sets `confidentialVmSupported`, because its marketplace base
+image supports Confidential VMs. Its definition advertises
+`TrustedLaunchAndConfidentialVmSupported` instead, and the image is still built on a
+Standard VM. Azure rejects capture from a VM into such a definition, so Packer
+publishes this image through a managed image, which cleanup then deletes.
 New staging definitions are created with that capability directly, without a follow-up
 capability update or `startsAtVersion` boundary because they have no old versions.
 Dedicated Trusted Launch builds and their metadata precedence are unchanged.
 This image capability does not change AKS RP's OS eligibility checks.
 
-An existing Standard definition is updated in place, preserving unrelated features
-and setting `startsAtVersion` to the current build version. Azure CLI performs the
+An existing Standard or `TrustedLaunchSupported` definition is updated in place to the
+required capability, preserving unrelated features and setting `startsAtVersion` to the
+current build version. A `TrustedLaunchAndConfidentialVmSupported` definition is never
+downgraded by a build that requires only Trusted Launch. Azure CLI performs the
 update and waits for completion; the builder checks the returned capability and
 boundary. Already-capable definitions with an absent or null boundary are reused
 without a write or boundary backfill.

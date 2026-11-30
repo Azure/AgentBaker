@@ -77,6 +77,25 @@ configure_windows_build_mode() {
   echo "##vso[task.setvariable variable=DRY_RUN]${DRY_RUN}"
 }
 
+# A TrustedLaunchAndConfidentialVmSupported definition rejects capture straight from the VM,
+# so publish through a managed image, as build-acl-cvm.sh does for ACL CVM.
+prepare_windows_packer_template() {
+  local base_template="$1"
+  local output_dir="$2"
+  local confidential_vm_supported="${CONFIDENTIAL_VM_SUPPORTED:-}"
+  if [ "${confidential_vm_supported,,}" != "true" ]; then
+    echo "${base_template}"
+    return 0
+  fi
+
+  local template="${output_dir}/windows-vhd-builder-sig.json"
+  jq '.builders[0] += {
+        "managed_image_name": "{{user `sig_image_name`}}-{{user `captured_sig_version`}}",
+        "managed_image_resource_group_name": "{{user `resource_group_name`}}"
+      }' "${base_template}" > "${template}" || return 1
+  echo "${template}"
+}
+
 configure_windows_build_mode
 
 export MODE="windowsVhdMode"
@@ -127,7 +146,11 @@ echo "Use CSE pacakge at URI: ${WINDOWS_CSE_PACKAGE_URI}"
 packer init ./vhdbuilder/packer/packer-plugin.pkr.hcl
 packer version
 ./vhdbuilder/packer/produce-packer-settings.sh
-packer build -timestamp-ui -var-file=vhdbuilder/packer/settings.json vhdbuilder/packer/windows/windows-vhd-builder-sig.json | tee -a packer-output
+packer_template_dir=$(mktemp -d)
+trap 'rm -rf "${packer_template_dir}"' EXIT
+packer_template=$(prepare_windows_packer_template vhdbuilder/packer/windows/windows-vhd-builder-sig.json "${packer_template_dir}")
+echo "Using packer template ${packer_template}"
+packer build -timestamp-ui -var-file=vhdbuilder/packer/settings.json "${packer_template}" | tee -a packer-output
 
 export OS_DISK_URI="$(cat packer-output | grep -a "OSDiskUri:" | cut -d " " -f 2)"
 export MANAGED_SIG_ID="$(cat packer-output | grep -a "ManagedImageSharedImageGalleryId:" | cut -d " " -f 2)"
