@@ -285,3 +285,54 @@ selects the ANC package for the node's baked `YYYYMM.DD` version base; the packa
 contains its corresponding rendered scripts. If the package cannot be installed,
 provisioning fails open to the original VHD scripts. The operational fallback is
 to upgrade the node image.
+
+## Default asynchronous image prefetch
+
+Supported Linux scriptless provisioning starts a separate `aks-image-prefetch`
+systemd service after containerd readiness, before kubelet startup. CSE waits
+only for the service's launch acknowledgement (15 seconds plus a 2-second kill
+grace), not image completion. Classic provisioning does not launch it.
+`ENABLE_NETWORKING_IMAGE_CACHE` is neither required nor forwarded; absent,
+false and true have identical behavior. Generic feature/hotfix delivery is unchanged.
+
+The worker requests `imageCache/image-cache` (inventory schema 1). The LPS source
+must be explicitly enabled; source disablement is the rollout boundary. There
+is no node opt-out or silent fallback to `networking`. Older consumers still
+need their explicit legacy flag and enabled legacy source. Unsupported modes
+and invalid trusted input make no IMDS/LPS requests or pulls.
+
+NBC takes precedence when both inputs exist. JSON reads
+`api_server_config.api_server_name`, base64 `kubernetes_ca_cert`, and
+`kubelet_config.kubelet_node_labels["kubernetes.azure.com/agentpool"]`.
+NBC reads `API_SERVER_NAME`, base64 `KUBE_CA_CRT`, and `KUBELET_NODE_LABELS`.
+Endpoint/CA/pool validation precedes IMDS authentication.
+
+Image-fetcher ensures complete native-platform content and effective CRI
+snapshots; a complete cache hit or local-only unpack makes no registry request.
+The resolver uses configured mirrors, TLS and available static credentials.
+It does not bridge kubelet credential providers or establish general private
+registry/network-isolated support. Unsupported registry policies fail open
+with diagnostics, not a bypass to another registry.
+
+Concurrency remains 10, each image has a two-minute deadline, and the worker
+has a five-minute deadline. Systemd enforces `RuntimeMaxSec=330`,
+`TimeoutStartSec=15`, `TimeoutStopSec=10`, and `KillMode=control-group`.
+Provisioning remains fail-open; exit zero alone does not mean images are ready.
+
+Atomic `/opt/azure/containers/image-cache-status.json` (schema 2) records
+`complete`, `partial`, `failed`, `disabled`, `no-match`, `invalid-metadata`, or
+`skipped`, plus per-image outcomes and boot/invocation IDs. Launch events are
+`AKS.CSE.prepullImages.launch`, `.launchSucceeded`, and `.launchFailed`;
+completion is `AKS.AKSNodeController.PrepullImages`. ExecStopPost writes
+`image-cache-unit-status.json` (schema 1) before transient-unit GC: allowlisted
+systemd PID/timing/status/limits/cgroup, type, mask, remain-after-exit and dependency
+properties, selected binary, source and trusted input identity. Its
+invocation-bound `workerOutcome` distinguishes fail-open failures
+from success; `missing` can mean a killed worker. No environment/secrets are dumped.
+
+The base Packer builder exports `node-image-provenance.json` through the existing
+artifact-staging publication after cleanup and before capture. It hashes installed
+ANC, image-fetcher, CSE scripts, runtime and configuration/imports, and records
+runtime version, effective schema and snapshotter. A missing build-time root
+config is explicit: nodePrep can install cluster-specific configuration later.
+Build-time configuration hashes are not invented measured-node expectations.

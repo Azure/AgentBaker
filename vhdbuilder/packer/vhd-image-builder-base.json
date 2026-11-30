@@ -971,6 +971,18 @@
       "inline": [
         "sudo /bin/bash -eux /home/packer/cis.sh",
         "sudo /bin/bash -eux /opt/azure/containers/cleanup-vhd.sh",
+        "sudo /opt/azure/containers/image-fetcher build-provenance --source-commit '{{user `commit`}}' --build-id '{{user `build_id`}}' --node-image-version '{{user `image_version`}}' --output-path /opt/azure/containers/node-image-provenance.json"
+      ]
+    },
+    {
+      "type": "file",
+      "direction": "download",
+      "source": "/opt/azure/containers/node-image-provenance.json",
+      "destination": "node-image-provenance.json"
+    },
+    {
+      "type": "shell",
+      "inline": [
         "sudo /bin/bash -c '/usr/sbin/waagent -force -deprovision+user && export HISTSIZE=0 && /opt/azure/containers/post-deprovision-walinuxagent.sh \"{{user `run_prefetch_optimization`}}\" \"{{user `feature_flags`}}\"' || exit 125"
       ]
     }

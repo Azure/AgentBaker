@@ -448,6 +448,13 @@ steps:
       targetPath: 'disk-usage.txt'
 
   - task: CopyFiles@2
+    displayName: Copy Installed Node Provenance
+    inputs:
+      SourceFolder: '$(System.DefaultWorkingDirectory)'
+      Contents: 'node-image-provenance.json'
+      TargetFolder: '$(Build.ArtifactStagingDirectory)'
+
+  - task: CopyFiles@2
     displayName: Copy Trivy Report
     inputs:
       SourceFolder: '$(System.DefaultWorkingDirectory)'

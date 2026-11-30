@@ -16,14 +16,49 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
+const (
+	outputPathFlag       = "output-path"
+	nodeImageVersionFlag = "node-image-version"
+)
+
 func newCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "image-fetcher",
 		Usage: "Cache and list container images in containerd",
 		Action: func(context.Context, *cli.Command) error {
-			return errors.New("expected cache-image, cache-components, or list-images command")
+			return errors.New("expected cache-image, cache-components, pull-image, or list-images command")
 		},
 		Commands: []*cli.Command{
+			{
+				Name:  "build-provenance",
+				Usage: "Hash installed node components and effective runtime configuration before VHD capture",
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: outputPathFlag, Required: true},
+					&cli.StringFlag{Name: "source-commit", Required: true},
+					&cli.StringFlag{Name: "build-id", Required: true},
+					&cli.StringFlag{Name: nodeImageVersionFlag, Required: true},
+				},
+				Action: buildProvenance,
+			},
+			{
+				Name:  "pull-image",
+				Usage: "Ensure complete native-platform content and CRI snapshots",
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: "image", Required: true},
+				},
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					if cmd.Args().Len() != 0 || strings.TrimSpace(cmd.String("image")) == "" {
+						return errors.New("pull-image requires --image and no positional arguments")
+					}
+					return withContainerd(ctx, func(ctx context.Context, client *containerd.Client) error {
+						result, err := pullAndUnpackImage(ctx, client, cmd.String("image"))
+						if err != nil {
+							return err
+						}
+						return json.NewEncoder(cmd.Root().Writer).Encode(result)
+					})
+				},
+			},
 			{
 				Name:  "cache-image",
 				Usage: "Cache one image",
@@ -61,8 +96,8 @@ func newCommand() *cli.Command {
 				Usage: "Write the cached container image inventory as a VHD image BOM",
 				Flags: []cli.Flag{
 					&cli.StringFlag{Name: "sku", Required: true, Usage: "The VHD's SKU"},
-					&cli.StringFlag{Name: "node-image-version", Required: true, Usage: "The VHD's node image version"},
-					&cli.StringFlag{Name: "output-path", Required: true, Usage: "Where to write the image BOM JSON"},
+					&cli.StringFlag{Name: nodeImageVersionFlag, Required: true, Usage: "The VHD's node image version"},
+					&cli.StringFlag{Name: outputPathFlag, Required: true, Usage: "Where to write the image BOM JSON"},
 				},
 				Action: listImages,
 			},
@@ -74,13 +109,13 @@ func listImages(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Args().Len() != 0 {
 		return errors.New("list-images accepts no positional arguments; use --sku, --node-image-version, and --output-path")
 	}
-	for _, name := range []string{"sku", "node-image-version", "output-path"} {
+	for _, name := range []string{"sku", nodeImageVersionFlag, outputPathFlag} {
 		if strings.TrimSpace(cmd.String(name)) == "" {
 			return fmt.Errorf("--%s must not be empty", name)
 		}
 	}
 	return withContainerd(ctx, func(ctx context.Context, client *containerd.Client) error {
-		bom, err := ListImages(ctx, client, cmd.String("sku"), cmd.String("node-image-version"))
+		bom, err := ListImages(ctx, client, cmd.String("sku"), cmd.String(nodeImageVersionFlag))
 		if err != nil {
 			return fmt.Errorf("list images: %w", err)
 		}
@@ -88,7 +123,7 @@ func listImages(ctx context.Context, cmd *cli.Command) error {
 		if err != nil {
 			return fmt.Errorf("marshal image BOM: %w", err)
 		}
-		path := cmd.String("output-path")
+		path := cmd.String(outputPathFlag)
 		if err := os.WriteFile(path, raw, 0644); err != nil {
 			return fmt.Errorf("write image BOM to %s: %w", path, err)
 		}
