@@ -755,17 +755,49 @@ should_use_nvidia_open_drivers() {
     return 0
 }
 
+isConfidentialVM() {
+    local conf_virt=""
+    if command -v systemd-detect-virt >/dev/null 2>&1; then
+        conf_virt=$(systemd-detect-virt --confidential 2>/dev/null || true)
+        if [ -n "${conf_virt}" ] && [ "${conf_virt}" != "none" ]; then
+            return 0
+        fi
+    fi
+    [ -e /dev/sev-guest ] || [ -e /dev/tdx_guest ]
+}
+
+configureConfidentialGPUPrereqs() {
+    local modprobe_conf="${NVIDIA_CC_MODPROBE_CONF_PATH:-/etc/modprobe.d/nvidia-cc-lkca.conf}"
+    mkdir -p "$(dirname "${modprobe_conf}")" || return 1
+    printf '%s\n' 'softdep nvidia pre: ecdsa_generic ecdh' > "${modprobe_conf}" || return 1
+    # ecdsa_generic may be built into the kernel (e.g. AzLinux 3 6.6); ecdh is a loadable module.
+    modprobe ecdsa_generic 2>/dev/null || true
+    modprobe ecdh 2>/dev/null || true
+    retrycmd_if_failure 120 5 25 nvidia-modprobe -u -c0 || return 1
+    mkdir -p "${NVIDIA_PERSISTENCED_RUN_DIR:-/var/run/nvidia-persistenced}" || return 1
+}
+
 enableNvidiaPersistenceMode() {
-    PERSISTENCED_SERVICE_FILE_PATH="/etc/systemd/system/nvidia-persistenced.service"
-    touch ${PERSISTENCED_SERVICE_FILE_PATH}
-    cat << EOF > ${PERSISTENCED_SERVICE_FILE_PATH}
+    local persistenced_service_file_path="${NVIDIA_PERSISTENCED_SERVICE_FILE_PATH:-/etc/systemd/system/nvidia-persistenced.service}"
+    local persistenced_flags="--verbose"
+    if isConfidentialVM; then
+        configureConfidentialGPUPrereqs || exit 1
+        # Confidential GPUs require --uvm-persistence-mode; without it, de-initializing the GPU
+        # after the first NVML/nvidia-smi client exits wedges the device (RmInitAdapter 0x22:0x56)
+        # until a PCIe FLR or reboot.
+        persistenced_flags="--uvm-persistence-mode --verbose"
+    fi
+
+    mkdir -p "$(dirname "${persistenced_service_file_path}")" || exit 1
+    touch "${persistenced_service_file_path}"
+    cat << EOF > "${persistenced_service_file_path}"
 [Unit]
 Description=NVIDIA Persistence Daemon
 Wants=syslog.target
 
 [Service]
 Type=forking
-ExecStart=/usr/bin/nvidia-persistenced --verbose
+ExecStart=/usr/bin/nvidia-persistenced ${persistenced_flags}
 ExecStopPost=/bin/rm -rf /var/run/nvidia-persistenced
 Restart=always
 TimeoutSec=300
