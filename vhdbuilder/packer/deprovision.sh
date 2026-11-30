@@ -31,6 +31,9 @@ deprovisionWALinuxAgent() {
     fi
     if [ -n "$(sudo ls -A "${lib_dir}" 2>/dev/null)" ]; then
         echo "waagent deprovision failed but exited 0: ${lib_dir} is not empty" >&2
+        sudo find "${lib_dir}" -mindepth 1 -maxdepth 3 -printf '%T+ %u %s %p\n' >&2 || true
+        # Process arguments can contain SAS URLs.
+        ps -eo pid,ppid,etimes,unit,comm >&2 || true
         return 1
     fi
 }

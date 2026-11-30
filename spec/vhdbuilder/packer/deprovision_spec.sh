@@ -215,14 +215,18 @@ waagent -force -deprovision+user"
       The lines of contents of file "${TEST_ROOT}/calls" should equal 4
     End
 
-    It 'fails when the lib dir is not empty after a silent deprovision'
+    It 'fails and logs diagnostics when silent deprovision leaves files'
       seed_lib_dir
       WAAGENT_LEFTOVER=late-event
+      find() { printf 'find %s\n' "$*"; }
+      ps() { printf 'ps %s\n' "$*"; }
 
       When call deprovisionWALinuxAgent "${TEST_ROOT}/lib"
       The status should equal 1
       The output should equal ''
-      The stderr should equal "waagent deprovision failed but exited 0: ${TEST_ROOT}/lib is not empty"
+      The stderr should equal "waagent deprovision failed but exited 0: ${TEST_ROOT}/lib is not empty
+find ${TEST_ROOT}/lib -mindepth 1 -maxdepth 3 -printf %T+ %u %s %p\n
+ps -eo pid,ppid,etimes,unit,comm"
     End
   End
 
