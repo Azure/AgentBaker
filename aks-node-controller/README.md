@@ -280,7 +280,7 @@ hotfixes to preserve custom-image wrappers. Generation fails explicitly if this
 script differs from the VHD baseline, even when other scripts also changed.
 Wrapper fixes require a new node image until runtime eligibility is available.
 
-Embedded script hotfix delivery is package-only. The existing base-to-version hotfix map
+Script hotfix delivery is package-only. The existing base-to-version hotfix map
 selects the ANC package for the node's baked `YYYYMM.DD` version base; the package
 contains its corresponding rendered scripts. If the package cannot be installed,
 provisioning fails open to the original VHD scripts. The operational fallback is
