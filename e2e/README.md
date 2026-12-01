@@ -99,14 +99,20 @@ the plugin is disabled in the running daemon, not just in its config file.
 
 ### Windows PIS binary customization
 
-`Windows2022_VHDCaching` and `Windows2025Gen2_VHDCaching` bake Kubernetes
-1.33.1 and DALEC containerd/hcsshim selected by the stock containerd 2.0.4-azure.1
-URL. After BasePrep, their PIS customization script installs a newer Kubernetes
-1.33 patch selected from the Windows entries in `components.json`, plus containerd and hcsshim from
-the cached combined containerd 2.0.4-azure.1 archive. Installing that archive
-directly deliberately bypasses BasePrep's DALEC substitution, giving the customer
-different runtime binaries without downloading another installer. This runtime
-customization is a rollback; the Kubernetes customization is a patch upgrade.
+`Windows2022_VHDCaching` and `Windows2025Gen2_VHDCaching` select their bake and
+customization versions from the Windows entries in `components.json`. Kubernetes
+selection prefers two patches in the same minor, otherwise adjacent minors,
+and uses the older version for the bake. Both must support Windows 2025 (1.32+)
+and be within the test cluster's kubelet version-skew limits. Missing compatible
+pairs fail before provisioning rather than inventing a version or download URL.
+
+The scenarios select the newest containerd 2.x combined package listed for both
+`ws2022` and `ws2025`. BasePrep resolves its stock URL to DALEC containerd/hcsshim.
+After BasePrep, the customization script installs the newer selected Kubernetes
+version and extracts the selected combined runtime archive directly. This
+deliberately bypasses BasePrep's DALEC substitution, giving the customer different
+runtime binaries without downloading another installer. The runtime customization
+is a rollback; the Kubernetes customization is an upgrade.
 
 The script requires the BasePrep marker, checks the baked kubelet version, and
 requires kubelet, kubectl, containerd and the runhcs shim to have different

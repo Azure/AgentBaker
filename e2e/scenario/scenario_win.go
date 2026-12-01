@@ -570,8 +570,8 @@ var _ = Register(&Scenario{
 			// Therefore, tests may incorrectly pass more often than they fail in these cases.
 			vmss.SKU.Capacity = to.Ptr[int64](2)
 		},
-		BootstrapConfigMutator: configureWindowsPISBinaries,
-		PISCustomizationScript: customizeWindowsPISBinaries,
+		BootstrapConfigMutatorWithError: configureWindowsPISBinaries,
+		PISCustomizationScript:          customizeWindowsPISBinaries,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
 				validateWindowsPISBinaries(ctx, s),
@@ -601,8 +601,8 @@ var _ = Register(&Scenario{
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			vmss.SKU.Capacity = to.Ptr[int64](2)
 		},
-		BootstrapConfigMutator: configureWindowsPISBinaries,
-		PISCustomizationScript: customizeWindowsPISBinaries,
+		BootstrapConfigMutatorWithError: configureWindowsPISBinaries,
+		PISCustomizationScript:          customizeWindowsPISBinaries,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
 				validateWindowsPISBinaries(ctx, s),

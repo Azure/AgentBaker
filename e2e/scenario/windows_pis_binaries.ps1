@@ -37,7 +37,7 @@ function Get-WindowsPISCachedPackage {
 }
 
 function Install-WindowsPISBinaries {
-    param([string]$KubeletVersion, [string]$BaseKubeletVersion)
+    param([string]$KubeletVersion, [string]$BaseKubeletVersion, [string]$ContainerdArchive)
 
     if (!(Test-Path 'C:\AzureData\base_prep.complete') -or (Test-Path 'C:\AzureData\provision.complete')) {
         throw 'PIS binary customization must run after BasePrep and before NodePrep'
@@ -55,7 +55,7 @@ function Install-WindowsPISBinaries {
     }
     $before = Get-WindowsPISBinaryHashes
     $kubernetes = Get-WindowsPISCachedPackage 'C:\akse-cache\win-k8s' "v$KubeletVersion-1int.zip"
-    $containerd = Get-WindowsPISCachedPackage 'C:\akse-cache\containerd' 'containerd-v2.0.4-azure.1-windows-amd64.tar.gz'
+    $containerd = Get-WindowsPISCachedPackage 'C:\akse-cache\containerd' $ContainerdArchive
     $staging = Join-Path $env:TEMP ("pis-binaries-" + [guid]::NewGuid().ToString('N'))
     $runtime = "$env:ProgramFiles\containerd"
     try {
@@ -89,6 +89,7 @@ function Install-WindowsPISBinaries {
             BaseKubeletVersion = $baseVersion.Trim()
             KubeletVersion = $version.Trim()
             ContainerdVersion = $containerdVersion.Trim()
+            ContainerdArchive = $ContainerdArchive
             Before = $before
             Hashes = $after
         } | ConvertTo-Json -Depth 4
