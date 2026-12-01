@@ -1,0 +1,40 @@
+parameters:
+  - name: ARM_SERVICE_CONNECTION
+    type: string
+  - name: SUBSCRIPTION_ID
+    type: string
+  - name: JOB_NAME
+    type: string
+    default: e2e_gc
+  - name: JOB_DISPLAY_NAME
+    type: string
+    default: "Garbage Collection"
+  - name: DRY_RUN
+    type: boolean
+    default: false
+  - name: NO_WAIT
+    type: boolean
+    default: false
+
+jobs:
+  - job: ${{ parameters.JOB_NAME }}
+    displayName: ${{ parameters.JOB_DISPLAY_NAME }}
+    timeoutInMinutes: 0
+    steps:
+      - checkout: self
+        fetchTags: false
+        fetchDepth: 1
+
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: ${{ parameters.ARM_SERVICE_CONNECTION }}
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            chmod +x .pipelines/scripts/e2e_gc.sh
+            .pipelines/scripts/e2e_gc.sh
+        env:
+          SUBSCRIPTION_ID: ${{ parameters.SUBSCRIPTION_ID }}
+          DRY_RUN: ${{ parameters.DRY_RUN }}
+          NO_WAIT: ${{ parameters.NO_WAIT }}
+        displayName: Garbage collect E2E resource groups

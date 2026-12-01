@@ -111,7 +111,11 @@ func getBaseClusterModel(clusterName, location, k8sSystemPoolSKU string) *armcon
 		Name:     to.Ptr(clusterName),
 		Location: to.Ptr(location),
 		Properties: &armcontainerservice.ManagedClusterProperties{
-			DNSPrefix: to.Ptr(clusterName),
+			DNSPrefix:  to.Ptr(clusterName),
+			EnableRBAC: to.Ptr(true),
+			AADProfile: &armcontainerservice.ManagedClusterAADProfile{
+				Managed: to.Ptr(true),
+			},
 			AgentPoolProfiles: []*armcontainerservice.ManagedClusterAgentPoolProfile{
 				{
 					Name:         to.Ptr("nodepool1"),
@@ -207,10 +211,25 @@ func getLatestGAKubernetesVersion(ctx context.Context, location string) (string,
 }
 
 func getFirewall(ctx context.Context, location, firewallSubnetID, publicIPID string) *armnetwork.AzureFirewall {
-	var (
-		natRuleCollections []*armnetwork.AzureFirewallNatRuleCollection
-		netRuleCollections []*armnetwork.AzureFirewallNetworkRuleCollection
-	)
+	var natRuleCollections []*armnetwork.AzureFirewallNatRuleCollection
+
+	// Public NTP pools use rotating addresses; restrict egress by source, protocol and port.
+	netRuleCollections := []*armnetwork.AzureFirewallNetworkRuleCollection{{
+		Name: to.Ptr("ntp"),
+		Properties: &armnetwork.AzureFirewallNetworkRuleCollectionPropertiesFormat{
+			Priority: to.Ptr[int32](200),
+			Action: &armnetwork.AzureFirewallRCAction{
+				Type: to.Ptr(armnetwork.AzureFirewallRCActionTypeAllow),
+			},
+			Rules: []*armnetwork.AzureFirewallNetworkRule{{
+				Name:                 to.Ptr("ntp"),
+				SourceAddresses:      []*string{to.Ptr(SharedVNetCIDR)},
+				DestinationAddresses: []*string{to.Ptr("*")},
+				DestinationPorts:     []*string{to.Ptr("123")},
+				Protocols:            []*armnetwork.AzureFirewallNetworkRuleProtocol{to.Ptr(armnetwork.AzureFirewallNetworkRuleProtocolUDP)},
+			}},
+		},
+	}}
 
 	// Application rule for AKS FQDN tags
 	aksAppRule := armnetwork.AzureFirewallApplicationRule{
@@ -280,7 +299,7 @@ func getFirewall(ctx context.Context, location, firewallSubnetID, publicIPID str
 			Action: &armnetwork.AzureFirewallRCAction{
 				Type: to.Ptr(armnetwork.AzureFirewallRCActionTypeAllow),
 			},
-			Rules: []*armnetwork.AzureFirewallApplicationRule{&aksAppRule, &blobStorageAppRule, &mooncakeMARRule, &dmcRule},
+			Rules: []*armnetwork.AzureFirewallApplicationRule{&aksAppRule, &blobStorageAppRule, &mooncakeMARRule, &dmcRule, getCVMFirewallRule()},
 		},
 	}
 
@@ -306,6 +325,23 @@ func getFirewall(ctx context.Context, location, firewallSubnetID, publicIPID str
 			NetworkRuleCollections:     netRuleCollections,
 			NatRuleCollections:         natRuleCollections,
 			IPConfigurations:           ipConfigurations,
+		},
+	}
+}
+
+func getCVMFirewallRule() *armnetwork.AzureFirewallApplicationRule {
+	return &armnetwork.AzureFirewallApplicationRule{
+		Name:            to.Ptr("cvm-validation-fqdn"),
+		SourceAddresses: []*string{to.Ptr(SharedVNetCIDR)},
+		Protocols: []*armnetwork.AzureFirewallApplicationRuleProtocol{{
+			ProtocolType: to.Ptr(armnetwork.AzureFirewallApplicationRuleProtocolTypeHTTPS),
+			Port:         to.Ptr[int32](443),
+		}},
+		TargetFqdns: []*string{
+			to.Ptr("github.com"),
+			to.Ptr("pypi.org"),
+			to.Ptr("files.pythonhosted.org"),
+			to.Ptr(strings.TrimPrefix(cvmAttestationIssuer, "https://")),
 		},
 	}
 }
