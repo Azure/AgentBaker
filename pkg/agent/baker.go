@@ -36,6 +36,13 @@ const (
 	waagentSliceSetup   = `
 (
     set -e
+    printf '%s\n' enabled > /etc/aks-node-hardening
+    . /etc/os-release
+    # Ubuntu 22.04's systemd 249 cannot reliably override Slice= (systemd/systemd#21058).
+    if [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 22.04 ]; then
+        echo "Skipping waagent slice migration on Ubuntu 22.04; other Node Hardening placement remains enabled"
+        exit 0
+    fi
     for service in waagent walinuxagent; do
         dir="/run/systemd/system/$service.service.d"
         mkdir -p "$dir"
@@ -45,7 +52,6 @@ const (
     dir=/run/systemd/system/azure.slice.d
     mkdir -p "$dir"
     printf '%s\n' '[Unit]' 'StopWhenUnneeded=yes' > "$dir/90-aks-node-hardening.conf"
-    printf '%s\n' enabled > /etc/aks-node-hardening
     systemctl daemon-reload
     for service in waagent walinuxagent; do
         unit="$service.service"

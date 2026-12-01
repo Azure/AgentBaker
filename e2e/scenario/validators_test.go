@@ -101,6 +101,64 @@ func TestListPopulatedRootSlices(t *testing.T) {
 	}
 }
 
+func TestRootSlicePlacementUbuntu2204Exception(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		osRelease  string
+		waagent    string
+		extraSlice string
+		wantErr    string
+	}{
+		{"22.04 legacy waagent", "ID=ubuntu\nVERSION_ID=22.04\n", "/azure.slice/walinuxagent.service", "azure.slice", ""},
+		{"22.04 already migrated", "ID=ubuntu\nVERSION_ID=22.04\n", "/system.slice/walinuxagent.service", "", ""},
+		{"22.04 rejects LocalDNS root slice", "ID=ubuntu\nVERSION_ID=22.04\n", "/azure.slice/walinuxagent.service", "localdns.slice", `unexpected root slice "localdns.slice"`},
+		{"22.04 rejects AKS root slice", "ID=ubuntu\nVERSION_ID=22.04\n", "/azure.slice/walinuxagent.service", "aks.slice", `unexpected root slice "aks.slice"`},
+		{"22.04 rejects unrelated placement", "ID=ubuntu\nVERSION_ID=22.04\n", "/other.slice/walinuxagent.service", "", "expected waagent under /azure.slice"},
+		{"24.04 rejects legacy waagent", "ID=ubuntu\nVERSION_ID=24.04\n", "/azure.slice/walinuxagent.service", "azure.slice", "expected waagent under /system.slice"},
+		{"26.04 rejects populated Azure slice", "ID=ubuntu\nVERSION_ID=26.04\n", "/system.slice/walinuxagent.service", "azure.slice", `unexpected root slice "azure.slice"`},
+		{"Azure Linux rejects legacy waagent", "ID=azurelinux\nVERSION_ID=3.0\n", "/azure.slice/walinuxagent.service", "azure.slice", "expected waagent under /system.slice"},
+		{"Azure Linux migrated waagent", "ID=azurelinux\nVERSION_ID=3.0\n", "/system.slice/walinuxagent.service", "", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			osRelease := filepath.Join(root, "os-release")
+			require.NoError(t, os.WriteFile(osRelease, []byte(tt.osRelease), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "cgroup.controllers"), nil, 0o600))
+			if tt.extraSlice != "" {
+				path := filepath.Join(root, tt.extraSlice)
+				require.NoError(t, os.Mkdir(path, 0o700))
+				require.NoError(t, os.WriteFile(filepath.Join(path, "cgroup.events"), []byte("populated 1\n"), 0o600))
+			}
+			const mockSystemctl = `
+systemctl() {
+    case "$1:$2" in
+        show:kubelet.service) printf '%s\n' kubereserved.slice ;;
+        show:walinuxagent.service) printf '%s\n' "$WAAGENT_CGROUP" ;;
+        is-active:--quiet) [ "$3" = walinuxagent.service ] ;;
+        *) echo "Unexpected systemctl arguments: $*" >&2; return 1 ;;
+    esac
+}
+`
+			script := strings.NewReplacer(
+				"/etc/os-release", osRelease,
+				"/sys/fs/cgroup", root,
+			).Replace(validateRootSlicePlacementScript + listPopulatedRootSlicesScript)
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", mockSystemctl+script)
+			cmd.Env = append(os.Environ(), "WAAGENT_CGROUP="+tt.waagent)
+			output, err := cmd.CombinedOutput()
+			if err == nil {
+				err = validateRootSlices(string(output))
+			}
+			if tt.wantErr == "" {
+				require.NoError(t, err, "%s", output)
+			} else {
+				require.Error(t, err)
+				require.Contains(t, string(output)+err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestIsKnownCVMInitrdFailure(t *testing.T) {
 	const unit = "initrd-core-tmpfiles-setup.service"
 	const missingConfig = "Failed to open 'core-writable.conf': No such file or directory"

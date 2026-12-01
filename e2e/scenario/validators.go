@@ -5279,16 +5279,19 @@ for slice in "$cgroup_root"/*.slice; do
     printf '%s\n' "${slice##*/}"
 done`
 
-// ValidateRootSlices rejects unexpected root slices containing processes, including descendants.
-func ValidateRootSlices(ctx context.Context, s *Scenario) error {
-	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
-		`set -euo pipefail
+const validateRootSlicePlacementScript = `set -euo pipefail
 kubelet_slice=$(systemctl show kubelet.service --property=Slice --value)
 legacy_slice=azure.slice
 legacy_localdns=localdns.slice
 legacy_aks=aks.slice
 if [ "$kubelet_slice" = kubereserved.slice ]; then
     legacy_slice=
+    waagent_slice=system.slice
+    . /etc/os-release
+    if [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 22.04 ]; then
+        legacy_slice=azure.slice
+        waagent_slice=azure.slice
+    fi
     legacy_localdns=
     legacy_aks=
     waagent_cgroup=
@@ -5299,9 +5302,9 @@ if [ "$kubelet_slice" = kubereserved.slice ]; then
         fi
     done
     case "$waagent_cgroup" in
-        /system.slice/walinuxagent.service|/system.slice/waagent.service) ;;
+        /system.slice/walinuxagent.service|/system.slice/waagent.service|"/$waagent_slice/walinuxagent.service"|"/$waagent_slice/waagent.service") ;;
         *)
-            echo "expected waagent under /system.slice, got '$waagent_cgroup'" >&2
+            echo "expected waagent under /$waagent_slice, got '$waagent_cgroup'" >&2
             for service in walinuxagent.service waagent.service; do
                 if systemctl is-active --quiet "$service"; then
                     systemctl show "$service" --property=LoadState --property=ActiveState --property=Slice --property=DropInPaths --property=ControlGroup
@@ -5312,7 +5315,12 @@ if [ "$kubelet_slice" = kubereserved.slice ]; then
             ;;
     esac
 fi
-`+listPopulatedRootSlicesScript,
+`
+
+// ValidateRootSlices rejects unexpected root slices containing processes, including descendants.
+func ValidateRootSlices(ctx context.Context, s *Scenario) error {
+	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
+		validateRootSlicePlacementScript+listPopulatedRootSlicesScript,
 		0, "could not validate waagent placement and inspect root slice population")
 	if err != nil {
 		return err

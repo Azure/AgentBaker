@@ -112,6 +112,63 @@ func TestScriptlessWaagentPlacement(t *testing.T) {
 	}
 }
 
+func TestWaagentSliceSetupUbuntu2204Exception(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		osRelease string
+		wantMove  bool
+	}{
+		{"Ubuntu 22.04", "ID=ubuntu\nVERSION_ID=22.04\n", false},
+		{"Ubuntu 24.04", "ID=ubuntu\nVERSION_ID=24.04\n", true},
+		{"Ubuntu 26.04", "ID=ubuntu\nVERSION_ID=26.04\n", true},
+		{"Azure Linux 3", "ID=azurelinux\nVERSION_ID=3.0\n", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			osRelease := filepath.Join(root, "os-release")
+			marker := filepath.Join(root, "aks-node-hardening")
+			systemd := filepath.Join(root, "systemd")
+			calls := filepath.Join(root, "systemctl-calls")
+			require.NoError(t, os.WriteFile(osRelease, []byte(tt.osRelease), 0o600))
+			script := strings.NewReplacer(
+				"/etc/os-release", osRelease,
+				nodeHardeningMarker, marker,
+				"/run/systemd", systemd,
+			).Replace(waagentSliceSetup)
+			const mockSystemctl = `
+systemctl() {
+    printf '%s\n' "$*" >> "$SYSTEMCTL_CALLS"
+    if [ "$1" = show ] && [ "$3" = -p ] && [ "$4" = LoadState ]; then
+        printf '%s\n' loaded
+    fi
+}
+`
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", mockSystemctl+script)
+			cmd.Env = append(os.Environ(), "SYSTEMCTL_CALLS="+calls)
+			output, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s", output)
+			content, err := os.ReadFile(marker)
+			require.NoError(t, err)
+			require.Equal(t, "enabled\n", string(content))
+			if !tt.wantMove {
+				require.NoDirExists(t, systemd)
+				require.NoFileExists(t, calls)
+				require.Contains(t, string(output), "Skipping waagent slice migration on Ubuntu 22.04")
+				return
+			}
+			for _, service := range []string{"waagent", "walinuxagent"} {
+				content, err = os.ReadFile(filepath.Join(systemd, "system", service+".service.d", "90-aks-node-hardening.conf"))
+				require.NoError(t, err)
+				require.Equal(t, waagentSliceDropIn, string(content))
+			}
+			content, err = os.ReadFile(calls)
+			require.NoError(t, err)
+			require.Contains(t, string(content), "daemon-reload\n")
+			require.Contains(t, string(content), "restart --no-block waagent.service\n")
+		})
+	}
+}
+
 func TestScriptlessAKSNodeConfigSkipsNBCRendering(t *testing.T) {
 	for _, phase1 := range []bool{false, true} {
 		for _, phase2 := range []bool{false, true} {
