@@ -90,6 +90,21 @@ EOF
         The stderr should include 'Default NVIDIA image: 7.3.0-1003-azure-64k, non-NVIDIA image: 6.8.0-azure'
     End
 
+    It 'emits the Vera/non-Vera irqchip.gicv3_nolpi branch structure'
+        When run script "$SCRIPT"
+        The status should be success
+        The output should include 'insmod regexp'
+        The output should include 'smbios --type 4 --get-string 16 --set cpu_version'
+        # Match the whole branch so each nvidia_args is tied to its branch
+        # (catches an inverted/broken gate; Vera omits nolpi, non-Vera keeps it).
+        The output should include '	if regexp -- Vera "$cpu_version"; then
+		set nvidia_args="iommu.passthrough=1 arm_smmu_v3.disable_msipolling=1"
+	else
+		set nvidia_args="iommu.passthrough=1 irqchip.gicv3_nolpi=y arm_smmu_v3.disable_msipolling=1"
+	fi'
+        The stderr should include 'Default NVIDIA image:'
+    End
+
     It 'loads package-owned modules from their filesystem and restores GRUB state'
         When run script "$SCRIPT"
         The status should be success
