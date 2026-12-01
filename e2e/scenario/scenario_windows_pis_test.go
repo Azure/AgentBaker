@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/Azure/agentbaker/e2e/components"
+	"github.com/Azure/agentbaker/pkg/agent/datamodel"
 	"github.com/Masterminds/semver/v3"
 	"github.com/stretchr/testify/require"
 )
@@ -62,7 +63,7 @@ func TestWindowsPISKubernetesVersions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			containerd := []string{"v2.0.14-azure.1"}
-			versions, err := selectWindowsPISVersions(tc.versions, containerd, containerd, tc.clusterVersion)
+			versions, err := selectWindowsPISVersions(tc.versions, containerd, containerd, tc.clusterVersion, datamodel.AKSWindows2025Gen2)
 			if tc.errorContains != "" {
 				require.ErrorContains(t, err, tc.errorContains)
 				return
@@ -83,22 +84,47 @@ func TestWindowsPISVersionsFromComponents(t *testing.T) {
 			versions[i] = components.RemoveLeadingV(versions[i])
 		}
 	}
-	var controlPlane *semver.Version
-	for _, raw := range kubernetes {
-		v, err := semver.StrictNewVersion(raw)
-		require.NoError(t, err)
-		if v.Prerelease() == "" && (controlPlane == nil || v.GreaterThan(controlPlane)) {
-			controlPlane = v
-		}
+	for _, distro := range []datamodel.Distro{datamodel.AKSWindows2022Containerd, datamodel.AKSWindows2025Gen2} {
+		t.Run(string(distro), func(t *testing.T) {
+			var controlPlane *semver.Version
+			for _, raw := range kubernetes {
+				v, err := semver.StrictNewVersion(raw)
+				require.NoError(t, err)
+				if windowsKubernetesVersionSupported(distro, v) && (controlPlane == nil || v.GreaterThan(controlPlane)) {
+					controlPlane = v
+				}
+			}
+			require.NotNil(t, controlPlane, "components.json must list supported Windows Kubernetes releases")
+			versions, err := selectWindowsPISVersions(kubernetes, ws2022, ws2025, controlPlane.String(), distro)
+			require.NoError(t, err)
+			require.Contains(t, kubernetes, versions.baseKubernetes)
+			require.Contains(t, kubernetes, versions.customKubernetes)
+			require.Contains(t, ws2022, versions.containerd)
+			require.Contains(t, ws2025, versions.containerd)
+			t.Logf("Selected from components.json: %+v", versions)
+		})
 	}
-	require.NotNil(t, controlPlane, "components.json must list Windows Kubernetes releases")
-	versions, err := selectWindowsPISVersions(kubernetes, ws2022, ws2025, controlPlane.String())
-	require.NoError(t, err)
-	require.Contains(t, kubernetes, versions.baseKubernetes)
-	require.Contains(t, kubernetes, versions.customKubernetes)
-	require.Contains(t, ws2022, versions.containerd)
-	require.Contains(t, ws2025, versions.containerd)
-	t.Logf("Selected from components.json: %+v", versions)
+}
+
+func TestWindowsPISVersionsRespectOSSupport(t *testing.T) {
+	for _, tc := range []struct {
+		distro datamodel.Distro
+		base   string
+		custom string
+	}{
+		{datamodel.AKSWindows2022Containerd, "1.35.8", "1.36.4"},
+		{datamodel.AKSWindows2022ContainerdGen2, "1.35.8", "1.36.4"},
+		{datamodel.AKSWindows2025Gen2, "1.36.4", "1.37.0"},
+	} {
+		t.Run(string(tc.distro), func(t *testing.T) {
+			kubernetes := []string{"v1.35.8", "v1.36.4", "v1.37.0"}
+			containerd := []string{"v2.0.4-azure.1"}
+			versions, err := selectWindowsPISVersions(kubernetes, containerd, containerd, "1.37.0", tc.distro)
+			require.NoError(t, err)
+			require.Equal(t, tc.base, versions.baseKubernetes)
+			require.Equal(t, tc.custom, versions.customKubernetes)
+		})
+	}
 }
 
 func TestWindowsPISContainerdVersion(t *testing.T) {
@@ -129,7 +155,7 @@ func TestWindowsPISContainerdVersion(t *testing.T) {
 		{name: "empty metadata"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			versions, err := selectWindowsPISVersions([]string{"v1.35.8", "v1.34.11"}, tc.ws2022, tc.ws2025, "1.35.8")
+			versions, err := selectWindowsPISVersions([]string{"v1.35.8", "v1.34.11"}, tc.ws2022, tc.ws2025, "1.35.8", datamodel.AKSWindows2025Gen2)
 			if tc.want == "" {
 				require.ErrorContains(t, err, "containerd 2.x combined package shared by Windows ws2022 and ws2025")
 				return

@@ -8,7 +8,9 @@ import (
 	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
 	"github.com/Masterminds/semver/v3"
 
+	"github.com/Azure/agentbaker/e2e/components"
 	"github.com/Azure/agentbaker/e2e/config"
+	"github.com/Azure/agentbaker/e2e/logging"
 	"github.com/Azure/agentbaker/e2e/toolkit"
 	"github.com/Azure/agentbaker/pkg/agent"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
@@ -102,12 +104,24 @@ func getBaseNBC(ctx context.Context, cluster *Cluster, vhd *config.Image) (*data
 	}
 	var nbc *datamodel.NodeBootstrappingConfiguration
 	var err error
+	if cluster.Model.Properties.CurrentKubernetesVersion == nil {
+		return nil, fmt.Errorf("cluster has no current Kubernetes version")
+	}
 
 	if vhd.Distro.IsWindowsDistro() {
 		if cluster.Model.ID == nil || cluster.Model.Properties.NodeResourceGroup == nil {
 			return nil, fmt.Errorf("Windows cluster is missing its ID or node resource group")
 		}
-		nbc, err = baseTemplateWindows(*cluster.Model.Location)
+		clusterVersion := *cluster.Model.Properties.CurrentKubernetesVersion
+		version, err := selectWindowsKubernetesVersion(vhd.Distro, clusterVersion,
+			components.GetExpectedPackageVersions("kubernetes-binaries", "windows", "default"))
+		if err != nil {
+			return nil, err
+		}
+		if version != components.RemoveLeadingV(clusterVersion) {
+			logging.Logf(ctx, "Using Kubernetes %s on %s instead of cluster version %s to satisfy Windows OS support and kubelet version skew", version, vhd.Distro, clusterVersion)
+		}
+		nbc, err = baseTemplateWindows(*cluster.Model.Location, version)
 		if err != nil {
 			return nil, err
 		}
@@ -125,9 +139,6 @@ func getBaseNBC(ctx context.Context, cluster *Cluster, vhd *config.Image) (*data
 		nbc.SubscriptionID = config.Config.SubscriptionID
 		nbc.ResourceGroupName = *cluster.Model.Properties.NodeResourceGroup
 	} else {
-		if cluster.Model.Properties.CurrentKubernetesVersion == nil {
-			return nil, fmt.Errorf("cluster has no current Kubernetes version")
-		}
 		if cluster.Model.Properties.NodeResourceGroup == nil {
 			return nil, fmt.Errorf("cluster is missing its node resource group")
 		}
@@ -837,13 +848,62 @@ func baseTemplateLinux(location string, k8sVersion string, arch string) (*datamo
 	return config, nil
 }
 
-// this been crafted with a lot of trial and pain, some values are not needed, but it takes a lot of time to figure out which ones.
-// and we hope to move on to a different config, so I don't want to invest any more time in this-
-// please keep the kubernetesVersion in sync with componets.json so that during e2e no extra binaries are required.
-func baseTemplateWindows(location string) (*datamodel.NodeBootstrappingConfiguration, error) {
-	kubernetesVersion := "1.30.12"
-	// kubernetesVersion := "1.31.9"
-	// kubernetesVersion := "v1.32.5"
+// OS support bounds: https://learn.microsoft.com/azure/aks/upgrade-windows-os
+func windowsKubernetesVersionSupported(distro datamodel.Distro, version *semver.Version) bool {
+	if version.Major() != 1 || version.Prerelease() != "" {
+		return false
+	}
+	switch distro {
+	case datamodel.AKSWindows2022Containerd, datamodel.AKSWindows2022ContainerdGen2:
+		return version.Minor() < 37
+	case datamodel.AKSWindows2025, datamodel.AKSWindows2025Gen2, datamodel.AKSWindows2025Gen2TL:
+		return version.Minor() >= 32
+	default:
+		return false
+	}
+}
+
+func windowsKubeletVersionCompatible(controlPlane, kubelet *semver.Version) bool {
+	return kubelet.Major() == controlPlane.Major() && kubelet.Minor() <= controlPlane.Minor() &&
+		controlPlane.Minor()-kubelet.Minor() <= 3
+}
+
+func selectWindowsKubernetesVersion(distro datamodel.Distro, clusterVersion string, cachedVersions []string) (string, error) {
+	controlPlane, err := semver.StrictNewVersion(components.RemoveLeadingV(clusterVersion))
+	if err != nil {
+		return "", fmt.Errorf("parse Windows cluster Kubernetes version %q: %w", clusterVersion, err)
+	}
+	if windowsKubernetesVersionSupported(distro, controlPlane) {
+		return controlPlane.String(), nil
+	}
+	var selected *semver.Version
+	for _, raw := range cachedVersions {
+		version, err := semver.StrictNewVersion(components.RemoveLeadingV(raw))
+		if err != nil || !windowsKubernetesVersionSupported(distro, version) || !windowsKubeletVersionCompatible(controlPlane, version) {
+			continue
+		}
+		if selected == nil || version.GreaterThan(selected) {
+			selected = version
+		}
+	}
+	if selected == nil {
+		return "", fmt.Errorf("no Windows Kubernetes version in components.json supports %s and is compatible with control plane %s", distro, controlPlane)
+	}
+	return selected.String(), nil
+}
+
+func validateWindowsKubernetesVersion(distro datamodel.Distro, kubernetesVersion string) error {
+	version, err := semver.StrictNewVersion(components.RemoveLeadingV(kubernetesVersion))
+	if err != nil {
+		return fmt.Errorf("parse Windows Kubernetes version %q: %w", kubernetesVersion, err)
+	}
+	if !windowsKubernetesVersionSupported(distro, version) {
+		return fmt.Errorf("%s does not support Kubernetes %s", distro, version)
+	}
+	return nil
+}
+
+func baseTemplateWindows(location, kubernetesVersion string) (*datamodel.NodeBootstrappingConfiguration, error) {
 	config := &datamodel.NodeBootstrappingConfiguration{
 		TenantID:          "tenantID",
 		SubscriptionID:    config.Config.SubscriptionID,

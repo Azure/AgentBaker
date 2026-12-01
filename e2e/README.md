@@ -88,6 +88,19 @@ Common Windows validation checks the exporter service and scrapes its metrics
 immediately, then retries every 10 seconds for up to two minutes. Each successful
 scrape must include all required metrics. If readiness never succeeds, validation
 fails with the last error; cancellation stops the retries.
+### Windows Kubernetes versions
+
+Windows bootstrap defaults use the cluster's actual `CurrentKubernetesVersion`
+for both the orchestrator version and the Windows Kubernetes ZIP URL.
+[OS compatibility](https://learn.microsoft.com/azure/aks/upgrade-windows-os)
+requires Kubernetes <1.37 for Windows Server 2022 and >=1.32 for Windows Server
+2025. When the control plane is too new for the OS, select the highest supported
+stable Windows version in `components.json`, no more than three minors behind
+the control plane, and log the selection. Fail if no compatible version exists;
+never select a newer kubelet minor to satisfy the OS minimum.
+
+Scenarios with intentional Kubernetes version overrides retain them, but their
+final bootstrap version must still support the selected Windows OS.
 
 ### Windows containerd restart plugin
 
@@ -102,8 +115,8 @@ the plugin is disabled in the running daemon, not just in its config file.
 `Windows2022_VHDCaching` and `Windows2025Gen2_VHDCaching` select their bake and
 customization versions from the Windows entries in `components.json`. Kubernetes
 selection prefers two patches in the same minor, otherwise adjacent minors,
-and uses the older version for the bake. Both must support Windows 2025 (1.32+)
-and be within the test cluster's kubelet version-skew limits. Missing compatible
+and uses the older version for the bake. Both must support the scenario's Windows
+OS and be within the test cluster's kubelet version-skew limits. Missing compatible
 pairs fail before provisioning rather than inventing a version or download URL.
 
 The scenarios select the newest containerd 2.x combined package listed for both

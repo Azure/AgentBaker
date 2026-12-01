@@ -22,7 +22,7 @@ type windowsPISVersions struct {
 }
 
 func configureWindowsPISBinaries(_ context.Context, cluster *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
-	versions, err := windowsPISPackageVersions(cluster)
+	versions, err := windowsPISPackageVersions(cluster, nbc.AgentPoolProfile.Distro)
 	if err != nil {
 		return err
 	}
@@ -37,7 +37,7 @@ func configureWindowsPISBinaries(_ context.Context, cluster *Cluster, nbc *datam
 	return nil
 }
 
-func windowsPISPackageVersions(cluster *Cluster) (windowsPISVersions, error) {
+func windowsPISPackageVersions(cluster *Cluster, distro datamodel.Distro) (windowsPISVersions, error) {
 	if cluster == nil || cluster.Model == nil || cluster.Model.Properties == nil || cluster.Model.Properties.CurrentKubernetesVersion == nil {
 		return windowsPISVersions{}, fmt.Errorf("Windows PIS version selection requires the cluster's current Kubernetes version")
 	}
@@ -46,10 +46,11 @@ func windowsPISPackageVersions(cluster *Cluster) (windowsPISVersions, error) {
 		components.GetExpectedPackageVersions("containerd", "windows", "ws2022"),
 		components.GetExpectedPackageVersions("containerd", "windows", "ws2025"),
 		*cluster.Model.Properties.CurrentKubernetesVersion,
+		distro,
 	)
 }
 
-func selectWindowsPISVersions(kubernetes, containerd2022, containerd2025 []string, clusterVersion string) (windowsPISVersions, error) {
+func selectWindowsPISVersions(kubernetes, containerd2022, containerd2025 []string, clusterVersion string, distro datamodel.Distro) (windowsPISVersions, error) {
 	var result windowsPISVersions
 	controlPlane, err := semver.StrictNewVersion(components.RemoveLeadingV(clusterVersion))
 	if err != nil {
@@ -59,10 +60,7 @@ func selectWindowsPISVersions(kubernetes, containerd2022, containerd2025 []strin
 	seen := map[string]bool{}
 	for _, raw := range kubernetes {
 		v, err := semver.StrictNewVersion(components.RemoveLeadingV(raw))
-		// Windows 2025 requires 1.32+. Kubelets must not be a newer minor than the API server,
-		// or more than three minors behind it. Newer patches in the same minor are allowed.
-		if err != nil || v.Major() != controlPlane.Major() || v.Minor() < 32 || v.Prerelease() != "" ||
-			v.Minor() > controlPlane.Minor() || controlPlane.Minor()-v.Minor() > 3 {
+		if err != nil || !windowsKubernetesVersionSupported(distro, v) || !windowsKubeletVersionCompatible(controlPlane, v) {
 			continue
 		}
 		key := fmt.Sprintf("%d.%d.%d", v.Major(), v.Minor(), v.Patch())
@@ -85,7 +83,7 @@ func selectWindowsPISVersions(kubernetes, containerd2022, containerd2025 []strin
 		}
 	}
 	if result.baseKubernetes == "" {
-		return result, fmt.Errorf("components.json must contain two distinct Windows Kubernetes versions in the same or adjacent supported minors compatible with control plane %s", controlPlane)
+		return result, fmt.Errorf("components.json must contain two distinct Windows Kubernetes versions in the same or adjacent supported minors for %s compatible with control plane %s", distro, controlPlane)
 	}
 
 	supported2025 := map[string]bool{}
@@ -114,7 +112,7 @@ func selectWindowsPISVersions(kubernetes, containerd2022, containerd2025 []strin
 }
 
 func customizeWindowsPISBinaries(ctx context.Context, s *Scenario) error {
-	versions, err := windowsPISPackageVersions(s.Runtime.Cluster)
+	versions, err := windowsPISPackageVersions(s.Runtime.Cluster, s.VHD.Distro)
 	if err != nil {
 		return err
 	}
