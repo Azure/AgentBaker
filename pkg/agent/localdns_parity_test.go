@@ -90,8 +90,8 @@ func localDNSCorefileParityProfiles() map[string]*datamodel.LocalDNSProfile {
 					CacheDurationInSeconds:        to.Int32Ptr(60),
 					ServeStaleDurationInSeconds:   to.Int32Ptr(30),
 					ServeStale:                    "Verify",
-					FailfastAllUnhealthyUpstreams: to.BoolPtr(false),
-					HealthCheck:                   &datamodel.LocalDNSHealthCheck{Duration: to.StringPtr("1s")},
+					FailfastAllUnhealthyUpstreams: new(false),
+					HealthCheck:                   &datamodel.LocalDNSHealthCheck{Duration: new("1s")},
 				},
 				"fabrikam.internal": {
 					ForwardDestination:          "VnetDNS",
@@ -113,8 +113,8 @@ func localDNSCorefileParityProfiles() map[string]*datamodel.LocalDNSProfile {
 					CacheDurationInSeconds:        to.Int32Ptr(900),
 					ServeStaleDurationInSeconds:   to.Int32Ptr(300),
 					ServeStale:                    "Verify",
-					FailfastAllUnhealthyUpstreams: to.BoolPtr(true),
-					HealthCheck:                   &datamodel.LocalDNSHealthCheck{Duration: to.StringPtr("2s"), Domain: to.StringPtr("kube.contoso.com")},
+					FailfastAllUnhealthyUpstreams: new(true),
+					HealthCheck:                   &datamodel.LocalDNSHealthCheck{Duration: new("2s"), Domain: new("kube.contoso.com")},
 					ServeStalePolicy:              "PreferPositive",
 				},
 				"cluster.local": {
@@ -151,11 +151,11 @@ func localDNSCorefileParityEveryField() *datamodel.LocalDNSOverrides {
 		CacheDurationInSeconds:        to.Int32Ptr(1800),
 		ServeStaleDurationInSeconds:   to.Int32Ptr(600),
 		ServeStale:                    "Immediate",
-		FailfastAllUnhealthyUpstreams: to.BoolPtr(true),
+		FailfastAllUnhealthyUpstreams: new(true),
 		HealthCheck: &datamodel.LocalDNSHealthCheck{
-			Duration: to.StringPtr("500ms"),
-			NoRec:    to.BoolPtr(true),
-			Domain:   to.StringPtr("health.contoso.com"),
+			Duration: new("500ms"),
+			NoRec:    new(true),
+			Domain:   new("health.contoso.com"),
 		},
 		ServeStalePolicy: "PreferPositive",
 	}

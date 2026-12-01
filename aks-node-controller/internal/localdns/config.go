@@ -390,7 +390,7 @@ func writeCorefile(path string, corefile string) error {
 		os.Remove(tmpPath)
 		return fmt.Errorf("closing temp file: %w", err)
 	}
-	if err := os.Chmod(tmpPath, 0644); err != nil {
+	if err := os.Chmod(tmpPath, 0644); err != nil { //nolint:gosec // matches the baked and served Corefiles CSE and localdns.sh write
 		os.Remove(tmpPath)
 		return fmt.Errorf("chmod temp file: %w", err)
 	}

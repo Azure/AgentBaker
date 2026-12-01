@@ -117,7 +117,7 @@ func nodeAgentPoolNameFromNBCCmd(src Sources) (string, error) {
 // labelValueFromCSV extracts a label value from a comma-separated "key=value" list.
 // KUBELET_NODE_LABELS may repeat a key; the values agree, so the first match wins.
 func labelValueFromCSV(labels string, key string) string {
-	for _, pair := range strings.Split(labels, ",") {
+	for pair := range strings.SplitSeq(labels, ",") {
 		k, v, ok := strings.Cut(strings.TrimSpace(pair), "=")
 		if !ok {
 			continue
@@ -155,7 +155,7 @@ func coreDNSServiceIPFromBootstrapCorefiles(vars map[string]string) (string, err
 // coreDNSServiceIPFromCorefile returns the forward target of the cluster.local server block.
 func coreDNSServiceIPFromCorefile(corefile string) string {
 	inClusterLocalBlock := false
-	for _, line := range strings.Split(corefile, "\n") {
+	for line := range strings.SplitSeq(corefile, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasSuffix(trimmed, "{") && strings.HasPrefix(trimmed, "cluster.local:") {
 			inClusterLocalBlock = true
@@ -213,7 +213,7 @@ func includeHostsPluginForCorefile(profile *aksnodeconfigv1.LocalDnsProfile, src
 
 // corefileHasHostsPlugin reports whether a Corefile loads the hosts plugin from hostsPath.
 func corefileHasHostsPlugin(corefile string, hostsPath string) bool {
-	for _, line := range strings.Split(corefile, "\n") {
+	for line := range strings.SplitSeq(corefile, "\n") {
 		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "hosts" && fields[1] == hostsPath {
 			return true
 		}
