@@ -135,6 +135,184 @@ Describe 'NVIDIA Fabric Manager startup timeout'
     End
 End
 
+Describe 'image pre-pull integration'
+    Include "./parts/linux/cloud-init/artifacts/cse_helpers.sh"
+
+    setup() {
+        unset ENABLE_NETWORKING_IMAGE_CACHE
+        ANC_IMAGE_CACHE_MODE=json
+        ANC_IMAGE_CACHE_INPUT='/opt/azure/config with spaces.json'
+        ANC_SELECTED_BIN_PATH=/opt/azure/containers/selected-anc
+        SYSTEMD_TEST_EXIT=0
+        TEST_EVENTS_DIR="${TMPDIR:?}/image-cache-events-${BASHPID}-${RANDOM}"
+        mkdir -p "${TEST_EVENTS_DIR}" || return 1
+        EVENTS_LOGGING_DIR="${TEST_EVENTS_DIR}/"
+    }
+
+    cleanup() {
+        [ -n "${TEST_EVENTS_DIR:-}" ] || return 0
+        rm -f -- "${TEST_EVENTS_DIR}"/*.json
+        rmdir -- "${TEST_EVENTS_DIR}"
+    }
+
+    launch_and_read_events() {
+        prepullImages
+        local event
+        for event in "${TEST_EVENTS_DIR}"/*.json; do
+            [ -f "${event}" ] || continue
+            jq -c '{TaskName, Message}' "${event}"
+        done
+    }
+
+    timeout() {
+        printf 'timeout:%s\n' "$*"
+        shift 3
+        "$@"
+    }
+
+    systemd-run() {
+        printf 'systemd-run:%s\n' "$*"
+        printf 'context:%s:%s\n' \
+            "$(printenv ANC_IMAGE_CACHE_MODE)" \
+            "$(printenv ANC_IMAGE_CACHE_INPUT)"
+        return "${SYSTEMD_TEST_EXIT}"
+    }
+
+    BeforeEach 'setup'
+    AfterEach 'cleanup'
+
+    Describe 'launch outcome events'
+        Parameters
+            0   "AKS.CSE.prepullImages.launchSucceeded" "ANC async image pre-pull launched"
+            7   "AKS.CSE.prepullImages.launchFailed"    "exit 7"
+            124 "AKS.CSE.prepullImages.launchFailed"    "exit 124"
+        End
+
+        It "records the launch outcome for exit $1 without failing provisioning"
+            SYSTEMD_TEST_EXIT="$1"
+            When call launch_and_read_events
+            The output should include "\"TaskName\":\"$2\""
+            The output should include "$3"
+            The status should be success
+        End
+    End
+
+    Describe 'event logging failure'
+        Parameters
+            0
+            7
+        End
+
+        It "remains fail-open when event logging fails after launch exit $1"
+            SYSTEMD_TEST_EXIT="$1"
+            logs_to_events() {
+                echo "event-write-failed" >&2
+                return 1
+            }
+
+            When call prepullImages
+            The output should include 'systemd-run:'
+            The stderr should include 'event-write-failed'
+            The status should be success
+        End
+    End
+
+    It 'places launch after the containerd health check and before kubelet setup'
+        ordering_is_valid() {
+            containerd_line="$(grep -n 'checkServiceHealth containerd' parts/linux/cloud-init/artifacts/cse_main.sh | cut -d: -f1)"
+            prepull_line="$(grep -n '^    logs_to_events "AKS.CSE.prepullImages.launch" prepullImages || true$' parts/linux/cloud-init/artifacts/cse_main.sh | cut -d: -f1)"
+            kubelet_line="$(grep -n 'logs_to_events "AKS.CSE.ensureKubelet"' parts/linux/cloud-init/artifacts/cse_main.sh | cut -d: -f1)"
+            [ "${containerd_line}" -lt "${prepull_line}" ] && [ "${prepull_line}" -lt "${kubelet_line}" ]
+        }
+
+        When call ordering_is_valid
+        The status should be success
+    End
+
+    It 'launches the selected ANC independently with the JSON bootstrap context'
+        When call prepullImages
+        The output should include '/opt/azure/containers/selected-anc prepull-images --source image-cache'
+        The output should include '--unit=aks-image-prefetch'
+        The output should include '--property=Type=exec'
+        The output should include '--property=ExecStartPre='
+        The output should include 'systemctl is-active --quiet containerd.service'
+        The output should include '--property=RuntimeMaxSec=330'
+        The output should include '--property=TimeoutStopSec=10'
+        The output should include '--property=KillMode=control-group'
+        The output should include 'context:json:/opt/azure/config with spaces.json'
+        The output should not include '--setenv=ENABLE_NETWORKING_IMAGE_CACHE'
+        The output should not include '--wait'
+        The output should not include '--scope'
+        The output should not include '--pipe'
+        The output should include 'async image pre-pull launched'
+        The output should include 'image-cache-status.json'
+        The status should be success
+    End
+
+    It 'preserves NBC provisioning precedence in the worker context'
+        ANC_IMAGE_CACHE_MODE=nbc
+        ANC_IMAGE_CACHE_INPUT=/opt/azure/containers/nbc.sh
+        When call prepullImages
+        The output should include 'context:nbc:/opt/azure/containers/nbc.sh'
+        The output should include 'async image pre-pull launched'
+        The status should be success
+    End
+
+    It 'forwards runtime and registry environment without putting values in arguments'
+        export HTTP_PROXY='http://proxy.example:3128'
+        export SSL_CERT_FILE='/etc/custom certificates.pem'
+        export CONTAINERD_SOCKET=/run/containerd/custom.sock
+        When call prepullImages
+        The output should include '--setenv=HTTP_PROXY'
+        The output should include '--setenv=SSL_CERT_FILE'
+        The output should include '--setenv=CONTAINERD_SOCKET'
+        The output should not include 'proxy.example'
+        The output should not include 'custom certificates.pem'
+        The output should not include '--setenv=INVOCATION_ID'
+        The output should not include '--setenv=KUBELET_CLIENT_KEY'
+        The status should be success
+    End
+
+    It 'remains fail-open when the service cannot start'
+        SYSTEMD_TEST_EXIT=7
+        When call prepullImages
+        The output should include 'launch failed or timed out'
+        The output should include 'continuing (fail-open)'
+        The output should not include 'async image pre-pull launched'
+        The status should be success
+    End
+
+    It 'bounds service launch without falling back to synchronous prefetch'
+        SYSTEMD_TEST_EXIT=124
+        When call prepullImages
+        The output should include 'timeout:--signal=TERM --kill-after=2s 15s systemd-run'
+        The output should include 'continuing (fail-open)'
+        The output should not include 'async image pre-pull launched'
+        The status should be success
+    End
+
+    It 'makes no invocation in classic provisioning despite an enabled flag'
+        ANC_IMAGE_CACHE_MODE=
+        When call prepullImages
+        The output should be blank
+        The status should be success
+    End
+
+    Describe 'ignores explicit legacy flags'
+        Parameters
+            true
+            false
+        End
+        It "launches by default with legacy flag $1 without forwarding it"
+            ENABLE_NETWORKING_IMAGE_CACHE="$1"
+            When call prepullImages
+            The output should include 'prepull-images --source image-cache'
+            The output should not include '--setenv=ENABLE_NETWORKING_IMAGE_CACHE'
+            The status should be success
+        End
+    End
+End
+
 Describe 'proxy environment exports'
     setup() {
         unset HTTP_PROXY http_proxy HTTPS_PROXY https_proxy NO_PROXY no_proxy

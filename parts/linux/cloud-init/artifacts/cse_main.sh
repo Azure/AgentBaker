@@ -636,6 +636,8 @@ function nodePrep {
         checkServiceHealth secure-tls-bootstrap || true
     fi
 
+    logs_to_events "AKS.CSE.prepullImages.launch" prepullImages || true
+
     # Runs before ensureKubelet so the KMPP node label is in --node-labels at kubelet startup.
     if [ "${ENABLE_KMPP}" = "true" ]; then
         logs_to_events "AKS.CSE.configureKMPP" configureKMPP || exit $?
