@@ -35,13 +35,13 @@ jobs:
           if (-not (Test-Path coverage)) { New-Item -ItemType Directory -Force coverage | Out-Null }
           Install-Module -Name powershell-yaml -Scope CurrentUser -Force
 
-      - name: Perform a Pester test from the parts/windows/*.tests.ps1 file
+      - name: Perform Pester tests for Windows provisioning and E2E validators
         if: (!cancelled())
         shell: pwsh
         run: |
 
           $config = New-PesterConfiguration
-          $config.Run.Path = "parts/windows/"
+          $config.Run.Path = @("parts/windows/", "e2e/scenario/windows_pis_binaries.tests.ps1")
           $config.Run.PassThru = $true
           #$config.CodeCoverage.CoveragePercentTarget = 80
           $config.CodeCoverage.OutputPath = "coverage/parts_windows.xml"

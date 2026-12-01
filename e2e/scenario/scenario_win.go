@@ -558,7 +558,7 @@ var _ = Register(&Scenario{
 
 var _ = Register(&Scenario{
 	Name:        "Windows2022_VHDCaching",
-	Description: "VHD Caching with the containerd restart plugin disabled",
+	Description: "VHD caching preserves customer-updated Kubernetes, containerd and hcsshim binaries through NodePrep",
 	Config: Config{
 		Cluster:    ClusterAzureNetwork,
 		VHD:        config.VHDWindows2022Containerd, // gen1 is default for windows 2022
@@ -570,9 +570,11 @@ var _ = Register(&Scenario{
 			// Therefore, tests may incorrectly pass more often than they fail in these cases.
 			vmss.SKU.Capacity = to.Ptr[int64](2)
 		},
-		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
+		BootstrapConfigMutator: configureWindowsPISBinaries,
+		PISCustomizationScript: customizeWindowsPISBinaries,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
+				validateWindowsPISBinaries(ctx, s),
 				ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
 				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2022-containerd"),
 				ValidateWindowsProductName(ctx, s, "Windows Server 2022 Datacenter"),
@@ -591,7 +593,7 @@ var _ = Register(&Scenario{
 
 var _ = Register(&Scenario{
 	Name:        "Windows2025Gen2_VHDCaching",
-	Description: "VHD Caching with the containerd restart plugin disabled - Windows Server 2025 Gen2",
+	Description: "Windows Server 2025 VHD caching preserves customer-updated Kubernetes, containerd and hcsshim binaries through NodePrep",
 	Config: Config{
 		Cluster:    ClusterAzureNetwork,
 		VHD:        config.VHDWindows2025Gen2,
@@ -599,11 +601,11 @@ var _ = Register(&Scenario{
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			vmss.SKU.Capacity = to.Ptr[int64](2)
 		},
-		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
-			return Windows2025BootstrapConfigMutator(configuration)
-		},
+		BootstrapConfigMutator: configureWindowsPISBinaries,
+		PISCustomizationScript: customizeWindowsPISBinaries,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
+				validateWindowsPISBinaries(ctx, s),
 				ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
 				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2025-gen2"),
 				ValidateWindowsProductName(ctx, s, "Windows Server 2025 Datacenter"),

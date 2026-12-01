@@ -97,6 +97,32 @@ the running daemon with `ctr plugins list`. They require a healthy CRI plugin
 and reject both the containerd 1.x and 2.x restart plugins. This checks that
 the plugin is disabled in the running daemon, not just in its config file.
 
+### Windows PIS binary customization
+
+`Windows2022_VHDCaching` and `Windows2025Gen2_VHDCaching` bake Kubernetes
+1.33.1 and DALEC containerd/hcsshim selected by the stock containerd 2.0.4-azure.1
+URL. After BasePrep, their PIS customization script installs a newer Kubernetes
+1.33 patch selected from the Windows entries in `components.json`, plus containerd and hcsshim from
+the cached combined containerd 2.0.4-azure.1 archive. Installing that archive
+directly deliberately bypasses BasePrep's DALEC substitution, giving the customer
+different runtime binaries without downloading another installer. This runtime
+customization is a rollback; the Kubernetes customization is a patch upgrade.
+
+The script requires the BasePrep marker, checks the baked kubelet version, and
+requires kubelet, kubectl, containerd and the runhcs shim to have different
+SHA-256 hashes after customization. It saves the customized hashes in
+`C:\AzureData\pis-binaries.json` before image capture. On the new node, the
+validator requires NodePrep completion, the BasePrep-skip log entry, and identical
+customized hashes, even though provisioning still requests the original packages.
+Existing node readiness, Windows workload and runtime checks still run.
+
+Use a Windows VHD with this branch's CSE scripts and cached Kubernetes, combined
+containerd and DALEC packages. Missing or ambiguous customization installers
+fail explicitly; the customization script never downloads a replacement.
+This exercises the two-VM prepared-image lifecycle,
+not the PIS resource API. Hash equality checks binary contents, not whether an
+identical file was rewritten.
+
 ### PIS GPU coverage
 
 `Ubuntu2404_ManagedGPU_VHDCaching` and `AzureLinuxV3_ManagedGPU_VHDCaching`
