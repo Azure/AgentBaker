@@ -3,6 +3,10 @@ package scenario
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Azure/agentbaker/e2e/config"
@@ -48,6 +52,50 @@ func TestValidateRootSlices(t *testing.T) {
 			}
 			for _, message := range tt.wantErr {
 				require.ErrorContains(t, err, message)
+			}
+		})
+	}
+}
+
+func TestListPopulatedRootSlices(t *testing.T) {
+	tests := []struct {
+		name    string
+		v1      bool
+		files   map[string]string
+		wantErr bool
+	}{
+		{name: "absent extra slice"},
+		{name: "empty extra slice", files: map[string]string{"azure.slice/cgroup.events": "populated 0\nfrozen 0\n"}},
+		{name: "populated extra slice", files: map[string]string{"azure.slice/cgroup.events": "populated 1\nfrozen 0\n"}, wantErr: true},
+		{name: "missing events", files: map[string]string{"azure.slice/cgroup.procs": ""}, wantErr: true},
+		{name: "invalid events", files: map[string]string{"azure.slice/cgroup.events": "frozen 0\n"}, wantErr: true},
+		{name: "v1 empty descendants", v1: true, files: map[string]string{"azure.slice/cgroup.procs": "", "azure.slice/extensions.slice/cgroup.procs": ""}},
+		{name: "v1 populated descendant", v1: true, files: map[string]string{"azure.slice/cgroup.procs": "", "azure.slice/extensions.slice/cgroup.procs": "123\n"}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			hierarchy := root
+			if tt.v1 {
+				hierarchy = filepath.Join(root, "systemd")
+				require.NoError(t, os.Mkdir(hierarchy, 0o700))
+			} else {
+				require.NoError(t, os.WriteFile(filepath.Join(root, "cgroup.controllers"), nil, 0o600))
+			}
+			for name, content := range tt.files {
+				path := filepath.Join(hierarchy, name)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			}
+			script := strings.ReplaceAll(listPopulatedRootSlicesScript, "/sys/fs/cgroup", root)
+			output, err := exec.CommandContext(t.Context(), "bash", "-c", script).CombinedOutput()
+			if err == nil {
+				err = validateRootSlices(string(output))
+			}
+			if tt.wantErr {
+				require.Error(t, err, "%s", output)
+			} else {
+				require.NoError(t, err, "%s", output)
 			}
 		})
 	}
