@@ -144,8 +144,7 @@ Describe 'image pre-pull integration'
         ANC_IMAGE_CACHE_INPUT='/opt/azure/config with spaces.json'
         ANC_SELECTED_BIN_PATH=/opt/azure/containers/selected-anc
         SYSTEMD_TEST_EXIT=0
-        TEST_EVENTS_DIR="${TMPDIR:?}/image-cache-events-${BASHPID}-${RANDOM}"
-        mkdir -p "${TEST_EVENTS_DIR}" || return 1
+        TEST_EVENTS_DIR="$(mktemp -d)" || return 1
         EVENTS_LOGGING_DIR="${TEST_EVENTS_DIR}/"
     }
 
