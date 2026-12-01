@@ -1092,6 +1092,24 @@ var _ = Describe("getLinuxNodeCSECommand", func() {
 		Expect(vars["OUTBOUND_COMMAND"]).To(BeEmpty())
 	})
 
+	It("should probe mcr.microsoft.com in the outbound check for public cloud", func() {
+		cseCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+
+		vars := decodeCSEVars(cseCmd)
+		Expect(vars["OUTBOUND_COMMAND"]).To(Equal("curl -v --insecure --proxy-insecure https://mcr.microsoft.com/v2/"))
+	})
+
+	It("should probe mcr.azure.cn in the outbound check for Azure China", func() {
+		cloudSpec := *baseConfig.CloudSpecConfig
+		cloudSpec.CloudName = datamodel.AzureChinaCloud
+		baseConfig.CloudSpecConfig = &cloudSpec
+
+		cseCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+
+		vars := decodeCSEVars(cseCmd)
+		Expect(vars["OUTBOUND_COMMAND"]).To(Equal("curl -v --insecure --proxy-insecure https://mcr.azure.cn/v2/"))
+	})
+
 	It("should handle private egress configuration", func() {
 		baseConfig.ContainerService.Properties.SecurityProfile = &datamodel.SecurityProfile{
 			PrivateEgress: &datamodel.PrivateEgress{
