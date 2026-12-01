@@ -298,6 +298,46 @@ func TestImageCacheRejectsUnprovenPullSuccess(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestImageCachePreservesHelperPhaseTimings(t *testing.T) {
+	for _, failure := range []bool{false, true} {
+		t.Run(fmt.Sprint("failure=", failure), func(t *testing.T) {
+			app := imageCacheTestApp(t)
+			ref := "registry.example/network:v1"
+			timings := &imageCachePullTimings{
+				Download: time.Second, PullAndUnpack: 2 * time.Second,
+				Unpack: time.Second, UnpackObserved: true,
+				Verification: time.Millisecond, Total: 4 * time.Second,
+			}
+			output := imageCachePullOutput{
+				Reference: ref, Digest: "sha256:example", Snapshotter: "overlayfs",
+				Outcome: "pulled", Timings: timings,
+			}
+			exit := "exit 0\n"
+			if failure {
+				output.Outcome = imageCacheFailed
+				exit = "echo 'injected unpack failure' >&2\nexit 1\n"
+			}
+			data, err := json.Marshal(output)
+			require.NoError(t, err)
+			app.imageFetcherPath = filepath.Join(t.TempDir(), "image-fetcher")
+			require.NoError(t, os.WriteFile(app.imageFetcherPath,
+				[]byte("#!/bin/sh\nprintf '%s\\n' '"+string(data)+"'\n"+exit), 0o700))
+			results, err := app.pullImageCacheImages(context.Background(), []imageCacheEntry{{Reference: ref}})
+			require.Equal(t, failure, err != nil)
+			require.Len(t, results, 1)
+			require.Equal(t, timings, results[0].Timings)
+			if failure {
+				require.Equal(t, imageCacheFailed, results[0].Outcome)
+				require.Contains(t, results[0].Error, "injected unpack failure")
+			} else {
+				require.Equal(t, "pulled", results[0].Outcome)
+			}
+			app.finishImageCacheStatus(imageCacheStatus{Images: results}, err)
+			require.Equal(t, timings, readImageCacheStatus(t, app).Images[0].Timings)
+		})
+	}
+}
+
 func TestImageCacheClassicSkipsBeforeRequests(t *testing.T) {
 	app := imageCacheTestApp(t)
 	t.Setenv("ENABLE_NETWORKING_IMAGE_CACHE", "true")

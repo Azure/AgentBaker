@@ -67,10 +67,22 @@ type imageCacheConfig struct {
 }
 
 type imageCachePullOutput struct {
-	Reference   string `json:"reference"`
-	Digest      string `json:"digest"`
-	Snapshotter string `json:"snapshotter"`
-	Outcome     string `json:"outcome"`
+	Reference   string                 `json:"reference"`
+	Digest      string                 `json:"digest"`
+	Snapshotter string                 `json:"snapshotter"`
+	Outcome     string                 `json:"outcome"`
+	Timings     *imageCachePullTimings `json:"timings,omitempty"`
+}
+
+type imageCachePullTimings struct {
+	Config         time.Duration `json:"config"`
+	CacheCheck     time.Duration `json:"cacheCheck"`
+	Download       time.Duration `json:"download"`
+	PullAndUnpack  time.Duration `json:"pullAndUnpack"`
+	Unpack         time.Duration `json:"unpack"`
+	UnpackObserved bool          `json:"unpackObserved"`
+	Verification   time.Duration `json:"verification"`
+	Total          time.Duration `json:"total"`
 }
 
 type imageCacheImageResult struct {
@@ -338,6 +350,15 @@ func (a *App) pullImageCacheImages(ctx context.Context, images []imageCacheEntry
 				pullCtx, cancel := context.WithTimeout(ctx, imageCachePullTimeout)
 				output, err := a.pullImageCacheImage(pullCtx, images[index].Reference)
 				cancel()
+				if output.Reference == images[index].Reference && output.Timings != nil {
+					results[index].Timings = output.Timings
+					slog.Info("image pre-pull phase timings",
+						"image", output.Reference, "download", output.Timings.Download,
+						"pullAndUnpack", output.Timings.PullAndUnpack,
+						"unpack", output.Timings.Unpack, "unpackObserved", output.Timings.UnpackObserved,
+						"verification", output.Timings.Verification, "total", output.Timings.Total,
+						"success", err == nil)
+				}
 				if err != nil {
 					results[index].Error = err.Error()
 				} else {
@@ -400,6 +421,10 @@ func (a *App) execImageCachePuller(ctx context.Context, reference string) (image
 	}
 	data, err := exec.CommandContext(ctx, path, "pull-image", "--image", reference).Output()
 	if err != nil {
+		var failed imageCachePullOutput
+		if json.Unmarshal(data, &failed) == nil && failed.Reference == reference {
+			result = failed
+		}
 		var exitError *exec.ExitError
 		if errors.As(err, &exitError) {
 			return result, fmt.Errorf("image-fetcher failed: %w: %s", err, strings.TrimSpace(string(exitError.Stderr)))

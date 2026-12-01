@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"time"
 
 	containerd "github.com/containerd/containerd/v2/client"
 	"github.com/containerd/containerd/v2/core/content"
@@ -17,10 +18,11 @@ import (
 )
 
 type pullImageResult struct {
-	Reference   string `json:"reference"`
-	Digest      string `json:"digest"`
-	Snapshotter string `json:"snapshotter"`
-	Outcome     string `json:"outcome"`
+	Reference   string            `json:"reference"`
+	Digest      string            `json:"digest"`
+	Snapshotter string            `json:"snapshotter"`
+	Outcome     string            `json:"outcome"`
+	Timings     *imagePullTimings `json:"timings,omitempty"`
 }
 
 type imagePullClient interface {
@@ -29,7 +31,22 @@ type imagePullClient interface {
 }
 
 func pullAndUnpackImage(ctx context.Context, client *containerd.Client, ref string) (pullImageResult, error) {
+	start := time.Now()
+	ctx, observer, finish := startImagePullTiming(ctx)
+	result, err := pullAndUnpackImageObserved(ctx, client, ref, observer)
+	finish()
+	result.Reference = ref
+	result.Timings = observer.result(start)
+	if err != nil {
+		result.Outcome = "failed"
+	}
+	return result, err
+}
+
+func pullAndUnpackImageObserved(ctx context.Context, client *containerd.Client, ref string, observer *imagePullTimingObserver) (pullImageResult, error) {
+	start := time.Now()
 	data, err := effectiveContainerdConfig(ctx)
+	observer.timings.Config = time.Since(start)
 	if err != nil {
 		return pullImageResult{}, err
 	}
@@ -40,6 +57,7 @@ func pullAndUnpackImage(ctx context.Context, client *containerd.Client, ref stri
 	platform := platforms.Normalize(platforms.DefaultSpec())
 	platform.OS, platform.Architecture = "linux", runtime.GOARCH
 	matcher := platforms.OnlyStrict(platform)
+	start = time.Now()
 	image, getErr := client.GetImage(ctx, ref)
 	outcome := "cache-hit"
 	if getErr == nil {
@@ -48,56 +66,80 @@ func pullAndUnpackImage(ctx context.Context, client *containerd.Client, ref stri
 			err = checkImageContent(ctx, client.ContentStore(), image.Target(), matcher)
 		}
 	}
+	observer.timings.CacheCheck = time.Since(start)
 	if getErr != nil || err != nil {
 		resolver, resolverErr := registryResolverFromConfig(ctx, data)
 		if resolverErr != nil {
 			return pullImageResult{}, resolverErr
 		}
-		image, err = fetchAndPullImage(ctx, client, ref, matcher, snapshotter, resolver)
+		image, err = fetchAndPullImage(ctx, client, ref, matcher, snapshotter, resolver, observer)
 		if err != nil {
 			return pullImageResult{}, err
 		}
 		outcome = "pulled"
 	}
+	start = time.Now()
 	unpacked, err := image.IsUnpacked(ctx, snapshotter)
+	observer.timings.Verification += time.Since(start)
 	if err != nil {
 		return pullImageResult{}, fmt.Errorf("checking CRI snapshots: %w", err)
 	}
 	if !unpacked {
-		if err = image.Unpack(ctx, snapshotter); err != nil {
+		start = time.Now()
+		err = image.Unpack(ctx, snapshotter)
+		observer.observeUnpack(start, time.Now())
+		if err != nil {
 			return pullImageResult{}, fmt.Errorf("unpacking cached image: %w", err)
 		}
 		outcome = "unpacked"
 	}
-	if err = validateImagePlatform(ctx, image, platform); err != nil {
-		return pullImageResult{}, err
-	}
-	if err = checkImageContent(ctx, client.ContentStore(), image.Target(), matcher); err != nil {
-		return pullImageResult{}, fmt.Errorf("validating complete image content: %w", err)
-	}
-	unpacked, err = image.IsUnpacked(ctx, snapshotter)
+	start = time.Now()
+	err = verifyPulledImage(ctx, client, image, platform, matcher, snapshotter)
+	observer.timings.Verification += time.Since(start)
 	if err != nil {
-		return pullImageResult{}, fmt.Errorf("checking final CRI snapshotter %q: %w", snapshotter, err)
-	}
-	if !unpacked {
-		return pullImageResult{}, fmt.Errorf("image is not ready in CRI snapshotter %q", snapshotter)
+		return pullImageResult{}, err
 	}
 	return pullImageResult{Reference: ref, Digest: image.Target().Digest.String(), Snapshotter: snapshotter, Outcome: outcome}, nil
 }
 
+func verifyPulledImage(
+	ctx context.Context, client *containerd.Client, image containerd.Image,
+	platform ocispec.Platform, matcher platforms.MatchComparer, snapshotter string,
+) error {
+	if err := validateImagePlatform(ctx, image, platform); err != nil {
+		return err
+	}
+	if err := checkImageContent(ctx, client.ContentStore(), image.Target(), matcher); err != nil {
+		return fmt.Errorf("validating complete image content: %w", err)
+	}
+	unpacked, err := image.IsUnpacked(ctx, snapshotter)
+	if err != nil {
+		return fmt.Errorf("checking final CRI snapshotter %q: %w", snapshotter, err)
+	}
+	if !unpacked {
+		return fmt.Errorf("image is not ready in CRI snapshotter %q", snapshotter)
+	}
+	return nil
+}
+
 func fetchAndPullImage(
-	ctx context.Context, client imagePullClient, ref string, matcher platforms.MatchComparer, snapshotter string, resolver remotes.Resolver,
+	ctx context.Context, client imagePullClient, ref string, matcher platforms.MatchComparer, snapshotter string, resolver remotes.Resolver, observer *imagePullTimingObserver,
 ) (containerd.Image, error) {
 	// Pull's unpacker can skip compressed blobs when their snapshots already exist.
-	if _, err := client.Fetch(ctx, ref, containerd.WithPlatformMatcher(matcher), containerd.WithResolver(resolver)); err != nil {
+	start := time.Now()
+	_, err := client.Fetch(ctx, ref, containerd.WithPlatformMatcher(matcher), containerd.WithResolver(resolver))
+	observer.timings.Download = time.Since(start)
+	if err != nil {
 		return nil, fmt.Errorf("fetching complete image content: %w", err)
 	}
+	start = time.Now()
 	image, err := client.Pull(ctx, ref,
 		containerd.WithResolver(resolver),
 		containerd.WithPlatformMatcher(matcher),
 		containerd.WithPullSnapshotter(snapshotter),
 		containerd.WithPullUnpack,
 	)
+	observer.timings.PullAndUnpack = time.Since(start)
 	if err != nil {
 		return nil, fmt.Errorf("pulling and unpacking image: %w", err)
 	}

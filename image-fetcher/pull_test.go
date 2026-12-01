@@ -124,7 +124,11 @@ func TestFetchAndPullRepairsMissingNativeContent(t *testing.T) {
 					return containerd.NewImageWithPlatform(nil, images.Image{Target: target}, matcher), nil
 				},
 			}
-			image, err := fetchAndPullImage(ctx, client, "test/image:tag", matcher, "overlayfs", resolver)
+			observer := &imagePullTimingObserver{}
+			image, err := fetchAndPullImage(ctx, client, "test/image:tag", matcher, "overlayfs", resolver, observer)
+			if observer.timings.Download <= 0 || (observer.timings.PullAndUnpack > 0) != (failure != "fetch") {
+				t.Fatalf("phase timings do not match attempted operations: %+v", observer.timings)
+			}
 			if !fetched || pulled != (failure != "fetch") {
 				t.Fatalf("unexpected fetch/pull sequence: fetched=%t pulled=%t", fetched, pulled)
 			}

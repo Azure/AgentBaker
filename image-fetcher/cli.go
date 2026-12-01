@@ -52,10 +52,7 @@ func newCommand() *cli.Command {
 					}
 					return withContainerd(ctx, func(ctx context.Context, client *containerd.Client) error {
 						result, err := pullAndUnpackImage(ctx, client, cmd.String("image"))
-						if err != nil {
-							return err
-						}
-						return json.NewEncoder(cmd.Root().Writer).Encode(result)
+						return errors.Join(err, json.NewEncoder(cmd.Root().Writer).Encode(result))
 					})
 				},
 			},

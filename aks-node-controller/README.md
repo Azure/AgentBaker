@@ -330,6 +330,21 @@ properties, selected binary, source and trusted input identity. Its
 invocation-bound `workerOutcome` distinguishes fail-open failures
 from success; `missing` can mean a killed worker. No environment/secrets are dumped.
 
+Each image also carries optional `timings` in `image-cache-status.json`, and ANC
+logs a readable phase summary. JSON durations use nanoseconds, like the existing
+per-image `duration`: `download` measures the complete Fetch operation (including
+resolution and content-store work), `pullAndUnpack` measures the subsequent
+unchanged Pull operation, and `verification` measures readiness checks.
+`unpack` is the elapsed native unpack-attempt window observed through containerd's
+context-local spans, or the explicit local-only Unpack call. It includes layer
+availability waits and existing-snapshot checks, which may skip extraction.
+It is nested within `pullAndUnpack` on a cold pull: do not add the two together
+or interpret either as pure CPU time. `unpackObserved` distinguishes an observed
+attempt from an unobserved phase; it is not proof of new extraction. Configuration/cache
+checks and total helper time are recorded separately. Failed attempts retain
+their available timings without becoming successful; older helpers can omit
+the field. No traces are exported and global tracing configuration is unchanged.
+
 The base Packer builder exports `node-image-provenance.json` through the existing
 artifact-staging publication after cleanup and before capture. It hashes installed
 ANC, image-fetcher, CSE scripts, runtime and configuration/imports, and records

@@ -201,6 +201,7 @@ disable = true
 		t.Fatal("IMAGE_FETCHER_CRICTL is required for independent daemon policy inspection")
 	}
 	ref := sourceHost + "/test/image:tag"
+	firstSuccessfulPull := true
 	assertResult := func(want string) {
 		t.Helper()
 		result, err := pullAndUnpackImage(ctx, client, ref)
@@ -210,6 +211,29 @@ disable = true
 		if result.Outcome != want || result.Snapshotter != snapshotter || result.Digest != digest.FromBytes(manifest).String() {
 			t.Fatalf("unexpected result: %+v", result)
 		}
+		timings := result.Timings
+		if timings == nil || timings.Config <= 0 || timings.CacheCheck <= 0 ||
+			timings.Verification <= 0 || timings.Total <= 0 {
+			t.Fatalf("missing readiness phase timings: %+v", timings)
+		}
+		if want == "pulled" && (timings.Download <= 0 || timings.PullAndUnpack <= 0) {
+			t.Fatalf("cold/repair fetch and pull were not timed: %+v", timings)
+		}
+		if timings.Unpack > timings.Total || (want == "pulled" && timings.Unpack > timings.PullAndUnpack) {
+			t.Fatalf("unpack window exceeds its enclosing operation: %+v", timings)
+		}
+		if want != "pulled" && (timings.Download != 0 || timings.PullAndUnpack != 0) {
+			t.Fatalf("local operation was labeled as a download: %+v", timings)
+		}
+		if want == "cache-hit" && timings.UnpackObserved {
+			t.Fatalf("complete cache hit was labeled as unpack: %+v", timings)
+		}
+		if (want == "unpacked" || firstSuccessfulPull) &&
+			(!timings.UnpackObserved || timings.Unpack <= 0) {
+			t.Fatalf("actual unpack was not observed: %+v", timings)
+		}
+		firstSuccessfulPull = false
+		t.Logf("result=%s phase-timings=%+v", want, timings)
 		image, err := client.GetImage(ctx, ref)
 		if err != nil {
 			t.Fatal(err)
@@ -230,8 +254,21 @@ disable = true
 		t.Logf("result=%s independent-content=complete independent-snapshotter=%s ready=true mirror=%d origin=%d", want, snapshotter, mirrorRequests.Load(), sourceRequests.Load())
 	}
 	denyRequests.Store(true)
-	if _, err := pullAndUnpackImage(ctx, client, ref); err == nil {
+	t.Setenv("CONTAINERD_SOCKET", filepath.Join(root, "c.sock"))
+	t.Setenv("CONTAINERD_NAMESPACE", "image-cache-review")
+	var failedOutput bytes.Buffer
+	command := newCommand()
+	command.Writer = &failedOutput
+	if err := command.Run(ctx, []string{"image-fetcher", "pull-image", "--image", ref}); err == nil {
 		t.Fatal("fully cold denied credentials must fail")
+	}
+	var failedResult pullImageResult
+	if err := json.Unmarshal(failedOutput.Bytes(), &failedResult); err != nil {
+		t.Fatal(err)
+	}
+	if failedResult.Outcome != "failed" || failedResult.Timings == nil ||
+		failedResult.Timings.Download <= 0 || failedResult.Timings.PullAndUnpack != 0 {
+		t.Fatalf("CLI lost failed-phase timing: %+v", failedResult)
 	}
 	contentInfo, err := client.ContentStore().ListStatuses(ctx)
 	if err != nil || len(contentInfo) != 0 {
