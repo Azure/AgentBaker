@@ -4574,11 +4574,16 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 	const waagentLogFile = "/var/log/waagent.log"
 	autoUpdateMarker := "AutoUpdate.UpdateToLatestVersion is set to False, not processing the operation"
 	extHandlerRunning := regexp.MustCompile(`ExtHandler WALinuxAgent-\S+ running as process`)
+	since := s.Runtime.VM.CreateRequestedAt
+	if !since.IsZero() {
+		logging.Logf(ctx, "Validating waagent.log entries since VMSS create request at %s", since.UTC().Format(time.RFC3339))
+	}
+	readLogCmd := "sudo " + waagentLogSinceCommand(waagentLogFile, since)
 
 	var logContents string
 	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
 		logResult, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
-			"sudo cat "+waagentLogFile, 0,
+			readLogCmd, 0,
 			"could not read waagent log")
 		if err != nil {
 			logging.Logf(ctx, "waiting for waagent log initialization: %v", err)
@@ -4609,9 +4614,9 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 	isUbuntu2204FIPS := s.VHD == config.VHDUbuntu2204FIPSContainerd ||
 		s.VHD == config.VHDUbuntu2204Gen2FIPSContainerd ||
 		s.VHD == config.VHDUbuntu2204Gen2FIPSTLContainerd
-	grepCmd := fmt.Sprintf("sudo grep 'ERROR ExtHandler' %s || true", waagentLogFile)
+	grepCmd := readLogCmd + " | grep 'ERROR ExtHandler' || true"
 	if isUbuntu2204FIPS {
-		grepCmd = fmt.Sprintf("sudo grep 'ERROR ExtHandler' %s | grep -v 'Cannot convert PFX to PEM' | grep -v 'CHAIN_ZERO' || true", waagentLogFile)
+		grepCmd = readLogCmd + " | grep 'ERROR ExtHandler' | grep -v 'Cannot convert PFX to PEM' | grep -v 'CHAIN_ZERO' || true"
 	}
 	extHandlerErrors, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
 		strings.Join([]string{
@@ -4639,6 +4644,18 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 	}
 	logging.Log(ctx, "waagent.log validation passed: WALinuxAgent running correctly with no ExtHandler errors")
 	return nil
+}
+
+// waagentLogSinceCommand prints waagent log entries written at or after since.
+// A VHD-caching image keeps the bake VM's waagent.log, so the provisioned VM
+// must not be judged by errors from the bake VM. Untimestamped lines, such as
+// tracebacks and extension output, follow the preceding timestamped entry.
+func waagentLogSinceCommand(logFile string, since time.Time) string {
+	if since.IsZero() {
+		return "cat " + logFile
+	}
+	return fmt.Sprintf(`awk -v since=%q '/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/ { keep = substr($0, 1, 19) >= since } keep' %s`,
+		since.UTC().Format("2006-01-02T15:04:05"), logFile)
 }
 
 // ValidateCollectWindowsLogsScript runs c:\k\debug\collect-windows-logs.ps1 on the node

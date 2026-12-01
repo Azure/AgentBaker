@@ -776,7 +776,7 @@ func createVMSS(
 	model armcompute.VirtualMachineScaleSet,
 	dialSSH func(context.Context, *Bastion, string, []byte) (*SSHClient, error),
 ) (*ScenarioVM, error) {
-	vm := &ScenarioVM{}
+	vm := &ScenarioVM{CreateRequestedAt: time.Now()}
 	operation, err := config.Azure.VMSS.BeginCreateOrUpdate(
 		ctx,
 		resourceGroupName,
@@ -857,6 +857,8 @@ func createVMSS(
 		PrivateIP: vm.PrivateIP,
 		VM:        vm.VM,
 		SSHClient: vm.SSHClient,
+
+		CreateRequestedAt: vm.CreateRequestedAt,
 	}, nil
 }
 

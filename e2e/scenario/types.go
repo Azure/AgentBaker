@@ -114,6 +114,8 @@ type ScenarioVM struct {
 	VM        *armcompute.VirtualMachineScaleSetVM
 	PrivateIP string
 	SSHClient *SSHClient
+	// CreateRequestedAt is the local time just before the VMSS create request.
+	CreateRequestedAt time.Time
 }
 
 // CustomDataWriteFile defines an e2e-only cloud-init write_files entry.
