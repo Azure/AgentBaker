@@ -35,12 +35,14 @@ write_files:
 
 
 # ---- hotfix-scripts: auto-generated ----
+{{if IsACL}}
 - path: /opt/azure/containers/provision.sh
   permissions: "0744"
   {{GetCloudInitFileEncodingLine}}
   owner: root
   content: {{GetVariableProperty "cloudInitData" "provisionScript" | GetCloudInitFileContent}}
 
+{{end}}
 # ---- end hotfix-scripts ----
 {{- else }}
 - path: {{GetCSEHelpersScriptFilepath}}

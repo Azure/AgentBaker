@@ -14,8 +14,9 @@ Auto-detects what needs a hotfix and generates the version numbers for it:
    selects their write_files entries from parts/linux/cloud-init/nodecustomdata.yml,
    injects entries not already supplied by the scriptless section into
    nodecustomdata.yml, and renders self-contained ANC payloads for Ubuntu and
-   Mariner with AgentBaker's canonical Go-template renderer. Diffing against the
-   frozen baseline keeps both delivery paths cumulative.
+   Mariner with AgentBaker's canonical Go-template renderer. For ANC-enabled
+   VHD bases from 202611.13, the injected entries are limited to ACL.
+   Diffing against the frozen baseline keeps both delivery paths cumulative.
 
 3. Writes `scripts_version` for script hotfixes. With --use-anc-for-scripts, also
    writes the `hotfixes` map to activate the embedded ANC payload. Independent ANC
@@ -50,6 +51,7 @@ ANC_DIR = "aks-node-controller/"
 GENERATED_DIR = os.path.join(ANC_DIR, "generated")
 
 VERSION_RE = re.compile(r'^\d{6}\.\d{2}\.\d+$')
+ANC_SCRIPT_MIN_BASE = (202611, 13)
 
 # Marker comments for idempotent injection of the selected script blocks.
 SCRIPTS_BEGIN = "# ---- hotfix-scripts: auto-generated ----"
@@ -447,7 +449,7 @@ def build_hotfix_template(target_varkeys, traditional_lines):
     return "".join(rendered)
 
 
-def update_nodecustomdata(target_varkeys):
+def update_nodecustomdata(target_varkeys, acl_only=False):
     """Replace the generated script block in the scriptless template section."""
     with open(TEMPLATE) as template_file:
         content = template_file.read()
@@ -493,8 +495,12 @@ def update_nodecustomdata(target_varkeys):
     injected_lines = []
     if selected_blocks:
         injected_lines = ["\n", f"{SCRIPTS_BEGIN}\n"]
+        if acl_only:
+            injected_lines.append("{{if IsACL}}\n")
         for block_lines in selected_blocks:
             injected_lines.extend(block_lines)
+        if acl_only:
+            injected_lines.append("{{end}}\n")
         injected_lines.append(f"{SCRIPTS_END}\n")
 
     with open(TEMPLATE, "w") as template_file:
@@ -598,7 +604,9 @@ def main():
             available_varkeys=available_varkeys,
         )
         write_rendered_payload(changed_varkeys, traditional_lines)
-        update_nodecustomdata(changed_varkeys)
+        month, day, _ = base_version.split(".")
+        acl_only = args.use_anc_for_scripts and (int(month), int(day)) >= ANC_SCRIPT_MIN_BASE
+        update_nodecustomdata(changed_varkeys, acl_only=acl_only)
     except GenerationError as err:
         print(f"ERROR: {err}", file=sys.stderr)
         sys.exit(1)

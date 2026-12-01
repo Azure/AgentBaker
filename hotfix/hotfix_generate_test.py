@@ -646,12 +646,51 @@ write_files:
             self.assertIn(hotfix_generate.SCRIPTS_BEGIN, output)
             self.assertEqual(2, output.count('path: /opt/azure/containers/provision.sh'))
             self.assertIn(traditional, output)
+            generated = output.split(hotfix_generate.SCRIPTS_BEGIN, 1)[1]
+            generated = generated.split(hotfix_generate.SCRIPTS_END, 1)[0]
+            self.assertIn("{{if IsACL}}", generated)
+            self.assertIn("provisionScript", generated)
+            with mock.patch.object(hotfix_generate, "TEMPLATE", str(template)):
+                hotfix_generate.update_nodecustomdata({"provisionScript"}, acl_only=True)
+            self.assertEqual(output, template.read_text())
             render.assert_called_once()
             self.assertEqual(
                 {"hotfixes": {"202611.13": "202611.13.1"},
                  "scripts_version": "202611.13.1"},
                 json.loads(target.read_text()),
             )
+
+    def test_main_limits_override_only_for_eligible_anc_bases(self):
+        for base, enabled, acl_only in (
+            ("202611.12.0", True, False),
+            ("202611.13.0", True, True),
+            ("202612.01.0", True, True),
+            ("202611.13.0", False, False),
+        ):
+            with self.subTest(base=base, enabled=enabled), tempfile.TemporaryDirectory() as temp_dir:
+                template = Path(temp_dir) / "nodecustomdata.yml"
+                template.write_text(
+                    "{{if EnableScriptlessCSECmd}}\n{{- else }}\n"
+                    + TRADITIONAL_TEMPLATE + "{{- end }}\n"
+                )
+                args = ["hotfix_generate.py", "base"]
+                if enabled:
+                    args.append("--use-anc-for-scripts")
+                with mock.patch.object(hotfix_generate, "TEMPLATE", str(template)), \
+                     mock.patch.object(hotfix_generate.sys, "argv", args), \
+                     mock.patch.object(hotfix_generate.subprocess, "run"), \
+                     mock.patch.object(hotfix_generate, "read_base_version", return_value=base), \
+                     mock.patch.object(hotfix_generate, "resolve_baseline_ref", return_value="baseline"), \
+                     mock.patch.object(hotfix_generate, "detect_changed_varkeys",
+                                       return_value={"provisionSource"}), \
+                     mock.patch.object(hotfix_generate, "write_rendered_payload"), \
+                     mock.patch.object(hotfix_generate, "path_changed", return_value=False), \
+                     mock.patch.object(hotfix_generate, "write_hotfix_file"):
+                    hotfix_generate.main()
+                generated = template.read_text().split(hotfix_generate.SCRIPTS_BEGIN, 1)[1]
+                generated = generated.split(hotfix_generate.SCRIPTS_END, 1)[0]
+                self.assertEqual(acl_only, "{{if IsACL}}" in generated)
+                self.assertIn('"provisionSource"', generated)
 
     def test_cse_start_hotfix_fails_even_with_supported_changes(self):
         self.assertNotIn("cse_start.sh", hotfix_generate.SOURCE_TO_VARKEY)

@@ -5,7 +5,8 @@ name: Hotfix Template Update
 #   - Changed CSE scripts are injected into nodecustomdata.yml and rendered into
 #     platform-specific YAML files for embedded ANC delivery.
 #   - Script changes set `scripts_version` for legacy customData delivery and,
-#     with --use-anc-for-scripts, `hotfixes` for ANC delivery.
+#     with --use-anc-for-scripts, `hotfixes` for ANC delivery. For VHD bases
+#     from 202611.13 the scriptless customData override is limited to ACL.
 #   - Writes the result to
 #     parts/linux/cloud-init/artifacts/aks-node-controller-hotfix.json (embedded
 #     directly into scriptless customData by pkg/agent/baker.go).
