@@ -84,14 +84,6 @@
       "Type": "DWORD"
     },
     {
-      "Comment": "Fixed 8096 MB pagefile on the OS disk instead of the Azure default on the temp disk. Set at VHD build time because pagefile changes apply only at boot and CSE does not reboot the node.",
-      "WindowsSkuMatch": "*",
-      "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management",
-      "Name": "PagingFiles",
-      "Value": "C:\\pagefile.sys 8096 8096",
-      "Type": "MultiString"
-    },
-    {
       "Comment": "Enable a WCIFS fix in 2022-10B",
       "WindowsSkuMatch": "2022*",
       "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Policies\\Microsoft\\FeatureManagement\\Overrides",

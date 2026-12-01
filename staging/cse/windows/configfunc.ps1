@@ -58,7 +58,8 @@ function Set-Explorer
     New-ItemProperty -Path HKLM:"\\SOFTWARE\\Policies\\Microsoft\\Internet Explorer\\Main" -Name "Start Page" -Type String -Value http://bing.com
 }
 
-# Deprecated: new VHDs set the pagefile at build time (PagingFiles in windows_settings.json).
+# Deprecated: no longer called. Nodes keep the Azure default pagefile (system-managed on the temp disk).
+# The setting only took effect after a reboot, which CSE does not do on most nodes.
 # Kept because older CSE templates still call it and use the CSE package cached on newer VHDs.
 function Adjust-PageFileSize()
 {
