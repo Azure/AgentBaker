@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestCloudInitHandoff(t *testing.T) {
@@ -68,6 +69,50 @@ func TestCloudInitHandoff(t *testing.T) {
 			} else {
 				require.FileExists(t, initCalled)
 			}
+		})
+	}
+}
+
+func TestExperimentalLinuxOSSettingsEnv(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		config *aksnodeconfigv1.CustomLinuxOsConfig
+		mglru  string
+		mtu    string
+	}{
+		{name: "omitted"},
+		{name: "empty", config: &aksnodeconfigv1.CustomLinuxOsConfig{}},
+		{
+			name:   "explicit zero",
+			config: &aksnodeconfigv1.CustomLinuxOsConfig{MglruEnabled: new(uint32(0)), Mtu: new(int32(0))},
+			mglru:  "0", mtu: "0",
+		},
+		{
+			name:   "configured",
+			config: &aksnodeconfigv1.CustomLinuxOsConfig{MglruEnabled: new(uint32(7)), Mtu: new(int32(3900))},
+			mglru:  "7", mtu: "3900",
+		},
+		{
+			name:   "no semantic validation",
+			config: &aksnodeconfigv1.CustomLinuxOsConfig{MglruEnabled: new(uint32(255)), Mtu: new(int32(-1))},
+			mglru:  "255", mtu: "-1",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := &aksnodeconfigv1.Configuration{CustomLinuxOsConfig: test.config}
+			payload, err := nodeconfigutils.MarshalConfigurationV1(config)
+			require.NoError(t, err)
+			restored, err := nodeconfigutils.UnmarshalConfigurationV1(payload)
+			require.NoError(t, err)
+			wire, err := proto.Marshal(restored)
+			require.NoError(t, err)
+			require.NoError(t, proto.Unmarshal(wire, restored))
+			require.True(t, proto.Equal(config, restored))
+			cmd, err := BuildCSECmd(context.Background(), restored, nil)
+			require.NoError(t, err)
+			env := environToMap(cmd.Env)
+			require.Equal(t, test.mglru, env["MGLRU_ENABLED"])
+			require.Equal(t, test.mtu, env["PRIMARY_NIC_MTU"])
 		})
 	}
 }

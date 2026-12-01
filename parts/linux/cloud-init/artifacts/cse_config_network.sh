@@ -1,5 +1,29 @@
 #!/bin/bash
 
+configurePrimaryNicMTU() {
+    [ -n "${PRIMARY_NIC_MTU:-}" ] || return 0
+    local interface network_file dropin_dir
+    interface=$(ip -j route get 168.63.129.16 | jq -er '.[0].dev') || return 1
+    network_file=$(networkctl --json=short status "$interface" | jq -er '.NetworkFile') || return 1
+    if [ -z "$network_file" ] || [ "$network_file" = "null" ]; then
+        echo "Cannot persist MTU: no networkd configuration for ${interface}" >&2
+        return 1
+    fi
+    # /etc drop-ins also override Ubuntu's netplan-generated networkd units in /run.
+    dropin_dir="/etc/systemd/network/${network_file##*/}.d"
+    mkdir -p "$dropin_dir" || return 1
+    tee "$dropin_dir/90-aks-mtu.conf" > /dev/null <<EOF || return 1
+[Link]
+MTUBytes=${PRIMARY_NIC_MTU}
+[DHCPv4]
+UseMTU=false
+[IPv6AcceptRA]
+UseMTU=false
+EOF
+    networkctl reload || return 1
+    ip link set dev "$interface" mtu "$PRIMARY_NIC_MTU"
+}
+
 configPrivateClusterHosts() {
     if [ ! -f /etc/systemd/system/reconcile-private-hosts.service ]; then
         echo "Skipping private hosts reconciliation: service is absent"

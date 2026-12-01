@@ -65,6 +65,12 @@ root = "{{.KubeletConfig.GetContainerDataDir}}"{{- end}}
   {{- end}}
   [plugins."io.containerd.grpc.v1.cri".registry.headers]
     X-Meta-Source-Client = ["azure/aks"]
+{{- with .GetContainerdConfig }}
+{{- if ne .MaxConcurrentUnpacks nil }}
+[plugins."io.containerd.transfer.v1.local"]
+  max_concurrent_unpacks = {{ .GetMaxConcurrentUnpacks }}
+{{- end }}
+{{- end }}
 [metrics]
   address = "0.0.0.0:10257"
 {{- if .GetEnableArtifactStreaming }}

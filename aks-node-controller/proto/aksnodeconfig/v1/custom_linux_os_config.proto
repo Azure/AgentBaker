@@ -24,6 +24,14 @@ message CustomLinuxOsConfig {
   // Valid values are "always", "madvise" and "never"
   // If it's unset or set to empty string, it will use the default value in the VHD "madvise"
   string transparent_defrag = 6;
+
+  // Bitmask written to /sys/kernel/mm/lru_gen/enabled. Zero disables MGLRU.
+  // Omission preserves image behavior.
+  optional uint32 mglru_enabled = 7;
+
+  // Primary node network interface MTU in bytes. Does not configure Pod MTU.
+  // Omission preserves image behavior.
+  optional int32 mtu = 8;
 }
 
 message SysctlConfig {

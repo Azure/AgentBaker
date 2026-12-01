@@ -57,6 +57,12 @@ root = "{{.KubeletConfig.GetContainerDataDir}}"{{- end}}
     conf_dir = "/etc/cni/net.d"
     conf_template = "/etc/containerd/kubenet_template.conf"
   {{- end}}
+{{- with .GetContainerdConfig }}
+{{- if ne .MaxConcurrentUnpacks nil }}
+[plugins."io.containerd.transfer.v1.local"]
+  max_concurrent_unpacks = {{ .GetMaxConcurrentUnpacks }}
+{{- end }}
+{{- end }}
 [metrics]
   address = "0.0.0.0:10257"
 {{- if .GetEnableArtifactStreaming }}

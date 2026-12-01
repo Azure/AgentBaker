@@ -11,6 +11,75 @@ Describe 'cse_config.sh'
     CSE_CONFIG_NETWORK_FILEPATH="./parts/linux/cloud-init/artifacts/cse_config_network.sh"
     Include "./parts/linux/cloud-init/artifacts/cse_config.sh"
     Include "./parts/linux/cloud-init/artifacts/cse_helpers.sh"
+    Describe 'configureMGLRU'
+        setup_mglru() {
+            unset MGLRU_ENABLED
+            MGLRU_AVAILABLE=true
+            FAIL_MGLRU_PATH=""
+        }
+        BeforeEach 'setup_mglru'
+
+        function [ {
+            if test "$*" = "! -e /sys/kernel/mm/lru_gen/enabled ]"; then
+                test "$MGLRU_AVAILABLE" != true
+            else
+                command [ "$@"
+            fi
+        }
+        mkdir() { :; }
+        tee() {
+            if [ "$1" = "$FAIL_MGLRU_PATH" ]; then
+                cat > /dev/null
+                echo "write failed: $1" >&2
+                return 1
+            fi
+            echo "$1: $(cat)" >&2
+        }
+
+        It 'does nothing when omitted'
+            When call configureMGLRU
+            The status should be success
+            The output should be blank
+            The stderr should be blank
+        End
+
+        Describe 'bitmask application'
+            Parameters
+                0
+                7
+                255
+            End
+            It "persists and applies bitmask $1 without semantic validation"
+                MGLRU_ENABLED="$1"
+                When call configureMGLRU
+                The status should be success
+                The stderr should equal "/etc/tmpfiles.d/aks-mglru.conf: w! /sys/kernel/mm/lru_gen/enabled - - - - $1
+/sys/kernel/mm/lru_gen/enabled: $1"
+            End
+        End
+
+        It 'fails explicitly on kernels without the interface'
+            MGLRU_ENABLED=7
+            MGLRU_AVAILABLE=false
+            When call configureMGLRU
+            The status should be failure
+            The stderr should include 'Cannot apply MGLRU'
+        End
+
+        Describe 'write failures'
+            Parameters
+                /etc/tmpfiles.d/aks-mglru.conf
+                /sys/kernel/mm/lru_gen/enabled
+            End
+            It "propagates failure writing $1"
+                MGLRU_ENABLED=7
+                FAIL_MGLRU_PATH="$1"
+                When call configureMGLRU
+                The status should be failure
+                The stderr should include "write failed: $1"
+            End
+        End
+    End
     Describe 'enableAndStartCgroupTelemetry'
         setup_cgroup_telemetry() {
             OS="UBUNTU"

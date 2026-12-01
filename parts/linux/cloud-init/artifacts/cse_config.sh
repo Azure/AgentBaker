@@ -826,6 +826,20 @@ EOF
     addKubeletNodeLabel "kubernetes.azure.com/kmpp=enabled"
 }
 
+configureMGLRU() {
+    [ -n "${MGLRU_ENABLED:-}" ] || return 0
+    local enabled_file="/sys/kernel/mm/lru_gen/enabled"
+    if [ ! -e "$enabled_file" ]; then
+        echo "Cannot apply MGLRU: ${enabled_file} is unavailable" >&2
+        return 1
+    fi
+    mkdir -p /etc/tmpfiles.d || return 1
+    # Replace the image's disable rule so reboot does not undo the requested value.
+    printf 'w! %s - - - - %s\n' "$enabled_file" "$MGLRU_ENABLED" |
+        tee /etc/tmpfiles.d/aks-mglru.conf > /dev/null || return 1
+    printf '%s\n' "$MGLRU_ENABLED" | tee "$enabled_file" > /dev/null
+}
+
 ensureSysctl() {
     SYSCTL_CONFIG_FILE=/etc/sysctl.d/999-sysctl-aks.conf
     mkdir -p "$(dirname "${SYSCTL_CONFIG_FILE}")"

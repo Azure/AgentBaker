@@ -393,6 +393,43 @@ func TestReservedPortsContain(t *testing.T) {
 	}
 }
 
+func TestContainerdParallelUnpackRendering(t *testing.T) {
+	for _, version := range []string{"1.7.22", "2.3.7"} {
+		for _, noGPU := range []bool{false, true} {
+			for _, value := range []*int32{nil, proto.Int32(0), proto.Int32(4), proto.Int32(-1)} {
+				t.Run(fmt.Sprintf("%s/noGPU=%t/value=%v", version, noGPU, value), func(t *testing.T) {
+					config := &aksnodeconfigv1.Configuration{
+						ContainerdConfig: &aksnodeconfigv1.ContainerdConfig{MaxConcurrentUnpacks: value},
+						GpuConfig:        &aksnodeconfigv1.GpuConfig{EnableNvidia: proto.Bool(true)},
+					}
+					payload, err := nodeconfigutils.MarshalConfigurationV1(config)
+					require.NoError(t, err)
+					restored, err := nodeconfigutils.UnmarshalConfigurationV1(payload)
+					require.NoError(t, err)
+					wire, err := proto.Marshal(restored)
+					require.NoError(t, err)
+					require.NoError(t, proto.Unmarshal(wire, restored))
+					require.True(t, proto.Equal(config, restored))
+					rendered, err := containerdConfigFromAKSNodeConfig(restored, noGPU, version)
+					require.NoError(t, err)
+					if value == nil {
+						require.NotContains(t, rendered, "max_concurrent_unpacks")
+						config.ContainerdConfig = nil
+						baseline, err := containerdConfigFromAKSNodeConfig(config, noGPU, version)
+						require.NoError(t, err)
+						require.Equal(t, baseline, rendered)
+					} else {
+						require.Contains(t, rendered, fmt.Sprintf("[plugins.\"io.containerd.transfer.v1.local\"]\n  max_concurrent_unpacks = %d\n", *value))
+						require.Equal(t, 1, strings.Count(rendered, "max_concurrent_unpacks"))
+					}
+					require.NotContains(t, rendered, "image_pull_with_sync_fs")
+					require.NotContains(t, rendered, "image_pull_progress_timeout")
+				})
+			}
+		}
+	}
+}
+
 func Test_getUlimitContent(t *testing.T) {
 	type args struct {
 		u *aksnodeconfigv1.UlimitConfig

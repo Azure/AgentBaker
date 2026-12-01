@@ -7,6 +7,98 @@ Describe 'cse_config_network.sh'
     CSE_CONFIG_NETWORK_FILEPATH="./parts/linux/cloud-init/artifacts/cse_config_network.sh"
     Include "./parts/linux/cloud-init/artifacts/cse_config.sh"
     Include "./parts/linux/cloud-init/artifacts/cse_helpers.sh"
+    Describe 'configurePrimaryNicMTU'
+        setup_mtu() {
+            unset PRIMARY_NIC_MTU
+            NETWORK_FILE="/run/systemd/network/10-netplan-primary.network"
+            FAIL_MTU_COMMAND=""
+        }
+        BeforeEach 'setup_mtu'
+
+        ip() {
+            if [ "$1" = "-j" ]; then
+                echo '[{"dev":"ens5"}]'
+            else
+                echo "ip $*"
+                [ "$FAIL_MTU_COMMAND" != ip ]
+            fi
+        }
+        networkctl() {
+            if [ "$1" = "--json=short" ]; then
+                printf '{"NetworkFile":"%s"}\n' "$NETWORK_FILE"
+            else
+                echo "networkctl $*"
+                [ "$FAIL_MTU_COMMAND" != networkctl ]
+            fi
+        }
+        mkdir() { echo "mkdir $*"; }
+        tee() {
+            if [ "$FAIL_MTU_COMMAND" = tee ]; then
+                cat > /dev/null
+                echo "write failed: $1" >&2
+                return 1
+            fi
+            echo "$1" >&2
+            cat >&2
+        }
+
+        It 'does nothing when omitted'
+            When call configurePrimaryNicMTU
+            The status should be success
+            The output should be blank
+            The stderr should be blank
+        End
+
+        Describe 'persistent network units'
+            Parameters
+                /run/systemd/network/10-netplan-primary.network
+                /etc/systemd/network/99-dhcp-en.network
+            End
+            It "persists against networkd unit $1 and applies to the resolved primary interface"
+                PRIMARY_NIC_MTU=3900
+                NETWORK_FILE="$1"
+                When call configurePrimaryNicMTU
+                The status should be success
+                The output should include 'networkctl reload'
+                The output should include 'ip link set dev ens5 mtu 3900'
+                The stderr should include "/etc/systemd/network/${NETWORK_FILE##*/}.d/90-aks-mtu.conf"
+                The stderr should include 'MTUBytes=3900'
+                The stderr should include 'UseMTU=false'
+            End
+        End
+
+        It 'passes explicit zero through instead of treating it as omission'
+            PRIMARY_NIC_MTU=0
+            When call configurePrimaryNicMTU
+            The status should be success
+            The output should include 'ip link set dev ens5 mtu 0'
+            The stderr should include 'MTUBytes=0'
+        End
+
+        It 'fails when no persistent network configuration can be identified'
+            PRIMARY_NIC_MTU=3900
+            NETWORK_FILE=""
+            When call configurePrimaryNicMTU
+            The status should be failure
+            The stderr should include 'Cannot persist MTU'
+        End
+
+        Describe 'application failures'
+            Parameters
+                tee
+                networkctl
+                ip
+            End
+            It "propagates $1 failure"
+                PRIMARY_NIC_MTU=3900
+                FAIL_MTU_COMMAND="$1"
+                When call configurePrimaryNicMTU
+                The status should be failure
+                The stderr should be present
+                The output should be present
+            End
+        End
+    End
     Describe 'configPrivateClusterHosts'
         function [ {
             case "$*" in

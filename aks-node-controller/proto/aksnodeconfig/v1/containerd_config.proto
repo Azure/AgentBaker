@@ -15,4 +15,8 @@ message ContainerdConfig {
 
   // The URL for downloading the containerd package.
   string containerd_package_url = 3;
+
+  // Concurrent layer unpack operations in the containerd transfer service.
+  // Omission preserves containerd's default.
+  optional int32 max_concurrent_unpacks = 6;
 }
