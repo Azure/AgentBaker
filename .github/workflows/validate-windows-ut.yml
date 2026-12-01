@@ -35,13 +35,13 @@ jobs:
           if (-not (Test-Path coverage)) { New-Item -ItemType Directory -Force coverage | Out-Null }
           Install-Module -Name powershell-yaml -Scope CurrentUser -Force
 
-      - name: Perform Pester tests for Windows provisioning and E2E validators
+      - name: Perform Pester tests for Windows provisioning
         if: (!cancelled())
         shell: pwsh
         run: |
 
           $config = New-PesterConfiguration
-          $config.Run.Path = @("parts/windows/", "e2e/scenario/windows_pis_binaries.tests.ps1")
+          $config.Run.Path = "parts/windows/"
           $config.Run.PassThru = $true
           #$config.CodeCoverage.CoveragePercentTarget = 80
           $config.CodeCoverage.OutputPath = "coverage/parts_windows.xml"
@@ -56,6 +56,27 @@ jobs:
           # the test, then set this filter to only run tests with that tag. Don't forget to remove the tag and
           # filter when you're done!
           # $config.Filter.Tag = "Focus"
+
+          $result = Invoke-Pester -Configuration $config
+
+          $result
+          $result.Failed | Format-Table
+
+      - name: Perform Pester tests for E2E validators
+        if: (!cancelled())
+        shell: pwsh
+        run: |
+
+          $config = New-PesterConfiguration
+          $config.Run.Path = "e2e/scenario/"
+          $config.Run.PassThru = $true
+          $config.CodeCoverage.OutputPath = "coverage/e2e_scenario.xml"
+          $config.CodeCoverage.Enabled = $true
+          $config.CodeCoverage.ExcludeTests = $true
+          $config.CodeCoverage.OutputFormat = "Cobertura"
+          $config.TestResult.Enabled = $true
+          $config.TestResult.OutputFormat = "JUnitXml"
+          $config.TestResult.OutputPath = "test-results/e2e_scenario.xml"
 
           $result = Invoke-Pester -Configuration $config
 
