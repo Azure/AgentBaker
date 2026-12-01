@@ -242,7 +242,8 @@ func getOutBoundCmd(nbc *datamodel.NodeBootstrappingConfiguration, cloudSpecConf
 	var registry string
 	switch {
 	case cloudSpecConfig.CloudName == datamodel.AzureChinaCloud:
-		registry = `gcr.azk8s.cn`
+		// mcr.azure.cn is the Azure China MCR that nodes pull from. The legacy gcr.azk8s.cn mirror is being retired.
+		registry = `mcr.azure.cn`
 	case cs.IsAKSCustomCloud():
 		registry = cs.Properties.CustomCloudEnv.McrURL
 	default:
