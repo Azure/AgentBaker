@@ -30,10 +30,13 @@ func isExpectedDiffCSEVar(key string) bool {
 	switch key {
 	case "CLOUD_INIT_STATUS_SCRIPT",
 		"HYPERKUBE_URL",
-		"MCR_REPOSITORY_BASE",
 		"BLOCK_OUTBOUND_NETWORK",
 		"REPO_DEPOT_ENDPOINT",
 		"SKIP_WAAGENT_HOLD",
+		"GPU_IMAGE_SHA",
+		"SUBNET",
+		"ROUTE_TABLE",
+		"VM_TYPE",
 		"PROXY_VARS":
 		return true
 	}
@@ -83,18 +86,22 @@ type App struct {
 	nbcCmdPath string
 	// gpuComponentsFilePath overrides the default GPU components.json location for testing.
 	gpuComponentsFilePath string
+	// readyReportMarkerPath overrides the readiness handoff marker location for testing.
+	readyReportMarkerPath string
+	// provisionJSONFilePath overrides the cleanup failure status location for testing.
+	provisionJSONFilePath string
+	// goalStateReporter overrides native provisioning status reporting for testing.
+	goalStateReporter func(context.Context, bool, string) error
 	// checkHotfixFetcher overrides the real LPS hotfix-pointer GET for testing, letting
 	// unit tests inject a canned pointer body or errors without real networking.
-	checkHotfixFetcher   func(ctx context.Context) ([]byte, error)
-	imageCacheFetcher    func(context.Context, string) ([]byte, error)
-	imageCachePuller     func(context.Context, string) (imageCachePullOutput, error)
-	imageCacheRetryWait  func(context.Context) error
-	imageFetcherPath     string
-	imageCacheStatusPath string
+	checkHotfixFetcher func(ctx context.Context) ([]byte, error)
 	// fetchAttestedToken overrides retrieval of the IMDS attested-data token used as the
 	// Authorization header for the check-hotfix LPS fetch. When nil, the real IMDS endpoint
 	// is queried.
 	fetchAttestedToken func(ctx context.Context) (string, error)
+	// fetchVMResourceID overrides retrieval of the VM's ARM resource ID from IMDS compute
+	// metadata, sent to the LPS as a lookup hint. When nil, the real IMDS endpoint is queried.
+	fetchVMResourceID func(ctx context.Context) (string, error)
 	// applyEmbeddedHotfix overrides embedded script application for tests.
 	applyEmbeddedHotfix func(string) error
 	// grpcDialContext overrides how the gRPC LPS client dials, letting tests point the client at
@@ -212,19 +219,6 @@ func (a *App) Run(ctx context.Context, args []string) int {
 					return a.runCheckHotfixCommand(ctx)
 				},
 			},
-			{
-				Name:  "prepull-images",
-				Usage: "Ensure images from a configured LPS source are ready (fail-open)",
-				Flags: []cli.Flag{
-					&cli.StringFlag{Name: "source", Required: true},
-				},
-				Action: func(ctx context.Context, cmd *cli.Command) error {
-					if cmd.Args().Len() != 0 {
-						return errors.New("prepull-images accepts no positional arguments")
-					}
-					return a.runPrepullImagesCommand(ctx, cmd.String("source"))
-				},
-			},
 		},
 	}
 
@@ -327,22 +321,12 @@ func buildCmdFromProvisionConfig(ctx context.Context, path string, gpuComponents
 
 	config, err := nodeconfigutils.UnmarshalConfigurationV1(inputJSON)
 	if err != nil {
-		// We try our best to continue unmarshal even if there are unexpected situations such as unknown fields.
-		// It usually happens when a newer version of aksNodeConfig is being parsed by an older version of aks-node-controller.
-		// This allows older versions of aks-node-controller to read configurations that may have fields added in newer versions.
-		// Log the error and continue processing.
-		// Feature owner should be aware that any unrecognized fields will be ignored in older versions of VHD image.
-
-		slog.Info("Unmarshalling aksNodeConfigv1 encounters error but the process will continue."+
-			"This may be due to version mismatch. "+
-			"Usually it is newer aksNodeConfig being parsed by older aks-node-controller. "+
-			"Continuing with partial configuration, but unrecognized fields will be ignored.",
-			"error", err)
+		return nil, fmt.Errorf("decode provision config: %w", err)
 	}
 	// TODO: "v0" were a mistake. We are not going to have different logic maintaining both v0 and v1
 	// Disallow "v0" after some time (allow some time to update consumers)
-	if config.Version != "v0" && config.Version != "v1" {
-		return nil, fmt.Errorf("unsupported version: %s", config.Version)
+	if err = nodeconfigutils.Validate(config); err != nil {
+		return nil, fmt.Errorf("validate provision config: %w", err)
 	}
 
 	if config.Version == "v0" {
@@ -699,36 +683,19 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 	provisionResult := &ProvisionResult{}
 
 	var cmd *exec.Cmd
-	if flags.NBCCmd != "" {
-		var err error
-		cmd, err = buildCmdFromNBCCmd(ctx, flags.NBCCmd)
-		if err != nil {
-			provisionResult.ExitCode = strconv.Itoa(240)
-			provisionResult.Error = err.Error()
-			return provisionResult, err
-		}
-	}
+	var err error
 
 	// If NBC command is provided, we prioritize it over the aks node config for provisioning.
-	if flags.ProvisionConfig != "" && flags.NBCCmd == "" {
-		var err error
-		cmd, err = buildCmdFromProvisionConfig(ctx, flags.ProvisionConfig, a.getGPUComponentsFilePath())
-		if err != nil {
-			provisionResult.ExitCode = strconv.Itoa(240)
-			provisionResult.Error = err.Error()
-			return provisionResult, err
-		}
-	}
-
-	mode, input := imageCacheModeJSON, flags.ProvisionConfig
 	if flags.NBCCmd != "" {
-		mode, input = imageCacheModeNBC, flags.NBCCmd
+		cmd, err = buildCmdFromNBCCmd(ctx, flags.NBCCmd)
+	} else if flags.ProvisionConfig != "" && flags.NBCCmd == "" {
+		cmd, err = buildCmdFromProvisionConfig(ctx, flags.ProvisionConfig, a.getGPUComponentsFilePath())
 	}
-	input, err := filepath.Abs(input)
 	if err != nil {
-		return provisionResult, fmt.Errorf("resolving bootstrap path: %w", err)
+		provisionResult.ExitCode = strconv.Itoa(240)
+		provisionResult.Error = err.Error()
+		return provisionResult, err
 	}
-	cmd.Env = append(cmd.Env, "ANC_IMAGE_CACHE_MODE="+mode, "ANC_IMAGE_CACHE_INPUT="+input)
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	cmd.Stdout = io.MultiWriter(os.Stdout, &stdoutBuf)
@@ -753,33 +720,125 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 	return provisionResult, err
 }
 
+func removeProvisioningInputs(flags ProvisionFlags) error {
+	var errs []error
+	for _, path := range []string{flags.NBCCmd, flags.ProvisionConfig} {
+		if path == "" {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("remove provisioning input %s: %w", path, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Persist cleanup failures atomically so status readers never see partial JSON.
+func writeProvisioningFile(path string, content []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".aks-node-controller-input-*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+	}()
+	if _, err := file.Write(content); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}
+
+func (a *App) reportProvisionStatus(ctx context.Context, result *ProvisionResult, provisionErr error) {
+	markerPath := a.readyReportMarkerPath
+	if markerPath == "" {
+		markerPath = readyReportMarkerPath
+	}
+	if _, err := os.Stat(markerPath); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Error("failed to stat Ready reporting handoff marker", "path", markerPath, "error", err)
+		}
+		return
+	}
+
+	description := ""
+	if provisionErr != nil {
+		var err error
+		description, err = provisionFailureDescription(result)
+		if err != nil {
+			slog.Error("failed to format CSE failure description", "error", err)
+			description = fmt.Sprintf("ExitCode: %s, %s", result.ExitCode, result.Error)
+		}
+	}
+	reporter := a.goalStateReporter
+	if reporter == nil {
+		reporter = reportGoalState
+	}
+	if err := reporter(ctx, provisionErr != nil, description); err != nil {
+		slog.Error("failed to report provisioning status to Azure fabric", "error", err)
+	}
+}
+
 // runProvision encapsulates execution for the "provision" subcommand after CLI parsing.
 // It returns an error describing any failure; callers should pass that error to
 // writeCompleteFileOnError so the sentinel file can be written on fail-fast paths.
-func (a *App) runProvision(ctx context.Context, flags ProvisionFlags, dryRun bool) (*ProvisionResult, error) {
-	// Handle panics gracefully to ensure we always return a valid result
-	provisionResult := &ProvisionResult{}
-	var err error
+//
+//nolint:nonamedreturns // Deferred panic recovery must update the returned result and error.
+func (a *App) runProvision(ctx context.Context, flags ProvisionFlags, dryRun bool) (provisionResult *ProvisionResult, provisionErr error) {
+	provisionResult = &ProvisionResult{}
 
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("panic recovered in runProvision", "panic", r)
 			provisionResult.ExitCode = strconv.Itoa(240)
 			provisionResult.Error = fmt.Sprintf("panic during provisioning: %v", r)
-			err = fmt.Errorf("panic during provisioning: %v", r)
-			a.writeCompleteFileOnError(provisionResult, err)
+			provisionErr = fmt.Errorf("panic during provisioning: %v", r)
+			a.writeCompleteFileOnError(provisionResult, provisionErr)
+		}
+		if !dryRun {
+			a.reportProvisionStatus(ctx, provisionResult, provisionErr)
 		}
 	}()
 
 	if flags.ProvisionConfig == "" && flags.NBCCmd == "" {
 		provisionResult.ExitCode = strconv.Itoa(240)
 		provisionResult.Error = "--provision-config or --nbc-cmd is required"
-		return provisionResult, errors.New(provisionResult.Error)
+		provisionErr = errors.New(provisionResult.Error)
+		return provisionResult, provisionErr
 	}
+
 	if dryRun {
 		a.cmdRun = cmdRunnerDryRun
 	}
-	return a.Provision(ctx, flags)
+	provisionResult, provisionErr = a.Provision(ctx, flags)
+	if dryRun || provisionErr != nil || provisionResult.ExitCode != "0" {
+		return provisionResult, provisionErr
+	}
+	// Environment comparison is the last consumer of provisioning inputs.
+	// PIS receives fresh inputs for nodePrep, so bake-time copies can also be removed.
+	if err := removeProvisioningInputs(flags); err != nil {
+		provisionErr = fmt.Errorf("clean up provisioning inputs: %w", err)
+		provisionResult.ExitCode = "240"
+		provisionResult.Error = provisionErr.Error()
+		data, persistErr := json.Marshal(provisionResult)
+		if persistErr == nil {
+			statusPath := a.provisionJSONFilePath
+			if statusPath == "" {
+				statusPath = provisionJSONFilePath
+			}
+			persistErr = writeProvisioningFile(statusPath, data)
+		}
+		if persistErr != nil {
+			provisionErr = errors.Join(provisionErr, fmt.Errorf("write cleanup failure status: %w", persistErr))
+		}
+		return provisionResult, provisionErr
+	}
+	slog.Info("Removed provisioning input files")
+
+	return provisionResult, provisionErr
 }
 
 // writeCompleteFileOnError writes the provision.complete sentinel if err is non-nil,

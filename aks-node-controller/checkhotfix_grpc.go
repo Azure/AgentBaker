@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"time"
 
 	lpsv1 "github.com/Azure/agentbaker/aks-live-patching/pkg/gen/akslivepatching/v1"
 	"google.golang.org/grpc"
@@ -37,6 +36,13 @@ const (
 	// the "authorization" metadata header (per the live-patching client example / contract),
 	// mirroring the embargoed HTTP service's header-based auth.
 	lpsAttestedMetadataKey = "authorization"
+
+	// lpsVMResourceIDMetadataKey is the gRPC request-metadata key carrying the VM's ARM resource ID
+	// from IMDS compute metadata. It is an unsigned lookup hint: it lets the service fetch this one
+	// VM instead of enumerating the node resource group, and the service accepts it only if that
+	// VM's vmId matches the one in the signed attested document. It is optional; when absent the
+	// service falls back to the resource group enumeration.
+	lpsVMResourceIDMetadataKey = "x-aks-vm-resource-id"
 )
 
 // lpsGRPCStatusError is a non-benign gRPC failure from the live-patching service. fallbackAllowed
@@ -54,29 +60,26 @@ func (e *lpsGRPCStatusError) Error() string {
 
 // fetchHotfixOverGRPC performs the GetComponentConfig call against the live-patching service: it
 // resolves the apiserver FQDN + cluster CA from the available node bootstrap input, carries the
-// IMDS attested-data document in gRPC metadata, and returns the opaque response bytes for the
-// shared parse/stage path.
+// IMDS attested-data document (and, when available, the VM resource ID) in gRPC metadata, and
+// returns the opaque response bytes for the shared parse/stage path.
 // The gRPC status is mapped onto the benign-vs-fatal taxonomy so handleFetchError is unchanged.
 func (a *App) fetchHotfixOverGRPC(ctx context.Context) ([]byte, error) {
-	data, err := a.fetchLPSComponentOverGRPC(ctx, ancComponentName, lpsFetchTimeout)
-	if err != nil {
-		return nil, mapGRPCError(err)
-	}
-	return data, nil
-}
-
-func (a *App) fetchLPSComponentOverGRPC(ctx context.Context, componentName string, timeout time.Duration, options ...grpc.CallOption) ([]byte, error) {
 	fqdn, caPEM, err := a.lpsTargetFromNodeConfig()
 	if err != nil {
 		return nil, fmt.Errorf("resolving LPS endpoint: %w", err)
 	}
-	return a.fetchLPSComponentAt(ctx, componentName, timeout, fqdn, caPEM, options...)
-}
 
-func (a *App) fetchLPSComponentAt(ctx context.Context, componentName string, timeout time.Duration, fqdn string, caPEM []byte, options ...grpc.CallOption) ([]byte, error) {
 	token, err := a.attestedToken(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("imds attested token: %w", err)
+	}
+
+	// The resource ID only speeds up the service's VM lookup, so a failure here is not fatal:
+	// send the request without it and let the service fall back to its slower path.
+	resourceID, err := a.vmResourceID(ctx)
+	if err != nil {
+		slog.Info("check-hotfix could not read VM resource ID from IMDS; sending request without it", "error", err)
+		resourceID = ""
 	}
 
 	conn, err := a.dialLPSGRPC(fqdn, caPEM)
@@ -84,23 +87,24 @@ func (a *App) fetchLPSComponentAt(ctx context.Context, componentName string, tim
 		return nil, fmt.Errorf("dialing LPS gRPC: %w", err)
 	}
 	defer conn.Close()
-	slog.Info("LPS gRPC dial", "dialHost", fqdn, "alpn", lpsALPNProto, "component", componentName)
+	slog.Info("check-hotfix LPS gRPC dial", "dialHost", fqdn, "alpn", lpsALPNProto, "component", ancComponentName)
 
 	// Bound the whole round-trip (cold connect + RPC); on expiry we fail open to the cold-start
 	// pointer. See the lpsFetchTimeout const doc for the deadline tradeoff.
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, lpsFetchTimeout)
 	defer cancel()
 
-	// Carry the attested-data document that authenticates the node in request metadata.
+	// Carry the attested-data document that authenticates the node in request metadata, plus
+	// the VM resource ID when known.
 	ctx = metadata.AppendToOutgoingContext(ctx, lpsAttestedMetadataKey, token)
+	if resourceID != "" {
+		ctx = metadata.AppendToOutgoingContext(ctx, lpsVMResourceIDMetadataKey, resourceID)
+	}
 
 	client := lpsv1.NewLivePatchingServiceClient(conn)
-	resp, err := client.GetComponentConfig(ctx, &lpsv1.GetComponentConfigRequest{ComponentName: componentName}, options...)
+	resp, err := client.GetComponentConfig(ctx, &lpsv1.GetComponentConfigRequest{ComponentName: ancComponentName})
 	if err != nil {
-		return nil, err
-	}
-	if componentName != ancComponentName && resp.GetComponentName() != componentName {
-		return nil, fmt.Errorf("LPS returned component %q for %q", resp.GetComponentName(), componentName)
+		return nil, mapGRPCError(err)
 	}
 	// The shared live-patching contract carries the component config as a JSON-encoded UTF-8
 	// string; the parse/stage path operates on bytes, so convert without interpreting.
@@ -172,7 +176,7 @@ func mapGRPCError(err error) error {
 		// fallback is allowed (shouldColdStartFallback default).
 		return err
 	}
-	// Benign/authoritative codes are explicit; all others remain fallback-eligible.
+	// Benign/authoritative codes handled explicitly; all others fall through to fallback-eligible default.
 	//exhaustive:ignore
 	switch st.Code() {
 	case codes.Unauthenticated, codes.PermissionDenied, codes.NotFound:
