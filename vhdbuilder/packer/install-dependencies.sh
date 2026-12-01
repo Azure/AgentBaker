@@ -180,13 +180,13 @@ removeVulnerableKernelModuleDenyRulesFromModprobeDirectory() {
     tmp_modprobe_conf="${modprobe_conf}.tmp.$$"
     sed -E "/$VULNERABLE_KERNEL_MODULE_DENY_PATTERN/d" "$modprobe_conf" > "$tmp_modprobe_conf" || {
       rm -f "$tmp_modprobe_conf"
-      return "$ERR_PACKER_COPY_FILE"
+      return 1
     }
     cat "$tmp_modprobe_conf" > "$modprobe_conf" || {
       rm -f "$tmp_modprobe_conf"
-      return "$ERR_PACKER_COPY_FILE"
+      return 1
     }
-    rm -f "$tmp_modprobe_conf" || return "$ERR_PACKER_COPY_FILE"
+    rm -f "$tmp_modprobe_conf" || return 1
   done
 }
 
@@ -311,7 +311,7 @@ downloadCNIPlugins() {
     mkdir -p "${download_dir}"
     local cni_plugins_url=${2}
     local cni_tgz_tmp=${cni_plugins_url##*/}
-    retrycmd_get_tarball 120 5 "${download_dir}/${cni_tgz_tmp}" "${cni_plugins_url}" || exit $ERR_CNI_DOWNLOAD_TIMEOUT
+    retrycmd_get_tarball 120 5 "${download_dir}/${cni_tgz_tmp}" "${cni_plugins_url}" || exit 1
 }
 
 # Reference CNI plugins is used by kubenet and the loopback plugin used by containerd 1.0 (dependency gone in 2.0)
@@ -335,7 +335,7 @@ installCNI() {
         chown -R root:root "${downloadDir}"
 
         echo "Downloading CNI plugins from ${evaluatedURL}"
-        retrycmd_get_tarball 120 5 "${downloadDir}/cni-plugins.tar.gz" "${evaluatedURL}" || exit $ERR_CNI_DOWNLOAD_TIMEOUT
+        retrycmd_get_tarball 120 5 "${downloadDir}/cni-plugins.tar.gz" "${evaluatedURL}" || exit 1
         extract_tarball "${downloadDir}/cni-plugins.tar.gz" "$CNI_BIN_DIR"
         rm -f "${downloadDir}/cni-plugins.tar.gz"
         return 0
@@ -346,27 +346,27 @@ installCNI() {
         fullPackageVersion=$(getLatestDebPackageVersion "containernetworking-plugins" "${version}") || fullPackageVersion=""
         if [ -z "${fullPackageVersion}" ]; then
             echo "Failed to find valid containernetworking-plugins version for ${version}"
-            exit $ERR_CNI_VERSION_INVALID
+            exit 1
         fi
         logResolvedPackageVersion "containernetworking-plugins" "${version}" "${fullPackageVersion}"
         packageName="containernetworking-plugins=${fullPackageVersion}"
         echo "Installing ${packageName} with apt-get"
-        apt_get_install 20 30 120 "${packageName}" || exit $ERR_CNI_VERSION_INVALID
+        apt_get_install 20 30 120 "${packageName}" || exit 1
         mv /usr/bin/containernetworking-plugins/* $CNI_BIN_DIR
     elif isMarinerOrAzureLinux "$OS"; then
         fullPackageVersion=$(getLatestRPMPackageVersion "containernetworking-plugins" "${version}") || fullPackageVersion=""
         if [ -z "${fullPackageVersion}" ]; then
             echo "Failed to find valid containernetworking-plugins version for ${version}"
-            exit $ERR_CNI_VERSION_INVALID
+            exit 1
         fi
         logResolvedPackageVersion "containernetworking-plugins" "${version}" "${fullPackageVersion}"
         packageName="containernetworking-plugins-${fullPackageVersion}"
         echo "Installing ${packageName} with dnf"
-        dnf_install 10 2 120 "${packageName}" || exit $ERR_CNI_VERSION_INVALID
+        dnf_install 10 2 120 "${packageName}" || exit 1
         mv /usr/bin/containernetworking-plugins/* $CNI_BIN_DIR
     else
         echo "ERROR: Unsupported OS for containernetworking-plugins installation: ${OS}"
-        exit $ERR_CNI_VERSION_INVALID
+        exit 1
     fi
 }
 
@@ -382,7 +382,7 @@ downloadAndInstallCriTools() {
     # other steps are dependent on CRICTL_VERSION and CRICTL_VERSIONS
     # since we only have 1 entry in CRICTL_VERSIONS, we simply set both to the same value
     CRICTL_VERSION=${version}
-    KUBERNETES_VERSION=$CRICTL_VERSION installCrictl || exit $ERR_CRICTL_DOWNLOAD_TIMEOUT
+    KUBERNETES_VERSION=$CRICTL_VERSION installCrictl || exit 1
     return 0
   fi
 
@@ -395,7 +395,7 @@ installAndConfigureArtifactStreaming() {
   local version="$2"
   if isACL "$OS" "$OS_VARIANT"; then
     # Cache only: activation is feature-gated during node provisioning.
-    downloadSysextFromVersion artifact-streaming "$downloadURL" || exit "$ERR_ARTIFACT_STREAMING_DOWNLOAD"
+    downloadSysextFromVersion artifact-streaming "$downloadURL" || exit 1
     echo "  - artifact-streaming sysext version ${version}" >> "${VHD_LOGS_FILEPATH}"
     return
   fi
@@ -406,18 +406,18 @@ installAndConfigureArtifactStreaming() {
     downloadURL="${downloadURL%.*}-arm64.${downloadURL##*.}"
   fi
   local MIRROR_DOWNLOAD_PATH="./$(basename "${downloadURL}")"
-  retrycmd_curl_file 10 5 60 "$MIRROR_DOWNLOAD_PATH" "$downloadURL" || exit "${ERR_ARTIFACT_STREAMING_DOWNLOAD}"
+  retrycmd_curl_file 10 5 60 "$MIRROR_DOWNLOAD_PATH" "$downloadURL" || exit 1
 
   case "$downloadURL" in
     *.deb)
-      apt_get_install 10 2 120 "$MIRROR_DOWNLOAD_PATH" || exit "$ERR_ARTIFACT_STREAMING_DOWNLOAD"
+      apt_get_install 10 2 120 "$MIRROR_DOWNLOAD_PATH" || exit 1
       ;;
     *.rpm)
-      dnf_install 10 2 120 "$MIRROR_DOWNLOAD_PATH" || exit "$ERR_ARTIFACT_STREAMING_DOWNLOAD"
+      dnf_install 10 2 120 "$MIRROR_DOWNLOAD_PATH" || exit 1
       ;;
     *)
       echo "Unsupported acr-mirror package extension in URL: ${downloadURL}" >&2
-      exit "$ERR_ARTIFACT_STREAMING_DOWNLOAD"
+      exit 1
       ;;
   esac
   rm "$MIRROR_DOWNLOAD_PATH"
@@ -530,7 +530,7 @@ cacheKubePackageFromPrivateUrl() {
       fi
     done
     shopt -u nullglob
-    exit $ERR_PRIVATE_K8S_PKG_ERR
+    exit 1
   fi
 }
 
@@ -793,11 +793,11 @@ cachePackageAndBinaryComponents() {
         for version in ${PACKAGE_VERSIONS[@]}; do
           if [ "${OS}" = "${UBUNTU_OS_NAME}" ] && [ -z "${PACKAGE_DOWNLOAD_URL}" ]; then
             # The Ubuntu DALEC package is named az-oras but contains /usr/bin/oras.
-            downloadPkgFromVersion "az-oras" "${version}" "/opt/oras/downloads" || exit "$ERR_ORAS_DOWNLOAD_ERROR"
-            installPackageFromCache "oras" "${version}" "/opt/bin/oras" || exit "$ERR_ORAS_DOWNLOAD_ERROR"
+            downloadPkgFromVersion "az-oras" "${version}" "/opt/oras/downloads" || exit 1
+            installPackageFromCache "oras" "${version}" "/opt/bin/oras" || exit 1
           elif isAzureLinux "${OS}" && [ -z "${PACKAGE_DOWNLOAD_URL}" ]; then
-            downloadPkgFromVersion "oras" "${version}" "/opt/oras/downloads" || exit "$ERR_ORAS_DOWNLOAD_ERROR"
-            installRPMPackageFromFile "oras" "${version}" "/opt/bin/oras" || exit "$ERR_ORAS_DOWNLOAD_ERROR"
+            downloadPkgFromVersion "oras" "${version}" "/opt/oras/downloads" || exit 1
+            installRPMPackageFromFile "oras" "${version}" "/opt/bin/oras" || exit 1
           else
             evaluatedURL=$(evalPackageDownloadURL ${PACKAGE_DOWNLOAD_URL})
             installOras "${downloadDir}" "${evaluatedURL}" "${version}"
@@ -876,7 +876,7 @@ cachePackageAndBinaryComponents() {
         for version in ${PACKAGE_VERSIONS[@]}; do
           if isMarinerOrAzureLinux || isUbuntu; then
             downloadPkgFromVersion "${name}" "${version}" "${downloadDir}"
-            cacheVersionedKubernetesPackageBinary "${name}" "${version}" "${downloadDir}" || exit $ERR_K8S_INSTALL_ERR
+            cacheVersionedKubernetesPackageBinary "${name}" "${version}" "${downloadDir}" || exit 1
           elif isFlatcar || isACL "$OS" "$OS_VARIANT"; then
             evaluatedURL=$(evalPackageDownloadURL ${PACKAGE_DOWNLOAD_URL})
             downloadSysextFromVersion "${name}" "${evaluatedURL}" "${downloadDir}" || exit $?
@@ -939,14 +939,14 @@ cachePackageAndBinaryComponents() {
           continue
         fi
         source /home/packer/install-kmpp.sh
-        installKMPP "${PACKAGE_VERSIONS[0]}" || exit $ERR_APT_INSTALL_TIMEOUT
+        installKMPP "${PACKAGE_VERSIONS[0]}" || exit 1
         ;;
       "node-problem-detector-kubernetes"|"node-problem-detector-aks-config")
         # Ubuntu and Azure Linux 3 (including Kata) builders carry this helper. Empty
         # manifest entries leave other OSes (and unpublished targets) extension-managed.
         if isUbuntu || isAzureLinux; then
           source /home/packer/install-npd.sh
-          installNPDPackage "${name}" "${PACKAGE_VERSIONS[0]}" || exit $ERR_APT_INSTALL_TIMEOUT
+          installNPDPackage "${name}" "${PACKAGE_VERSIONS[0]}" || exit 1
         fi
         ;;
       "acr-mirror")
@@ -964,10 +964,10 @@ cachePackageAndBinaryComponents() {
           mkdir -p "${downloadDir}"
           aznfsFilename=$(basename "${evaluatedURL}")
           echo "Downloading aznfs RPM from ${evaluatedURL} to ${downloadDir}/${aznfsFilename}"
-          retrycmd_curl_file 120 5 25 "${downloadDir}/${aznfsFilename}" "${evaluatedURL}" || exit $ERR_AZNFS_RPM_DOWNLOAD_TIMEOUT
+          retrycmd_curl_file 120 5 25 "${downloadDir}/${aznfsFilename}" "${evaluatedURL}" || exit 1
           echo "  - aznfs version ${version}" >> ${VHD_LOGS_FILEPATH}
         done
-        installAznfsPackage || exit $ERR_AZNFS_INSTALL_FAIL
+        installAznfsPackage || exit 1
         ;;
       "blobfuse"|"blobfuse2")
         for version in "${PACKAGE_VERSIONS[@]}"; do
@@ -976,7 +976,7 @@ cachePackageAndBinaryComponents() {
               journalctl --no-pager -u "${name}" || true
               tail -n 200 /var/log/apt/term.log || true
               tail -n 200 /var/log/dpkg.log || true
-              exit $ERR_APT_INSTALL_TIMEOUT
+              exit 1
             fi
             echo "  - ${name} version ${version}" >> "${VHD_LOGS_FILEPATH}"
           else
@@ -1283,7 +1283,7 @@ echo "Logging the kernel after purge and reinstall + reboot: $(uname -r)"
 # fix grub issue with cvm by reinstalling before other deps
 # other VHDs use grub-pc, not grub-efi
 if [ "$OS" = "$UBUNTU_OS_NAME" ] && echo "$FEATURE_FLAGS" | grep -q "cvm"; then
-  apt_get_update || exit $ERR_APT_UPDATE_TIMEOUT
+  apt_get_update || exit 1
   wait_for_apt_locks
   apt_get_install 10 2 120 grub-efi || exit 1
 fi
@@ -1444,12 +1444,12 @@ fi
 
 mkdir -p /var/log/azure/Microsoft.Azure.Extensions.CustomScript/events
 
-configureVulnerableKernelModuleDenyRules || exit $ERR_PACKER_COPY_FILE
+configureVulnerableKernelModuleDenyRules || exit 1
 if isAzureLinux "$OS" "$OS_VARIANT" && [ "$OS_VERSION" = "3.0" ] && ! isAzureLinuxOSGuard "$OS" "$OS_VARIANT"; then
   # Enable for deployed nodes, without running recovery on the build VM.
   systemctl enable aks-networkd-recovery.timer || exit 1
 fi
-configureServiceExecutionTelemetryForSystemdVersion "$(systemctl --version | awk 'NR == 1 { print $2 }')" || exit $ERR_PACKER_COPY_FILE
+configureServiceExecutionTelemetryForSystemdVersion "$(systemctl --version | awk 'NR == 1 { print $2 }')" || exit 1
 systemctl daemon-reload
 
 if [ "$OS" = "$UBUNTU_OS_NAME" ]; then

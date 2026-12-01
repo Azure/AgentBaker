@@ -804,7 +804,7 @@ Describe 'cse_helpers.sh and build helpers'
             MOCK_SSH_SERVICE_ACTIVE="false"
             When call configureSSHService "UBUNTU" "24.04"
             The stdout should include "systemctlEnableAndStart called with: ssh"
-            The status should equal $ERR_SYSTEMCTL_START_FAIL
+            The status should equal 1
         End
     End
 

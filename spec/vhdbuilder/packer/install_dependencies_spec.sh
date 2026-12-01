@@ -7,7 +7,6 @@ Describe 'installAndConfigureArtifactStreaming'
   setup_artifact_streaming() {
     ARTIFACT_STREAMING_CALLS="$(mktemp)"
     VHD_LOGS_FILEPATH="$(mktemp)"
-    ERR_ARTIFACT_STREAMING_DOWNLOAD=149
     OS="UBUNTU"
     OS_VARIANT=""
   }
@@ -69,6 +68,6 @@ Describe 'installAndConfigureArtifactStreaming'
     OS="AZURECONTAINERLINUX"
     DOWNLOAD_RC=1
     When run installAndConfigureArtifactStreaming "mcr.microsoft.com/azurecontainerregistry/v2/artifact-streaming-sysext:v1.0.0-1-azlinux3-x86-64" "v1.0.0-1-azlinux3"
-    The status should equal "$ERR_ARTIFACT_STREAMING_DOWNLOAD"
+    The status should equal 1
   End
 End

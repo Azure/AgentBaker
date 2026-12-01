@@ -702,7 +702,7 @@ cpAndMode() {
   src=$1
   dest=$2
   mode=$3
-  DIR=$(dirname "$dest") && mkdir -p ${DIR} && cp $src $dest && chmod $mode $dest || exit $ERR_PACKER_COPY_FILE
+  DIR=$(dirname "$dest") && mkdir -p ${DIR} && cp $src $dest && chmod $mode $dest || exit 1
 }
 
 # Re-apply custom login banners to /etc/issue and /etc/issue.net.
