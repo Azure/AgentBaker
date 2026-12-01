@@ -12,14 +12,14 @@ Auto-detects what needs a hotfix and generates the version numbers for it:
 2. Detects which CSE provisioning scripts differ from the immutable VHD baseline
    (the release tag the VHD was built from, derived from linux_sig_version.json),
    selects their write_files entries from parts/linux/cloud-init/nodecustomdata.yml,
-   injects entries not already supplied by the scriptless section into
-   nodecustomdata.yml, and renders self-contained ANC payloads for Ubuntu and
-   Mariner with AgentBaker's canonical Go-template renderer. Diffing against the
-   frozen baseline keeps both delivery paths cumulative.
+   renders self-contained ANC payloads for Ubuntu and Mariner with AgentBaker's
+   canonical Go-template renderer, and injects entries into nodecustomdata.yml
+   when legacy delivery is selected. Diffing against the frozen baseline keeps
+   the payloads cumulative.
 
-3. Writes `scripts_version` for script hotfixes. With --use-anc-for-scripts, also
-   writes the `hotfixes` map to activate the embedded ANC payload. Independent ANC
-   code changes always write `hotfixes`.
+3. Writes `scripts_version` for legacy script hotfixes. With --use-anc-for-scripts,
+   VHD bases from 202611.13 instead use the `hotfixes` map for embedded ANC
+   delivery. Independent ANC code changes always write `hotfixes`.
 
 Usage: python3 hotfix/hotfix_generate.py <base_ref> [options]
   base_ref: git ref for the PR base branch, used only to detect ANC Go-module
@@ -28,8 +28,7 @@ Usage: python3 hotfix/hotfix_generate.py <base_ref> [options]
             derived from linux_sig_version.json.
   --baseline-ref: optional testing override for changed-script detection. Payloads
                   generated with this option are not necessarily cumulative.
-  --use-anc-for-scripts: additionally activate generated script payloads through
-                         the ANC hotfixes map.
+  --use-anc-for-scripts: use embedded ANC delivery for eligible VHD bases.
 
 This script is called by the hotfix-generate GH Action.
 """
@@ -50,6 +49,7 @@ ANC_DIR = "aks-node-controller/"
 GENERATED_DIR = os.path.join(ANC_DIR, "generated")
 
 VERSION_RE = re.compile(r'^\d{6}\.\d{2}\.\d+$')
+ANC_SCRIPT_MIN_BASE = (202611, 13)
 
 # Marker comments for idempotent injection of the selected script blocks.
 SCRIPTS_BEGIN = "# ---- hotfix-scripts: auto-generated ----"
@@ -239,6 +239,11 @@ def write_hotfix_file(version, scripts_version):
     print(f"Wrote {payload} to {TARGET_FILE}", file=sys.stderr)
 
 
+def use_embedded_script_delivery(base_version, use_anc_for_scripts):
+    month, day, _ = base_version.split(".")
+    return use_anc_for_scripts and (int(month), int(day)) >= ANC_SCRIPT_MIN_BASE
+
+
 def resolve_hotfix_versions(
     base_version,
     anc_changed,
@@ -250,10 +255,11 @@ def resolve_hotfix_versions(
         return "", ""
 
     hotfix_version = bump_version(base_version)
+    embedded_scripts = use_embedded_script_delivery(base_version, use_anc_for_scripts)
     version = hotfix_version if anc_changed or (
-        script_hotfix_changed and use_anc_for_scripts
+        script_hotfix_changed and embedded_scripts
     ) else ""
-    scripts_version = hotfix_version if script_hotfix_changed else ""
+    scripts_version = hotfix_version if script_hotfix_changed and not embedded_scripts else ""
     return version, scripts_version
 
 
@@ -563,8 +569,7 @@ def main():
         "--use-anc-for-scripts",
         action="store_true",
         help=(
-            "also set hotfixes for script hotfixes to activate the embedded ANC "
-            "payload"
+            "use embedded ANC script hotfixes for eligible VHD bases"
         ),
     )
     args = parser.parse_args()
@@ -598,7 +603,8 @@ def main():
             available_varkeys=available_varkeys,
         )
         write_rendered_payload(changed_varkeys, traditional_lines)
-        update_nodecustomdata(changed_varkeys)
+        embedded_scripts = use_embedded_script_delivery(base_version, args.use_anc_for_scripts)
+        update_nodecustomdata(set() if embedded_scripts else changed_varkeys)
     except GenerationError as err:
         print(f"ERROR: {err}", file=sys.stderr)
         sys.exit(1)
@@ -622,7 +628,7 @@ def main():
 
     if version:
         reason = "ANC production files changed"
-        if script_hotfix_changed and args.use_anc_for_scripts:
+        if script_hotfix_changed and embedded_scripts:
             reason = "ANC production files or generated script payloads changed"
         print(f"{reason} vs {base_ref}; hotfixes={version}", file=sys.stderr)
     else:
@@ -637,8 +643,7 @@ def main():
         )
     else:
         print(
-            f"Script hotfix payload unchanged vs {base_ref}; "
-            "scripts_version not set",
+            "Legacy script delivery not selected or payload unchanged; scripts_version not set",
             file=sys.stderr,
         )
 

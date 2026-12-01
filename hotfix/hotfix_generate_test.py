@@ -585,14 +585,14 @@ write_files:
                 ),
             )
 
-    def test_resolve_hotfix_versions_adds_hotfix_for_anc_script_delivery(self):
+    def test_resolve_hotfix_versions_uses_legacy_delivery_before_cutoff(self):
         with mock.patch.object(
             hotfix_generate,
             "bump_version",
             return_value="202608.14.1",
         ):
             self.assertEqual(
-                ("202608.14.1", "202608.14.1"),
+                ("", "202608.14.1"),
                 hotfix_generate.resolve_hotfix_versions(
                     "202608.14.0",
                     anc_changed=False,
@@ -600,6 +600,70 @@ write_files:
                     use_anc_for_scripts=True,
                 ),
             )
+
+    def test_resolve_hotfix_versions_uses_embedded_delivery_at_cutoff(self):
+        cases = [
+            ("202611.12.0", "202611.12.1", True, ("", "202611.12.1")),
+            ("202611.13.0", "202611.13.1", True, ("202611.13.1", "")),
+            ("202612.01.0", "202612.01.1", True, ("202612.01.1", "")),
+            ("202611.13.0", "202611.13.1", False, ("", "202611.13.1")),
+        ]
+        for base, bumped, flag, expected in cases:
+            with self.subTest(base=base, flag=flag), mock.patch.object(
+                hotfix_generate, "bump_version", return_value=bumped
+            ):
+                self.assertEqual(expected, hotfix_generate.resolve_hotfix_versions(
+                    base, anc_changed=False, script_hotfix_changed=True,
+                    use_anc_for_scripts=flag,
+                ))
+
+    def test_resolve_hotfix_versions_keeps_anc_changes_with_embedded_scripts(self):
+        with mock.patch.object(hotfix_generate, "bump_version", return_value="202611.13.1"):
+            self.assertEqual(
+                ("202611.13.1", ""),
+                hotfix_generate.resolve_hotfix_versions(
+                    "202611.13.0", anc_changed=True, script_hotfix_changed=True,
+                    use_anc_for_scripts=True,
+                ),
+            )
+            self.assertEqual(
+                ("202611.13.1", ""),
+                hotfix_generate.resolve_hotfix_versions(
+                    "202611.13.0", anc_changed=True, script_hotfix_changed=False,
+                    use_anc_for_scripts=True,
+                ),
+            )
+
+    def test_main_generates_script_delivery_for_selected_base(self):
+        for base, expect_embedded in (("202611.12.0", False), ("202611.13.0", True)):
+            with self.subTest(base=base), tempfile.TemporaryDirectory() as temp_dir:
+                template = Path(temp_dir) / "nodecustomdata.yml"
+                template.write_text(
+                    "{{if EnableScriptlessCSECmd}}\n"
+                    "{{- else }}\n" + TRADITIONAL_TEMPLATE + "{{- end }}\n"
+                )
+                target = Path(temp_dir) / "hotfix.json"
+                bumped = base[:-1] + "1"
+                with mock.patch.object(hotfix_generate, "TEMPLATE", str(template)), \
+                     mock.patch.object(hotfix_generate, "TARGET_FILE", str(target)), \
+                     mock.patch.object(hotfix_generate.sys, "argv",
+                                       ["hotfix_generate.py", "base", "--use-anc-for-scripts"]), \
+                     mock.patch.object(hotfix_generate.subprocess, "run"), \
+                     mock.patch.object(hotfix_generate, "read_base_version", return_value=base), \
+                     mock.patch.object(hotfix_generate, "resolve_baseline_ref", return_value="baseline"), \
+                     mock.patch.object(hotfix_generate, "detect_changed_varkeys",
+                                       return_value={"provisionSource"}), \
+                     mock.patch.object(hotfix_generate, "write_rendered_payload") as render, \
+                     mock.patch.object(hotfix_generate, "path_changed", side_effect=[False, True, False]), \
+                     mock.patch.object(hotfix_generate, "bump_version", return_value=bumped):
+                    hotfix_generate.main()
+                self.assertEqual(not expect_embedded, hotfix_generate.SCRIPTS_BEGIN in template.read_text())
+                render.assert_called_once()
+                self.assertEqual(
+                    {"hotfixes": {base.rsplit(".", 1)[0]: bumped}} if expect_embedded
+                    else {"scripts_version": bumped},
+                    json.loads(target.read_text()),
+                )
 
     def test_resolve_hotfix_versions_keeps_independent_anc_hotfix(self):
         with mock.patch.object(
