@@ -811,14 +811,14 @@ cachePackageAndBinaryComponents() {
           # removed at provisioning time if secure TLS bootstrapping is disabled
           if isUbuntu; then
             downloadPkgFromVersion "${name}" "${version}" "${downloadDir}"
-            installPackageFromCache "${name}" "${version}" "/opt/bin/${name}" || exit $?
+            installPackageFromCache "${name}" "${version}" "/opt/bin/${name}" || exit 1
           elif isMarinerOrAzureLinux; then
             downloadPkgFromVersion "${name}" "${version}" "${downloadDir}"
-            installRPMPackageFromFile "${name}" "${version}" "/opt/bin/${name}" || exit $?
+            installRPMPackageFromFile "${name}" "${version}" "/opt/bin/${name}" || exit 1
           elif isFlatcar || isACL "$OS" "$OS_VARIANT"; then
             evaluatedURL=$(evalPackageDownloadURL ${PACKAGE_DOWNLOAD_URL})
-            downloadSysextFromVersion "${name}" "${evaluatedURL}" "${downloadDir}" || exit $?
-            installSecureTLSBootstrapClientSysext "${version}" || exit $?
+            downloadSysextFromVersion "${name}" "${evaluatedURL}" "${downloadDir}" || exit 1
+            installSecureTLSBootstrapClientSysext "${version}" || exit 1
           fi
           echo "  - ${name} version ${version}" >> ${VHD_LOGS_FILEPATH}
         done
@@ -868,7 +868,7 @@ cachePackageAndBinaryComponents() {
             downloadPkgFromVersion "${name}" "${version}" "${downloadDir}"
           elif isFlatcar || isACL "$OS" "$OS_VARIANT"; then
             evaluatedURL=$(evalPackageDownloadURL ${PACKAGE_DOWNLOAD_URL})
-            downloadSysextFromVersion "${name}" "${evaluatedURL}" "${downloadDir}" || exit $?
+            downloadSysextFromVersion "${name}" "${evaluatedURL}" "${downloadDir}" || exit 1
           fi
           echo "  - ${name} version ${version}" >> ${VHD_LOGS_FILEPATH}
         done
@@ -880,7 +880,7 @@ cachePackageAndBinaryComponents() {
             cacheVersionedKubernetesPackageBinary "${name}" "${version}" "${downloadDir}" || exit 1
           elif isFlatcar || isACL "$OS" "$OS_VARIANT"; then
             evaluatedURL=$(evalPackageDownloadURL ${PACKAGE_DOWNLOAD_URL})
-            downloadSysextFromVersion "${name}" "${evaluatedURL}" "${downloadDir}" || exit $?
+            downloadSysextFromVersion "${name}" "${evaluatedURL}" "${downloadDir}" || exit 1
           fi
           echo "  - ${name} version ${version}" >> ${VHD_LOGS_FILEPATH}
         done
@@ -1181,7 +1181,7 @@ extractAndCacheCoreDnsBinary() {
 
   cleanup_coredns_imports() {
     set +e
-    if [ -n "${ctr_temp}" ]; then
+    if [ -n "${ctr_temp:-}" ]; then
       ctr -n k8s.io images unmount "${ctr_temp}" >/dev/null
       rm -rf "${ctr_temp}"
     fi
@@ -1211,7 +1211,7 @@ extractAndCacheCoreDnsBinary() {
       fi
       echo "Warning: Failed to mount ${coredns_image_url}, retrying..." >> "${VHD_LOGS_FILEPATH}"
       sleep 2
-      ((retry_count++))
+      retry_count=$((retry_count + 1))
     done
 
     if [ "$retry_count" -eq "$max_retries" ]; then

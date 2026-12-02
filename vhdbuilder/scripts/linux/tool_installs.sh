@@ -29,7 +29,9 @@ reportPackerFailure() {
         # BASH_COMMAND is "return 1" when a called function fails; the source line names the call.
         command="$(sed -n "${PACKER_FAILED_LINE}p" "$0" 2>/dev/null || true)"
     else
+        # A top-level "cmd || exit 1" does not trigger ERR, so bash gives no line number.
         location="in ${script}"
+        command="${command} (see the output and '+' trace lines above for the cause)"
     fi
     command="$(printf '%s' "$command" | tr '\n' ' ' | sed 's/^[[:space:]]*//' | cut -c1-300)"
     echo "##vso[task.logissue type=error]${script} failed with exit code ${exit_code} ${location}: ${command}"

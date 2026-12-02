@@ -135,6 +135,13 @@ Describe 'tool_installs.sh'
             The stderr should include "No such file or directory"
         End
 
+        It 'points to the trace for a top-level command that fails with || exit 1'
+            When run run_packer_script 'false || exit 1'
+            The status should eq 1
+            The output should eq "##vso[task.logissue type=error]packer-step.sh failed with exit code 1 in packer-step.sh: exit 1 (see the output and '+' trace lines above for the cause)"
+            The stderr should include "+ false"
+        End
+
         It 'prints nothing when the script succeeds'
             When run run_packer_script 'echo done'
             The status should eq 0
