@@ -7,34 +7,17 @@ UBUNTU_CODENAME=$(lsb_release -c -s 2>/dev/null || echo "")
 # function and command as an Azure DevOps error so the cause is visible in the build summary.
 # The ADO agent finds "##vso[" anywhere in a line, so Packer's line prefix is not a problem.
 enablePackerFailureReporting() {
-    PACKER_FAILED_LINE=""
-    # Without errtrace, ERR fires only for top-level commands, where $LINENO is the failing line.
-    trap 'PACKER_FAILED_LINE=$LINENO' ERR
     trap 'reportPackerFailure "$?" "$BASH_COMMAND"' EXIT
 }
 
 reportPackerFailure() {
-    local exit_code="$1" command="$2" script location
-    if [ "$exit_code" -eq 0 ]; then
+    if [ "$1" -eq 0 ]; then
         return 0
     fi
     # Without this, xtrace would echo the ##vso line a second time and ADO would report it twice.
     { set +x; } 2>/dev/null
-    script="$(basename "$0")"
-    # FUNCNAME[0] is this handler and the last entry is "main".
-    if [ "${#FUNCNAME[@]}" -gt 2 ]; then
-        location="in ${FUNCNAME[1]} ($(basename "${BASH_SOURCE[1]}")), called from $(basename "${BASH_SOURCE[2]}"):${BASH_LINENO[1]}"
-    elif [ -n "${PACKER_FAILED_LINE:-}" ]; then
-        location="at ${script}:${PACKER_FAILED_LINE}"
-        # BASH_COMMAND is "return 1" when a called function fails; the source line names the call.
-        command="$(sed -n "${PACKER_FAILED_LINE}p" "$0" 2>/dev/null || true)"
-    else
-        # A top-level "cmd || exit 1" does not trigger ERR, so bash gives no line number.
-        location="in ${script}"
-        command="${command} (see the output and '+' trace lines above for the cause)"
-    fi
-    command="$(printf '%s' "$command" | tr '\n' ' ' | sed 's/^[[:space:]]*//' | cut -c1-300)"
-    echo "##vso[task.logissue type=error]${script} failed with exit code ${exit_code} ${location}: ${command}"
+    # FUNCNAME[1] is the function that was running at exit, or "main" at top level.
+    echo "##vso[task.logissue type=error]$(basename "$0") failed with exit code $1 in ${FUNCNAME[1]}: ${2//$'\n'/ } (see the '+' trace lines above)"
 }
 
 installJq() {

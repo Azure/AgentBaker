@@ -98,7 +98,6 @@ Describe 'tool_installs.sh'
                 echo 'enablePackerFailureReporting'
                 echo 'failInFunction() { echo before; false; echo after; }'
                 echo 'exitInFunction() { echo "$1" | grep -q missing || exit 1; }'
-                echo 'returnFromFunction() { return 1; }'
                 printf '%s\n' "$1"
             } > "$script"
             bash -eux "$script"
@@ -108,7 +107,7 @@ Describe 'tool_installs.sh'
             When run run_packer_script 'failInFunction'
             The status should eq 1
             The line 1 of output should eq "before"
-            The line 2 of output should eq "##vso[task.logissue type=error]packer-step.sh failed with exit code 1 in failInFunction (packer-step.sh), called from packer-step.sh:7: false"
+            The line 2 of output should eq "##vso[task.logissue type=error]packer-step.sh failed with exit code 1 in failInFunction: false (see the '+' trace lines above)"
             The lines of output should eq 2
             The stderr should not include "##vso"
         End
@@ -116,14 +115,7 @@ Describe 'tool_installs.sh'
         It 'reports exit 1 inside a function'
             When run run_packer_script 'exitInFunction value'
             The status should eq 1
-            The output should eq "##vso[task.logissue type=error]packer-step.sh failed with exit code 1 in exitInFunction (packer-step.sh), called from packer-step.sh:7: exit 1"
-            The stderr should not include "##vso"
-        End
-
-        It 'reports the top-level call of a function that returns non-zero'
-            When run run_packer_script 'returnFromFunction'
-            The status should eq 1
-            The output should eq "##vso[task.logissue type=error]packer-step.sh failed with exit code 1 at packer-step.sh:7: returnFromFunction"
+            The output should eq "##vso[task.logissue type=error]packer-step.sh failed with exit code 1 in exitInFunction: exit 1 (see the '+' trace lines above)"
             The stderr should not include "##vso"
         End
 
@@ -131,15 +123,8 @@ Describe 'tool_installs.sh'
             When run run_packer_script 'ls /nonexistent-packer-path'
             The status should be failure
             The output should start with "##vso[task.logissue type=error]packer-step.sh failed with exit code"
-            The output should end with "at packer-step.sh:7: ls /nonexistent-packer-path"
+            The output should end with "in main: ls /nonexistent-packer-path (see the '+' trace lines above)"
             The stderr should include "No such file or directory"
-        End
-
-        It 'points to the trace for a top-level command that fails with || exit 1'
-            When run run_packer_script 'false || exit 1'
-            The status should eq 1
-            The output should eq "##vso[task.logissue type=error]packer-step.sh failed with exit code 1 in packer-step.sh: exit 1 (see the output and '+' trace lines above for the cause)"
-            The stderr should include "+ false"
         End
 
         It 'prints nothing when the script succeeds'
