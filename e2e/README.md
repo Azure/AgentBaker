@@ -280,9 +280,11 @@ ESRP-signed prod build staged in the `aclstaging` gallery's
 `acl-3.0-candidate-amd64` and `acl-3.0-candidate-arm64` definitions before ACL
 publishes it. Candidates have no pinned versions, so set the version overrides;
 an ACL build job fails without one. The release pipeline's two CVM builds follow
-`acg` and `aclstaging` runs too, and keep the ACG pin for `acldevel` runs. A
-candidate run publishes nothing: the pipelines set `GENERATE_PUBLISHING_INFO`
+`acg` and `aclstaging` runs too, and keep the ACG pin for `acldevel` runs. ACL
+candidate jobs do not publish: the pipelines set `GENERATE_PUBLISHING_INFO`
 to `False`, and the release pipeline leaves out the COSI jobs, which upload to PMC.
+Disable non-ACL jobs for candidate-only runs; OSGuard otherwise retains its
+temporary upload to publishing storage.
 Packer tags its ACL images `abe2e-ignore` when it creates them in the test gallery,
 which every tag-based E2E lookup skips, the default `branch` tag and
 `buildId` included. A post-build check hides any version missing the tag, then
