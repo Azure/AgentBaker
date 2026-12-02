@@ -242,7 +242,7 @@ func getOutBoundCmd(nbc *datamodel.NodeBootstrappingConfiguration, cloudSpecConf
 	var registry string
 	switch {
 	case cloudSpecConfig.CloudName == datamodel.AzureChinaCloud:
-		registry = `gcr.azk8s.cn`
+		registry = `mcr.azure.cn`
 	case cs.IsAKSCustomCloud():
 		registry = cs.Properties.CustomCloudEnv.McrURL
 	default:
