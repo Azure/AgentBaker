@@ -115,29 +115,6 @@ Describe 'cse_main.sh PIS-safe configuration'
         End
     End
 
-    Describe 'experimental node settings'
-        It 'applies live MGLRU and MTU settings during nodePrep before kubelet configuration'
-            experimental_order() {
-                phase_body nodePrep | code_lines |
-                    sed -n 's/.*AKS.CSE.\(configureMGLRU\|configurePrimaryNicMTU\|configureK8s\)".*/\1/p'
-            }
-            When call experimental_order
-            The output should equal "configureMGLRU
-configurePrimaryNicMTU
-configureK8s"
-        End
-
-        It 'does not bake requested MGLRU or MTU settings into cached images'
-            experimental_base_prep() {
-                phase_count basePrep configureMGLRU
-                phase_count basePrep configurePrimaryNicMTU
-            }
-            When call experimental_base_prep
-            The output should equal "0
-0"
-        End
-    End
-
     Describe 'GPU driver cleanup'
         It 'cleans up only in basePrep, before customer customization'
             cleanup_counts() {

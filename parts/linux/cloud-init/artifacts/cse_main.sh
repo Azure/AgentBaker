@@ -446,9 +446,6 @@ function nodePrep {
     logs_to_events "AKS.CSE.fetch_and_cache_imds_instance_metadata" fetch_and_cache_imds_instance_metadata
     reconcileVulnerableKernelModuleMitigation
 
-    logs_to_events "AKS.CSE.configureMGLRU" configureMGLRU || exit "$ERR_EXPERIMENTAL_NODE_CONFIG"
-    logs_to_events "AKS.CSE.configurePrimaryNicMTU" configurePrimaryNicMTU || exit "$ERR_EXPERIMENTAL_NODE_CONFIG"
-
     if [ "${SHOULD_CONFIG_TRANSPARENT_HUGE_PAGE}" = "true" ]; then
         logs_to_events "AKS.CSE.applyTransparentHugePageValues" applyTransparentHugePageValues
         logs_to_events "AKS.CSE.reconcileTransparentHugePagePersistence" reconcileTransparentHugePagePersistence

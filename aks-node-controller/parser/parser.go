@@ -225,17 +225,6 @@ func getCSEEnv(ctx context.Context, config *aksnodeconfigv1.Configuration, gpuCo
 		"REPO_DEPOT_ENDPOINT":                          repoDepotEndpoint,
 	}
 
-	env["MGLRU_ENABLED"] = ""
-	env["PRIMARY_NIC_MTU"] = ""
-	if osConfig := config.GetCustomLinuxOsConfig(); osConfig != nil {
-		if osConfig.MglruEnabled != nil {
-			env["MGLRU_ENABLED"] = fmt.Sprint(osConfig.GetMglruEnabled())
-		}
-		if osConfig.Mtu != nil {
-			env["PRIMARY_NIC_MTU"] = fmt.Sprint(osConfig.GetMtu())
-		}
-	}
-
 	for i, cert := range config.GetCustomCaCerts() {
 		env[fmt.Sprintf("CUSTOM_CA_CERT_%d", i)] = removeNewlines(cert)
 	}

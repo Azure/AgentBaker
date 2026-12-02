@@ -37,9 +37,8 @@ not yet been validated and requires a rebuilt VHD containing this ANC binary.
 ### Experimental custom node settings
 
 RP's public `experimentalSettings` maps are converted to explicit internal fields
-in `KubeletConfigFileConfig`, `CustomLinuxOsConfig`, `SysctlConfig`, and
-`ContainerdConfig`, not passed to ANC as maps or JSON
-fragments. RP owns allowlisting, string-to-type conversion, explicit typed-alias
+in `KubeletConfigFileConfig`, `SysctlConfig`, and `ContainerdConfig`, not passed to
+ANC as maps or JSON fragments. RP owns allowlisting, string-to-type conversion, explicit typed-alias
 conflict checks, and the complete effective configuration for both direct and NBC
 builders. RP must enable kubelet configuration-file mode and remove competing
 command-line flags, which otherwise override file values.
@@ -54,22 +53,9 @@ AKS-owned port reservation. The swap policy does not provision host swap.
 
 ANC does not add range, enum, dependency, capacity, or runtime-compatibility
 validation for these experimental settings. Kubelet/kernel application failures
-remain failures. RP preserves public strings for GET and implements omission,
+remain failures. Existing containerd timeout validation remains unchanged.
+RP preserves public strings for GET and implements omission,
 replacement, reset, eligibility, and rollout semantics.
-
-`ContainerdConfig.max_concurrent_unpacks` renders
-`plugins."io.containerd.transfer.v1.local".max_concurrent_unpacks`
-([evaluation](https://dev.azure.com/msazure/CloudNativeCompute/_workitems/edit/40589915)).
-It does not enable transfer-service pulls or guarantee parallelism for a given
-runtime/snapshotter. Omission leaves containerd defaults unchanged.
-
-`CustomLinuxOsConfig.mglru_enabled` is the kernel MGLRU bitmask (zero disables).
-ANC writes sysfs and replaces the image's tmpfiles rule for reboot persistence.
-`CustomLinuxOsConfig.mtu` configures the primary route interface in bytes, using
-a persistent networkd drop-in and an immediate link update. It does not configure
-Pod/CNI MTU. Both run during node preparation, including cached-image provisioning,
-and do nothing when omitted. Application errors fail provisioning; compatibility,
-connectivity, performance, and workload success are not guaranteed.
 
 ### CustomData-only cloud-config-archive delivery
 
