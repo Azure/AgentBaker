@@ -1341,7 +1341,7 @@ testVHDBuildLogsExist() {
     echo "detected vhd logs file"
   else
     err $test "File $VHD_LOGS_FILEPATH not found"
-    exit $ERR_VHD_FILE_NOT_FOUND
+    exit 1
   fi
   echo "$test:Finish"
 }

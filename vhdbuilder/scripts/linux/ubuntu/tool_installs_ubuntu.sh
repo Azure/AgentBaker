@@ -1,22 +1,4 @@
 #!/bin/bash
-ERR_UA_TOOLS_INSTALL_TIMEOUT=180 # Timeout waiting for ubuntu-advantage-tools install
-ERR_ADD_UA_APT_REPO=181 # Error to add UA apt repository
-ERR_UA_ATTACH=182 # Error attaching UA
-ERR_UA_DISABLE_LIVEPATCH=183 # Error to disable UA livepatch
-ERR_UA_ENABLE_FIPS=184 # Error to enable UA FIPS
-ERR_UA_DETACH=185 # Error to detach UA
-ERR_LINUX_HEADER_INSTALL_TIMEOUT=186 # Timeout to install linux header
-ERR_STRONGSWAN_INSTALL_TIMEOUT=187 # Timeout to install strongswan
-ERR_UA_ESM_HOOK_CLEANUP=188 # Error removing the apt ESM hook for Ubuntu Pro
-ERR_UA_MASK_UNIT=189 # Error stopping/disabling/masking an Ubuntu Pro background unit
-ERR_UA_TOKEN_CLEANUP=190 # Error removing the baked-in Ubuntu Pro machine token state
-ERR_NTP_INSTALL_TIMEOUT=10 # Unable to install NTP
-ERR_NTP_START_TIMEOUT=11 # Unable to start NTP
-ERR_STOP_OR_DISABLE_SYSTEMD_TIMESYNCD_TIMEOUT=12 # Timeout waiting for systemd-timesyncd stop
-ERR_STOP_OR_DISABLE_NTP_TIMEOUT=13 # Timeout waiting for ntp stop
-ERR_CHRONY_INSTALL_TIMEOUT=14 # Unable to install CHRONY
-ERR_CHRONY_START_TIMEOUT=15 # Unable to start CHRONY
-
 
 echo "Sourcing tool_installs_ubuntu.sh"
 
@@ -65,10 +47,10 @@ updateAptWithNvidiaPkg() {
     # filetype" and the key is ignored (the repo then fails to verify with NO_PUBKEY). Newer apt
     # (e.g. 3.x on Ubuntu 26.04) enforces this strictly, so dearmor to nvidia.gpg.
     local nvidia_gpg_key_tmp="/tmp/${nvidia_gpg_key_name}"
-    retrycmd_curl_file 120 5 25 "${nvidia_gpg_key_tmp}" "${nvidia_gpg_key_url}" 300 || exit $ERR_NVIDIA_GPG_KEY_DOWNLOAD_TIMEOUT
-    gpg --dearmor < "${nvidia_gpg_key_tmp}" > "${nvidia_gpg_keyring_path}" || exit $ERR_NVIDIA_GPG_KEY_DOWNLOAD_TIMEOUT
+    retrycmd_curl_file 120 5 25 "${nvidia_gpg_key_tmp}" "${nvidia_gpg_key_url}" 300 || exit 1
+    gpg --dearmor < "${nvidia_gpg_key_tmp}" > "${nvidia_gpg_keyring_path}" || exit 1
     rm -f "${nvidia_gpg_key_tmp}"
-    apt_get_update || exit $ERR_APT_UPDATE_TIMEOUT
+    apt_get_update || exit 1
 }
 
 installContainerd() {
@@ -78,31 +60,31 @@ installContainerd() {
 
     # the user-defined package URL is always picked first, and the other options won't be tried when this one fails
     if [ ! -z "${containerdOverrideDownloadURL}" ]; then
-        installContainerdFromOverride ${containerdOverrideDownloadURL} || exit $ERR_CONTAINERD_INSTALL_TIMEOUT
+        installContainerdFromOverride ${containerdOverrideDownloadURL} || exit 1
         return 0
     fi
-    installContainerdWithAptGet "${packageVersion}" "${CONTAINERD_DOWNLOADS_DIR}" || exit $ERR_CONTAINERD_INSTALL_TIMEOUT
+    installContainerdWithAptGet "${packageVersion}" "${CONTAINERD_DOWNLOADS_DIR}" || exit 1
 }
 
 installBcc() {
     echo "Installing BCC tools..."
     wait_for_apt_locks
-    apt_get_update || exit $ERR_APT_UPDATE_TIMEOUT
+    apt_get_update || exit 1
     VERSION=$(grep DISTRIB_RELEASE /etc/*-release| cut -f 2 -d "=")
     if [ "${VERSION}" = "22.04" ] || [ "${VERSION}" = "24.04" ]; then
-        apt_get_install 120 5 300 build-essential git bison cmake flex libedit-dev libllvm14 llvm-14-dev libclang-14-dev python3 zlib1g-dev libelf-dev libfl-dev || exit $ERR_BCC_INSTALL_TIMEOUT
+        apt_get_install 120 5 300 build-essential git bison cmake flex libedit-dev libllvm14 llvm-14-dev libclang-14-dev python3 zlib1g-dev libelf-dev libfl-dev || exit 1
     else
-        apt_get_install 120 5 300 build-essential git bison cmake flex libedit-dev libllvm6.0 llvm-6.0-dev libclang-6.0-dev python zlib1g-dev libelf-dev python3-distutils libfl-dev || exit $ERR_BCC_INSTALL_TIMEOUT
+        apt_get_install 120 5 300 build-essential git bison cmake flex libedit-dev libllvm6.0 llvm-6.0-dev libclang-6.0-dev python zlib1g-dev libelf-dev python3-distutils libfl-dev || exit 1
     fi
 
     # Installing it separately here because python3-distutils is not present in the Ubuntu packages for 24.04
     if [ "${VERSION}" = "22.04" ]; then
-      apt_get_install 120 5 300 python3-distutils || exit $ERR_BCC_INSTALL_TIMEOUT
+      apt_get_install 120 5 300 python3-distutils || exit 1
     fi
 
     # libPolly.a is needed for the make target that runs later, which is not present in the default patch version of llvm-14 that is downloaded for 24.04
     if [ "${VERSION}" = "24.04" ]; then
-      apt_get_install 120 5 300 libpolly-14-dev || exit $ERR_BCC_INSTALL_TIMEOUT
+      apt_get_install 120 5 300 libpolly-14-dev || exit 1
     fi
 
     mkdir -p /tmp/bcc
@@ -124,14 +106,14 @@ installBcc() {
     # these are standard packages we want to keep, they should usually be in the final build anyway.
     # only ensuring they are installed above.
     if [ "${VERSION}" = "22.04" ] || [ "${VERSION}" = "24.04" ]; then
-        apt_get_purge 120 5 300 bison cmake flex libedit-dev libllvm14 llvm-14-dev libclang-14-dev zlib1g-dev libelf-dev libfl-dev || exit $ERR_BCC_INSTALL_TIMEOUT
+        apt_get_purge 120 5 300 bison cmake flex libedit-dev libllvm14 llvm-14-dev libclang-14-dev zlib1g-dev libelf-dev libfl-dev || exit 1
     else
-        apt_get_purge 120 5 300 git bison cmake flex libedit-dev libllvm6.0 llvm-6.0-dev libclang-6.0-dev zlib1g-dev libelf-dev libfl-dev || exit $ERR_BCC_INSTALL_TIMEOUT
+        apt_get_purge 120 5 300 git bison cmake flex libedit-dev libllvm6.0 llvm-6.0-dev libclang-6.0-dev zlib1g-dev libelf-dev libfl-dev || exit 1
     fi
 
     # libPolly.a is needed for the make target that runs later, which is not present in the default patch version of llvm-14 that is downloaded for 24.04
     if [ "${VERSION}" = "24.04" ]; then
-      apt_get_purge 120 5 300 libpolly-14-dev || exit $ERR_BCC_INSTALL_TIMEOUT
+      apt_get_purge 120 5 300 libpolly-14-dev || exit 1
     fi
 
     rm -rf /tmp/bcc
@@ -148,8 +130,8 @@ installBpftrace() {
         # install bpftrace tool using default bpftrace apt package
         # the binary at "$bpftrace_url/$bpftrace_bin" is not for arm64
         if [ ! -f "/usr/sbin/bpftrace" ]; then
-            apt_get_update || exit $ERR_APT_UPDATE_TIMEOUT
-            apt_get_install 120 5 300 bpftrace || exit $ERR_BPFTRACE_TOOLS_INSTALL_TIMEOUT
+            apt_get_update || exit 1
+            apt_get_install 120 5 300 bpftrace || exit 1
         fi
         return
     fi
@@ -168,8 +150,8 @@ installBpftrace() {
     install_dir="$BPFTRACE_DOWNLOADS_DIR/$version"
     mkdir -p "$install_dir"
     download_path="$install_dir/$bpftrace_tools"
-    retrycmd_if_failure 30 5 60 curl -fSL -o "$bpftrace_filepath" "$bpftrace_url/$bpftrace_bin" || exit $ERR_BPFTRACE_BIN_DOWNLOAD_FAIL
-    retrycmd_if_failure 30 5 60 curl -fSL -o "$download_path" "$bpftrace_url/$bpftrace_tools" || exit $ERR_BPFTRACE_TOOLS_DOWNLOAD_FAIL
+    retrycmd_if_failure 30 5 60 curl -fSL -o "$bpftrace_filepath" "$bpftrace_url/$bpftrace_bin" || exit 1
+    retrycmd_if_failure 30 5 60 curl -fSL -o "$download_path" "$bpftrace_url/$bpftrace_tools" || exit 1
     tar -xvf "$download_path" -C "$tools_filepath"
     chmod +x "$bpftrace_filepath"
     chmod -R +x "$tools_filepath/tools"
@@ -181,8 +163,8 @@ disableNtpAndTimesyncdInstallChrony() {
     if [ "$status" = 'dead' ]; then
         echo "systemd-timesyncd is removed, no need to disable"
     else
-        systemctl_stop 20 30 120 systemd-timesyncd || exit $ERR_STOP_OR_DISABLE_SYSTEMD_TIMESYNCD_TIMEOUT
-        systemctl disable systemd-timesyncd || exit $ERR_STOP_OR_DISABLE_SYSTEMD_TIMESYNCD_TIMEOUT
+        systemctl_stop 20 30 120 systemd-timesyncd || exit 1
+        systemctl disable systemd-timesyncd || exit 1
     fi
 
     # Disable ntp if present
@@ -190,13 +172,13 @@ disableNtpAndTimesyncdInstallChrony() {
     if [ "$status" = 'dead' ]; then
         echo "ntp is removed, no need to disable"
     else
-        systemctl_stop 20 30 120 ntp || exit $ERR_STOP_OR_DISABLE_NTP_TIMEOUT
-        systemctl disable ntp || exit $ERR_STOP_OR_DISABLE_NTP_TIMEOUT
+        systemctl_stop 20 30 120 ntp || exit 1
+        systemctl disable ntp || exit 1
     fi
 
     # Install chrony
-    apt_get_update || exit $ERR_APT_UPDATE_TIMEOUT
-    apt_get_install 20 30 120 chrony || exit $ERR_CHRONY_INSTALL_TIMEOUT
+    apt_get_update || exit 1
+    apt_get_install 20 30 120 chrony || exit 1
     cat > /etc/chrony/chrony.conf <<EOF
 # Welcome to the chrony configuration file. See chrony.conf(5) for more
 # information about usuable directives.
@@ -245,7 +227,7 @@ refclock PHC /dev/ptp0 poll 3 dpoll -2 offset 0
 makestep 1.0 -1
 EOF
 
-    systemctlEnableAndStart chrony 30 || exit $ERR_CHRONY_START_TIMEOUT
+    systemctlEnableAndStart chrony 30 || exit 1
 }
 
 installFIPS() {
@@ -263,7 +245,7 @@ installFIPS() {
     done
 
     echo "enabling ua fips-updates..."
-    retrycmd_if_failure 5 10 1200 yes | ua enable fips-updates || exit $ERR_UA_ENABLE_FIPS
+    retrycmd_if_failure 5 10 1200 yes | ua enable fips-updates || exit 1
 }
 
 relinkResolvConf() {
@@ -418,7 +400,7 @@ attachUA() {
             fi
         done
         echo "Ubuntu Pro esm-apps and esm-infra are enabled"
-    ) || exit "${ERR_UA_ATTACH}"
+    ) || exit 1
 }
 
 # disableAndMaskUbuntuProUnit stops, disables and masks a single Ubuntu Pro background
@@ -464,8 +446,8 @@ disableAndMaskUbuntuProUnit() {
 
 detachAndCleanUpUA() {
     echo "disabling ua services individually to preserve FIPS kernel and grub config..."
-    retrycmd_if_failure 5 10 300 ua disable esm-apps || exit $ERR_UA_DETACH
-    retrycmd_if_failure 5 10 300 ua disable esm-infra || exit $ERR_UA_DETACH
+    retrycmd_if_failure 5 10 300 ua disable esm-apps || exit 1
+    retrycmd_if_failure 5 10 300 ua disable esm-infra || exit 1
 
     # The VHD is intentionally NOT 'ua detach'ed: detaching would tear down the installed FIPS
     # kernel/grub configuration. Instead we make Ubuntu Pro inert so the running customer node
@@ -477,17 +459,17 @@ detachAndCleanUpUA() {
     # cloud-init and CSE run apt update during provisioning) restarts esm-cache.service, which
     # fetches ESM metadata from esm.ubuntu.com using its OWN cache independently of
     # /etc/apt/sources.list.d -- so deleting the .list files below is not sufficient on its own.
-    rm -f /etc/apt/apt.conf.d/20apt-esm-hook.conf || exit $ERR_UA_ESM_HOOK_CLEANUP
+    rm -f /etc/apt/apt.conf.d/20apt-esm-hook.conf || exit 1
 
     # 2. Stop, disable and mask the Ubuntu Pro background units. ua-timer drives the periodic
     # contract/metering/MOTD refresh against contracts.canonical.com; esm-cache and apt-news
     # reach out to esm.ubuntu.com. Masking keeps ubuntu-pro-client installed but inert. esm-cache
     # is masked before the final apt update so the hook (even if re-added by a package) cannot
     # start it.
-    disableAndMaskUbuntuProUnit esm-cache.service || exit $ERR_UA_MASK_UNIT
-    disableAndMaskUbuntuProUnit apt-news.service || exit $ERR_UA_MASK_UNIT
-    disableAndMaskUbuntuProUnit ua-timer.timer || exit $ERR_UA_MASK_UNIT
-    disableAndMaskUbuntuProUnit ua-timer.service || exit $ERR_UA_MASK_UNIT
+    disableAndMaskUbuntuProUnit esm-cache.service || exit 1
+    disableAndMaskUbuntuProUnit apt-news.service || exit 1
+    disableAndMaskUbuntuProUnit ua-timer.timer || exit 1
+    disableAndMaskUbuntuProUnit ua-timer.service || exit 1
 
     # now that the ESM/FIPS packages are installed, clean up apt settings in the vhd,
     # the VMs created on customers' subscriptions don't have access to UA repo
@@ -506,8 +488,8 @@ detachAndCleanUpUA() {
     # the build on error) and the local esm-cache state (best-effort: it is only a cache and the
     # unit is already masked). ubuntu-pro-client stays installed -- removing it risks dependency
     # breakage -- but with no attached identity it stays inert.
-    rm -rf /var/lib/ubuntu-advantage/private || exit $ERR_UA_TOKEN_CLEANUP
+    rm -rf /var/lib/ubuntu-advantage/private || exit 1
     rm -rf /var/lib/ubuntu-advantage/messages /var/lib/ubuntu-advantage/esm-cache || true
 
-    apt_get_update || exit $ERR_APT_UPDATE_TIMEOUT
+    apt_get_update || exit 1
 }

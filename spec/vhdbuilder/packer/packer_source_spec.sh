@@ -86,7 +86,7 @@ Describe 'Azure Linux 3 Kata payload copies'
         It "fails when $1 is absent"
             rm "$TEST_ROOT/home/packer/kata-cc/$1"
             When run copyPackerFiles
-            The status should equal "$ERR_PACKER_COPY_FILE"
+            The status should equal 1
             The stderr should include "$TEST_ROOT/home/packer/kata-cc/$1"
         End
     End

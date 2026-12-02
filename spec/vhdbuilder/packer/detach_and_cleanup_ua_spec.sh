@@ -10,8 +10,7 @@
 #
 # tool_installs_ubuntu.sh contains {{/* ... */}} template comments that are sed-stripped at VHD
 # build time (see vhdbuilder/packer/pre-install-dependencies.sh). We reproduce that strip here
-# and eval the result so the ERR_* constants are assigned correctly and the functions are
-# defined for the test shell.
+# and eval the result so the functions are defined for the test shell.
 
 # Mock functions below are invoked indirectly by the eval'd code under test, which shellcheck
 # cannot see, so it wrongly flags them as never invoked.
@@ -21,12 +20,8 @@ Describe 'detachAndCleanUpUA'
   UBUNTU_TOOL_INSTALLS="./vhdbuilder/scripts/linux/ubuntu/tool_installs_ubuntu.sh"
 
   setup_detach_ua() {
-    # Strip the build-time template comments, then define the functions and ERR_* constants.
+    # Strip the build-time template comments, then define the functions.
     eval "$(sed 's/{{\/\*[^*]*\*\/}}//g' "${UBUNTU_TOOL_INSTALLS}")"
-
-    # ERR_APT_UPDATE_TIMEOUT is defined in cse_helpers.sh, not in this file. Give it a value so
-    # the final 'apt_get_update || exit $ERR_APT_UPDATE_TIMEOUT' has something to reference.
-    ERR_APT_UPDATE_TIMEOUT=25
 
     # Mocks. Each emits a trace line so assertions can observe the side effects without touching
     # the real filesystem, systemd or apt.

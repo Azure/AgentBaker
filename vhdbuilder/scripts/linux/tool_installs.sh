@@ -1,15 +1,24 @@
 #!/bin/bash
-#{{/* BCC/BPF-related error codes */}}
-ERR_IOVISOR_KEY_DOWNLOAD_TIMEOUT=168 #{{/* Timeout waiting to download IOVisor repo key */}}
-ERR_IOVISOR_APT_KEY_TIMEOUT=169 #{{/* Timeout waiting for IOVisor apt-key */}}
-ERR_BCC_INSTALL_TIMEOUT=170 #{{/* Timeout waiting for bcc install */}}
-ERR_BPFTRACE_BIN_DOWNLOAD_FAIL=171 #{{/* Failed to download bpftrace binary */}}
-ERR_BPFTRACE_TOOLS_DOWNLOAD_FAIL=172 #{{/* Failed to download bpftrace default programs */}}
-ERR_BPFTRACE_TOOLS_INSTALL_TIMEOUT=173 #{{/* Failed to install bpftrace default programs */}}
-ERR_AZCOPY_TOOLS_DOWNLOAD_FAIL=174 #{{/* Failed to download azcopy */}}
 
 BPFTRACE_DOWNLOADS_DIR="/opt/bpftrace/downloads"
 UBUNTU_CODENAME=$(lsb_release -c -s 2>/dev/null || echo "")
+
+# Packer only prints "exit status N" for a failed provisioner script. Report the failing
+# function and command as an Azure DevOps error so the cause is visible in the build summary.
+# The ADO agent finds "##vso[" anywhere in a line, so Packer's line prefix is not a problem.
+enablePackerFailureReporting() {
+    trap 'reportPackerFailure "$?" "$BASH_COMMAND"' EXIT
+}
+
+reportPackerFailure() {
+    if [ "$1" -eq 0 ]; then
+        return 0
+    fi
+    # Without this, xtrace would echo the ##vso line a second time and ADO would report it twice.
+    { set +x; } 2>/dev/null
+    # FUNCNAME[1] is the function that was running at exit, or "main" at top level.
+    echo "##vso[task.logissue type=error]$(basename "$0") failed with exit code $1 in ${FUNCNAME[1]}: ${2//$'\n'/ } (see the '+' trace lines above)"
+}
 
 installJq() {
     # jq is not available until downloaded in install-dependencies.sh with the installDeps function
@@ -70,12 +79,12 @@ configureSSHService() {
     # For all Ubuntu versions, just make sure ssh service is enabled and running
     if ! systemctl is-enabled --quiet ssh.service; then
         echo "Enabling SSH service..."
-        systemctlEnableAndStart ssh 30 || return $ERR_SYSTEMCTL_START_FAIL
+        systemctlEnableAndStart ssh 30 || return 1
     fi
     # Verify SSH service is now running
     if ! systemctl is-active --quiet ssh; then
         echo "Error: Failed to start SSH service after configuration changes"
-        return $ERR_SYSTEMCTL_START_FAIL
+        return 1
     fi
 
     echo "SSH service successfully reconfigured and started"
@@ -94,11 +103,11 @@ installOras() {
     echo "Installing Oras version $ORAS_VERSION..."
     # Use bash builtin ## to remove all chars ("*") up to the final "/"
     ORAS_TMP=${ORAS_DOWNLOAD_URL##*/}
-    retrycmd_get_tarball 120 5 60 "$ORAS_DOWNLOAD_DIR/${ORAS_TMP}" ${ORAS_DOWNLOAD_URL} 300 || exit $ERR_ORAS_DOWNLOAD_ERROR
+    retrycmd_get_tarball 120 5 60 "$ORAS_DOWNLOAD_DIR/${ORAS_TMP}" ${ORAS_DOWNLOAD_URL} 300 || exit 1
 
     if [ ! -f "$ORAS_DOWNLOAD_DIR/${ORAS_TMP}" ]; then
         echo "File $ORAS_DOWNLOAD_DIR/${ORAS_TMP} does not exist."
-        exit $ERR_ORAS_DOWNLOAD_ERROR
+        exit 1
     fi
 
     echo "File $ORAS_DOWNLOAD_DIR/${ORAS_TMP} exists."
@@ -116,7 +125,7 @@ downloadCrictl() {
     logs_to_events "AKS.CSE.logDownloadURL" "echo $url"
     url=$(update_base_url $url)
     crictlTgzTmp=${url##*/}
-    retrycmd_curl_file 10 5 60 "$downloadDir/${crictlTgzTmp}" ${url} 300 || exit $ERR_CRICTL_DOWNLOAD_TIMEOUT
+    retrycmd_curl_file 10 5 60 "$downloadDir/${crictlTgzTmp}" ${url} 300 || exit 1
 }
 
 overrideNetworkConfig() {
@@ -132,7 +141,7 @@ EOF
 
 ensureGPUDrivers() {
     configGPUDrivers
-    systemctlEnableAndStart nvidia-modprobe 30 || exit $ERR_GPU_DRIVERS_START_FAIL
+    systemctlEnableAndStart nvidia-modprobe 30 || exit 1
 }
 
 disableSystemdResolvedCache() {
@@ -152,15 +161,15 @@ RemainAfterExit=yes
 RequiredBy=network-online.target kubelet.service
 EOF
 
-    systemctlEnableAndStart resolv-uplink-override 30 || exit $ERR_SYSTEMCTL_START_FAIL
+    systemctlEnableAndStart resolv-uplink-override 30 || exit 1
 
 }
 
 disableSystemdIptables() {
-    systemctlDisableAndStop iptables || exit $ERR_DISBALE_IPTABLES
+    systemctlDisableAndStop iptables || exit 1
 
     # Mask the iptables service to prevent it from ever re-enabling and breaking pod networking.
-    systemctl mask iptables || exit $ERR_DISBALE_IPTABLES
+    systemctl mask iptables || exit 1
 }
 
 enableCgroupV2forAzureLinux() {
@@ -184,7 +193,7 @@ getAzCopyCurrentPath() {
     local downloadedPkg="downloadazcopy"
     pkgprefix="azcopy_linux_"
 
-    retrycmd_if_failure 30 5 60 curl -fSL -k -o "$downloadedPkg" "$azcopyDownloadURL" || exit $ERR_AZCOPY_TOOLS_DOWNLOAD_FAIL &&
+    retrycmd_if_failure 30 5 60 curl -fSL -k -o "$downloadedPkg" "$azcopyDownloadURL" || exit 1 &&
     echo "$azcopySha256 $downloadedPkg" | sha256sum --check >/dev/null &&
     tar -xvf ./$downloadedPkg &&
     cp ./$pkgprefix*/azcopy ./azcopy &&
