@@ -759,6 +759,9 @@ func getBakerFuncMap(config *datamodel.NodeBootstrappingConfiguration, params pa
 		}
 		return variables[s]
 	}
+	funcMap["IsScriptlessProvisioning"] = func() bool {
+		return supportsScriptlessProvisioning(config)
+	}
 
 	funcMap["GetVariableProperty"] = func(v, p string) interface{} {
 		if v, ok := variables[v].(paramsMap); ok && v != nil {

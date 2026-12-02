@@ -127,6 +127,103 @@ Describe 'select_localdns_corefile()'
     End
 End
 
+Describe 'install mode production caller'
+    Include "./parts/linux/cloud-init/artifacts/cse_install.sh"
+    Include "./parts/linux/cloud-init/artifacts/cse_helpers.sh"
+
+    setup() {
+        marker_dir="$(mktemp -d)"
+        export VHD_LOGS_FILEPATH="${marker_dir}/vhd-install.complete"
+        export IS_VHD=true
+        export SKIP_BINARY_CLEANUP=false
+        export ERR_VHD_FILE_NOT_FOUND ERR_CLEANUP_CONTAINER_IMAGES
+        install_mode_script="$(sed -n '/^    SKIP_BINARY_CLEANUP=$(should_skip_binary_cleanup)/,/^    if \[ "$OS" = "$UBUNTU_OS_NAME" \]/p' parts/linux/cloud-init/artifacts/cse_main.sh | sed '$d')"
+    }
+
+    cleanup() {
+        rm -f "${VHD_LOGS_FILEPATH}"
+        rmdir "${marker_dir}"
+    }
+
+    should_skip_binary_cleanup() {
+        echo "${SKIP_BINARY_CLEANUP}"
+    }
+
+    logs_to_events() {
+        echo "mock cleanup event"
+    }
+
+    run_install_mode_caller() {
+        export -f getInstallModeAndCleanupContainerImages should_skip_binary_cleanup logs_to_events
+        bash +o pipefail -c "run_caller() {
+            ${install_mode_script}
+            printf 'continued: FULL_INSTALL_REQUIRED=%s\n' \"\$FULL_INSTALL_REQUIRED\"
+        }
+        run_caller"
+    }
+
+    BeforeEach 'setup'
+    AfterEach 'cleanup'
+
+    It 'stops provisioning when a VHD marker is missing'
+        When run run_install_mode_caller
+        The status should equal "${ERR_VHD_FILE_NOT_FOUND}"
+        The output should include "Using VHD distro but file ${VHD_LOGS_FILEPATH} not found"
+        The output should include "Failed to get the install mode and cleanup container images"
+        The output should not include "continued:"
+    End
+
+    It 'still rejects a missing VHD marker when binary cleanup is skipped'
+        SKIP_BINARY_CLEANUP=true
+        When run run_install_mode_caller
+        The status should equal "${ERR_VHD_FILE_NOT_FOUND}"
+        The output should include "Failed to get the install mode and cleanup container images"
+        The output should not include "continued:"
+    End
+
+    It 'uses false after successful golden image detection'
+        touch "${VHD_LOGS_FILEPATH}"
+        When run run_install_mode_caller
+        The status should be success
+        The output should equal "continued: FULL_INSTALL_REQUIRED=false"
+    End
+
+    It 'uses true for a non-VHD image without a marker'
+        IS_VHD=false
+        When run run_install_mode_caller
+        The status should be success
+        The output should equal "continued: FULL_INSTALL_REQUIRED=true"
+    End
+
+    It 'preserves full installation when binary cleanup is skipped'
+        touch "${VHD_LOGS_FILEPATH}"
+        SKIP_BINARY_CLEANUP=true
+        When run run_install_mode_caller
+        The status should be success
+        The output should equal "continued: FULL_INSTALL_REQUIRED=true"
+    End
+
+    It 'rejects unexpected output even when the helper succeeds'
+        getInstallModeAndCleanupContainerImages() {
+            echo "unexpected install mode"
+        }
+        When run run_install_mode_caller
+        The status should equal "${ERR_CLEANUP_CONTAINER_IMAGES}"
+        The output should include "Invalid install mode"
+        The output should not include "continued:"
+    End
+
+    It 'rejects empty output even when the helper succeeds'
+        getInstallModeAndCleanupContainerImages() {
+            return 0
+        }
+        When run run_install_mode_caller
+        The status should equal "${ERR_CLEANUP_CONTAINER_IMAGES}"
+        The output should include "Invalid install mode"
+        The output should not include "continued:"
+    End
+End
+
 Describe 'NVIDIA Fabric Manager startup timeout'
     It 'allows NVSwitch fabric initialization to finish before retrying the service'
         When run awk -F'"' '/logs_to_events "AKS\.CSE\.nvidia-fabricmanager"/ { print $4 }' parts/linux/cloud-init/artifacts/cse_main.sh

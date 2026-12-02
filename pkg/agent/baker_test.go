@@ -24,6 +24,7 @@ import (
 	base0_5 "github.com/coreos/butane/base/v0_5"
 	flatcar1_1 "github.com/coreos/butane/config/flatcar/v1_1"
 	. "github.com/onsi/ginkgo"
+	. "github.com/onsi/ginkgo/extensions/table"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/require"
 	"github.com/vincent-petithory/dataurl"
@@ -771,6 +772,75 @@ var _ = Describe("getLinuxNodeCSECommand", func() {
 		// Verify it contains expected CSE components
 		Expect(cseCmd).To(ContainSubstring("bash"))
 	})
+
+	DescribeTable("protects scriptless NBC commands using an old VHD caller",
+		func(distro datamodel.Distro, marker, basePrep, provisioned bool, wantStatus int, wantOutput string) {
+			dir, err := os.MkdirTemp("", "agentbaker-legacy-vhd")
+			Expect(err).NotTo(HaveOccurred())
+			defer os.RemoveAll(dir)
+			containers := filepath.Join(dir, "containers")
+			Expect(os.MkdirAll(containers, 0755)).To(Succeed())
+			rewrite := strings.NewReplacer("/opt/azure", dir, "/var/log/azure", dir)
+			legacy, err := os.ReadFile("testdata/legacy_vhd_install_mode.sh")
+			Expect(err).NotTo(HaveOccurred())
+			bakedPath := filepath.Join(containers, "provision_start.sh")
+			Expect(os.WriteFile(bakedPath, []byte(rewrite.Replace(string(legacy))), 0600)).To(Succeed())
+			for path, present := range map[string]bool{
+				filepath.Join(dir, "vhd-install.complete"):      marker,
+				filepath.Join(containers, "base_prep.complete"): basePrep,
+				filepath.Join(containers, "provision.complete"): provisioned,
+			} {
+				if present {
+					Expect(os.WriteFile(path, nil, 0600)).To(Succeed())
+				}
+			}
+			baseConfig.AgentPoolProfile.Distro = distro
+			baseConfig.EnableScriptlessNBCCSECmd = true
+			var command string
+			for _, file := range templateGenerator.getScriptlessConfiguration(baseConfig) {
+				if file.path == aksNbcCmdFilepath {
+					compressed, decodeErr := base64.StdEncoding.DecodeString(file.content)
+					Expect(decodeErr).NotTo(HaveOccurred())
+					decoded, decodeErr := getGzipDecodedValue(compressed)
+					Expect(decodeErr).NotTo(HaveOccurred())
+					command = rewrite.Replace(string(decoded))
+					break
+				}
+			}
+			Expect(command).NotTo(BeEmpty())
+			// Run the delivered entry point with only the environment needed by the old caller.
+			assignments := strings.Index(command, " ADMINUSER=")
+			Expect(assignments).To(BeNumerically(">=", 0))
+			isVHD := decodeCSEVars(command)["IS_VHD"]
+			command = command[:assignments] + " IS_VHD=" + isVHD + " bash " + shellQuote(bakedPath)
+			output, err := exec.Command("bash", "-c", command).CombinedOutput()
+			status := 0
+			if err != nil {
+				var exitErr *exec.ExitError
+				Expect(errors.As(err, &exitErr)).To(BeTrue(), err)
+				status = exitErr.ExitCode()
+			}
+			Expect(status).To(Equal(wantStatus), string(output))
+			if wantStatus == 0 {
+				Expect(string(output)).To(ContainSubstring(wantOutput))
+			} else {
+				Expect(string(output)).NotTo(ContainSubstring("baked install mode="))
+				log, readErr := os.ReadFile(filepath.Join(dir, "cluster-provision-cse-output.log"))
+				Expect(readErr).NotTo(HaveOccurred())
+				Expect(string(log)).To(ContainSubstring("vhd-install.complete not found"))
+			}
+		},
+		Entry("rejects markerless Azure Linux 3 Kata-CC before its old caller runs",
+			datamodel.AKSAzureLinuxV3Gen2KataCC, false, false, false, 65, ""),
+		Entry("allows a healthy Kata-CC VHD to use the old golden-image path",
+			datamodel.AKSAzureLinuxV3Gen2KataCC, true, false, false, 0, "baked install mode=false"),
+		Entry("preserves cached basePrep without requiring the VHD marker",
+			datamodel.AKSAzureLinuxV3Gen2KataCC, false, true, false, 0, "skipping completed basePrep"),
+		Entry("preserves already completed provisioning",
+			datamodel.AKSAzureLinuxV3Gen2KataCC, false, false, true, 0, "already provisioned"),
+		Entry("preserves non-VHD full installation without a marker",
+			datamodel.Ubuntu, false, false, false, 0, "baked install mode=true"),
+	)
 
 	It("should safely preserve proxy values for older VHD scripts in scriptless mode", func() {
 		tempDir, err := os.MkdirTemp("", "agentbaker-proxy-test")
