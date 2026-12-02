@@ -242,11 +242,12 @@ function basePrep {
     export -f should_skip_binary_cleanup
 
     SKIP_BINARY_CLEANUP=$(should_skip_binary_cleanup)
-    # this needs better fix to separate logs and return value;
-    FULL_INSTALL_REQUIRED=$(getInstallModeAndCleanupContainerImages "$SKIP_BINARY_CLEANUP" "$IS_VHD" | tail -1)
-    if [ "$?" -ne 0 ]; then
-        echo "Failed to get the install mode and cleanup container images"
-        exit "$ERR_CLEANUP_CONTAINER_IMAGES"
+    local install_mode_status=0
+    # Keep pipefail local so tail cannot hide the helper's exit status.
+    FULL_INSTALL_REQUIRED=$(set -o pipefail; getInstallModeAndCleanupContainerImages "$SKIP_BINARY_CLEANUP" "$IS_VHD" | tail -1) || install_mode_status=$?
+    if [ "$install_mode_status" -ne 0 ]; then
+        echo "Failed to get the install mode and cleanup container images: ${FULL_INSTALL_REQUIRED}"
+        exit "$install_mode_status"
     fi
 
     if [ "$OS" = "$UBUNTU_OS_NAME" ] && [ "$FULL_INSTALL_REQUIRED" = "true" ]; then
