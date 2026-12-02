@@ -114,13 +114,19 @@ ipe_check_audit_window() {
     # Missing denials are not credible evidence if the VM rebooted or logs were lost.
     local before="$1" after="$2" logs="$3"
     [[ -n "$before" && "$before" == "$after" ]] || return 1
-    # printk's shared rate limiter can name another caller when reporting lost records.
-    ! grep -Ei \
-        -e 'audit_lost=[1-9][0-9]*' \
-        -e 'audit.*(backlog limit exceeded|rate limit exceeded|queue overflow)' \
-        -e 'suppressed [0-9]+ messages' \
-        -e '[0-9]+ callbacks suppressed' \
-        -e 'missed [0-9]+ kernel messages' <<< "$logs"
+    # Per-service journald suppression is not kernel audit loss. printk's shared
+    # limiter, on the other hand, can name another caller for lost kernel records.
+    awk '
+        { line = tolower($0) }
+        line ~ /^suppressed [0-9]+ messages from [^[:space:]]+\.(service|scope)$/ &&
+            line !~ / from (kernel|auditd?|systemd-journald)[.@]/ { next }
+        line ~ /audit_lost=[1-9][0-9]*|audit.*(backlog limit exceeded|rate limit exceeded|queue overflow)/ ||
+        line ~ /suppressed [0-9]+ messages|[0-9]+ callbacks suppressed|missed [0-9]+ kernel messages/ {
+            print
+            lost = 1
+        }
+        END { if (lost) exit 1 }
+    ' <<< "$logs"
 }
 
 ipe_check_signed_usr() {
@@ -189,16 +195,34 @@ ipe_collect_audit_logs() {
     printf '%s\n' "$logs"
 }
 
+ipe_run_signed_probe() {
+    # Hide sysexts only in this child. Copy and run the very same verified inode;
+    # return the payload's PID, not unshare's or the setup shell's.
+    unshare --mount --propagation private bash -eu -s -- "$1" <<'SIGNED_PROBE'
+mapping_dev=$(stat -Lc '%r' /dev/mapper/usr)
+usr_dev=$(stat -Lc '%d' /usr)
+if [[ "$usr_dev" != "$mapping_dev" ]]; then
+    mount -o ro,nosuid,nodev /dev/mapper/usr /usr
+fi
+probe_dev=$(stat -Lc '%d' /usr/bin/true)
+if [[ "$probe_dev" != "$mapping_dev" ]]; then
+    echo "/usr/bin/true is on device $probe_dev, not the verified /usr device $mapping_dev" >&2
+    exit 1
+fi
+cp /usr/bin/true "$1"
+chmod 0755 "$1"
+/usr/bin/true &
+pid=$!
+wait "$pid"
+printf '%s\n' "$pid"
+SIGNED_PROBE
+}
+
 ipe_check_execution() {
-    local boot_id="$1" probe="$2" usr_probe options usr_pid probe_pid
+    local boot_id="$1" probe="$2" options usr_pid probe_pid
     local audit_cursor kernel_cursor driver_cursor logs attempt
-    usr_probe=$(readlink -e /usr/bin/true)
-    [[ "$usr_probe" == /usr/* ]] || ipe_fail "base executable is not on /usr"
     options=$(findmnt -rn -o OPTIONS -T "$probe")
     [[ ",$options," != *,noexec,* ]] || ipe_fail "probe storage is noexec"
-    # Same executable bytes, different filesystem trust.
-    cp "$usr_probe" "$probe"
-    chmod 0755 "$probe"
 
     audit_cursor=$(ipe_journal_cursor "$boot_id" audit)
     kernel_cursor=$(ipe_journal_cursor "$boot_id" kernel)
@@ -206,12 +230,10 @@ ipe_check_execution() {
     [[ -n "$kernel_cursor" ]] || ipe_fail "kernel journal has no audit-loss observation cursor"
     [[ "$(cat /proc/sys/kernel/random/boot_id)" == "$boot_id" ]]
 
-    # exec preserves the child PID captured by $!, allowing exact audit correlation.
-    (exec "$usr_probe") &
-    usr_pid=$!
-    wait "$usr_pid" || ipe_fail "/usr execution failed"
-    printf 'Base executable exited 0: pid=%s path=%s\n' "$usr_pid" "$usr_probe"
-    (exec "$probe") &
+    usr_pid=$(ipe_run_signed_probe "$probe") || ipe_fail "signed /usr probe setup or execution failed"
+    [[ "$usr_pid" =~ ^[1-9][0-9]*$ ]] || ipe_fail "invalid signed probe PID: '$usr_pid'"
+    printf 'Base executable exited 0: pid=%s path=/usr/bin/true\n' "$usr_pid"
+    (exec -a /usr/bin/true "$probe") &
     probe_pid=$!
     wait "$probe_pid" || ipe_fail "writable execution was blocked in audit mode"
     printf 'Writable probe exited 0: pid=%s path=%s\n' "$probe_pid" "$probe"
@@ -229,7 +251,7 @@ ipe_check_execution() {
     logs=$(ipe_collect_audit_logs "$boot_id" "$audit_cursor" "$kernel_cursor" "$driver_cursor")
     ipe_denial "$probe_pid" "$probe" <<< "$logs" || ipe_fail "probe record disappeared"
     ipe_check_usr_audit "$usr_pid" <<< "$logs" || ipe_fail "/usr execution audit check failed"
-    printf 'No IPE denial for the base executable or its dependencies: pid=%s path=%s\n' "$usr_pid" "$usr_probe"
+    printf 'No IPE denial for the base executable or its dependencies: pid=%s path=/usr/bin/true\n' "$usr_pid"
 }
 
 ipe_cleanup() {

@@ -278,13 +278,16 @@ configuration and the VMSS SKU. Command-line arguments take precedence over envi
 checks still run.
 
 The tests check the active IPE policy, signed `/usr` with the boot-selected root
-hash, and containerd's EROFS configuration. A base executable from `/usr` must
-run without IPE denials.
+hash, containerd's EROFS configuration, and the snapshotter recorded for the
+running test pod. In a private mount namespace, the validator runs `/usr/bin/true`
+from the verified device, mounting it read-only above any system extensions if
+needed. It must run without IPE denials.
 Its copy in writable storage must also run, but produce a matching audit denial.
 Audit mode logs violations without blocking execution.
 
 The existing `ACL` and `ACL_ARM64` scenarios also check that containerd's
-effective default remains overlayfs when the IPE profile is not requested.
+configured default and the test pod's actual snapshotter are both overlayfs
+when the IPE profile is not requested.
 
 ## ACL COSI Validation
 

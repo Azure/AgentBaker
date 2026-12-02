@@ -40,9 +40,10 @@ func newACLIPEAuditScenario(arm64 bool) *Scenario {
 		Name:        name,
 		Description: "Boot an ACL node with IPE audit enabled; verify policy, signed /usr, EROFS and audit behavior for base and writable executables",
 		Config: Config{
-			Cluster: ClusterKubenet,
-			VHD:     image,
-			UseNVMe: arm64,
+			Cluster:                      ClusterKubenet,
+			VHD:                          image,
+			UseNVMe:                      arm64,
+			ExpectedContainerSnapshotter: "erofs",
 			// Match the existing ACL ARM64 setup: a Trusted Launch-capable v6 VM,
 			// with the same SKU in both bootstrap formats and the VMSS model.
 			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {

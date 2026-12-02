@@ -189,6 +189,9 @@ type Config struct {
 	// Validator is a function where the scenario can perform any extra validation checks
 	Validator func(ctx context.Context, s *Scenario) error
 
+	// ExpectedContainerSnapshotter, when set, is checked on the running test pod before cleanup.
+	ExpectedContainerSnapshotter string
+
 	// ValidationTimeout, when set, gives validation a separate budget within the scenario deadline.
 	ValidationTimeout time.Duration
 
