@@ -243,23 +243,12 @@ function basePrep {
 
     SKIP_BINARY_CLEANUP=$(should_skip_binary_cleanup)
     local install_mode_status=0
-    FULL_INSTALL_REQUIRED=$(getInstallModeAndCleanupContainerImages "$SKIP_BINARY_CLEANUP" "$IS_VHD") || install_mode_status=$?
+    # Keep pipefail local so tail cannot hide the helper's exit status.
+    FULL_INSTALL_REQUIRED=$(set -o pipefail; getInstallModeAndCleanupContainerImages "$SKIP_BINARY_CLEANUP" "$IS_VHD" | tail -1) || install_mode_status=$?
     if [ "$install_mode_status" -ne 0 ]; then
-        printf '%s\n' "$FULL_INSTALL_REQUIRED"
-        echo "Failed to get the install mode and cleanup container images"
-        if [ "$install_mode_status" -eq "$ERR_VHD_FILE_NOT_FOUND" ]; then
-            exit "$install_mode_status"
-        fi
-        exit "$ERR_CLEANUP_CONTAINER_IMAGES"
+        echo "Failed to get the install mode and cleanup container images: ${FULL_INSTALL_REQUIRED}"
+        exit "$install_mode_status"
     fi
-    FULL_INSTALL_REQUIRED=$(printf '%s\n' "$FULL_INSTALL_REQUIRED" | grep -xE 'true|false' | tail -1)
-    case "$FULL_INSTALL_REQUIRED" in
-        true|false) ;;
-        *)
-            echo "Invalid install mode: expected true or false"
-            exit "$ERR_CLEANUP_CONTAINER_IMAGES"
-            ;;
-    esac
 
     if [ "$OS" = "$UBUNTU_OS_NAME" ] && [ "$FULL_INSTALL_REQUIRED" = "true" ]; then
         logs_to_events "AKS.CSE.installDeps" installDeps

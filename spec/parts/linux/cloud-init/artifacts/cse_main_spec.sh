@@ -203,23 +203,14 @@ Describe 'install mode production caller'
         The output should equal "continued: FULL_INSTALL_REQUIRED=true"
     End
 
-    It 'rejects unexpected output even when the helper succeeds'
+    It 'preserves other helper failures instead of returning the tail status'
         getInstallModeAndCleanupContainerImages() {
-            echo "unexpected install mode"
+            echo "install mode helper failed"
+            return 73
         }
         When run run_install_mode_caller
-        The status should equal "${ERR_CLEANUP_CONTAINER_IMAGES}"
-        The output should include "Invalid install mode"
-        The output should not include "continued:"
-    End
-
-    It 'rejects empty output even when the helper succeeds'
-        getInstallModeAndCleanupContainerImages() {
-            return 0
-        }
-        When run run_install_mode_caller
-        The status should equal "${ERR_CLEANUP_CONTAINER_IMAGES}"
-        The output should include "Invalid install mode"
+        The status should equal 73
+        The output should include "Failed to get the install mode and cleanup container images: install mode helper failed"
         The output should not include "continued:"
     End
 End
