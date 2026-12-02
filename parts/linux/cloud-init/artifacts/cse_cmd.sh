@@ -16,6 +16,16 @@ else
 	exit ${cloudInitExitCode};
 fi;
 {{end}}
+{{if IsScriptlessProvisioning}}
+{{if .IsVHDDistro}}
+{{/* Old VHD-baked provision.sh callers can swallow the missing-marker failure. */}}
+{{/* Script hotfixes can update the baked caller; this guard also protects VHDs without that hotfix. */}}
+if [ ! -f /opt/azure/containers/provision.complete ] && [ ! -f /opt/azure/containers/base_prep.complete ] && [ ! -f /opt/azure/vhd-install.complete ]; then
+    echo "Using VHD distro but file /opt/azure/vhd-install.complete not found" | tee -a "${PROVISION_OUTPUT}";
+    exit 65;
+fi;
+{{end}}
+{{end}}
 INIT_AKS_CLOUD_FILEPATH="{{GetInitAKSCloudFilepath}}";
 if [ -f "${INIT_AKS_CLOUD_FILEPATH}" ] && [ ! -f "{{if IsScriptlessProvisioning}}/run/aks/init-aks-cloud.done{{end}}" ]; then
 	REPO_DEPOT_ENDPOINT={{AKSCustomCloudRepoDepotEndpoint | ShellQuote}} LOCATION={{GetVariable "location" | ShellQuote}} "${INIT_AKS_CLOUD_FILEPATH}" >> /var/log/azure/cluster-provision.log 2>&1;
