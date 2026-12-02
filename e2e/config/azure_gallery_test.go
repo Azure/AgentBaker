@@ -50,6 +50,90 @@ func galleryTestVersion(state, replicationState string) string {
 	}`
 }
 
+func TestMetadataImageReplicatesExactBuildVersion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := logging.WithLogger(t.Context(), discardLogger{})
+		const resourceID = "/subscriptions/test/resourceGroups/rg/providers/Microsoft.Compute/galleries/gallery/images/image/versions/1.0.0"
+		metadata := map[string]vhdMetadataEntry{
+			"IMAGE": {ResourceID: resourceID, Version: "untrusted", Regions: []string{"westus"}},
+		}
+		originalAzure := Azure
+		t.Cleanup(func() { Azure = originalAzure })
+		updated := false
+		Azure = galleryTestClient(func(req *http.Request) (int, string) {
+			require.Equal(t, resourceID, req.URL.Path)
+			if req.Method == http.MethodPatch {
+				var update armcompute.GalleryImageVersionUpdate
+				require.NoError(t, json.NewDecoder(req.Body).Decode(&update))
+				var regions []string
+				for _, region := range update.Properties.PublishingProfile.TargetRegions {
+					regions = append(regions, *region.Name)
+				}
+				require.ElementsMatch(t, []string{"westus", "eastus"}, regions)
+				require.False(t, *update.Properties.SafetyProfile.AllowDeletionOfReplicatedLocations)
+				updated = true
+			} else {
+				require.Equal(t, http.MethodGet, req.Method)
+			}
+			if updated {
+				return http.StatusOK, galleryTestVersion("Succeeded", "Completed")
+			}
+			return http.StatusOK, strings.ReplaceAll(galleryTestVersion("Succeeded", "Completed"), "eastus", "westus")
+		})
+		image := Image{Name: "image", Gallery: &Gallery{SubscriptionID: "wrong", Name: "wrong"}, Version: ""}
+		vhd, err := getVHDResourceIDFromMetadata(ctx, metadata, image, "eastus")
+		require.NoError(t, err)
+		require.Equal(t, VHDResourceID(resourceID), vhd)
+		require.True(t, updated)
+		require.Equal(t, "wrong", image.Gallery.Name)
+		require.Empty(t, image.Version)
+	})
+}
+
+func TestMetadataImageSelectionDoesNotFallBack(t *testing.T) {
+	const resourceID = "/subscriptions/test/resourceGroups/rg/providers/Microsoft.Compute/galleries/gallery/images/image/versions/1.0.0"
+	for _, tt := range []struct {
+		name        string
+		entry       vhdMetadataEntry
+		imageName   string
+		status      int
+		wantErr     string
+		wantMissing bool
+	}{
+		{name: "already replicated", entry: vhdMetadataEntry{ResourceID: resourceID, Regions: []string{"EASTUS"}}, imageName: "image"},
+		{name: "missing image", entry: vhdMetadataEntry{ResourceID: resourceID, Regions: []string{"westus"}}, imageName: "missing", wantErr: "not present", wantMissing: true},
+		{name: "invalid ID", entry: vhdMetadataEntry{ResourceID: "invalid", Regions: []string{"westus"}}, imageName: "image", wantErr: "resource ID"},
+		{name: "wrong definition", entry: vhdMetadataEntry{ResourceID: VHDResourceID(strings.ReplaceAll(resourceID, "/image/", "/other/")), Regions: []string{"westus"}}, imageName: "image", wantErr: "not a gallery version"},
+		{name: "replication forbidden", entry: vhdMetadataEntry{ResourceID: resourceID, Regions: []string{"westus"}}, imageName: "image", status: http.StatusForbidden, wantErr: "403"},
+		{name: "build image deleted", entry: vhdMetadataEntry{ResourceID: resourceID, Regions: []string{"westus"}}, imageName: "image", status: http.StatusNotFound, wantErr: "404"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			originalAzure := Azure
+			t.Cleanup(func() { Azure = originalAzure })
+			Azure = galleryTestClient(func(req *http.Request) (int, string) {
+				require.NotZero(t, tt.status, "ready or invalid metadata must not call Azure")
+				require.Equal(t, http.MethodGet, req.Method)
+				require.Equal(t, resourceID, req.URL.Path)
+				return tt.status, `{"error":{"code":"TestFailure","message":"cannot read build image"}}`
+			})
+			vhd, err := getVHDResourceIDFromMetadata(logging.WithLogger(t.Context(), discardLogger{}),
+				map[string]vhdMetadataEntry{"image": tt.entry}, Image{Name: tt.imageName}, "eastus")
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				require.Equal(t, VHDResourceID(resourceID), vhd)
+			} else {
+				require.ErrorContains(t, err, tt.wantErr)
+				require.Empty(t, vhd)
+				if tt.wantMissing {
+					require.ErrorIs(t, err, ErrNotFound)
+				} else {
+					require.NotErrorIs(t, err, ErrNotFound, "replication failures must fail, not skip, a scenario")
+				}
+			}
+		})
+	}
+}
+
 func TestEnsureReplicationChecksRegionalReadiness(t *testing.T) {
 	for _, tt := range []struct {
 		name            string

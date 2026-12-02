@@ -2,6 +2,7 @@ package scenario
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
@@ -61,6 +62,16 @@ var (
 		armcompute.SecurityEncryptionTypesVMGuestStateOnly,
 	))
 	_ = Register(newCVMScenario(
+		"AzureContainerLinux_CVM_FIPS_SNP",
+		"Tests that an Azure Container Linux FIPS Confidential VM node can be provisioned, pass standard node validation, and run in FIPS mode",
+		config.VHDACLCVMGen2FIPS,
+		ClusterKubenet,
+		cvmSNPSKU,
+		cvmPlatformSEVSNP,
+		false,
+		armcompute.SecurityEncryptionTypesVMGuestStateOnly,
+	))
+	_ = Register(newCVMScenario(
 		"Ubuntu2604Minimal_CVM_SNP",
 		"Tests that an Ubuntu 26.04 minimal SEV-SNP node passes standard node validation and CVM security and attestation checks",
 		config.VHDUbuntu2604MinimalCVMGen2Containerd,
@@ -105,15 +116,19 @@ func newCVMScenario(
 			UseNVMe: useNVMe,
 			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 				nbc.AgentPoolProfile.VMSize = vmSize
-				if vhd.Distro == datamodel.AKSUbuntuContainerd2004CVMGen2 {
+				if vhd.UnsupportedLocalDns {
 					nbc.AgentPoolProfile.LocalDNSProfile = nil
+				}
+				if vhd.Distro == datamodel.AKSUbuntuContainerd2004CVMGen2 {
 					nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion = cvmUbuntu2004KubernetesVersion
 				}
 			},
 			AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
 				cfg.VmSize = vmSize
-				if vhd.Distro == datamodel.AKSUbuntuContainerd2004CVMGen2 {
+				if vhd.UnsupportedLocalDns {
 					cfg.LocalDnsProfile = nil
+				}
+				if vhd.Distro == datamodel.AKSUbuntuContainerd2004CVMGen2 {
 					cfg.KubernetesVersion = cvmUbuntu2004KubernetesVersion
 				}
 			},
@@ -123,7 +138,16 @@ func newCVMScenario(
 		},
 	}
 	// ACL retains standard validation until the collector supports its immutable OS.
-	if vhd.Distro != datamodel.AKSACLCVMGen2 {
+	switch vhd.Distro {
+	case datamodel.AKSACLCVMGen2:
+	case datamodel.AKSACLCVMGen2FIPS:
+		s.Validator = func(ctx context.Context, s *Scenario) error {
+			return errors.Join(
+				ValidateACLFIPSEnabled(ctx, s),
+				ValidateFIPSProvider(ctx, s),
+			)
+		}
+	default:
 		s.Validator = validateCVM(platform, securityEncryptionType)
 		s.ValidationTimeout = 12 * time.Minute
 	}

@@ -60,6 +60,11 @@ func TestRegisteredCVMScenarios(t *testing.T) {
 			vhd:                    config.VHDACLCVMGen2,
 			securityEncryptionType: armcompute.SecurityEncryptionTypesVMGuestStateOnly,
 		},
+		"AzureContainerLinux_CVM_FIPS_SNP": {
+			vhd:                    config.VHDACLCVMGen2FIPS,
+			disableLocalDNS:        true,
+			securityEncryptionType: armcompute.SecurityEncryptionTypesVMGuestStateOnly,
+		},
 		"Ubuntu2604Minimal_CVM_SNP": {
 			vhd:                    config.VHDUbuntu2604MinimalCVMGen2Containerd,
 			securityEncryptionType: armcompute.SecurityEncryptionTypesDiskWithVMGuestState,
@@ -105,15 +110,18 @@ func TestRegisteredCVMScenarios(t *testing.T) {
 			assert.Nil(t, nbc.AgentPoolProfile.LocalDNSProfile)
 			assert.Nil(t, nodeConfig.LocalDnsProfile)
 			assert.True(t, s.VHD.UnsupportedLocalDns)
+		} else {
+			require.NotNil(t, nbc.AgentPoolProfile.LocalDNSProfile)
+			assert.True(t, nbc.AgentPoolProfile.LocalDNSProfile.EnableLocalDNS)
+			require.NotNil(t, nodeConfig.LocalDnsProfile)
+			assert.True(t, nodeConfig.LocalDnsProfile.EnableLocalDns)
+		}
+		if want.vhd == config.VHDUbuntu2004CVMGen2Containerd {
 			assert.Equal(t, "1.34.11", nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion)
 			assert.Equal(t, "1.34.11", nodeConfig.KubernetesVersion)
 		} else {
 			assert.Equal(t, "1.36.5", nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion)
 			assert.Equal(t, "1.36.5", nodeConfig.KubernetesVersion)
-			require.NotNil(t, nbc.AgentPoolProfile.LocalDNSProfile)
-			assert.True(t, nbc.AgentPoolProfile.LocalDNSProfile.EnableLocalDNS)
-			require.NotNil(t, nodeConfig.LocalDnsProfile)
-			assert.True(t, nodeConfig.LocalDnsProfile.EnableLocalDns)
 		}
 
 		vmss := &armcompute.VirtualMachineScaleSet{}

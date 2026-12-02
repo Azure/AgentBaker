@@ -11,6 +11,7 @@ import (
 
 	"github.com/Azure/agentbaker/e2e/logging"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 )
 
 const (
@@ -240,6 +241,17 @@ var (
 		OSDiskSizeGB: 60,
 	}
 
+	VHDACLCVMGen2FIPS = &Image{
+		Name:                "aclgen2fipsCVM",
+		OS:                  OSACL,
+		Arch:                "amd64",
+		Distro:              datamodel.AKSACLCVMGen2FIPS,
+		Gallery:             &Config.GalleryLinux,
+		Flatcar:             true,
+		OSDiskSizeGB:        60,
+		UnsupportedLocalDns: true,
+	}
+
 	VHDACLArm64Gen2TL = &Image{
 		Name:         "aclgen2arm64TL",
 		OS:           OSACL,
@@ -359,7 +371,7 @@ func (i *Image) SupportsScriptless() bool {
 
 func GetVHDResourceID(ctx context.Context, i Image, location string) (VHDResourceID, error) {
 	if i.Version == "" && Config.vhdMetadata != nil {
-		vhd, err := getVHDResourceIDFromMetadata(Config.vhdMetadata, i, location)
+		vhd, err := getVHDResourceIDFromMetadata(ctx, Config.vhdMetadata, i, location)
 		if err != nil {
 			return "", err
 		}
@@ -410,7 +422,7 @@ func loadVHDMetadata(path string) (map[string]vhdMetadataEntry, error) {
 	return metadata, nil
 }
 
-func getVHDResourceIDFromMetadata(metadata map[string]vhdMetadataEntry, image Image, location string) (VHDResourceID, error) {
+func getVHDResourceIDFromMetadata(ctx context.Context, metadata map[string]vhdMetadataEntry, image Image, location string) (VHDResourceID, error) {
 	var entry vhdMetadataEntry
 	var found bool
 	for imageName, candidate := range metadata {
@@ -428,7 +440,26 @@ func getVHDResourceIDFromMetadata(metadata map[string]vhdMetadataEntry, image Im
 			return entry.ResourceID, nil
 		}
 	}
-	return "", fmt.Errorf("%w: image %s is not replicated to %s according to E2E VHD metadata", ErrNotFound, image.Name, location)
+	// Metadata describes build-time replicas, not every region a scenario may need.
+	id, err := arm.ParseResourceID(string(entry.ResourceID))
+	if err != nil {
+		return "", fmt.Errorf("parse E2E VHD metadata resource ID for %s: %w", image.Name, err)
+	}
+	if !strings.EqualFold(id.ResourceType.String(), "Microsoft.Compute/galleries/images/versions") ||
+		id.SubscriptionID == "" || id.ResourceGroupName == "" || !strings.EqualFold(id.Parent.Name, image.Name) {
+		return "", fmt.Errorf("E2E VHD metadata resource ID %s is not a gallery version of %s", entry.ResourceID, image.Name)
+	}
+	image.Gallery = &Gallery{
+		SubscriptionID:    id.SubscriptionID,
+		ResourceGroupName: id.ResourceGroupName,
+		Name:              id.Parent.Parent.Name,
+	}
+	image.Name = id.Parent.Name
+	image.Version = id.Name
+	if _, err := Azure.EnsureSIGImageVersion(ctx, &image, location); err != nil {
+		return "", fmt.Errorf("ensure E2E VHD metadata image %s in %s: %w", entry.ResourceID, location, err)
+	}
+	return entry.ResourceID, nil
 }
 
 func (i *Image) azurePortalImageUrl() string {

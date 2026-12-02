@@ -331,6 +331,17 @@ When selecting a gallery image by version or tag, the runner adds the test regio
 if needed and waits for that region's replication status to reach `Completed`.
 The region does not need to be known at VHD build time.
 
+Build metadata also uses this replication path when the scenario's region is
+absent from its build-time region list. It keeps the exact resource ID from the
+metadata, including its gallery and version; it never falls back to a newer image.
+
+`AzureContainerLinux_CVM_SNP` and `AzureContainerLinux_CVM_FIPS_SNP` boot the
+separate AMD64 ACL CVM and CVM+FIPS images in `westus` on SEV-SNP hardware.
+Both run standard node validation; the FIPS case also checks runtime FIPS state
+and the OpenSSL FIPS provider. ACL does not run the mutable-OS attestation
+collector. The additional scenario needs a separate node because it uses a
+different image.
+
 Each update preserves the live target list and disables region deletion. After a
 rejected update, the runner logs the error, waits, and re-reads the image before
 trying again. Polling uses `--poll-interval` and the caller's deadline. A persistent
