@@ -13,7 +13,7 @@ if [ ! -f /etc/cni/net.d/10-containerd-net.conflist ]; then
     exit 1
 fi
 
-if ! bridgeName=$(jq -er '.plugins[] | select(.type == "bridge") | .bridge // empty' /etc/cni/net.d/10-containerd-net.conflist); then
+if ! bridgeName=$(jq -er '.plugins[] | select(.type == "bridge") | .bridge // empty' /etc/cni/net.d/10-containerd-net.conflist) || [ -z "${bridgeName}" ]; then
     echo "could not determine the CNI bridge...exiting early"
     exit 1
 fi

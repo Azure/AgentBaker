@@ -1,5 +1,5 @@
 #!/bin/bash
-# shellcheck disable=SC2288,SC2317,SC2329
+# shellcheck disable=SC2286,SC2288,SC2317,SC2329
 
 Describe 'ensure-no-dup.sh'
     SCRIPT="./parts/linux/cloud-init/artifacts/ensure-no-dup.sh"
@@ -202,13 +202,24 @@ Describe 'ensure-no-dup.sh'
         The contents of file "$CALLS" should equal ''
     End
 
-    It 'reports malformed CNI JSON before changing rules'
-        CNI='{'
-        When run run_script
-        The status should equal 1
-        The output should include 'could not determine the CNI bridge'
-        The error should include 'parse error'
-        The contents of file "$CALLS" should equal ''
+    Describe 'invalid CNI JSON'
+        run_with_diagnostics() {
+            run_script 2>&1
+        }
+
+        Parameters
+            ''
+            '{'
+            '{bad'
+        End
+
+        It 'reports invalid CNI JSON before changing rules'
+            CNI="$1"
+            When run run_with_diagnostics
+            The status should equal 1
+            The output should include 'could not determine the CNI bridge'
+            The contents of file "$CALLS" should equal ''
+        End
     End
 
     It 'retries when the CNI configuration is not ready'

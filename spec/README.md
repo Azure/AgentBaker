@@ -28,7 +28,7 @@ To run all tests, in AgentBaker folder, simply run `make shellspec` in root (/Ag
 The focused kubenet deduplication checks use real `jq` with mocked networking
 commands; they do not change host networking. They cover legacy and range-based
 IPAM, IPv4 selection in dual-stack configurations, partial-chain repair,
-idempotence, readiness, and command failures:
+idempotence, empty/malformed CNI JSON, readiness, and command failures:
 
 ```sh
 shellspec --shell bash spec/parts/linux/cloud-init/artifacts/ensure-no-dup_spec.sh
