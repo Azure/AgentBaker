@@ -189,9 +189,9 @@ variables:
   - group: "AKS Node SIG UA Token (KV)"
   - group: build_performance
   - group: aks-vuln-to-kusto-tme
-  # A candidate (aclstaging) run tests an ACL image that isn't published yet,
-  # so it publishes nothing: its publishing steps, the COSI jobs and the e2e
-  # stage's COSI downloads all need GENERATE_PUBLISHING_INFO True.
+  # Disable publishing for ACL candidate jobs and E2E's COSI downloads.
+  # Non-ACL jobs retain their existing behavior, including OSGuard's temporary
+  # upload to publishing storage. The COSI jobs are omitted below.
   - ${{ if eq(parameters.ACL_BASE_IMAGE_SOURCE, 'aclstaging') }}:
       - name: GENERATE_PUBLISHING_INFO
         value: 'False'

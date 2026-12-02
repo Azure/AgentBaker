@@ -77,8 +77,7 @@ variables:
   - group: aks-vuln-to-kusto-tme
   - name: TAGS_TO_SKIP
     value: gpu=true,os=windows
-  # A candidate (aclstaging) run tests an ACL image that isn't published yet,
-  # so it publishes nothing: its publishing steps all need
+  # ACL candidate jobs do not publish: their publishing steps require
   # GENERATE_PUBLISHING_INFO True.
   - ${{ if eq(parameters.ACL_BASE_IMAGE_SOURCE, 'aclstaging') }}:
       - name: GENERATE_PUBLISHING_INFO
