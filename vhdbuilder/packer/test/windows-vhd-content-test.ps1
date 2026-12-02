@@ -706,6 +706,21 @@ function Test-WindowsExporterOnVHD {
     }
 }
 
+function Test-AksNodeControllerOnVHD {
+    $ancBinary = Join-Path $global:aksToolsDir "aks-node-controller.exe"
+    if (-not (Test-Path -Path $ancBinary)) {
+        Write-ErrorWithTimestamp "aks-node-controller binary does not exist at $ancBinary"
+        exit 1
+    }
+
+    $ancVersion = ((& $ancBinary version 2>&1) -join "").Trim()
+    if ($LASTEXITCODE -ne 0 -or $ancVersion -notmatch '^[0-9]+(\.[0-9]+)*$') {
+        Write-ErrorWithTimestamp "aks-node-controller version check failed (exit code $LASTEXITCODE): '$ancVersion'"
+        exit 1
+    }
+    Write-OutputWithTimestamp "aks-node-controller version '$ancVersion' is valid"
+}
+
 function Test-ExpandVolumeTask {
     $osDrive = ((Get-WmiObject Win32_OperatingSystem -ErrorAction Stop).SystemDrive).TrimEnd(":")
     $osDisk = Get-Partition -DriveLetter $osDrive | Get-Disk
@@ -857,6 +872,9 @@ Test-WindowsDefenderPlatformUpdate
 
 Write-OutputWithTimestamp "Test: WindowsExporterOnVHD"
 Test-WindowsExporterOnVHD
+
+Write-OutputWithTimestamp "Test: AksNodeControllerOnVHD"
+Test-AksNodeControllerOnVHD
 
 Write-OutputWithTimestamp "Test: ExpandVolumeTask"
 Test-ExpandVolumeTask

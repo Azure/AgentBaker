@@ -93,6 +93,12 @@
             "destination": "c:/k/"
         },
         {
+            "type": "file",
+            "direction": "upload",
+            "source": "aks-node-controller/bin/aks-node-controller-windows-amd64.exe",
+            "destination": "c:/aks-tools/aks-node-controller.exe"
+        },
+        {
         "type": "file",
         "direction": "upload",
         "sources": [
