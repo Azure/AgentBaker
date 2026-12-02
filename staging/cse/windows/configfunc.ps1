@@ -58,23 +58,13 @@ function Set-Explorer
     New-ItemProperty -Path HKLM:"\\SOFTWARE\\Policies\\Microsoft\\Internet Explorer\\Main" -Name "Start Page" -Type String -Value http://bing.com
 }
 
-# Pagefile adjustments
+# Deprecated no-op: nodes keep the pagefile configuration Azure sets at provisioning.
+# The old 8096 MB setting only took effect after a reboot, which CSE does not do on most nodes.
+# Kept because older CSE templates still call it and use the CSE package cached on newer VHDs.
+# The event shows when those callers are gone and the function can be deleted.
 function Adjust-PageFileSize()
 {
-    Logs-To-Event -TaskName "AKS.WindowsCSE.AdjustPageFileSize" -TaskMessage "Start to adjust pagefile size"
-
-    try {
-        $computersys = Get-WmiObject Win32_ComputerSystem -EnableAllPrivileges;
-        $computersys.AutomaticManagedPagefile = $False;
-        $computersys.Put();
-
-        $pagefile = Get-WmiObject -Query "Select * From Win32_PageFileSetting Where Name like '%pagefile.sys'";
-        $pagefile.InitialSize = 8096;
-        $pagefile.MaximumSize = 8096;
-        $pagefile.Put();
-    } catch {
-        Set-ExitCode -ExitCode $global:WINDOWS_CSE_ERROR_ADJUST_PAGEFILE_SIZE -ErrorMessage "Failed to adjust pagefile size. Error: $_"
-    }
+    Logs-To-Event -TaskName "AKS.WindowsCSE.AdjustPageFileSize" -TaskMessage "Skip adjusting pagefile size: deprecated"
 }
 
 function Adjust-DynamicPortRange()
