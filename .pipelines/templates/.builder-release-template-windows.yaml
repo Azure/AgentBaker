@@ -101,6 +101,13 @@ steps:
       itemPattern: '${{ parameters.csePackageFileName }}'
       targetPath: ${{ parameters.csePackageDir }}
 
+  - bash: make -f packer.mk build-aks-node-controller-windows
+    condition: and(succeeded(), ne(variables.skipping_vhd_build, 'true'))
+    displayName: Build aks-node-controller
+    retryCountOnTaskFailure: 3
+    env:
+      ARCHITECTURE: ${{ parameters.architecture }}
+
   - task: AzureCLI@2
     condition: and(succeeded(), ne(variables.skipping_vhd_build, 'true'))
     name: buildVhd

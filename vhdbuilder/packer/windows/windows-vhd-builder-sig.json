@@ -82,7 +82,7 @@
         {
             "type": "powershell",
             "inline": [
-                "New-Item -ItemType Directory -Force -Path c:/k, c:/akse-cache | Out-Null"
+                "New-Item -ItemType Directory -Force -Path c:/k, c:/akse-cache, c:/aks-tools | Out-Null"
             ]
         },
         {
@@ -97,6 +97,12 @@
                 "vhdbuilder/packer/windows/windows-exporter/windows-exporter-config.yml"
             ],
             "destination": "c:/k/"
+        },
+        {
+            "type": "file",
+            "direction": "upload",
+            "source": "aks-node-controller/bin/aks-node-controller-windows-amd64.exe",
+            "destination": "c:/aks-tools/aks-node-controller.exe"
         },
         {
         "type": "file",
