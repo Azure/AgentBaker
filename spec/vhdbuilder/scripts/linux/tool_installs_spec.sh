@@ -1,5 +1,5 @@
 #!/bin/bash
-# shellcheck disable=SC2034,SC2329
+# shellcheck disable=SC2016,SC2034,SC2329
 
 Describe 'tool_installs.sh'
     UBUNTU_OS_NAME="UBUNTU"
@@ -85,6 +85,61 @@ Describe 'tool_installs.sh'
             When call configureSSHService "UBUNTU" "24.04"
             The stdout should include "systemctlEnableAndStart called with: ssh"
             The status should equal 1
+        End
+    End
+
+    Describe 'Packer failure reporting'
+        # Run the script the same way Packer runs provisioner scripts.
+        run_packer_script() {
+            local script="${SHELLSPEC_TMPBASE}/packer-step.sh"
+            {
+                echo '#!/bin/bash'
+                echo "source '${PWD}/vhdbuilder/scripts/linux/tool_installs.sh'"
+                echo 'enablePackerFailureReporting'
+                echo 'failInFunction() { echo before; false; echo after; }'
+                echo 'exitInFunction() { echo "$1" | grep -q missing || exit 1; }'
+                echo 'returnFromFunction() { return 1; }'
+                printf '%s\n' "$1"
+            } > "$script"
+            bash -eux "$script"
+        }
+
+        It 'reports a set -e failure inside a function'
+            When run run_packer_script 'failInFunction'
+            The status should eq 1
+            The line 1 of output should eq "before"
+            The line 2 of output should eq "##vso[task.logissue type=error]packer-step.sh failed with exit code 1 in failInFunction (packer-step.sh), called from packer-step.sh:7: false"
+            The lines of output should eq 2
+            The stderr should not include "##vso"
+        End
+
+        It 'reports exit 1 inside a function'
+            When run run_packer_script 'exitInFunction value'
+            The status should eq 1
+            The output should eq "##vso[task.logissue type=error]packer-step.sh failed with exit code 1 in exitInFunction (packer-step.sh), called from packer-step.sh:7: exit 1"
+            The stderr should not include "##vso"
+        End
+
+        It 'reports the top-level call of a function that returns non-zero'
+            When run run_packer_script 'returnFromFunction'
+            The status should eq 1
+            The output should eq "##vso[task.logissue type=error]packer-step.sh failed with exit code 1 at packer-step.sh:7: returnFromFunction"
+            The stderr should not include "##vso"
+        End
+
+        It 'reports a failing top-level command and keeps its exit code'
+            When run run_packer_script 'ls /nonexistent-packer-path'
+            The status should be failure
+            The output should start with "##vso[task.logissue type=error]packer-step.sh failed with exit code"
+            The output should end with "at packer-step.sh:7: ls /nonexistent-packer-path"
+            The stderr should include "No such file or directory"
+        End
+
+        It 'prints nothing when the script succeeds'
+            When run run_packer_script 'echo done'
+            The status should eq 0
+            The output should eq "done"
+            The stderr should not include "##vso"
         End
     End
 End

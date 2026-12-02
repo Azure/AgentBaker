@@ -33,6 +33,7 @@ source /home/packer/tool_installs.sh
 source /home/packer/tool_installs_distro.sh
 source /home/packer/install-ig.sh
 source /home/packer/install-node-exporter.sh
+enablePackerFailureReporting
 
 CPU_ARCH=$(getCPUArch)  #amd64 or arm64
 SYSTEMD_ARCH=$(getSystemdArch)  # x86-64 or arm64
@@ -1185,7 +1186,9 @@ extractAndCacheCoreDnsBinary() {
       rm -rf "${ctr_temp}"
     fi
   }
-  trap cleanup_coredns_imports EXIT ABRT ERR INT PIPE QUIT TERM
+  trap cleanup_coredns_imports ABRT INT PIPE QUIT TERM
+  # With set -e, an ERR leads to EXIT, so clean up there and still report the failure.
+  trap 'rc=$?; cleanup_coredns_imports; reportPackerFailure "$rc" "$BASH_COMMAND"' EXIT
 
   # Extract available coredns image tags (v1.12.0-1 format) and sort them in descending order.
   local sorted_coredns_tags=($(for image in "${coredns_image_list[@]}"; do echo "${image##*:}"; done | sort -V -r))
@@ -1231,8 +1234,8 @@ extractAndCacheCoreDnsBinary() {
     rm -rf "${ctr_temp}"
   done
 
-  # Clear the trap.
-  trap - EXIT ABRT ERR INT PIPE QUIT TERM
+  trap - ABRT INT PIPE QUIT TERM
+  enablePackerFailureReporting
 }
 
 # Collect grid compatibility data (placeholder for now - will be extended later)
