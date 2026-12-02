@@ -49,6 +49,49 @@ Describe 'cse_main.sh PIS-safe configuration'
             grep -E 'AKS.CSE.configureNodeTimeSync|^if .*base_prep.complete|^[[:space:]]*(basePrep|nodePrep)$|^if .*PRE_PROVISION_ONLY'
     }
 
+    Describe 'hotfix canary event'
+        Include "./parts/linux/cloud-init/artifacts/cse_helpers.sh"
+
+        setup_canary_events() {
+            CANARY_EVENTS_ROOT=$(mktemp -d)
+            EVENTS_LOGGING_DIR="${CANARY_EVENTS_ROOT}/"
+        }
+
+        cleanup_canary_events() {
+            rm -rf "${CANARY_EVENTS_ROOT}"
+        }
+
+        BeforeEach 'setup_canary_events'
+        AfterEach 'cleanup_canary_events'
+
+        emit_canary_event() {
+            eval "$(phase_body nodePrep | grep 'logs_to_events "AKS.CSE.ANC_HOTFIX_CANARY_20261113_20261125"')"
+            jq -r '.TaskName, .EventLevel' "${CANARY_EVENTS_ROOT}"/*.json
+        }
+
+        It 'emits an identifiable guest-agent event only from nodePrep'
+            When call emit_canary_event
+            The line 1 of output should equal "AKS.CSE.ANC_HOTFIX_CANARY_20261113_20261125"
+            The line 2 of output should equal "Informational"
+            The status should be success
+        End
+
+        It 'does not emit the event during basePrep'
+            When call phase_count "basePrep" "AKS.CSE.ANC_HOTFIX_CANARY_20261113_20261125"
+            The output should equal "0"
+        End
+
+        It 'continues if event emission fails'
+            logs_to_events() { return 1; }
+            emit_canary_with_failure() {
+                eval "$(phase_body nodePrep | grep 'logs_to_events "AKS.CSE.ANC_HOTFIX_CANARY_20261113_20261125"')"
+            }
+
+            When call emit_canary_with_failure
+            The status should be success
+        End
+    End
+
     Describe 'cloud provider config and cluster CA'
         It 'does not write per-cluster files in basePrep'
             base_prep_counts() {
