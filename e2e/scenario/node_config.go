@@ -1123,6 +1123,7 @@ func pruneKubeletFlags(kubernetesVersion string, flags map[string]string) error 
 		return err
 	}
 	if constraint134.Check(version) {
+		delete(flags, "--cloud-config")
 		delete(flags, "--streaming-connection-idle-timeout")
 	}
 	return nil

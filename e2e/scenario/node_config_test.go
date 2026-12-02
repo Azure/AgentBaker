@@ -20,6 +20,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestWindowsKubeletCloudConfigFlagCompatibility(t *testing.T) {
+	for _, version := range []string{"1.33.13", "1.34.0", "1.36.5"} {
+		t.Run(version, func(t *testing.T) {
+			nbc, err := baseTemplateWindows("westus2", version)
+			require.NoError(t, err)
+			args := nbc.GetOrderedKubeletConfigStringForPowershell(nil)
+			if version == "1.33.13" {
+				require.Contains(t, args, "--cloud-config=c:\\k\\azure.json")
+			} else {
+				require.NotContains(t, args, "--cloud-config=")
+			}
+			require.Contains(t, args, "--cloud-provider=external")
+		})
+	}
+}
+
 func TestWindowsDefaultsFollowCurrentClusterVersion(t *testing.T) {
 	for _, vhd := range []*config.Image{
 		config.VHDWindows2022Containerd, config.VHDWindows2022ContainerdGen2,

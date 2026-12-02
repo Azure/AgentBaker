@@ -92,6 +92,8 @@ fails with the last error; cancellation stops the retries.
 
 Windows bootstrap defaults use the cluster's actual `CurrentKubernetesVersion`
 for both the orchestrator version and the Windows Kubernetes ZIP URL.
+The base template drops the removed `--cloud-config` flag for Kubernetes 1.34+
+while retaining `--cloud-provider=external`.
 [OS compatibility](https://learn.microsoft.com/azure/aks/upgrade-windows-os)
 requires Kubernetes <1.37 for Windows Server 2022 and >=1.32 for Windows Server
 2025. When the control plane is too new for the OS, select the highest supported
