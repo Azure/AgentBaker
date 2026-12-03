@@ -37,6 +37,138 @@ import (
 - KEY="VALUE WITH WHITSPACE". */
 const cseRegexString = `([^=\s]+)=(\"[^\"]*\"|[^\s]*)`
 
+func waagentSliceTestPayload(t *testing.T, config *datamodel.NodeBootstrappingConfiguration, cloudInitMode bool) []byte {
+	t.Helper()
+	payload, err := base64.StdEncoding.DecodeString(InitializeTemplateGenerator().getLinuxNodeBootstrappingPayload(config))
+	require.NoError(t, err)
+	if cloudInitMode {
+		payload, err = getGzipDecodedValue(payload)
+		require.NoError(t, err)
+		var data cloudInit
+		require.NoError(t, yaml.Unmarshal(payload, &data))
+		payload = []byte(strings.Join(data.BootCommands, "\n"))
+	}
+	return payload
+}
+
+func TestWaagentSliceCustomData(t *testing.T) {
+	const enforce = "pods,kube-reserved,system-reserved"
+	for _, tt := range []struct {
+		name       string
+		distro     datamodel.Distro
+		scriptless bool
+		marker     string
+	}{
+		{"cloud-init", datamodel.AKSUbuntuContainerd2204Gen2, false, "Slice=system.slice"},
+		{"boothook", datamodel.AKSAzureLinuxV3Gen2, true, "Slice=system.slice"},
+		{"ignition", datamodel.AKSFlatcarGen2, false, waagentSliceDropInPaths()[0]},
+		{"scriptless ignition", datamodel.AKSACLGen2TL, true, waagentSliceDropInPaths()[1]},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, flags := range []string{"pods", enforce} {
+				for _, preProvision := range []bool{false, true} {
+					config := newNodeCustomDataRenderConfig(tt.distro)
+					config.EnableScriptlessNBCCSECmd = tt.scriptless
+					config.ScriptlessCSEProvisionMode = tt.scriptless
+					config.PreProvisionOnly = preProvision
+					config.KubeletConfig["--enforce-node-allocatable"] = flags
+					payload := waagentSliceTestPayload(t, config, tt.name == "cloud-init")
+					setup := strings.Index(string(payload), tt.marker)
+					require.Equal(t, flags == enforce && !preProvision, setup >= 0)
+					require.Equal(t, flags == enforce && !preProvision, strings.Contains(string(payload), nodeHardeningMarker))
+					restartExpected := flags == enforce && !preProvision && tt.name != "ignition" && tt.name != "scriptless ignition"
+					require.Equal(t, restartExpected, strings.Contains(string(payload), "systemctl restart --no-block"))
+					if tt.name == "boothook" && setup >= 0 {
+						require.Less(t, setup, strings.Index(string(payload), "provision.complete"))
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestScriptlessWaagentPlacement(t *testing.T) {
+	const file = `"enableKubeletConfigFile":true,"kubeletConfigFileConfig":{"enforceNodeAllocatable":["pods","kube-reserved","system-reserved"]}`
+	for _, tc := range []struct {
+		name, input string
+		want        bool
+	}{
+		{"CLI", `{"kubelet_config":{"kubelet_flags":{"--enforce-node-allocatable":"pods,kube-reserved,system-reserved"}}}`, true},
+		{"config file", `{"kubeletConfig":{` + file + `}}`, true},
+		{"CLI overrides file", `{"kubeletConfig":{` + file + `,"kubeletFlags":{"--enforce-node-allocatable":"pods"}}}`, false},
+		{"PIS bake", `{"pre_provision_only":true,"kubeletConfig":{` + file + `}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			place, err := scriptlessWaagentPlacement(tc.input)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, place)
+			config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2)
+			config.EnableScriptlessAKSNodeConfig = true
+			config.AKSNodeConfigJSON = tc.input
+			payload, err := base64.StdEncoding.DecodeString(InitializeTemplateGenerator().getLinuxNodeBootstrappingPayload(config))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, strings.Contains(string(payload), nodeHardeningMarker))
+		})
+	}
+}
+
+func TestWaagentSliceSetupUbuntu2204Exception(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		osRelease string
+		wantMove  bool
+	}{
+		{"Ubuntu 22.04", "ID=ubuntu\nVERSION_ID=22.04\n", false},
+		{"Ubuntu 24.04", "ID=ubuntu\nVERSION_ID=24.04\n", true},
+		{"Ubuntu 26.04", "ID=ubuntu\nVERSION_ID=26.04\n", true},
+		{"Azure Linux 3", "ID=azurelinux\nVERSION_ID=3.0\n", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			osRelease := filepath.Join(root, "os-release")
+			marker := filepath.Join(root, "aks-node-hardening")
+			systemd := filepath.Join(root, "systemd")
+			calls := filepath.Join(root, "systemctl-calls")
+			require.NoError(t, os.WriteFile(osRelease, []byte(tt.osRelease), 0o600))
+			script := strings.NewReplacer(
+				"/etc/os-release", osRelease,
+				nodeHardeningMarker, marker,
+				"/run/systemd", systemd,
+			).Replace(waagentSliceSetup)
+			const mockSystemctl = `
+systemctl() {
+    printf '%s\n' "$*" >> "$SYSTEMCTL_CALLS"
+    if [ "$1" = show ] && [ "$3" = -p ] && [ "$4" = LoadState ]; then
+        printf '%s\n' loaded
+    fi
+}
+`
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", mockSystemctl+script)
+			cmd.Env = append(os.Environ(), "SYSTEMCTL_CALLS="+calls)
+			output, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s", output)
+			content, err := os.ReadFile(marker)
+			require.NoError(t, err)
+			require.Equal(t, "enabled\n", string(content))
+			if !tt.wantMove {
+				require.NoDirExists(t, systemd)
+				require.NoFileExists(t, calls)
+				require.Contains(t, string(output), "Skipping waagent slice migration on Ubuntu 22.04")
+				return
+			}
+			for _, service := range []string{"waagent", "walinuxagent"} {
+				content, err = os.ReadFile(filepath.Join(systemd, "system", service+".service.d", "90-aks-node-hardening.conf"))
+				require.NoError(t, err)
+				require.Equal(t, waagentSliceDropIn, string(content))
+			}
+			content, err = os.ReadFile(calls)
+			require.NoError(t, err)
+			require.Contains(t, string(content), "daemon-reload\n")
+			require.Contains(t, string(content), "restart --no-block waagent.service\n")
+		})
+	}
+}
+
 func TestScriptlessAKSNodeConfigSkipsNBCRendering(t *testing.T) {
 	for _, phase1 := range []bool{false, true} {
 		for _, phase2 := range []bool{false, true} {

@@ -5262,6 +5262,9 @@ fi
 test -d "$cgroup_root"
 for slice in "$cgroup_root"/*.slice; do
     [ -d "$slice" ] || continue
+    case "${slice##*/}" in
+        "${legacy_slice:-}"|"${legacy_localdns:-}"|"${legacy_aks:-}") continue ;;
+    esac
     if [ -f "$cgroup_root/cgroup.controllers" ]; then
         populated=$(awk '$1 == "populated" { print $2; found = 1 } END { if (!found) exit 1 }' "$slice/cgroup.events")
         case "$populated" in
@@ -5276,11 +5279,49 @@ for slice in "$cgroup_root"/*.slice; do
     printf '%s\n' "${slice##*/}"
 done`
 
+const validateRootSlicePlacementScript = `set -euo pipefail
+kubelet_slice=$(systemctl show kubelet.service --property=Slice --value)
+legacy_slice=azure.slice
+legacy_localdns=localdns.slice
+legacy_aks=aks.slice
+if [ "$kubelet_slice" = kubereserved.slice ]; then
+    legacy_slice=
+    waagent_slice=system.slice
+    . /etc/os-release
+    if [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 22.04 ]; then
+        legacy_slice=azure.slice
+        waagent_slice=azure.slice
+    fi
+    legacy_localdns=
+    legacy_aks=
+    waagent_cgroup=
+    for service in walinuxagent.service waagent.service; do
+        if systemctl is-active --quiet "$service"; then
+            waagent_cgroup=$(systemctl show "$service" --property=ControlGroup --value)
+            break
+        fi
+    done
+    case "$waagent_cgroup" in
+        /system.slice/walinuxagent.service|/system.slice/waagent.service|"/$waagent_slice/walinuxagent.service"|"/$waagent_slice/waagent.service") ;;
+        *)
+            echo "expected waagent under /$waagent_slice, got '$waagent_cgroup'" >&2
+            for service in walinuxagent.service waagent.service; do
+                if systemctl is-active --quiet "$service"; then
+                    systemctl show "$service" --property=LoadState --property=ActiveState --property=Slice --property=DropInPaths --property=ControlGroup
+                    break
+                fi
+            done
+            exit 1
+            ;;
+    esac
+fi
+`
+
 // ValidateRootSlices rejects unexpected root slices containing processes, including descendants.
 func ValidateRootSlices(ctx context.Context, s *Scenario) error {
 	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
-		listPopulatedRootSlicesScript,
-		0, "could not inspect root slice population in the systemd cgroup hierarchy")
+		validateRootSlicePlacementScript+listPopulatedRootSlicesScript,
+		0, "could not validate waagent placement and inspect root slice population")
 	if err != nil {
 		return err
 	}
