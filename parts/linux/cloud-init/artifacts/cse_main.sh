@@ -439,7 +439,7 @@ EOF
 # After this stage the node should be fully integrated into the cluster.
 # IMPORTANT: This stage should only run when actually joining a node to the cluster. This step should not be run when creating a VHD image
 function nodePrep {
-    logs_to_events "AKS.CSE.ANC_HOTFIX_CANARY_20261113_20261203"
+    logs_to_events "AKS.CSE.ANC_HOTFIX_VALIDATION_20261113_20261203"
     logs_to_events "AKS.CSE.configureAzureJson" configureAzureJson
     logs_to_events "AKS.CSE.ensureKubeCACert" ensureKubeCACert
 
