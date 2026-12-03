@@ -648,6 +648,7 @@ func newUbuntu2204_CustomLinuxOSConfig_Taints_ANCScenario() *Scenario {
 	return &Scenario{
 		Name:        "Ubuntu2204_CustomLinuxOSConfig_Taints_ANC",
 		Description: "Tests Ubuntu 22.04 ANC bootstrapping with typed and experimental sysctls/kubelet settings, containerd ulimits, node taints, and chrony restarts",
+		SkipIf:      skipExperimentalSettingsWithoutANC,
 		Config: Config{
 			// The legacy NBC model cannot carry these ANC-only kubelet/sysctl fields.
 			ExcludeFromNBCSampling: true,
@@ -2053,6 +2054,7 @@ func newAzureLinuxV3_CustomLinuxOSConfig_ANC_RebootScenario() *Scenario {
 	return &Scenario{
 		Name:        "AzureLinuxV3_CustomLinuxOSConfig_ANC_Reboot",
 		Description: "Tests Azure Linux 3 ANC typed and experimental sysctls/kubelet settings, containerd ulimits, swap, and transparent huge-page settings before and after a node reboot",
+		SkipIf:      skipExperimentalSettingsWithoutANC,
 		Config: Config{
 			// The legacy NBC model cannot carry these ANC-only kubelet/sysctl fields.
 			ExcludeFromNBCSampling: true,

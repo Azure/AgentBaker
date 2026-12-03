@@ -18,6 +18,45 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestExperimentalSettingsScenarioModes(t *testing.T) {
+	originalDisable, originalPreProvision := config.Config.DisableScriptless, config.Config.TestPreProvision
+	t.Cleanup(func() {
+		config.Config.DisableScriptless, config.Config.TestPreProvision = originalDisable, originalPreProvision
+	})
+	for _, factory := range []func() *Scenario{
+		newUbuntu2204_CustomLinuxOSConfig_Taints_ANCScenario,
+		newAzureLinuxV3_CustomLinuxOSConfig_ANC_RebootScenario,
+	} {
+		s := factory()
+		require.NotNil(t, s.SkipIf)
+		for _, mode := range []struct {
+			disable, preProvision bool
+		}{{false, false}, {true, false}, {false, true}} {
+			config.Config.DisableScriptless, config.Config.TestPreProvision = mode.disable, mode.preProvision
+			require.Equal(t, mode.disable || mode.preProvision, s.SkipIf(t.Context()) != "")
+		}
+	}
+}
+
+func TestCommonSysctlConfigHonorsExplicitOverrides(t *testing.T) {
+	s := &Scenario{}
+	require.Equal(t, "8", commonSysctlConfig(s)["net.ipv4.tcp_retries2"])
+	s.Runtime = &ScenarioRuntime{}
+	require.Equal(t, "8", commonSysctlConfig(s)["net.ipv4.tcp_retries2"])
+	s.Runtime.AKSNodeConfig = &aksnodeconfigv1.Configuration{
+		CustomLinuxOsConfig: &aksnodeconfigv1.CustomLinuxOsConfig{
+			SysctlConfig: &aksnodeconfigv1.SysctlConfig{
+				NetIpv4TcpRetries2: to.Ptr(int32(7)),
+				NetCoreSomaxconn:   to.Ptr(int32(0)),
+			},
+		},
+	}
+	expected := commonSysctlConfig(s)
+	require.Equal(t, "7", expected["net.ipv4.tcp_retries2"])
+	require.Equal(t, "0", expected["net.core.somaxconn"])
+	require.Equal(t, "16384", expected["net.ipv4.tcp_max_syn_backlog"])
+}
+
 func TestCreateAKSNodeConfigPreservesProvisioningPhase(t *testing.T) {
 	for _, bake := range []bool{true, false} {
 		t.Run(fmt.Sprintf("bake=%t", bake), func(t *testing.T) {

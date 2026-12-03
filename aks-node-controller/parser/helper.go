@@ -505,10 +505,6 @@ func getSysctlContent(s *aksnodeconfigv1.SysctlConfig) string {
 		m["vm.vfs_cache_pressure"] = s.GetVmVfsCachePressure()
 	}
 
-	if s.VmNrHugepages != nil {
-		m["vm.nr_hugepages"] = s.GetVmNrHugepages()
-	}
-
 	return base64.StdEncoding.EncodeToString([]byte(createSortedKeyValuePairs(m, "\n") + "\n"))
 }
 

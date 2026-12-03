@@ -62,12 +62,10 @@ message SysctlConfig {
   optional string net_ipv4_ip_local_reserved_ports = 31;
   // TCP receive buffer minimum, default, and maximum, as three whitespace-separated integers.
   optional string net_ipv4_tcp_rmem = 32;
-  // Persistent HugeTLB page count for the default huge page size.
-  optional int32 vm_nr_hugepages = 33;
   // TCP send buffer minimum, default, and maximum.
-  optional string net_ipv4_tcp_wmem = 34;
+  optional string net_ipv4_tcp_wmem = 33;
   // BPF JIT memory limit in bytes.
-  optional int64 net_core_bpf_jit_limit = 35;
+  optional int64 net_core_bpf_jit_limit = 34;
 }
 
 message UlimitConfig {

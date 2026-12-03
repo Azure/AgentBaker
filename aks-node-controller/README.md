@@ -54,6 +54,7 @@ AKS-owned port reservation. The swap policy does not provision host swap.
 ANC does not add range, enum, dependency, capacity, or runtime-compatibility
 validation for these experimental settings. Kubelet/kernel application failures
 remain failures. Existing containerd timeout validation remains unchanged.
+String-valued sysctls reject CR/LF to prevent additional directives.
 RP preserves public strings for GET and implements omission,
 replacement, reset, eligibility, and rollout semantics.
 
