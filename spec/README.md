@@ -25,19 +25,6 @@ For example, `AgentBaker/spec/parts/linux/cloud-init/artifacts/cse_install_spec.
 
 To run all tests, in AgentBaker folder, simply run `make shellspec` in root (/AgentBaker) directory. Another way is to run `docker run -v "$PWD:/src" shellspec-docker --shell bash --format d`.
 
-The focused kubenet deduplication checks use real `jq` with mocked networking
-commands; they do not change host networking. They cover legacy and range-based
-IPAM, IPv4 selection in dual-stack configurations, partial-chain repair,
-idempotence, empty/malformed CNI JSON, readiness, and command failures:
-
-```sh
-shellspec --shell bash spec/parts/linux/cloud-init/artifacts/ensure-no-dup_spec.sh
-```
-
-Live validation must also check delayed CNI readiness, packet forwarding, and
-service enablement across a node reboot; the unit tests do not exercise systemd
-or kernel networking.
-
 ### Useful commands for debugging
 Assuming you have run at least once `make shellspec` to build the dockerfile locally,
 

@@ -3,6 +3,7 @@ package scenario
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"testing"
 
 	"github.com/Azure/agentbaker/e2e/config"
@@ -10,6 +11,46 @@ import (
 	"github.com/stretchr/testify/require"
 	resourcev1 "k8s.io/api/resource/v1"
 )
+
+func TestValidateKubenetHairpinState(t *testing.T) {
+	const valid = `{
+		"cni": [{"bridge": "cbr0", "promiscMode": false, "hairpinMode": true}],
+		"bridge": [{"ifname": "cbr0", "flags": ["UP"]}],
+		"ports": [{"ifname": "veth0", "hairpin": true}],
+		"filter": "Bridge table: filter\n\nBridge chain: OUTPUT, entries: 0, policy: ACCEPT\n"
+	}`
+	tests := []struct {
+		name    string
+		old     string
+		new     string
+		wantErr string
+	}{
+		{"native hairpin configuration", "", "", ""},
+		{"promiscuous CNI", `"promiscMode": false`, `"promiscMode": true`, "expected CNI hairpinMode"},
+		{"missing CNI mode", `"promiscMode": false`, `"promiscMode": null`, "expected CNI hairpinMode"},
+		{"CNI hairpin disabled", `"hairpinMode": true`, `"hairpinMode": false`, "expected CNI hairpinMode"},
+		{"promiscuous kernel bridge", `["UP"]`, `["UP", "PROMISC"]`, "non-promiscuous"},
+		{"bridge down", `["UP"]`, `[]`, "cbr0 up"},
+		{"no live ports", `[{"ifname": "veth0", "hairpin": true}]`, `[]`, "live kubenet bridge port"},
+		{"kernel hairpin disabled", `"hairpin": true`, `"hairpin": false`, "hairpin forwarding"},
+		{"missing kernel hairpin", `"hairpin": true`, `"hairpin": null`, "hairpin forwarding"},
+		{"obsolete dedup chain", "Bridge chain: OUTPUT,", "Bridge chain: AKS-DEDUP-PROMISC,", "obsolete AKS-DEDUP-PROMISC"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := valid
+			if tt.old != "" {
+				data = strings.Replace(data, tt.old, tt.new, 1)
+			}
+			err := validateKubenetHairpinState(data)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.wantErr)
+			}
+		})
+	}
+}
 
 func TestIsKnownCVMInitrdFailure(t *testing.T) {
 	const unit = "initrd-core-tmpfiles-setup.service"
