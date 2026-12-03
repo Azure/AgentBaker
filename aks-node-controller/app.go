@@ -153,6 +153,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		Commands: []*cli.Command{
 			a.initCloudCommand(),
 			a.earlyProxyCommand(),
+			a.earlyTdnfCommand(),
 			{
 				Name:  "provision",
 				Usage: "Run node provisioning",

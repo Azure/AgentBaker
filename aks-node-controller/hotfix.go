@@ -436,7 +436,7 @@ func (a *App) installWithRpm(ctx context.Context, pkgMgr string, version string)
 	args := []string{"install", "-y", "--refresh", "--allowerasing"}
 	if bundle := os.Getenv("AKS_EARLY_PROXY_CA_BUNDLE"); bundle != "" {
 		if pkgMgr == string(pkgMgrTdnf) {
-			return fmt.Errorf("tdnf package fallback cannot use the temporary proxy CA")
+			return a.retryTdnfWithProxyCA(ctx, version)
 		}
 		args = append(args, "--setopt=sslcacert="+bundle, "--setopt=proxy_sslcacert="+bundle)
 	}
@@ -448,11 +448,18 @@ func (a *App) installWithRpm(ctx context.Context, pkgMgr string, version string)
 // Each attempt is capped at commandTimeout to prevent hung package managers from
 // blocking provisioning indefinitely (the parent ctx from main.go is context.Background).
 func (a *App) retryCommand(ctx context.Context, name string, args ...string) error {
+	return a.retryCommandWithSetup(ctx, name, nil, args...)
+}
+
+func (a *App) retryCommandWithSetup(ctx context.Context, name string, setup func(*exec.Cmd), args ...string) error {
 	var lastErr error
 	for attempt := 1; attempt <= maxInstallRetries; attempt++ {
 		attemptCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 		// Arguments are passed directly, without invoking a shell.
 		cmd := exec.CommandContext(attemptCtx, name, args...) // #nosec G702
+		if setup != nil {
+			setup(cmd)
+		}
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		lastErr = a.cmdRun(cmd)
