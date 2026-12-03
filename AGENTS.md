@@ -13,6 +13,7 @@ AgentBaker builds AKS node images (VHDs) and generates the data that provisions 
 - The RP renders CustomData and the CSE command with the latest AgentBaker for all nodes, including nodes on old VHDs.
 - Linux VHDs from 202602.25.0 run the CSE scripts and aks-node-controller (ANC) from the VHD, so script changes reach only new VHDs. The CSE command variables and AKSNodeConfig must still work with old VHDs. Older Linux VHDs get the latest CSE scripts in CustomData and run them with their old binaries.
 - Windows VHD versions come from an RP toggle, so the template and the staging scripts on the VHD can be older or newer than each other.
+- CSE runs only once, on the first boot of each VM; `provision.complete` stops later runs. A change reaches an existing node only through a new or reimaged VM.
 - CSE runs `basePrep` then `nodePrep` (`BasePrep`/`NodePrep` on Windows). PIS captures an image after `basePrep` and reuses it on many VMs, so `basePrep` installs only static components (including packages selected by CustomData) and does no VM-specific work. `nodePrep` handles per-node, secret, and expiring data from live inputs.
 
 ## Rules
