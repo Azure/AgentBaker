@@ -64,6 +64,10 @@ Merge with a stated caveat:
 - Fragile components: GPU drivers, networking (azure-cni, cilium), credential providers.
 - Deprecations in the changelog, or a large VHD size increase.
 
+Flag for manual testing (high risk): minor updates or partial OS coverage of critical components.
+
+Approve after the gates pass (low risk): patch or revision updates with only fixes, full OS coverage, no config changes, and no AKS-RP gap.
+
 Merge CVE fixes first. Patch updates of components with `automerge: true` in `packageRules` merge automatically after the gates pass.
 
 ## AKS-RP coordination
