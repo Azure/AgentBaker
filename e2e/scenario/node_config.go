@@ -300,10 +300,12 @@ func createAKSNodeConfig(cluster *Cluster, vhd *config.Image, opts ...aksNodeCon
 					ServeStaleDurationInSeconds: to.Ptr(int32(3600)),
 					ServeStale:                  "Disable",
 				},
+				// Not ClusterCoreDNS: a cluster CoreDNS replica on this node can forward the zone
+				// back to LocalDNS (169.254.10.10); the loop plugin then stops LocalDNS.
 				"testdomain456.com": {
 					QueryLogging:                "Log",
 					Protocol:                    "PreferUDP",
-					ForwardDestination:          "ClusterCoreDNS",
+					ForwardDestination:          "VnetDNS",
 					ForwardPolicy:               "Sequential",
 					MaxConcurrent:               to.Ptr(int32(1000)),
 					CacheDurationInSeconds:      to.Ptr(int32(3600)),
@@ -572,10 +574,12 @@ func baseTemplateLinux(location string, k8sVersion string, arch string) (*datamo
 									ServeStaleDurationInSeconds: to.Ptr(int32(3600)),
 									ServeStale:                  "Disable",
 								},
+								// Not ClusterCoreDNS: a cluster CoreDNS replica on this node can forward the zone
+								// back to LocalDNS (169.254.10.10); the loop plugin then stops LocalDNS.
 								"testdomain456.com": {
 									QueryLogging:                "Log",
 									Protocol:                    "PreferUDP",
-									ForwardDestination:          "ClusterCoreDNS",
+									ForwardDestination:          "VnetDNS",
 									ForwardPolicy:               "Sequential",
 									MaxConcurrent:               to.Ptr(int32(1000)),
 									CacheDurationInSeconds:      to.Ptr(int32(3600)),
@@ -728,10 +732,12 @@ func baseTemplateLinux(location string, k8sVersion string, arch string) (*datamo
 						ServeStaleDurationInSeconds: to.Ptr(int32(3600)),
 						ServeStale:                  "Disable",
 					},
+					// Not ClusterCoreDNS: a cluster CoreDNS replica on this node can forward the zone
+					// back to LocalDNS (169.254.10.10); the loop plugin then stops LocalDNS.
 					"testdomain456.com": {
 						QueryLogging:                "Log",
 						Protocol:                    "PreferUDP",
-						ForwardDestination:          "ClusterCoreDNS",
+						ForwardDestination:          "VnetDNS",
 						ForwardPolicy:               "Sequential",
 						MaxConcurrent:               to.Ptr(int32(1000)),
 						CacheDurationInSeconds:      to.Ptr(int32(3600)),
