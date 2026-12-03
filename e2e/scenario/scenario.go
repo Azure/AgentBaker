@@ -682,7 +682,7 @@ func newUbuntu2204_CustomLinuxOSConfig_Taints_ANCScenario() *Scenario {
 					return err
 				}
 				return errors.Join(
-					ValidateFileHasContent(ctx, s, "/etc/default/kubeletconfig.json", `"eventBurst": 25`),
+					ValidateKubeletEventBurst(ctx, s, 25),
 					ValidateTaints(ctx, s, s.Runtime.AKSNodeConfig.KubeletConfig.KubeletFlags["--register-with-taints"]),
 					ValidateUlimitSettings(ctx, s, customContainerdUlimits),
 					ValidateSysctlConfig(ctx, s, customSysctls),
@@ -2106,13 +2106,13 @@ func newAzureLinuxV3_CustomLinuxOSConfig_ANC_RebootScenario() *Scenario {
 			},
 			WaitForSSHAfterReboot: 10 * time.Minute,
 			Validator: func(ctx context.Context, s *Scenario) error {
-				if err := ValidateFileHasContent(ctx, s, "/etc/default/kubeletconfig.json", `"eventBurst": 25`); err != nil {
+				if err := ValidateKubeletEventBurst(ctx, s, 25); err != nil {
 					return err
 				}
 				if err := ValidateCustomLinuxOSConfigPersistsAfterReboot(ctx, s, customSysctls, customContainerdUlimits, swapFileSizeMB, thpEnabled, thpDefrag); err != nil {
 					return err
 				}
-				return ValidateFileHasContent(ctx, s, "/etc/default/kubeletconfig.json", `"eventBurst": 25`)
+				return ValidateKubeletEventBurst(ctx, s, 25)
 			},
 		},
 	}

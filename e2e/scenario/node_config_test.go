@@ -23,18 +23,11 @@ func TestExperimentalSettingsScenarioModes(t *testing.T) {
 	t.Cleanup(func() {
 		config.Config.DisableScriptless, config.Config.TestPreProvision = originalDisable, originalPreProvision
 	})
-	for _, factory := range []func() *Scenario{
-		newUbuntu2204_CustomLinuxOSConfig_Taints_ANCScenario,
-		newAzureLinuxV3_CustomLinuxOSConfig_ANC_RebootScenario,
-	} {
-		s := factory()
-		require.NotNil(t, s.SkipIf)
-		for _, mode := range []struct {
-			disable, preProvision bool
-		}{{false, false}, {true, false}, {false, true}} {
-			config.Config.DisableScriptless, config.Config.TestPreProvision = mode.disable, mode.preProvision
-			require.Equal(t, mode.disable || mode.preProvision, s.SkipIf(t.Context()) != "")
-		}
+	for _, mode := range []struct {
+		disable, preProvision bool
+	}{{false, false}, {true, false}, {false, true}, {true, true}} {
+		config.Config.DisableScriptless, config.Config.TestPreProvision = mode.disable, mode.preProvision
+		require.Equal(t, mode.disable || mode.preProvision, skipExperimentalSettingsWithoutANC(t.Context()) != "")
 	}
 }
 
