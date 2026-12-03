@@ -31,6 +31,51 @@ func TestKubeletConfigFileFieldsRoundTrip(t *testing.T) {
 			want: `{"enableServer": false, "runtimeRequestTimeout": "0s"}`,
 		},
 		{
+			name: "custom node settings",
+			config: &aksnodeconfigv1.KubeletConfigFileConfig{
+				EventRecordQps:            proto.Int32(15),
+				EventBurst:                proto.Int32(25),
+				NodeStatusUpdateFrequency: "10s",
+				NodeStatusReportFrequency: "1m",
+				NodeLeaseDurationSeconds:  proto.Int32(40),
+				PodPidsLimit:              proto.Int32(4096),
+				SerializeImagePulls:       new(false),
+				MaxParallelImagePulls:     proto.Int32(4),
+				RegistryPullQps:           proto.Int32(20),
+				RegistryBurst:             proto.Int32(30),
+				KubeApiQps:                proto.Int32(50),
+				KubeApiBurst:              proto.Int32(100),
+				SingleProcessOomKill:      new(true),
+				HairpinMode:               "hairpin-veth",
+				MemorySwap: &aksnodeconfigv1.MemorySwapConfiguration{
+					SwapBehavior: "LimitedSwap",
+				},
+			},
+			want: `{
+				"eventRecordQPS":15,"eventBurst":25,
+				"nodeStatusUpdateFrequency":"10s","nodeStatusReportFrequency":"1m",
+				"nodeLeaseDurationSeconds":40,"podPidsLimit":4096,
+				"serializeImagePulls":false,"maxParallelImagePulls":4,
+				"registryPullQPS":20,"registryBurst":30,"kubeAPIQPS":50,"kubeAPIBurst":100,
+				"singleProcessOOMKill":true,"hairpinMode":"hairpin-veth",
+				"memorySwap":{"swapBehavior":"LimitedSwap"}
+			}`,
+		},
+		{
+			name: "swap disabled",
+			config: &aksnodeconfigv1.KubeletConfigFileConfig{
+				MemorySwap: &aksnodeconfigv1.MemorySwapConfiguration{SwapBehavior: "NoSwap"},
+			},
+			want: `{"memorySwap":{"swapBehavior":"NoSwap"}}`,
+		},
+		{
+			name: "swap policy is not enum validated",
+			config: &aksnodeconfigv1.KubeletConfigFileConfig{
+				MemorySwap: &aksnodeconfigv1.MemorySwapConfiguration{SwapBehavior: "invalid-policy"},
+			},
+			want: `{"memorySwap":{"swapBehavior":"invalid-policy"}}`,
+		},
+		{
 			name: "linux fields and taints",
 			config: &aksnodeconfigv1.KubeletConfigFileConfig{
 				EnableServer:             new(true),
@@ -139,6 +184,7 @@ func TestKubeletConfigSchemaDoesNotActivateFlagMigration(t *testing.T) {
 					},
 				},
 			}
+
 			original := proto.Clone(config)
 			command, err := BuildCSECmd(context.Background(), config, nil)
 			require.NoError(t, err)

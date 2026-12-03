@@ -916,6 +916,16 @@ func TestAgentPoolProfileIsVHDDistro(t *testing.T) {
 			},
 			expected: false,
 		},
+		{
+			name:     "Azure Linux 3 Kata VHD",
+			ap:       AgentPoolProfile{Distro: AKSAzureLinuxV3Gen2Kata},
+			expected: true,
+		},
+		{
+			name:     "Azure Linux 3 Kata CC VHD",
+			ap:       AgentPoolProfile{Distro: AKSAzureLinuxV3Gen2KataCC},
+			expected: true,
+		},
 	}
 
 	for _, c := range cases {
