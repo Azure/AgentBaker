@@ -1,5 +1,6 @@
 {
     "tagName": "windowsGpuDriverType",
+    "isEnum": true,
     "compatibility": {
         "CUDA": {
             "2004fipscontainerd": false,

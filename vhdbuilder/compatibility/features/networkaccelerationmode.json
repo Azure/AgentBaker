@@ -1,5 +1,6 @@
 {
     "tagName": "networkAccelerationMode",
+    "isEnum": true,
     "compatibility": {
         "bpfVeth": {
             "2004fipscontainerd": false,

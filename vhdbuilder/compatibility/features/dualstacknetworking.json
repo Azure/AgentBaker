@@ -1,5 +1,6 @@
 {
     "tagName": "dualStackNetworking",
+    "isEnum": false,
     "compatibility": {
         "2004fipscontainerd": true,
         "2004gen2CVMcontainerd": true,

@@ -1,5 +1,6 @@
 {
     "tagName": "networkPolicy",
+    "isEnum": true,
     "compatibility": {
         "azure": {
             "2004fipscontainerd": true,

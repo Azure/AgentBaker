@@ -16,6 +16,8 @@ contains:
 
 - `tagName`: the feature's tag name with its original casing, such as `httpProxy`,
   `localDNS`, or `gpuMIGProfiles`.
+- `isEnum`: `true` when `compatibility` contains per-setting mappings for an
+  enum-valued feature; `false` when it directly maps image definitions to booleans.
 - `compatibility`: support by gallery image definition, using the exact,
   case-sensitive definition names rather than Distro names or pipeline job names.
 
@@ -25,6 +27,7 @@ this abbreviated excerpt from `httpproxy.json` shows:
 ```json
 {
     "tagName": "httpProxy",
+    "isEnum": false,
     "compatibility": {
         "2204gen2containerd": true,
         "windows-2022-containerd": false
@@ -38,6 +41,7 @@ For example, an abbreviated `gpudevicepluginmode.json`:
 ```json
 {
     "tagName": "gpuDevicePluginMode",
+    "isEnum": true,
     "compatibility": {
         "devicePlugin": {
             "2204gen2containerd": true,
@@ -58,7 +62,7 @@ combinations; do not omit them or use an implicit default.
 ## Building the tagging goal
 
 For each image definition being released, use `tagName` to identify the feature
-and look up that definition in `compatibility`. Boolean features supply a support
+and use `isEnum` to interpret `compatibility`. Boolean features supply a support
 value; enum features supply support for each individual setting. Preserve those
 setting distinctions rather than collapsing them into a single supported flag.
 

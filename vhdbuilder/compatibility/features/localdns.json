@@ -1,5 +1,6 @@
 {
     "tagName": "localDNS",
+    "isEnum": false,
     "compatibility": {
         "2004fipscontainerd": false,
         "2004gen2CVMcontainerd": false,

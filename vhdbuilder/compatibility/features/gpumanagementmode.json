@@ -1,5 +1,6 @@
 {
     "tagName": "gpuManagementMode",
+    "isEnum": true,
     "compatibility": {
         "managed": {
             "2004fipscontainerd": false,

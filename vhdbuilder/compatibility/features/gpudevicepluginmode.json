@@ -1,5 +1,6 @@
 {
     "tagName": "gpuDevicePluginMode",
+    "isEnum": true,
     "compatibility": {
         "devicePlugin": {
             "2004fipscontainerd": false,

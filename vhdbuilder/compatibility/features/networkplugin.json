@@ -1,5 +1,6 @@
 {
     "tagName": "networkPlugin",
+    "isEnum": true,
     "compatibility": {
         "kubenet": {
             "2004fipscontainerd": true,

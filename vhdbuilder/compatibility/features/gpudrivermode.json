@@ -1,5 +1,6 @@
 {
     "tagName": "gpuDriverMode",
+    "isEnum": true,
     "compatibility": {
         "install": {
             "2004fipscontainerd": true,
