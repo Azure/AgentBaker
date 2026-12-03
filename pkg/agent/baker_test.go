@@ -852,6 +852,14 @@ var _ = Describe("getLinuxNodeCSECommand", func() {
 		Expect(legacyCmd).NotTo(ContainSubstring("/run/aks/init-aks-cloud.done"))
 	})
 
+	It("should render Azure Linux 3 Kata as a VHD in the NBC command", func() {
+		baseConfig.AgentPoolProfile.Distro = datamodel.AKSAzureLinuxV3Gen2Kata
+
+		cseCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+
+		Expect(decodeCSEVars(cseCmd)["IS_VHD"]).To(Equal("true"))
+	})
+
 	It("should safely preserve proxy values for older VHD scripts in scriptless mode", func() {
 		tempDir, err := os.MkdirTemp("", "agentbaker-proxy-test")
 		Expect(err).NotTo(HaveOccurred())
