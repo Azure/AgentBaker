@@ -95,7 +95,9 @@ func newANCHotfixFlowScenario(name, description string, vhd *config.Image) *Scen
 				}
 				return errors.Join(
 					ValidateANCBakedBinaryVersion(ctx, s, ancHotfixFlowBaseVersion),
-					ValidateFileHasContent(ctx, s, ancLogPath, "check-hotfix LPS gRPC dial"),
+					// Match the check-hotfix LPS dial record by its attributes, not its message:
+					// localdns fetch-config logs the same "LPS gRPC dial" message for another component.
+					ValidateFileHasContent(ctx, s, ancLogPath, `"alpn":"aks-live-patching","component":"aksNodeController"`),
 					ValidateFileHasContent(ctx, s, ancLogPath, `"outcome":"noHotfixAvailable"`),
 					ValidateFileExcludesContent(ctx, s, ancLogPath, "check-hotfix panicked"),
 					ValidateFileHasContent(ctx, s, ancHotfixPointerPath, fmt.Sprintf(`"%s":"%s"`, hotfixBaseVersion(ancHotfixFlowBaseVersion), ancHotfixFlowTargetVersion)),
