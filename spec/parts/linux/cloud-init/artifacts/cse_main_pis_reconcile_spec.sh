@@ -82,15 +82,6 @@ Describe 'cse_main.sh PIS-safe configuration'
             The output should equal "0"
         End
 
-        It 'continues if event emission fails'
-            logs_to_events() { return 1; }
-            emit_canary_with_failure() {
-                eval "$(phase_body nodePrep | grep 'logs_to_events "AKS.CSE.configureAzureJson.ANC_HOTFIX_CANARY_20261113_20261203"')"
-            }
-            When call emit_canary_with_failure
-            The status should be success
-        End
-
         It 'continues when the real helper cannot write an event'
             emit_canary_with_unwritable_path() {
                 EVENTS_LOGGING_DIR="/dev/null/"
