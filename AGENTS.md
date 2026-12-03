@@ -23,6 +23,6 @@ AgentBaker builds AKS node images (VHDs) and generates the data that provisions 
 - Keep behavior consistent across OS versions and test affected variants. If a Linux change also applies to Windows, change Windows too or say in the PR why not.
 - Do not regress VHD build time or node provisioning time.
 - List every dependency that VHD build or provisioning downloads (binary, package, or container image) in `parts/common/components.json`, so that the VHD caches it and Renovate updates it. At CSE run time, download only from packages.aks.azure.com or other allowed sources.
-- Shell scripts: keep them portable across Ubuntu and Azure Linux. Do not rely on variables declared inside another function.
+- Shell scripts: keep them portable across all supported Linux distributions. Do not rely on variables declared inside another function.
 - Use build flags only for system calls, not for OS-specific logic.
 - PR head branches must be in `Azure/AgentBaker`, not in a fork.

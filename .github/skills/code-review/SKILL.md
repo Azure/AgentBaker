@@ -22,7 +22,7 @@ Don't flag a feature or fix that works only on new VHDs, or missing feature dete
 
 ## Other checks
 
-- Ubuntu and Azure Linux differences in the `ubuntu/` and `mariner/` variants.
+- Differences between Linux distributions, including the distro variants (`ubuntu/`, `mariner/`, `azlosguard/`, `acl/`, `flatcar/`).
 - If a shared change or bug fix also applies to Windows, missing or broken Windows behavior, even when no Windows file changed. Skip Linux-only mechanisms (systemd, apt and tdnf, cloud-init, ANC) and PRs that say why Windows is not affected or where the Windows change is. If you are not sure, ask.
 - New downloads that break the `components.json` rule in `AGENTS.md`.
 - Unneeded complexity, duplicated logic, and compatibility code that no old VHD needs.
