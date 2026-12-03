@@ -106,6 +106,7 @@ jobs:
           check_name: Windows Unit Test Results
           files: |
             test-results/parts_windows.xml
+            test-results/e2e_scenario.xml
             test-results/vhdbuilder_packer_windows.xml
             test-results/staging_cse_windows.xml
 

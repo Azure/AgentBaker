@@ -11,12 +11,164 @@ import (
 	"github.com/Azure/agentbaker/aks-node-controller/parser"
 	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
 	"github.com/Azure/agentbaker/aks-node-controller/pkg/nodeconfigutils"
+	"github.com/Azure/agentbaker/e2e/components"
 	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/pkg/agent"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
+	"github.com/Masterminds/semver/v3"
 	"github.com/stretchr/testify/require"
 )
+
+func TestWindowsKubeletCloudConfigFlagCompatibility(t *testing.T) {
+	for _, version := range []string{"1.33.13", "1.34.0", "1.36.5"} {
+		t.Run(version, func(t *testing.T) {
+			nbc, err := baseTemplateWindows("westus2", version)
+			require.NoError(t, err)
+			args := nbc.GetOrderedKubeletConfigStringForPowershell(nil)
+			if version == "1.33.13" {
+				require.Contains(t, args, "--cloud-config=c:\\k\\azure.json")
+			} else {
+				require.NotContains(t, args, "--cloud-config=")
+			}
+			require.Contains(t, args, "--cloud-provider=external")
+		})
+	}
+}
+
+func TestWindowsDefaultsFollowCurrentClusterVersion(t *testing.T) {
+	for _, vhd := range []*config.Image{
+		config.VHDWindows2022Containerd, config.VHDWindows2022ContainerdGen2,
+		config.VHDWindows2025, config.VHDWindows2025Gen2, config.VHDWindows2025Gen2TL,
+	} {
+		for _, version := range []string{"1.32.0", "1.36.5"} {
+			t.Run(vhd.Name+"/"+version, func(t *testing.T) {
+				cluster := nodeConfigTestCluster(version)
+				cluster.Model.Properties.KubernetesVersion = to.Ptr("1.30.12")
+				nbc, err := getBaseNBC(t.Context(), cluster, vhd)
+				require.NoError(t, err)
+				require.Equal(t, version, nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion)
+				require.Equal(t, fmt.Sprintf("https://packages.aks.azure.com/kubernetes/v%[1]s/windowszip/v%[1]s-1int.zip", version), nbc.K8sComponents.WindowsPackageURL)
+			})
+		}
+	}
+	cluster := nodeConfigTestCluster("1.36.5")
+	cluster.Model.Properties.CurrentKubernetesVersion = nil
+	_, err := getBaseNBC(t.Context(), cluster, config.VHDWindows2022Containerd)
+	require.ErrorContains(t, err, "no current Kubernetes version")
+}
+
+func TestWindows2022DefaultsCapBothVersionAndPackage(t *testing.T) {
+	cached := components.GetExpectedPackageVersions("kubernetes-binaries", "windows", "default")
+	for i := range cached {
+		cached[i] = components.RemoveLeadingV(cached[i])
+	}
+	for _, vhd := range []*config.Image{config.VHDWindows2022Containerd, config.VHDWindows2022ContainerdGen2} {
+		t.Run(vhd.Name, func(t *testing.T) {
+			nbc, err := getBaseNBC(t.Context(), nodeConfigTestCluster("1.37.1"), vhd)
+			require.NoError(t, err)
+			version := nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion
+			parsed, err := semver.StrictNewVersion(version)
+			require.NoError(t, err)
+			require.Equal(t, uint64(1), parsed.Major())
+			require.Less(t, parsed.Minor(), uint64(37))
+			require.GreaterOrEqual(t, parsed.Minor(), uint64(34))
+			require.Contains(t, cached, version)
+			require.Equal(t, fmt.Sprintf("https://packages.aks.azure.com/kubernetes/v%[1]s/windowszip/v%[1]s-1int.zip", version), nbc.K8sComponents.WindowsPackageURL)
+		})
+	}
+}
+
+func TestWindowsKubernetesVersionSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		distro  datamodel.Distro
+		cluster string
+		cached  []string
+		want    string
+	}{
+		{"WS2022 uses actual patch even when not cached", datamodel.AKSWindows2022Containerd, "v1.36.5", []string{"1.36.10"}, "1.36.5"},
+		{"WS2025 supports 1.32 exactly", datamodel.AKSWindows2025, "1.32.0", nil, "1.32.0"},
+		{"WS2025 has no 1.36 ceiling", datamodel.AKSWindows2025Gen2, "1.37.1", nil, "1.37.1"},
+		{"WS2022 caps below 1.37 with semantic patch ordering", datamodel.AKSWindows2022Containerd, "1.37.1",
+			[]string{"v1.36.9", "v1.37.0", "v1.36.10", "v1.36.11-rc.1", "invalid"}, "1.36.10"},
+		{"WS2022 Gen2 allows three-minor skew", datamodel.AKSWindows2022ContainerdGen2, "1.39.0", []string{"v1.36.10"}, "1.36.10"},
+		{"WS2022 rejects four-minor skew", datamodel.AKSWindows2022Containerd, "1.40.0", []string{"v1.36.10"}, ""},
+		{"WS2022 rejects unsupported cached versions", datamodel.AKSWindows2022Containerd, "1.37.0", []string{"v1.37.0"}, ""},
+		{"WS2025 cannot upgrade beyond an old control plane", datamodel.AKSWindows2025Gen2TL, "1.31.14", []string{"v1.32.0", "v1.31.14"}, ""},
+		{"missing compatible metadata fails", datamodel.AKSWindows2022Containerd, "1.37.0", nil, ""},
+		{"invalid cluster version fails", datamodel.AKSWindows2025, "invalid", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			version, err := selectWindowsKubernetesVersion(tc.distro, tc.cluster, tc.cached)
+			if tc.want == "" {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, version)
+		})
+	}
+}
+
+func TestWindows2025ScenarioMutatorsPreserveClusterVersion(t *testing.T) {
+	for _, name := range []string{"Windows2025", "Windows2025Gen2", "Windows2025Gen2TrustedLaunch"} {
+		t.Run(name, func(t *testing.T) {
+			var registered *Scenario
+			for _, candidate := range List() {
+				if candidate.Name == name {
+					registered = candidate
+					break
+				}
+			}
+			require.NotNil(t, registered)
+			cluster := nodeConfigTestCluster("1.36.5")
+			nbc, err := getBaseNBC(t.Context(), cluster, registered.VHD)
+			require.NoError(t, err)
+			s := &Scenario{Config: registered.Config, Runtime: &ScenarioRuntime{Cluster: cluster}}
+			require.NoError(t, prepareNodeConfiguration(t.Context(), s, nbc))
+			require.Equal(t, "1.36.5", nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion)
+			require.Contains(t, nbc.K8sComponents.WindowsPackageURL, "/v1.36.5/windowszip/v1.36.5-1int.zip")
+		})
+	}
+}
+
+func TestWindowsOverridesRespectOSSupport(t *testing.T) {
+	for _, tc := range []struct {
+		vhd     *config.Image
+		version string
+		valid   bool
+	}{
+		{config.VHDWindows2022Containerd, "1.36.0", true},
+		{config.VHDWindows2022Containerd, "1.37.0", false},
+		{config.VHDWindows2025Gen2, "1.32.0", true},
+		{config.VHDWindows2025Gen2, "1.31.14", false},
+	} {
+		t.Run(tc.vhd.Name+"/"+tc.version, func(t *testing.T) {
+			cluster := nodeConfigTestCluster("1.36.5")
+			nbc, err := getBaseNBC(t.Context(), cluster, tc.vhd)
+			require.NoError(t, err)
+			s := &Scenario{
+				Config: Config{
+					VHD: tc.vhd,
+					BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
+						nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion = tc.version
+						nbc.K8sComponents.WindowsPackageURL = fmt.Sprintf("https://packages.aks.azure.com/kubernetes/v%[1]s/windowszip/v%[1]s-1int.zip", tc.version)
+						return nil
+					},
+				},
+				Runtime: &ScenarioRuntime{Cluster: cluster},
+			}
+			err = prepareNodeConfiguration(t.Context(), s, nbc)
+			if !tc.valid {
+				require.ErrorContains(t, err, "does not support Kubernetes")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.version, nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion)
+		})
+	}
+}
 
 func TestCreateAKSNodeConfigPreservesProvisioningPhase(t *testing.T) {
 	for _, bake := range []bool{true, false} {

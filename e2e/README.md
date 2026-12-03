@@ -88,6 +88,21 @@ Common Windows validation checks the exporter service and scrapes its metrics
 immediately, then retries every 10 seconds for up to two minutes. Each successful
 scrape must include all required metrics. If readiness never succeeds, validation
 fails with the last error; cancellation stops the retries.
+### Windows Kubernetes versions
+
+Windows bootstrap defaults use the cluster's actual `CurrentKubernetesVersion`
+for both the orchestrator version and the Windows Kubernetes ZIP URL.
+The base template drops the removed `--cloud-config` flag for Kubernetes 1.34+
+while retaining `--cloud-provider=external`.
+[OS compatibility](https://learn.microsoft.com/azure/aks/upgrade-windows-os)
+requires Kubernetes <1.37 for Windows Server 2022 and >=1.32 for Windows Server
+2025. When the control plane is too new for the OS, select the highest supported
+stable Windows version in `components.json`, no more than three minors behind
+the control plane, and log the selection. Fail if no compatible version exists;
+never select a newer kubelet minor to satisfy the OS minimum.
+
+Scenarios with intentional Kubernetes version overrides retain them, but their
+final bootstrap version must still support the selected Windows OS.
 
 ### Windows containerd restart plugin
 
@@ -96,6 +111,38 @@ Windows 2022 Kubernetes 1.33 scenario, and Windows VHD-caching scenarios inspect
 the running daemon with `ctr plugins list`. They require a healthy CRI plugin
 and reject both the containerd 1.x and 2.x restart plugins. This checks that
 the plugin is disabled in the running daemon, not just in its config file.
+
+### Windows PIS binary customization
+
+`Windows2022_VHDCaching` and `Windows2025Gen2_VHDCaching` select their bake and
+customization versions from the Windows entries in `components.json`. Kubernetes
+selection prefers two patches in the same minor, otherwise adjacent minors,
+and uses the older version for the bake. Both must support the scenario's Windows
+OS and be within the test cluster's kubelet version-skew limits. Missing compatible
+pairs fail before provisioning rather than inventing a version or download URL.
+
+The scenarios select the newest containerd 2.x combined package listed for both
+`ws2022` and `ws2025`. BasePrep resolves its stock URL to DALEC containerd/hcsshim.
+After BasePrep, the customization script installs the newer selected Kubernetes
+version and extracts the selected combined runtime archive directly. This
+deliberately bypasses BasePrep's DALEC substitution, giving the customer different
+runtime binaries without downloading another installer. The runtime customization
+is a rollback; the Kubernetes customization is an upgrade.
+
+The script requires the BasePrep marker, checks the baked kubelet version, and
+requires kubelet, kubectl, containerd and the runhcs shim to have different
+SHA-256 hashes after customization. It saves the customized hashes in
+`C:\AzureData\pis-binaries.json` before image capture. On the new node, the
+validator requires NodePrep completion, the BasePrep-skip log entry, and identical
+customized hashes, even though provisioning still requests the original packages.
+Existing node readiness, Windows workload and runtime checks still run.
+
+Use a Windows VHD with this branch's CSE scripts and cached Kubernetes, combined
+containerd and DALEC packages. Missing or ambiguous customization installers
+fail explicitly; the customization script never downloads a replacement.
+This exercises the two-VM prepared-image lifecycle,
+not the PIS resource API. Hash equality checks binary contents, not whether an
+identical file was rewritten.
 
 ### PIS GPU coverage
 

@@ -13,7 +13,6 @@ import (
 
 	"time"
 
-	"github.com/Azure/agentbaker/e2e/assert"
 	"github.com/Azure/agentbaker/e2e/components"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Masterminds/semver/v3"
@@ -31,16 +30,6 @@ func EmptyVMConfigMutator(vmss *armcompute.VirtualMachineScaleSet) {}
 func DualStackConfigMutator(_ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) {
 	properties := configuration.ContainerService.Properties
 	properties.FeatureFlags.EnableIPv6DualStack = true
-}
-
-func Windows2025BootstrapConfigMutator(configuration *datamodel.NodeBootstrappingConfiguration) error {
-	// 2025 supported in 1.32+ - a kubelet bug impacts networking in most of 1.32 and 1.33.0, .1
-	version := components.GetKubeletVersionByMinorVersion("v1.33")
-	if err := assert.NotEqual(version, "", "find a Windows 2025 kubelet version for Kubernetes 1.33"); err != nil {
-		return err
-	}
-	configuration.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion = components.RemoveLeadingV(version)
-	return nil
 }
 
 func DualStackVMConfigMutator(set *armcompute.VirtualMachineScaleSet) {
@@ -321,7 +310,7 @@ var _ = Register(&Scenario{
 		VHD:     config.VHDWindows2025,
 		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
 			nbc.ContainerService.Properties.WindowsProfile.SSHEnabled = to.Ptr(false)
-			return Windows2025BootstrapConfigMutator(nbc)
+			return nil
 		},
 		SkipSSHConnectivityValidation: true,
 		SkipDefaultValidation:         true,
@@ -333,12 +322,10 @@ var _ = Register(&Scenario{
 	Name:        "Windows2025",
 	Description: "Windows Server 2025 with Containerd and the restart plugin disabled",
 	Config: Config{
-		Cluster:         ClusterAzureNetwork,
-		VHD:             config.VHDWindows2025,
-		VMConfigMutator: EmptyVMConfigMutator,
-		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
-			return Windows2025BootstrapConfigMutator(configuration)
-		},
+		Cluster:                ClusterAzureNetwork,
+		VHD:                    config.VHDWindows2025,
+		VMConfigMutator:        EmptyVMConfigMutator,
+		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
 				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2025"),
@@ -361,12 +348,10 @@ var _ = Register(&Scenario{
 	Name:        "Windows2025Gen2",
 	Description: "Windows Server 2025 with Containerd and the restart plugin disabled - hyperv gen 2",
 	Config: Config{
-		Cluster:         ClusterAzureNetwork,
-		VHD:             config.VHDWindows2025Gen2,
-		VMConfigMutator: EmptyVMConfigMutator,
-		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
-			return Windows2025BootstrapConfigMutator(configuration)
-		},
+		Cluster:                ClusterAzureNetwork,
+		VHD:                    config.VHDWindows2025Gen2,
+		VMConfigMutator:        EmptyVMConfigMutator,
+		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
 				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2025-gen2"),
@@ -404,9 +389,7 @@ func init() {
 				VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 					vmss.Properties = addTrustedLaunchToVMSS(vmss.Properties)
 				},
-				BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
-					return Windows2025BootstrapConfigMutator(configuration)
-				},
+				BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 				Validator: func(ctx context.Context, s *Scenario) error {
 					return errors.Join(
 						ValidateWindowsVersionFromWindowsSettings(ctx, s, tc.windowsSKU),
@@ -435,9 +418,6 @@ var _ = Register(&Scenario{
 		VMConfigMutator:       EmptyVMConfigMutator,
 		WaitForSSHAfterReboot: 5 * time.Minute,
 		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
-			if err := Windows2025BootstrapConfigMutator(configuration); err != nil {
-				return err
-			}
 			if configuration.AgentPoolProfile.AgentPoolWindowsProfile == nil {
 				configuration.AgentPoolProfile.AgentPoolWindowsProfile = &datamodel.AgentPoolWindowsProfile{}
 			}
@@ -475,9 +455,6 @@ var _ = Register(&Scenario{
 				return err
 			}
 			cseMutator(cluster, configuration)
-			if err := Windows2025BootstrapConfigMutator(configuration); err != nil {
-				return err
-			}
 			if configuration.AgentPoolProfile.AgentPoolWindowsProfile == nil {
 				configuration.AgentPoolProfile.AgentPoolWindowsProfile = &datamodel.AgentPoolWindowsProfile{}
 			}
@@ -558,7 +535,7 @@ var _ = Register(&Scenario{
 
 var _ = Register(&Scenario{
 	Name:        "Windows2022_VHDCaching",
-	Description: "VHD Caching with the containerd restart plugin disabled",
+	Description: "VHD caching preserves customer-updated Kubernetes, containerd and hcsshim binaries through NodePrep",
 	Config: Config{
 		Cluster:    ClusterAzureNetwork,
 		VHD:        config.VHDWindows2022Containerd, // gen1 is default for windows 2022
@@ -570,9 +547,11 @@ var _ = Register(&Scenario{
 			// Therefore, tests may incorrectly pass more often than they fail in these cases.
 			vmss.SKU.Capacity = to.Ptr[int64](2)
 		},
-		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
+		BootstrapConfigMutatorWithError: configureWindowsPISBinaries,
+		PISCustomizationScript:          customizeWindowsPISBinaries,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
+				validateWindowsPISBinaries(ctx, s),
 				ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
 				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2022-containerd"),
 				ValidateWindowsProductName(ctx, s, "Windows Server 2022 Datacenter"),
@@ -591,7 +570,7 @@ var _ = Register(&Scenario{
 
 var _ = Register(&Scenario{
 	Name:        "Windows2025Gen2_VHDCaching",
-	Description: "VHD Caching with the containerd restart plugin disabled - Windows Server 2025 Gen2",
+	Description: "Windows Server 2025 VHD caching preserves customer-updated Kubernetes, containerd and hcsshim binaries through NodePrep",
 	Config: Config{
 		Cluster:    ClusterAzureNetwork,
 		VHD:        config.VHDWindows2025Gen2,
@@ -599,11 +578,11 @@ var _ = Register(&Scenario{
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			vmss.SKU.Capacity = to.Ptr[int64](2)
 		},
-		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
-			return Windows2025BootstrapConfigMutator(configuration)
-		},
+		BootstrapConfigMutatorWithError: configureWindowsPISBinaries,
+		PISCustomizationScript:          customizeWindowsPISBinaries,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
+				validateWindowsPISBinaries(ctx, s),
 				ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
 				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2025-gen2"),
 				ValidateWindowsProductName(ctx, s, "Windows Server 2025 Datacenter"),
@@ -719,12 +698,10 @@ var _ = Register(&Scenario{
 	},
 	Description: "Windows Server 2025 with Containerd - hyperv gen 2 to test Azure China Cloud MCR host",
 	Config: Config{
-		Cluster:         ClusterAzureNetwork,
-		VHD:             config.VHDWindows2025Gen2,
-		VMConfigMutator: EmptyVMConfigMutator,
-		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
-			return Windows2025BootstrapConfigMutator(configuration)
-		},
+		Cluster:                ClusterAzureNetwork,
+		VHD:                    config.VHDWindows2025Gen2,
+		VMConfigMutator:        EmptyVMConfigMutator,
+		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
 				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2025-gen2"),
@@ -760,9 +737,6 @@ var _ = Register(&Scenario{
 		Cluster: ClusterAzureBootstrapProfileCache,
 		VHD:     config.VHDWindows2025Gen2,
 		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
-			if err := Windows2025BootstrapConfigMutator(nbc); err != nil {
-				return err
-			}
 			nbc.ContainerService.Properties.SecurityProfile = &datamodel.SecurityProfile{
 				PrivateEgress: &datamodel.PrivateEgress{
 					Enabled:                 true,
@@ -811,9 +785,6 @@ var _ = Register(&Scenario{
 		VHD:             config.VHDWindows2025Gen2,
 		VMConfigMutator: EmptyVMConfigMutator,
 		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
-			if err := Windows2025BootstrapConfigMutator(nbc); err != nil {
-				return err
-			}
 			nbc.ContainerService.Properties.SecurityProfile = &datamodel.SecurityProfile{
 				PrivateEgress: &datamodel.PrivateEgress{
 					Enabled:                 true,
