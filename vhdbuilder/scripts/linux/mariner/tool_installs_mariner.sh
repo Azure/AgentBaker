@@ -4,16 +4,16 @@ echo "Sourcing tool_installs_mariner.sh"
 
 installBcc() {
     echo "Installing BCC tools..."
-    dnf_makecache || exit $ERR_APT_UPDATE_TIMEOUT
-    dnf_install 120 5 25 bcc-tools || exit $ERR_BCC_INSTALL_TIMEOUT
+    dnf_makecache || exit 1
+    dnf_install 120 5 25 bcc-tools || exit 1
     echo "Installing BCC examples..."
-    dnf_install 120 5 25 bcc-examples || exit $ERR_BCC_INSTALL_TIMEOUT
+    dnf_install 120 5 25 bcc-examples || exit 1
 }
 
 installBpftrace() {
     echo "Installing bpftrace ..."
-    dnf_makecache || exit $ERR_APT_UPDATE_TIMEOUT
-    dnf_install 120 5 25 bpftrace || exit $ERR_BCC_INSTALL_TIMEOUT
+    dnf_makecache || exit 1
+    dnf_install 120 5 25 bpftrace || exit 1
 }
 
 addMarinerNvidiaRepo() {
@@ -115,7 +115,7 @@ disableTimesyncd() {
     systemctl mask systemd-timesyncd || exit 1
 
     # Before we return, make sure that chronyd is running
-    systemctlEnableAndStart chronyd 30 || exit $ERR_SYSTEMCTL_START_FAIL
+    systemctlEnableAndStart chronyd 30 || exit 1
 }
 
 # Regardless of UU mode, ensure check-restart is running
@@ -125,7 +125,7 @@ enableCheckRestart() {
   # At 8:000:00 UTC check if a reboot-required package was installed
   # Touch /var/run/reboot-required if a reboot required package was installed.
   # This helps avoid a Mariner/AzureLinux specific reboot check command in kured.
-  systemctlEnableAndStart check-restart.timer 30 || exit $ERR_SYSTEMCTL_START_FAIL
+  systemctlEnableAndStart check-restart.timer 30 || exit 1
 }
 
 # There are several issues in default file permissions when trying to run AMA and ASA extensions.
@@ -190,8 +190,8 @@ installFIPS() {
     echo "Installing FIPS..."
 
     # Install necessary rpm pacakages
-    dnf_install 120 5 25 grubby || exit $ERR_APT_INSTALL_TIMEOUT
-    dnf_install 120 5 25 dracut-fips || exit $ERR_APT_INSTALL_TIMEOUT
+    dnf_install 120 5 25 grubby || exit 1
+    dnf_install 120 5 25 dracut-fips || exit 1
 
     # Add the boot= cmd line parameter if the boot dir is not the same as the root dir
     boot_dev="$(df /boot/ | tail -1 | cut -d' ' -f1)"

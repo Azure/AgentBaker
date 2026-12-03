@@ -11,7 +11,6 @@ Describe 'attachUA'
     TRACE="${TEST_DIR}/commands"
     : > "${TRACE}"
     UA_TOKEN="unit-test-only-secret"
-    ERR_UA_ATTACH=182
     SUCCESS='{"_schema_version":"0.1","result":"success","errors":[],"failed_services":[],"processed_services":[]}'
     UNATTACHED='{"_schema_version":"0.1","result":"success","errors":[],"execution_status":"inactive","attached":false,"services":[]}'
     DISABLED='{"_schema_version":"0.1","result":"success","errors":[],"execution_status":"inactive","attached":true,"contract":{"id":"FAKE-PRO-PRIVATE-STATE"},"services":[{"name":"esm-apps","entitled":"yes","status":"disabled"},{"name":"esm-infra","entitled":"yes","status":"disabled"},{"name":"livepatch","entitled":"yes","status":"disabled"}]}'
@@ -146,7 +145,7 @@ status"
     ATTACH_RESPONSES=("${TRANSIENT}" "${TRANSIENT}")
     ATTACH_CODES=(1 1)
     When run attachUA
-    The status should eq 182
+    The status should eq 1
     The output should include 'recovering once'
     The stderr should include 'no safe recovery remaining'
     The contents of file "${TRACE}" should eq "status
@@ -200,7 +199,7 @@ status"
       ENABLE_CODES=(1)
       STATUS_RESPONSES=("${UNATTACHED}" "${DISABLED}" "${APPS_READY}")
       When run attachUA
-      The status should eq 182
+      The status should eq 1
       The output should include 'recovering once'
       The stderr should include 'readiness incomplete after an ambiguous enable failure'
       The contents of file "${TRACE}" should eq "status
@@ -226,7 +225,7 @@ status"
       ENABLE_RESPONSES=("$(printf '%s' "${SERVICE_TRANSIENT}" | jq -c "$1")")
       ENABLE_CODES=(1)
       When run attachUA
-      The status should eq 182
+      The status should eq 1
       The output should include 'enabling required Ubuntu Pro ESM services'
       The stderr should include 'no safe recovery remaining'
       The contents of file "${TRACE}" should eq "status
@@ -242,7 +241,7 @@ enable esm-apps esm-infra"
     ENABLE_RESPONSES=("${TRANSIENT}")
     ENABLE_CODES=(1)
     When run attachUA
-    The status should eq 182
+    The status should eq 1
     The output should include 'recovering once'
     The stderr should include 'Ubuntu Pro enable failed'
     The contents of file "${TRACE}" should eq "status
@@ -257,7 +256,7 @@ enable esm-apps esm-infra"
     ENABLE_RESPONSES=("${SERVICE_TRANSIENT}" "${SERVICE_TRANSIENT}")
     ENABLE_CODES=(1 1)
     When run attachUA
-    The status should eq 182
+    The status should eq 1
     The output should include 'recovering once'
     The stderr should include 'Ubuntu Pro enable failed'
     The contents of file "${TRACE}" should eq "status
@@ -278,7 +277,7 @@ enable esm-infra"
       echo unexpected-continuation >> "${TRACE}"
     }
     When run guarded_caller
-    The status should eq 182
+    The status should eq 1
     The output should include 'attaching ua'
     The stderr should include 'Invalid Ubuntu Pro attach success response'
     The contents of file "${TRACE}" should eq "status
@@ -303,7 +302,7 @@ attach"
       ATTACH_RESPONSES=("$(printf '%s' "${TRANSIENT}" | jq -c --arg code "$1" '.errors[0].message_code = $code')")
       ATTACH_CODES=(1)
       When run attachUA
-      The status should eq 182
+      The status should eq 1
       The output should include 'attaching ua'
       The stderr should include 'no safe recovery remaining'
       The contents of file "${TRACE}" should eq "status
@@ -349,7 +348,7 @@ attach"
       ATTACH_RESPONSES=("$(printf '%s' "${TRANSIENT}" | jq -c "$1")")
       ATTACH_CODES=(1)
       When run attachUA
-      The status should eq 182
+      The status should eq 1
       The output should include 'attaching ua'
       The stderr should include 'no safe recovery remaining'
       The contents of file "${TRACE}" should eq "status
@@ -368,7 +367,7 @@ attach"
       ATTACH_RESPONSES=("${TRANSIENT}")
       ATTACH_CODES=("$1")
       When run attachUA
-      The status should eq 182
+      The status should eq 1
       The output should include 'attaching ua'
       The stderr should include "exit $1"
       The contents of file "${TRACE}" should eq "status
@@ -389,7 +388,7 @@ attach"
     It 'does not accept exit zero with missing, invalid or contradictory operation JSON'
       ATTACH_RESPONSES=("$1")
       When run attachUA
-      The status should eq 182
+      The status should eq 1
       The output should include 'attaching ua'
       The stderr should include 'Invalid Ubuntu Pro attach success response'
       The stderr should not include 'unit-test-only-secret'
@@ -407,7 +406,7 @@ attach"
     It 'refuses initially attached machines, including post-FIPS or different-contract state, without changes'
       STATUS_RESPONSES=("$(printf '%s' "${READY}" | jq -c "$1")")
       When run attachUA
-      The status should eq 182
+      The status should eq 1
       The output should eq ''
       The stderr should include 'initially attached'
       The contents of file "${TRACE}" should eq 'status'
@@ -427,7 +426,7 @@ attach"
     It 'fails before attachment when initial status is untrusted'
       STATUS_RESPONSES=("$(printf '%s' "${UNATTACHED}" | jq -c "$1")")
       When run attachUA
-      The status should eq 182
+      The status should eq 1
       The output should eq ''
       The stderr should include 'Unable to determine initial Ubuntu Pro state'
       The contents of file "${TRACE}" should eq 'status'
@@ -437,7 +436,7 @@ attach"
   It 'does not mistake a failed status command for unattached even if its JSON looks valid'
     STATUS_CODES=(1)
     When run attachUA
-    The status should eq 182
+    The status should eq 1
     The output should eq ''
     The stderr should include 'Unable to determine initial Ubuntu Pro state'
     The contents of file "${TRACE}" should eq 'status'
@@ -457,7 +456,7 @@ attach"
     It 'requires both entitled ESM services to be enabled before returning success'
       STATUS_RESPONSES=("${UNATTACHED}" "${DISABLED}" "$(printf '%s' "${READY}" | jq -c "$1")")
       When run attachUA
-      The status should eq 182
+      The status should eq 1
       The output should include 'enabling required Ubuntu Pro ESM services'
       The stderr should be present
       The contents of file "${TRACE}" should eq "status
@@ -473,7 +472,7 @@ status"
     ATTACH_CODES=(1)
     STATUS_RESPONSES=("${UNATTACHED}" '{}')
     When run attachUA
-    The status should eq 182
+    The status should eq 1
     The output should include 'recovering once'
     The stderr should include 'Unable to determine Ubuntu Pro state after attach'
     The contents of file "${TRACE}" should eq "status
@@ -486,7 +485,7 @@ status"
     ENABLE_RESPONSES=("$(printf '%s' "${TRANSIENT}" | jq -c '.errors[0].message_code = "service-not-entitled"')")
     ENABLE_CODES=(1)
     When run attachUA
-    The status should eq 182
+    The status should eq 1
     The output should include 'enabling required Ubuntu Pro ESM services'
     The stderr should include 'Ubuntu Pro enable failed'
     The contents of file "${TRACE}" should eq "status
@@ -517,7 +516,7 @@ enable esm-apps esm-infra"
   It 'fails before running Pro when the token is missing'
     UA_TOKEN=''
     When run attachUA
-    The status should eq 182
+    The status should eq 1
     The output should eq ''
     The stderr should include 'requires a token and jq'
     The contents of file "${TRACE}" should eq ''

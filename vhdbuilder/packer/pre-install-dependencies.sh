@@ -16,6 +16,7 @@ source /home/packer/provision_source_distro.sh
 source /home/packer/tool_installs.sh
 source /home/packer/tool_installs_distro.sh
 source /home/packer/packer_source.sh
+enablePackerFailureReporting
 
 CPU_ARCH=$(getCPUArch)  #amd64 or arm64
 VHD_LOGS_FILEPATH=/opt/azure/vhd-install.complete
@@ -106,8 +107,8 @@ systemctl enable emit-kubelet-active-flags.service
 
 # First handle Mariner + FIPS
 if isMarinerOrAzureLinux "$OS"; then
-  dnf_makecache || exit $ERR_APT_UPDATE_TIMEOUT
-  dnf_update || exit $ERR_APT_DIST_UPGRADE_TIMEOUT
+  dnf_makecache || exit 1
+  dnf_update || exit 1
   if [ "${ENABLE_FIPS,,}" = "true" ] && [ "${IMG_SKU,,}" != "azure-linux-3-arm64-gen2-fips" ]; then
     # This is FIPS install for Mariner and has nothing to do with Ubuntu Advantage
     echo "Install FIPS for Mariner SKU"
@@ -132,8 +133,8 @@ else
 
   # Run apt get update to refresh repo list
   # Run apt dist get upgrade to install packages/kernels
-  apt_get_update || exit $ERR_APT_UPDATE_TIMEOUT
-  apt_get_dist_upgrade || exit $ERR_APT_DIST_UPGRADE_TIMEOUT
+  apt_get_update || exit 1
+  apt_get_dist_upgrade || exit 1
 
   if isUbuntu "$OS" &&
     [ "$OS_VERSION" = "26.04" ] &&
@@ -220,7 +221,7 @@ installAzureLinuxArm64DualKernel() {
 
 # Co-install the HWE track used by NVIDIA Grace alongside the standard kernel.
 if [ "$OS_VERSION" = "3.0" ] && [ "${ENABLE_FIPS,,}" != "true" ] && isAzureLinuxArm64BaseImage "$OS" "$CPU_ARCH" "$OS_VARIANT"; then
-  installAzureLinuxArm64DualKernel /boot /usr/lib/grub/arm64-efi || exit "$ERR_APT_INSTALL_TIMEOUT"
+  installAzureLinuxArm64DualKernel /boot /usr/lib/grub/arm64-efi || exit 1
 fi
 capture_benchmark "${SCRIPT_NAME}_install_kernel_hwe_arm64"
 
