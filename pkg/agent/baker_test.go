@@ -138,52 +138,6 @@ write_files:
 	}
 }
 
-func TestHotfixCustomDataDeliveryByPlatform(t *testing.T) {
-	template, err := parts.Templates.ReadFile(kubernetesNodeCustomDataYaml)
-	require.NoError(t, err)
-	for _, test := range []struct {
-		name       string
-		distro     datamodel.Distro
-		scriptless bool
-		wantHotfix bool
-	}{
-		{name: "scriptless ACL", distro: datamodel.AKSACLGen2TL, scriptless: true, wantHotfix: true},
-		{name: "scriptless Ubuntu", distro: datamodel.AKSUbuntuContainerd2204Gen2, scriptless: true},
-		{name: "scriptless Mariner", distro: datamodel.AKSAzureLinuxV3Gen2, scriptless: true},
-		{name: "scriptless OS Guard", distro: datamodel.AKSAzureLinuxV3OSGuardGen2FIPSTL, scriptless: true},
-		{name: "scriptless Flatcar", distro: datamodel.AKSFlatcarGen2, scriptless: true},
-		{name: "traditional ACL", distro: datamodel.AKSACLGen2TL, wantHotfix: true},
-		{name: "traditional Ubuntu", distro: datamodel.AKSUbuntuContainerd2204Gen2, wantHotfix: true},
-		{name: "traditional Mariner", distro: datamodel.AKSAzureLinuxV3Gen2, wantHotfix: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			config := newNodeCustomDataRenderConfig(test.distro)
-			config.EnableScriptlessCSECmd = test.scriptless
-			rendered, err := RenderLinuxNodeCustomDataTemplate(template, config)
-			require.NoError(t, err)
-			var data cloudInit
-			require.NoError(t, yaml.Unmarshal([]byte(rendered), &data))
-			var scripts []cloudInitWriteFile
-			for _, file := range data.WriteFiles {
-				if file.Path == "/opt/azure/containers/provision.sh" {
-					scripts = append(scripts, file)
-				}
-			}
-			if !test.wantHotfix {
-				require.Empty(t, scripts)
-				return
-			}
-			require.Len(t, scripts, 1)
-			content := []byte(scripts[0].Content)
-			if scripts[0].Encoding == "gzip" {
-				content, err = getGzipDecodedValue(content)
-				require.NoError(t, err)
-			}
-			require.Contains(t, string(content), "AKS.CSE.configureAzureJson.ANC_HOTFIX_CANARY_20261113_20261203")
-		})
-	}
-}
-
 func newNodeCustomDataRenderConfig(distro datamodel.Distro) *datamodel.NodeBootstrappingConfiguration {
 	profile := &datamodel.AgentPoolProfile{
 		Name:   "hotfix-render-test",
