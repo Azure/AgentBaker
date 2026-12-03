@@ -73,6 +73,22 @@ in `/run/aks/init-aks-cloud.done` so provisioning does not repeat it. Older NBC
 commands that do not support this marker retain the previous hotfix ordering. On
 failure, the launcher skips acquisition and provisioning retries initialization.
 
+For phases 2.5 and 3, the VHD launcher runs initialization and hotfix acquisition
+in a child process with proxy settings from the current node's provisioning input.
+An NBC command takes precedence when both inputs exist. WireServer and IMDS bypass
+the proxy. A proxy CA is combined with system trust in a temporary `/run/aks`
+bundle, extended with any cloud CAs installed by `init-cloud`, and removed after
+acquisition. APT ignores the `95proxy` file that basePrep may have captured from a
+PIS bake VM; other APT settings are retained. The normal provisioning proxy setup
+is unchanged. Failed early proxy setup skips acquisition and leaves provisioning
+to report or retry the failure.
+
+This requires a VHD with the new launcher and ANC binary. Older VHDs cannot use
+this handoff before their own hotfix download; phase 2 is unchanged. When a
+temporary proxy CA is needed, `tdnf` package-manager fallback is unavailable:
+the direct repository download is still attempted, but a failed download
+continues with the staged or VHD-baked binary.
+
 For scriptless nodes using early initialization, `init-aks-cloud.sh` is not
 hotfixable for that initial run: it runs before hotfix acquisition, and the marker
 is not script-version-aware. Fixes to early initialization require rebuilding the
