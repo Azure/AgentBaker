@@ -156,9 +156,8 @@ func TestInstallWithRpmUsesEarlyProxyTrust(t *testing.T) {
 	require.Contains(t, got, "--setopt=sslcacert=/run/aks/test-ca.pem")
 	require.Contains(t, got, "--setopt=proxy_sslcacert=/run/aks/test-ca.pem")
 	got = nil
-	err := app.installWithRpm(context.Background(), "tdnf", "1.2.3")
-	require.ErrorContains(t, err, "tdnf package fallback cannot use the temporary proxy CA")
-	require.Empty(t, got)
+	require.NoError(t, app.installWithRpm(context.Background(), "tdnf", "1.2.3"))
+	require.Equal(t, []string{"tdnf", "install", "-y", "--refresh", "--allowerasing", "aks-node-controller-1.2.3"}, got)
 }
 
 func TestEarlyProxyCommandParsesLauncherArguments(t *testing.T) {

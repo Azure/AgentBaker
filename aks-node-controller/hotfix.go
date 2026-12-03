@@ -434,10 +434,7 @@ func resolveMicrosoftProdSourceListPath(sourcesDir string) (string, error) {
 // installWithRpm installs the package via dnf or tdnf (repo index refreshed automatically).
 func (a *App) installWithRpm(ctx context.Context, pkgMgr string, version string) error {
 	args := []string{"install", "-y", "--refresh", "--allowerasing"}
-	if bundle := os.Getenv("AKS_EARLY_PROXY_CA_BUNDLE"); bundle != "" {
-		if pkgMgr == string(pkgMgrTdnf) {
-			return fmt.Errorf("tdnf package fallback cannot use the temporary proxy CA")
-		}
+	if bundle := os.Getenv("AKS_EARLY_PROXY_CA_BUNDLE"); bundle != "" && pkgMgr == string(pkgMgrDnf) {
 		args = append(args, "--setopt=sslcacert="+bundle, "--setopt=proxy_sslcacert="+bundle)
 	}
 	args = append(args, fmt.Sprintf("aks-node-controller-%s", version))

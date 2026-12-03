@@ -84,10 +84,9 @@ is unchanged. Failed early proxy setup skips acquisition and leaves provisioning
 to report or retry the failure.
 
 This requires a VHD with the new launcher and ANC binary. Older VHDs cannot use
-this handoff before their own hotfix download; phase 2 is unchanged. When a
-temporary proxy CA is needed, `tdnf` package-manager fallback is unavailable:
-the direct repository download is still attempted, but a failed download
-continues with the staged or VHD-baked binary.
+this handoff before their own hotfix download; phase 2 is unchanged. The temporary
+proxy CA is not explicitly configured for `tdnf`, so its package-manager fallback
+may fail when that CA is required.
 
 For scriptless nodes using early initialization, `init-aks-cloud.sh` is not
 hotfixable for that initial run: it runs before hotfix acquisition, and the marker
