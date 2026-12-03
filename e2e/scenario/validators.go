@@ -5254,6 +5254,51 @@ func ValidateRCV1PNotOptedInWindows(ctx context.Context, s *Scenario) error {
 	return errors.Join(errs...)
 }
 
+const listPopulatedRootSlicesScript = `set -euo pipefail
+cgroup_root=/sys/fs/cgroup
+if [ ! -f "$cgroup_root/cgroup.controllers" ]; then
+    cgroup_root=/sys/fs/cgroup/systemd
+fi
+test -d "$cgroup_root"
+for slice in "$cgroup_root"/*.slice; do
+    [ -d "$slice" ] || continue
+    if [ -f "$cgroup_root/cgroup.controllers" ]; then
+        populated=$(awk '$1 == "populated" { print $2; found = 1 } END { if (!found) exit 1 }' "$slice/cgroup.events")
+        case "$populated" in
+            0) continue ;;
+            1) ;;
+            *) echo "Invalid populated value for $slice: $populated" >&2; exit 1 ;;
+        esac
+    else
+        processes=$(find "$slice" -type f -name cgroup.procs -exec cat {} +)
+        [ -n "$processes" ] || continue
+    fi
+    printf '%s\n' "${slice##*/}"
+done`
+
+// ValidateRootSlices rejects unexpected root slices containing processes, including descendants.
+func ValidateRootSlices(ctx context.Context, s *Scenario) error {
+	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
+		listPopulatedRootSlicesScript,
+		0, "could not inspect root slice population in the systemd cgroup hierarchy")
+	if err != nil {
+		return err
+	}
+	return validateRootSlices(result.stdout)
+}
+
+func validateRootSlices(output string) error {
+	allowed := []string{"system.slice", "kubepods.slice", "kubereserved.slice", "user.slice"}
+	actual := strings.Fields(output)
+	var errs []error
+	for _, slice := range actual {
+		if !slices.Contains(allowed, slice) {
+			errs = append(errs, fmt.Errorf("unexpected root slice %q: move its system services under system.slice and review systemReserved.memory", slice))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // ValidateServiceInSlice asserts that the given systemd service is running in the expected slice.
 func ValidateServiceInSlice(ctx context.Context, s *Scenario, service, expectedSlice string) error {
 	// Avoid accidental shell injection / option smuggling.

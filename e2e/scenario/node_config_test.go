@@ -251,6 +251,7 @@ func TestKubeletConfigFileExplicitOptOut(t *testing.T) {
 	for _, name := range []string{
 		"Ubuntu2204_NodeHardening_KubeReservedSlice_CLIFlags",
 		"Ubuntu2604Minimal_NodeHardening_KubeReservedSlice_CLIFlags",
+		"AzureLinuxV3_NodeHardening_KubeReservedSlice_CLIFlags",
 	} {
 		t.Run(name, func(t *testing.T) {
 			var scenario *Scenario

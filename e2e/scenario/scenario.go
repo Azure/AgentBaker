@@ -4128,9 +4128,20 @@ func manaScenarioConfig(vhd *config.Image, cluster func(context.Context, Cluster
 var _ = Register(&Scenario{
 	Name:        "Ubuntu2204_NodeHardening_KubeReservedSlice_ConfigFile",
 	Description: "validates kubelet and containerd run in kubereserved.slice when node hardening cgroup hierarchy is enabled (kubelet config-file mode)",
-	Config: Config{
+	Config:      nodeHardeningConfigFileConfig(config.VHDUbuntu2204Gen2Containerd),
+})
+
+// Azure Linux needs separate nodes to cover its image in both kubelet configuration modes.
+var _ = Register(&Scenario{
+	Name:        "AzureLinuxV3_NodeHardening_KubeReservedSlice_ConfigFile",
+	Description: "validates kubelet and containerd run in kubereserved.slice on Azure Linux 3 with node hardening (kubelet config-file mode)",
+	Config:      nodeHardeningConfigFileConfig(config.VHDAzureLinuxV3Gen2),
+})
+
+func nodeHardeningConfigFileConfig(vhd *config.Image) Config {
+	return Config{
 		Cluster: ClusterKubenet,
-		VHD:     config.VHDUbuntu2204Gen2Containerd,
+		VHD:     vhd,
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			// AgentBaker (not the RP) now owns --kube-reserved-cgroup/--system-reserved-cgroup;
 			// it derives them from --enforce-node-allocatable (see setNodeHardeningCgroupFlags).
@@ -4167,8 +4178,8 @@ var _ = Register(&Scenario{
 				ValidateServiceInSlice(ctx, s, "containerd.service", "kubereserved.slice"),
 			)
 		},
-	},
-})
+	}
+}
 
 // Ubuntu2204_NodeHardening_KubeReservedSlice_CLIFlags validates the legacy CLI-flags
 // kubelet path (kubelet reads flags from /etc/default/kubelet's KUBELET_FLAGS), which is
@@ -4176,9 +4187,19 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name:        "Ubuntu2204_NodeHardening_KubeReservedSlice_CLIFlags",
 	Description: "validates kubelet and containerd run in kubereserved.slice when node hardening cgroup hierarchy is enabled (kubelet CLI-flags mode)",
-	Config: Config{
+	Config:      nodeHardeningCLIFlagsConfig(config.VHDUbuntu2204Gen2Containerd),
+})
+
+var _ = Register(&Scenario{
+	Name:        "AzureLinuxV3_NodeHardening_KubeReservedSlice_CLIFlags",
+	Description: "validates kubelet and containerd run in kubereserved.slice on Azure Linux 3 with node hardening (kubelet CLI-flags mode)",
+	Config:      nodeHardeningCLIFlagsConfig(config.VHDAzureLinuxV3Gen2),
+})
+
+func nodeHardeningCLIFlagsConfig(vhd *config.Image) Config {
+	return Config{
 		Cluster: ClusterKubenet,
-		VHD:     config.VHDUbuntu2204Gen2Containerd,
+		VHD:     vhd,
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			nbc.EnableKubeletConfigFile = false
 			// AgentBaker (not the RP) now owns --kube-reserved-cgroup/--system-reserved-cgroup;
@@ -4217,8 +4238,8 @@ var _ = Register(&Scenario{
 				ValidateServiceInSlice(ctx, s, "containerd.service", "kubereserved.slice"),
 			)
 		},
-	},
-})
+	}
+}
 
 // The 1.33 inputs need a separate node to exercise the natural Dalec gate rather
 // than the enforced-install path or the suite's default Kubernetes version.
