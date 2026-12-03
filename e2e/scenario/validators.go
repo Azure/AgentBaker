@@ -962,6 +962,30 @@ func ValidateFileHasContent(ctx context.Context, s *Scenario, fileName string, c
 	return fmt.Errorf("expected file %s to have contents %q, but it does not. It had contents %s", fileName, contents, actualContents)
 }
 
+func ValidateKubeletEventBurst(ctx context.Context, s *Scenario, expected int32) error {
+	content, err := getFileContent(ctx, s, "/etc/default/kubeletconfig.json")
+	if err != nil {
+		return fmt.Errorf("read kubelet configuration: %w", err)
+	}
+	return validateKubeletEventBurst(content, expected)
+}
+
+func validateKubeletEventBurst(content string, expected int32) error {
+	var config struct {
+		EventBurst *int32 `json:"eventBurst"`
+	}
+	if err := json.Unmarshal([]byte(content), &config); err != nil {
+		return fmt.Errorf("decode kubelet configuration: %w", err)
+	}
+	if config.EventBurst == nil {
+		return fmt.Errorf("kubelet configuration is missing eventBurst")
+	}
+	if *config.EventBurst != expected {
+		return fmt.Errorf("expected kubelet eventBurst %d, got %d", expected, *config.EventBurst)
+	}
+	return nil
+}
+
 func ValidateReportReadyRan(ctx context.Context, s *Scenario) error {
 	return ValidateFileHasContent(
 		ctx,

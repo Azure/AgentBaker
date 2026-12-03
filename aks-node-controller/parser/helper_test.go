@@ -227,15 +227,21 @@ func TestSysctlSettingsRoundTrip(t *testing.T) {
 			name: "custom settings",
 			json: `{"sysctlConfig": {
 				"fsInotifyMaxUserInstances": 2048,
-				"netIpv4TcpFinTimeout": 30,
+				"netIpv4TcpFinTimeout": 3,
+				"netCoreRmemMax": 8388608,
 				"netIpv4TcpRmem": "4096 131072 6291456",
+				"netIpv4TcpWmem": "4096 65536 8388608",
+				"netCoreBpfJitLimit": "4294967296",
 				"netIpv4IpLocalReservedPorts": "30000-31000,32000",
 				"netIpv4TcpRetries2": 12
 			}}`,
 			want: map[string]string{
 				"fs.inotify.max_user_instances":    "2048",
-				"net.ipv4.tcp_fin_timeout":         "30",
+				"net.ipv4.tcp_fin_timeout":         "3",
+				"net.core.rmem_max":                "8388608",
 				"net.ipv4.tcp_rmem":                "4096 131072 6291456",
+				"net.ipv4.tcp_wmem":                "4096 65536 8388608",
+				"net.core.bpf_jit_limit":           "4294967296",
 				"net.ipv4.ip_local_reserved_ports": "30000-31000,32000",
 				"net.ipv4.tcp_retries2":            "12",
 			},
@@ -245,12 +251,14 @@ func TestSysctlSettingsRoundTrip(t *testing.T) {
 			json: `{"sysctlConfig": {
 				"fsInotifyMaxUserInstances": 0,
 				"netIpv4TcpFinTimeout": 0,
-				"netIpv4TcpRetries2": 0
+				"netIpv4TcpRetries2": 0,
+				"netCoreBpfJitLimit": "0"
 			}}`,
 			want: map[string]string{
 				"fs.inotify.max_user_instances": "0",
 				"net.ipv4.tcp_fin_timeout":      "0",
 				"net.ipv4.tcp_retries2":         "0",
+				"net.core.bpf_jit_limit":        "0",
 			},
 		},
 		{

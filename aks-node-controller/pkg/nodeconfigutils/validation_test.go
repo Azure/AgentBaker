@@ -1,12 +1,40 @@
 package nodeconfigutils
 
 import (
+	"strings"
 	"testing"
 
 	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
+
+func TestSysctlRejectsAdditionalDirectives(t *testing.T) {
+	for _, field := range []string{
+		"net_ipv4_ip_local_port_range", "net_ipv4_ip_local_reserved_ports",
+		"net_ipv4_tcp_rmem", "net_ipv4_tcp_wmem",
+	} {
+		for _, value := range []string{"arbitrary single line", "4096\t65536 8388608", "value\nnet.ipv4.ip_local_reserved_ports=1", "value\rmalformed"} {
+			t.Run(field+"/"+value, func(t *testing.T) {
+				cfg := &aksnodeconfigv1.Configuration{
+					Version: "v1",
+					CustomLinuxOsConfig: &aksnodeconfigv1.CustomLinuxOsConfig{
+						SysctlConfig: &aksnodeconfigv1.SysctlConfig{},
+					},
+				}
+				message := cfg.CustomLinuxOsConfig.SysctlConfig.ProtoReflect()
+				message.Set(message.Descriptor().Fields().ByName(protoreflect.Name(field)), protoreflect.ValueOfString(value))
+				err := validateAndNormalize(cfg)
+				if strings.ContainsAny(value, "\r\n") {
+					require.ErrorContains(t, err, field)
+				} else {
+					require.NoError(t, err)
+				}
+			})
+		}
+	}
+}
 
 func TestContainerdImagePullValidationWithoutKubelet(t *testing.T) {
 	for _, timeout := range []string{"0", "0s", "30s", "5m", "1m30s"} {

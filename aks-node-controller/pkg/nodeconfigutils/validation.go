@@ -85,6 +85,19 @@ func validateContainerdConfig(cfg *aksnodeconfigv1.ContainerdConfig) error {
 }
 
 func validateCustomLinuxOSConfig(osConfig *aksnodeconfigv1.CustomLinuxOsConfig) error {
+	sysctls := osConfig.GetSysctlConfig()
+	for _, field := range []struct {
+		name, value string
+	}{
+		{"net_ipv4_ip_local_port_range", sysctls.GetNetIpv4IpLocalPortRange()},
+		{"net_ipv4_ip_local_reserved_ports", sysctls.GetNetIpv4IpLocalReservedPorts()},
+		{"net_ipv4_tcp_rmem", sysctls.GetNetIpv4TcpRmem()},
+		{"net_ipv4_tcp_wmem", sysctls.GetNetIpv4TcpWmem()},
+	} {
+		if strings.ContainsAny(field.value, "\r\n") {
+			return fmt.Errorf("custom_linux_os_config.sysctl_config.%s must not contain CR or LF", field.name)
+		}
+	}
 	for _, field := range []struct {
 		name, value string
 		allowed     []string
