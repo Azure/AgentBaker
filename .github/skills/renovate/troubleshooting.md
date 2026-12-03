@@ -17,7 +17,7 @@ The Mend.io dashboard for AgentBaker (https://developer.mend.io/github/Azure/Age
 The datasource returned no releases. Find the cause before you change anything:
 
 1. Configuration bug: the package is not at the configured location. Fetch the feed and search for the package:
-   - Ubuntu: `https://packages.microsoft.com/ubuntu/<ver>/prod/dists/<focal|jammy|noble>/main/binary-amd64/Packages`. The content is binary: decode it as UTF-8, or gunzip it if it starts with `1f 8b`. Then grep `^Package: <name>`.
+   - Ubuntu and NVIDIA: use the `defaultRegistryUrlTemplate` of the matching `customDatasources` entry in `.github/renovate.json`. The content is binary: decode it as UTF-8, or gunzip it if it starts with `1f 8b`. Then grep `^Package: <name>`.
    - Azure Linux: `<RPM_registry>/repomd.xml` → `primary.xml.gz`, then grep `<name><pkg></name>`. The most common bug is the wrong category in `RPM_registry`.
 2. Temporary feed error: the large PMC and NVIDIA feeds sometimes fail during a run, so a scattered subset of packages shows `no-result`. The next run fixes it.
 
