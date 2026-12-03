@@ -191,7 +191,8 @@ func TestEarlyProxyToolsWithTLSProxyAndCustomCA(t *testing.T) {
 	}))
 	defer origin.Close()
 	proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodConnect || r.Header.Get("Proxy-Authorization") != "Basic dXNlcjpzZWNyZXQ=" {
+		expectedAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("user:secret"))
+		if r.Method != http.MethodConnect || r.Header.Get("Proxy-Authorization") != expectedAuth {
 			http.Error(w, "bad proxy request", http.StatusProxyAuthRequired)
 			return
 		}
