@@ -227,7 +227,7 @@ downloadGPUDrivers() {
     local imex_package=""
     if [ "$OS_VERSION" = "3.0" ] && [ "$(getCPUArch)" = "arm64" ]; then
         case "${VM_SKU,,}" in
-            *gb200*|*gb300*)
+            *gb200*|*gb300*|*_vr_*|*nvl*)
                 local driver_version
                 driver_version=$(getAzureLinuxNvidiaDriverVersionFromPackage "$CUDA_PACKAGE" "cuda-open-")
                 if [ -z "$driver_version" ]; then
@@ -235,7 +235,13 @@ downloadGPUDrivers() {
                     exit $ERR_NVIDIA_DRIVER_INSTALL
                 fi
 
-                imex_package="nvidia-imex-${driver_version}"
+                # Starting with driver 620, NVIDIA's repo ships nvidia-imex-direct instead of nvidia-imex-<driver_version>.
+                local driver_major="${driver_version%%.*}"
+                if [[ "$driver_major" =~ ^[0-9]+$ ]] && [ "$driver_major" -ge 620 ]; then
+                    imex_package="nvidia-imex-direct"
+                else
+                    imex_package="nvidia-imex-${driver_version}"
+                fi
                 local config_path="${NVIDIA_IMEX_MODPROBE_CONFIG_PATH:-/etc/modprobe.d/nvidia-imex.conf}"
                 mkdir -p "$(dirname "$config_path")" || exit $ERR_NVIDIA_DRIVER_INSTALL
                 printf '%s\n' 'options nvidia NVreg_CreateImexChannel0=1' > "$config_path" || exit $ERR_NVIDIA_DRIVER_INSTALL
