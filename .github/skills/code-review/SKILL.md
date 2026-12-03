@@ -18,7 +18,7 @@ Use "How changes reach nodes" in `AGENTS.md`. Flag:
 - Windows staging scripts that need a template or `windowscsehelper.ps1` change from the same PR.
 - On `official/*` branches: removal of an ANC hotfix entry (`aks-node-controller-hotfix.json`, the `hotfix-scripts` block in `nodecustomdata.yml`) while nodes can still use the affected VHD; confirm with the PR owner. Also a hotfix for code that runs before the hotfix is acquired, such as early `init-aks-cloud.sh`; it needs a new VHD.
 
-Don't flag a feature or fix that works only on new VHDs, or missing feature detection, fallbacks, or version gates, unless an old VHD fails without them. Don't ask CSE code to handle a second run, because CSE runs once per VM. Flag settings that CSE applies but that do not survive a reboot.
+Don't flag a feature or fix that works only on new VHDs, or missing feature detection, fallbacks, or version gates, unless an old VHD fails without them. Flag settings that CSE applies but that do not survive a reboot.
 
 ## Other checks
 
