@@ -172,8 +172,10 @@ steps:
       if [[ "${ENABLE_TRUSTED_LAUNCH}" == "True" ]]; then SKU_NAME="${SKU_NAME}TL"; fi && \
       if [[ ${OS_SKU} != "CBLMariner" && ${OS_SKU} != "AzureLinux" && ${OS_SKU} != "AzureLinuxOSGuard" && ${OS_SKU} != "Flatcar" && ${OS_SKU} != "AzureContainerLinux" ]]; then SKU_NAME="${SKU_NAME}containerd"; fi && \
       SKU_NAME=$(echo ${SKU_NAME} | tr -d '.') && \
-      echo "##vso[task.setvariable variable=SKU_NAME]$SKU_NAME"
+      echo "##vso[task.setvariable variable=SKU_NAME]$SKU_NAME" && \
+      echo "##vso[task.setvariable variable=SKU_NAME;isOutput=true]$SKU_NAME"
       echo "Set SKU_NAME to $SKU_NAME"
+    name: setSkuName
     displayName: Set SKU Name
 
   - bash: make -f packer.mk -j4 build-tools
@@ -290,14 +292,6 @@ steps:
         echo "##vso[task.setvariable variable=IMAGE_VERSION;isOutput=true]${IMAGE_VERSION}"
       name: exportImageVersion
       displayName: Export Image Version for COSI convert
-      condition: and(succeeded(), eq(variables.ENVIRONMENT, 'tme'), eq(variables.GENERATE_PUBLISHING_INFO, 'True'), eq(variables['OS_SKU'], 'AzureContainerLinux'))
-
-    # The COSI is published under this job's SIG image definition name, which AKS-RP uses as the variant's
-    # Nebraska identity, so the convert job must not derive its own.
-    - bash: |
-        echo "##vso[task.setvariable variable=SKU_NAME;isOutput=true]${SKU_NAME}"
-      name: exportSkuName
-      displayName: Export SKU Name for COSI convert
       condition: and(succeeded(), eq(variables.ENVIRONMENT, 'tme'), eq(variables.GENERATE_PUBLISHING_INFO, 'True'), eq(variables['OS_SKU'], 'AzureContainerLinux'))
 
   - task: AzureCLI@2
