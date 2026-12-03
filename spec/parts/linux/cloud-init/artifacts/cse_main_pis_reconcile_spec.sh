@@ -62,7 +62,7 @@ Describe 'cse_main.sh PIS-safe configuration'
 
         It 'writes each per-cluster file exactly once in nodePrep'
             node_prep_counts() {
-                phase_count "nodePrep" '"AKS.CSE.configureAzureJson" configureAzureJson'
+                phase_count "nodePrep" "configureAzureJson"
                 phase_count "nodePrep" "ensureKubeCACert"
             }
             When call node_prep_counts
@@ -72,7 +72,7 @@ Describe 'cse_main.sh PIS-safe configuration'
 
         It 'has no duplicate writer elsewhere in the script'
             writer_totals() {
-                script_count '"AKS.CSE.configureAzureJson" configureAzureJson'
+                script_count "configureAzureJson"
                 script_count "ensureKubeCACert"
             }
             When call writer_totals
@@ -88,7 +88,7 @@ Describe 'cse_main.sh PIS-safe configuration'
 
         It 'writes azure.json before secure TLS bootstrap consumes it'
             node_prep_order() {
-                phase_body "nodePrep" | code_lines | grep -n -E '"AKS.CSE.configureAzureJson" configureAzureJson|configureAndEnableSecureTLSBootstrapping'
+                phase_body "nodePrep" | code_lines | grep -n -E 'configureAzureJson|configureAndEnableSecureTLSBootstrapping'
             }
             When call node_prep_order
             The line 1 of output should include "configureAzureJson"
@@ -106,7 +106,7 @@ Describe 'cse_main.sh PIS-safe configuration'
 
         It 'writes azure.json before kubelet starts'
             node_prep_order() {
-                phase_body "nodePrep" | code_lines | grep -n -E '"AKS.CSE.configureAzureJson" configureAzureJson|ensureKubelet$'
+                phase_body "nodePrep" | code_lines | grep -n -E 'configureAzureJson|ensureKubelet$'
             }
             When call node_prep_order
             The line 1 of output should include "configureAzureJson"
