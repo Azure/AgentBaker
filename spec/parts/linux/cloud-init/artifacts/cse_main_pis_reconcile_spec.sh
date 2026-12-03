@@ -49,6 +49,60 @@ Describe 'cse_main.sh PIS-safe configuration'
             grep -E 'AKS.CSE.configureNodeTimeSync|^if .*base_prep.complete|^[[:space:]]*(basePrep|nodePrep)$|^if .*PRE_PROVISION_ONLY'
     }
 
+    Describe 'hotfix canary event'
+        Include "./parts/linux/cloud-init/artifacts/cse_helpers.sh"
+
+        setup_canary_events() {
+            CANARY_EVENTS_ROOT=$(mktemp -d)
+            EVENTS_LOGGING_DIR="${CANARY_EVENTS_ROOT}/"
+        }
+
+        cleanup_canary_events() {
+            rm -rf "${CANARY_EVENTS_ROOT}"
+        }
+
+        BeforeEach 'setup_canary_events'
+        AfterEach 'cleanup_canary_events'
+
+        emit_canary_event() {
+            eval "$(phase_body nodePrep | grep 'logs_to_events "AKS.CSE.configureAzureJson.ANC_HOTFIX_CANARY_20261113_20261203"')"
+            jq -r '.TaskName, .EventLevel, .Message' "${CANARY_EVENTS_ROOT}"/*.json
+        }
+
+        It 'emits the one-argument guest-agent event'
+            When call emit_canary_event
+            The line 1 of output should equal "AKS.CSE.configureAzureJson.ANC_HOTFIX_CANARY_20261113_20261203"
+            The line 2 of output should equal "Informational"
+            The line 3 of output should equal "Completed: "
+            The status should be success
+        End
+
+        It 'does not emit the event during basePrep'
+            When call phase_count "basePrep" "ANC_HOTFIX_CANARY_20261113_20261203"
+            The output should equal "0"
+        End
+
+        It 'continues if event emission fails'
+            logs_to_events() { return 1; }
+            emit_canary_with_failure() {
+                eval "$(phase_body nodePrep | grep 'logs_to_events "AKS.CSE.configureAzureJson.ANC_HOTFIX_CANARY_20261113_20261203"')"
+            }
+            When call emit_canary_with_failure
+            The status should be success
+        End
+
+        It 'continues when the real helper cannot write an event'
+            emit_canary_with_unwritable_path() {
+                EVENTS_LOGGING_DIR="/dev/null/"
+                eval "$(phase_body nodePrep | grep 'logs_to_events "AKS.CSE.configureAzureJson.ANC_HOTFIX_CANARY_20261113_20261203"')" 2>/dev/null
+                echo "continued"
+            }
+            When call emit_canary_with_unwritable_path
+            The output should equal "continued"
+            The status should be success
+        End
+    End
+
     Describe 'cloud provider config and cluster CA'
         It 'does not write per-cluster files in basePrep'
             base_prep_counts() {
@@ -62,7 +116,7 @@ Describe 'cse_main.sh PIS-safe configuration'
 
         It 'writes each per-cluster file exactly once in nodePrep'
             node_prep_counts() {
-                phase_count "nodePrep" "configureAzureJson"
+                phase_count "nodePrep" '"AKS.CSE.configureAzureJson" configureAzureJson'
                 phase_count "nodePrep" "ensureKubeCACert"
             }
             When call node_prep_counts
@@ -72,7 +126,7 @@ Describe 'cse_main.sh PIS-safe configuration'
 
         It 'has no duplicate writer elsewhere in the script'
             writer_totals() {
-                script_count "configureAzureJson"
+                script_count '"AKS.CSE.configureAzureJson" configureAzureJson'
                 script_count "ensureKubeCACert"
             }
             When call writer_totals
@@ -88,7 +142,7 @@ Describe 'cse_main.sh PIS-safe configuration'
 
         It 'writes azure.json before secure TLS bootstrap consumes it'
             node_prep_order() {
-                phase_body "nodePrep" | code_lines | grep -n -E 'configureAzureJson|configureAndEnableSecureTLSBootstrapping'
+                phase_body "nodePrep" | code_lines | grep -n -E '"AKS.CSE.configureAzureJson" configureAzureJson|configureAndEnableSecureTLSBootstrapping'
             }
             When call node_prep_order
             The line 1 of output should include "configureAzureJson"
@@ -106,7 +160,7 @@ Describe 'cse_main.sh PIS-safe configuration'
 
         It 'writes azure.json before kubelet starts'
             node_prep_order() {
-                phase_body "nodePrep" | code_lines | grep -n -E 'configureAzureJson|ensureKubelet$'
+                phase_body "nodePrep" | code_lines | grep -n -E '"AKS.CSE.configureAzureJson" configureAzureJson|ensureKubelet$'
             }
             When call node_prep_order
             The line 1 of output should include "configureAzureJson"
