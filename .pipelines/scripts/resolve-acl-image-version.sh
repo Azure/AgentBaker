@@ -1,0 +1,32 @@
+#!/bin/bash
+set -euo pipefail
+
+if [ "${SIG_SOURCE_IMAGE_VERSION:?}" != latest ]; then
+    exit 0
+fi
+
+location="${PACKER_BUILD_LOCATION:?}"
+case "${FEATURE_FLAGS:-}" in
+    *cvm*) location="${CVM_PACKER_BUILD_LOCATION:-$location}" ;;
+esac
+
+if ! versions=$(az sig image-version list-shared \
+    --gallery-unique-name "${SIG_SOURCE_GALLERY_UNIQUE_NAME:?}" \
+    --gallery-image-definition "${SIG_SOURCE_IMAGE_NAME:?}" \
+    --location "$location" \
+    --shared-to tenant \
+    --query '[].name' --output tsv); then
+    echo '##vso[task.logissue type=error]Failed to list ACL image versions.'
+    exit 1
+fi
+
+# Publish currently excludes every ACL version from Azure's latest alias.
+version=$(printf '%s\n' "$versions" | sort -V | tail -n 1)
+# shellcheck disable=SC3010
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo '##vso[task.logissue type=error]No numeric ACL image version is available in the build region.'
+    exit 1
+fi
+
+echo "ACL base image resolved: ${SIG_SOURCE_GALLERY_UNIQUE_NAME}/${SIG_SOURCE_IMAGE_NAME}/${version} in ${location}"
+echo "##vso[task.setvariable variable=SIG_SOURCE_IMAGE_VERSION]${version}"
