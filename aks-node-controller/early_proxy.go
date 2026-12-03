@@ -74,8 +74,8 @@ func earlyProxyBundle(dir, encodedCA string, candidates []string) (string, error
 		if block == nil || block.Type != "CERTIFICATE" {
 			return "", fmt.Errorf("proxy CA is not a PEM certificate bundle")
 		}
-		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
-			return "", fmt.Errorf("parse proxy CA certificate: %w", err)
+		if _, parseErr := x509.ParseCertificate(block.Bytes); parseErr != nil {
+			return "", fmt.Errorf("parse proxy CA certificate: %w", parseErr)
 		}
 		count++
 	}
@@ -95,7 +95,8 @@ func earlyProxyBundle(dir, encodedCA string, candidates []string) (string, error
 	}
 	path := filepath.Join(dir, "ca-bundle.pem")
 	bundle := append(append(system, '\n'), ca...)
-	if err := os.WriteFile(path, bundle, 0600); err != nil {
+	// dir is created by MkdirTemp in the trusted runtime directory.
+	if err := os.WriteFile(path, bundle, 0600); err != nil { // #nosec G703
 		return "", fmt.Errorf("write early CA bundle: %w", err)
 	}
 	return path, nil
@@ -155,22 +156,22 @@ func prepareEarlyProxy(flags ProvisionFlags, runtimeDir, aptPartsDir string, can
 	} {
 		env = append(env, key+"="+value)
 	}
-	if err := os.MkdirAll(runtimeDir, 0755); err != nil {
-		return nil, nil, fmt.Errorf("create early proxy runtime directory: %w", err)
+	if mkdirErr := os.MkdirAll(runtimeDir, 0755); mkdirErr != nil {
+		return nil, nil, fmt.Errorf("create early proxy runtime directory: %w", mkdirErr)
 	}
 	dir, err := os.MkdirTemp(runtimeDir, "early-proxy-")
 	if err != nil {
 		return nil, nil, fmt.Errorf("create early proxy directory: %w", err)
 	}
 	cleanup := func() {
-		if err := os.RemoveAll(dir); err != nil {
-			slog.Warn("failed to remove early proxy files", "error", err)
+		if removeErr := os.RemoveAll(dir); removeErr != nil {
+			slog.Warn("failed to remove early proxy files", "error", removeErr)
 		}
 	}
 	parts := filepath.Join(dir, "apt-parts")
-	if err := os.Mkdir(parts, 0700); err != nil {
+	if mkdirErr := os.Mkdir(parts, 0700); mkdirErr != nil {
 		cleanup()
-		return nil, nil, fmt.Errorf("create early apt configuration directory: %w", err)
+		return nil, nil, fmt.Errorf("create early apt configuration directory: %w", mkdirErr)
 	}
 	entries, err := os.ReadDir(aptPartsDir)
 	if err != nil && !os.IsNotExist(err) {

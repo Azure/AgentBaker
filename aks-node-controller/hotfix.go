@@ -451,7 +451,8 @@ func (a *App) retryCommand(ctx context.Context, name string, args ...string) err
 	var lastErr error
 	for attempt := 1; attempt <= maxInstallRetries; attempt++ {
 		attemptCtx, cancel := context.WithTimeout(ctx, commandTimeout)
-		cmd := exec.CommandContext(attemptCtx, name, args...)
+		// Arguments are passed directly, without invoking a shell.
+		cmd := exec.CommandContext(attemptCtx, name, args...) // #nosec G702
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		lastErr = a.cmdRun(cmd)

@@ -83,11 +83,11 @@ func TestPrepareEarlyProxy(t *testing.T) {
 	require.Equal(t, values["SSL_CERT_FILE"], values["CURL_CA_BUNDLE"])
 	require.Equal(t, values["SSL_CERT_FILE"], values["AKS_EARLY_PROXY_CA_BUNDLE"])
 	for _, key := range []string{"SSL_CERT_FILE", "APT_CONFIG"} {
-		data, err := os.ReadFile(values[key])
-		require.NoError(t, err)
+		data, readErr := os.ReadFile(values[key])
+		require.NoError(t, readErr)
 		require.NotContains(t, string(data), "secret")
-		info, err := os.Stat(values[key])
-		require.NoError(t, err)
+		info, statErr := os.Stat(values[key])
+		require.NoError(t, statErr)
 		require.Equal(t, os.FileMode(0600), info.Mode().Perm())
 	}
 	bundle, err := os.ReadFile(values["SSL_CERT_FILE"])
@@ -201,7 +201,13 @@ func TestEarlyProxyToolsWithTLSProxyAndCustomCA(t *testing.T) {
 			http.Error(w, "upstream unavailable", http.StatusBadGateway)
 			return
 		}
-		client, _, err := w.(http.Hijacker).Hijack()
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			_ = upstream.Close()
+			http.Error(w, "hijacking unavailable", http.StatusInternalServerError)
+			return
+		}
+		client, _, err := hijacker.Hijack()
 		if err != nil {
 			_ = upstream.Close()
 			return
@@ -240,14 +246,16 @@ func TestEarlyProxyToolsWithTLSProxyAndCustomCA(t *testing.T) {
 		cmd := exec.Command("bash", "-c",
 			`__SOURCED__=1; source <(tr -d '\r' < "$1"); repo_curl -fsSL "$2"`,
 			"--", "../parts/linux/cloud-init/artifacts/init-aks-cloud.sh", url)
-		cmd.Env = append(env, "AKS_EARLY_PROXY_CA_BUNDLE="+badBundle, "CURL_CA_BUNDLE="+badBundle)
+		cmd.Env = append([]string(nil), env...)
+		cmd.Env = append(cmd.Env, "AKS_EARLY_PROXY_CA_BUNDLE="+badBundle, "CURL_CA_BUNDLE="+badBundle)
 		output, err := cmd.CombinedOutput()
 		require.Error(t, err, "%s", output)
 		require.NotContains(t, string(output), "secret")
 	})
 	t.Run("Go repository client", func(t *testing.T) {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestEarlyProxyGoClientHelper$")
-		cmd.Env = append(env, "AKS_TEST_PROXY_URL="+url)
+		cmd.Env = append([]string(nil), env...)
+		cmd.Env = append(cmd.Env, "AKS_TEST_PROXY_URL="+url)
 		output, err := cmd.CombinedOutput()
 		require.NoError(t, err, "%s", output)
 	})
