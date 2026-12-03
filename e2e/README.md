@@ -104,11 +104,12 @@ settings, an up non-promiscuous bridge, hairpin forwarding on its live ports,
 and absence of the obsolete `AKS-DEDUP-PROMISC` chain. The helper cleans up the
 pod; no shared cluster configuration or other nodes are changed.
 
-These new checks reuse the lane image-selection gate: default-branch VHDs may
-predate the fix, so the existing scenario checks still run but hairpin
-validation is skipped with a diagnostic. Select the PR's VHD using
-`SIG_VERSION_TAG_NAME=buildId` and `SIG_VERSION_TAG_VALUE=<VHD build ID>` to
-require the new assertions. Missing or broken artifacts on that image fail
+These checks run for current-source NBC and locally compiled ANC even on
+default-branch VHDs. They skip only when the scenario uses a prebuilt ANC on a
+default-branch image, because that producer may predate the fix. Explicitly
+selected PR/build images always require the assertions. To validate a prebuilt
+producer, select the PR's VHD using `SIG_VERSION_TAG_NAME=buildId` and
+`SIG_VERSION_TAG_VALUE=<VHD build ID>`. Missing or broken artifacts then fail
 rather than silently skipping validation.
 
 The template is written during `basePrep`. NBC requires the updated AgentBaker

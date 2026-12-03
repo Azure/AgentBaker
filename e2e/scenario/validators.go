@@ -1866,8 +1866,8 @@ func ValidateKubeletNodeIP(ctx context.Context, s *Scenario) error {
 }
 
 func ValidateKubenetHairpin(ctx context.Context, s *Scenario) error {
-	if laneResolvedDefaultBranchImage() {
-		logging.Logf(ctx, "skipping kubenet hairpin checks on default-branch image (%s=%s); run against the PR's VHD build",
+	if !shouldValidateKubenetHairpin(s) {
+		logging.Logf(ctx, "skipping kubenet hairpin checks for prebuilt ANC on default-branch image (%s=%s); enable ANC compilation or run against the PR's VHD build",
 			config.Config.SIGVersionTagName, config.Config.SIGVersionTagValue)
 		return nil
 	}
@@ -1879,6 +1879,10 @@ func ValidateKubenetHairpin(ctx context.Context, s *Scenario) error {
 		}
 		return validateKubenetHairpinState(result.stdout)
 	})
+}
+
+func shouldValidateKubenetHairpin(s *Scenario) bool {
+	return !laneResolvedDefaultBranchImage() || !usesScriptlessProvisioning(s) || enableScriptlessCompilation(s)
 }
 
 // Keep a non-hostNetwork pod running while inspecting its bridge port.

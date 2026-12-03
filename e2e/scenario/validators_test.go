@@ -7,10 +7,54 @@ import (
 	"testing"
 
 	"github.com/Azure/agentbaker/e2e/config"
+	"github.com/Azure/agentbaker/pkg/agent/datamodel"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/stretchr/testify/require"
 	resourcev1 "k8s.io/api/resource/v1"
 )
+
+func TestValidateKubenetHairpinProducer(t *testing.T) {
+	tests := []struct {
+		name               string
+		anc                bool
+		nbcCommand         bool
+		disableCompilation bool
+		networkIsolated    bool
+		candidateImage     bool
+		want               bool
+	}{
+		{name: "source NBC on default image", disableCompilation: true, want: true},
+		{name: "compiled ANC on default image", anc: true, want: true},
+		{name: "compiled NBC command on default image", nbcCommand: true, want: true},
+		{name: "prebuilt ANC on default image", anc: true, disableCompilation: true},
+		{name: "prebuilt NBC command on default image", nbcCommand: true, disableCompilation: true},
+		{name: "network-isolated prebuilt ANC on default image", anc: true, networkIsolated: true},
+		{name: "prebuilt ANC on selected build image", anc: true, disableCompilation: true, candidateImage: true, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			original := config.Config
+			config.Config = config.DefaultConfiguration()
+			t.Cleanup(func() { config.Config = original })
+			config.Config.DisableScriptLessCompilation = tt.disableCompilation
+			if tt.candidateImage {
+				config.Config.SIGVersionTagName = "buildId"
+				config.Config.SIGVersionTagValue = "candidate"
+			}
+			s := &Scenario{
+				Config: Config{VHD: config.VHDUbuntu2404Gen2Containerd},
+				Tags:   Tags{NetworkIsolated: tt.networkIsolated},
+				Runtime: &ScenarioRuntime{
+					NBC: &datamodel.NodeBootstrappingConfiguration{
+						EnableScriptlessAKSNodeConfig: tt.anc,
+						EnableScriptlessNBCCSECmd:     tt.nbcCommand,
+					},
+				},
+			}
+			require.Equal(t, tt.want, shouldValidateKubenetHairpin(s))
+		})
+	}
+}
 
 func TestValidateKubenetHairpinState(t *testing.T) {
 	const valid = `{
