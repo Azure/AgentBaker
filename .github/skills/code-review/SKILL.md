@@ -22,7 +22,6 @@ Don't flag a feature or fix that works only on new VHDs, or missing feature dete
 
 ## Other checks
 
-- Changed function contracts, exit codes, variables, or paths that break callers in other files or in `vhdbuilder/packer/`. CI runs ShellCheck and ShellSpec, so do not report syntax or lint issues.
 - Ubuntu and Azure Linux differences in the `ubuntu/` and `mariner/` variants.
 - If a shared change or bug fix also applies to Windows, missing or broken Windows behavior, even when no Windows file changed. Skip Linux-only mechanisms (systemd, apt and tdnf, cloud-init, ANC) and PRs that say why Windows is not affected or where the Windows change is. If you are not sure, ask.
 - New downloads that break the `components.json` rule in `AGENTS.md`.
