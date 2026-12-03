@@ -84,9 +84,13 @@ is unchanged. Failed early proxy setup skips acquisition and leaves provisioning
 to report or retry the failure.
 
 This requires a VHD with the new launcher and ANC binary. Older VHDs cannot use
-this handoff before their own hotfix download; phase 2 is unchanged. The temporary
-proxy CA is not explicitly configured for `tdnf`, so its package-manager fallback
-may fail when that CA is required.
+this handoff before their own hotfix download; phase 2 is unchanged. OS Guard uses
+`tdnf`, but is excluded from default weekly VHD builds and its default VHD version
+is frozen. ANC also selects `tdnf` on other Azure Linux variants when `dnf` is
+unavailable, although image-based variants do not support package fallback.
+`tdnf` has no documented option for the HTTPS proxy CA (the proxy server's TLS
+certificate authority; `proxy_sslcacert` in DNF). The temporary CA is therefore
+not explicitly configured for `tdnf`, and fallback may fail when it is required.
 
 For scriptless nodes using early initialization, `init-aks-cloud.sh` is not
 hotfixable for that initial run: it runs before hotfix acquisition, and the marker
