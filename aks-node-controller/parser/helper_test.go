@@ -608,6 +608,105 @@ func assertContainerdImagePullTemplate(t *testing.T, settings *aksnodeconfigv1.C
 	}
 }
 
+func TestContainerdTransferTemplates(t *testing.T) {
+	const header = `[plugins."io.containerd.transfer.v1.local"]`
+	for _, version := range []string{"1.7.22", "2.3.7"} {
+		for _, noGPU := range []bool{false, true} {
+			for _, kata := range []bool{false, true} {
+				for _, streaming := range []bool{false, true} {
+					if kata && streaming {
+						continue
+					}
+					t.Run(fmt.Sprintf("%s/noGPU=%t/kata=%t/streaming=%t", version, noGPU, kata, streaming), func(t *testing.T) {
+						cfg := &aksnodeconfigv1.Configuration{
+							KubernetesVersion:       "1.34.0",
+							GpuConfig:               &aksnodeconfigv1.GpuConfig{EnableNvidia: new(true)},
+							IsKata:                  kata,
+							EnableArtifactStreaming: streaming,
+						}
+						baseline, err := containerdConfigFromAKSNodeConfig(cfg, noGPU, version)
+						require.NoError(t, err)
+						require.NotContains(t, baseline, header)
+						for _, tc := range []struct {
+							name     string
+							transfer *aksnodeconfigv1.TransferConfig
+							want     string
+						}{
+							{"absent", nil, ""},
+							{"empty", &aksnodeconfigv1.TransferConfig{}, "\n" + header},
+							{"downloads only", &aksnodeconfigv1.TransferConfig{
+								MaxConcurrentDownloads: new(int32(1)),
+							}, "\n" + header + "\n  max_concurrent_downloads = 1"},
+							{"explicit zero and false", &aksnodeconfigv1.TransferConfig{
+								MaxConcurrentDownloads:      new(int32(0)),
+								ConcurrentLayerFetchBuffer:  new(int64(0)),
+								MaxConcurrentUploadedLayers: new(int32(0)),
+								CheckPlatformSupported:      new(false),
+								ConfigPath:                  new(""),
+								MaxConcurrentUnpacks:        new(int32(0)),
+							}, "\n" + header + `
+  max_concurrent_downloads = 0
+  concurrent_layer_fetch_buffer = 0
+  max_concurrent_uploaded_layers = 0
+  check_platform_supported = false
+  config_path = ""
+  max_concurrent_unpacks = 0`},
+							{"full", &aksnodeconfigv1.TransferConfig{
+								MaxConcurrentDownloads:      new(int32(3)),
+								ConcurrentLayerFetchBuffer:  new(int64(1048576)),
+								MaxConcurrentUploadedLayers: new(int32(2)),
+								CheckPlatformSupported:      new(true),
+								ConfigPath:                  new("/etc/containerd/certs.d"),
+								MaxConcurrentUnpacks:        new(int32(3)),
+								UnpackConfig: []*aksnodeconfigv1.UnpackConfiguration{
+									{
+										Platform: "linux/amd64", Snapshotter: "overlayfs", Differ: "walking",
+										ConfigType: "application/vnd.oci.image.config.v1+json",
+										LayerTypes: []string{
+											"application/vnd.oci.image.layer.v1.tar",
+											"application/vnd.oci.image.layer.v1.tar+gzip",
+											"application/vnd.oci.image.layer.v1.tar+zstd",
+											"application/vnd.docker.image.rootfs.diff.tar",
+											"application/vnd.docker.image.rootfs.diff.tar.gzip",
+										},
+										Optional: new(false),
+									},
+									{Platform: "linux/arm64", Snapshotter: "overlayfs", Optional: new(true)},
+								},
+							}, "\n" + header + `
+  max_concurrent_downloads = 3
+  concurrent_layer_fetch_buffer = 1048576
+  max_concurrent_uploaded_layers = 2
+  check_platform_supported = true
+  config_path = "/etc/containerd/certs.d"
+  max_concurrent_unpacks = 3
+  [[plugins."io.containerd.transfer.v1.local".unpack_config]]
+    platform = "linux/amd64"
+    snapshotter = "overlayfs"
+    differ = "walking"
+    config_type = "application/vnd.oci.image.config.v1+json"
+    layer_types = ["application/vnd.oci.image.layer.v1.tar", "application/vnd.oci.image.layer.v1.tar+gzip", "application/vnd.oci.image.layer.v1.tar+zstd", "application/vnd.docker.image.rootfs.diff.tar", "application/vnd.docker.image.rootfs.diff.tar.gzip"]
+    optional = false
+  [[plugins."io.containerd.transfer.v1.local".unpack_config]]
+    platform = "linux/arm64"
+    snapshotter = "overlayfs"
+    optional = true`},
+						} {
+							t.Run(tc.name, func(t *testing.T) {
+								cfg.ContainerdConfig = &aksnodeconfigv1.ContainerdConfig{TransferConfig: tc.transfer}
+								rendered, err := containerdConfigFromAKSNodeConfig(cfg, noGPU, version)
+								require.NoError(t, err)
+								require.Equal(t, strings.Replace(baseline, "\n[metrics]", tc.want+"\n[metrics]", 1), rendered)
+								require.NotContains(t, rendered, "use_local_image_pull")
+							})
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
 func Test_getContainerdConfig(t *testing.T) {
 	type args struct {
 		aksnodeconfig *aksnodeconfigv1.Configuration

@@ -8,27 +8,28 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func TestContainerdImagePullValidationWithoutKubelet(t *testing.T) {
-	for _, timeout := range []string{"0", "0s", "30s", "5m", "1m30s"} {
-		cfg := &aksnodeconfigv1.Configuration{
-			Version: "v1",
-			ContainerdConfig: &aksnodeconfigv1.ContainerdConfig{
-				ImagePullWithSyncFs:      new(false),
-				ImagePullProgressTimeout: new(timeout),
-			},
-		}
-		require.NoError(t, validateAndNormalize(cfg))
-		require.NoError(t, validateAndNormalize(cfg))
-		require.Equal(t, timeout, cfg.ContainerdConfig.GetImagePullProgressTimeout())
+func TestContainerdValidationDelegatedToProducer(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		containerd *aksnodeconfigv1.ContainerdConfig
+	}{
+		{"timeout", &aksnodeconfigv1.ContainerdConfig{ImagePullProgressTimeout: new("not-a-duration")}},
+		{"transfer", &aksnodeconfigv1.ContainerdConfig{TransferConfig: &aksnodeconfigv1.TransferConfig{
+			MaxConcurrentDownloads: new(int32(-1)), ConcurrentLayerFetchBuffer: new(int64(-1)),
+			MaxConcurrentUploadedLayers: new(int32(-1)), MaxConcurrentUnpacks: new(int32(-1)),
+			UnpackConfig: []*aksnodeconfigv1.UnpackConfiguration{{}},
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &aksnodeconfigv1.Configuration{
+				Version: "v1", ContainerdConfig: tc.containerd,
+			}
+			before := proto.Clone(cfg)
+			require.NoError(t, validateAndNormalize(cfg))
+			require.NoError(t, validateAndNormalize(cfg))
+			require.True(t, proto.Equal(before, cfg))
+		})
 	}
-	for _, timeout := range []string{"", "-1s", "invalid", "5", "999999999999999999999h", "5m\n"} {
-		cfg := &aksnodeconfigv1.Configuration{
-			Version:          "v1",
-			ContainerdConfig: &aksnodeconfigv1.ContainerdConfig{ImagePullProgressTimeout: new(timeout)},
-		}
-		require.ErrorContains(t, validateAndNormalize(cfg), "containerd_config.image_pull_progress_timeout")
-	}
-	require.NoError(t, validateAndNormalize(&aksnodeconfigv1.Configuration{Version: "v1"}))
 }
 
 func TestValidateAndNormalize(t *testing.T) {
