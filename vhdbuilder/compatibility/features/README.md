@@ -1,0 +1,91 @@
+# Node image feature compatibility
+
+These JSON files define the feature-support matrix used to build the **tagging
+goal for official AKS node image releases**: the desired feature compatibility
+tags for images published to the Shared Image Gallery (Azure Compute Gallery).
+Each file describes one feature across the image definitions in scope.
+
+Compatibility describes what an image can support, not whether a feature is
+enabled by default. Other requirements, such as VM size, Kubernetes version,
+network configuration, or feature registration, still apply.
+
+## File format
+
+Filenames are the lowercase feature names, such as `httpproxy.json`. Each file
+contains:
+
+- `tagName`: the feature's tag name with its original casing, such as `httpProxy`,
+  `localDNS`, or `gpuMIGProfiles`.
+- `compatibility`: support by gallery image definition, using the exact,
+  case-sensitive definition names rather than Distro names or pipeline job names.
+
+Boolean features map image definitions directly to boolean values. For example,
+this abbreviated excerpt from `httpproxy.json` shows:
+
+```json
+{
+    "tagName": "httpProxy",
+    "compatibility": {
+        "2204gen2containerd": true,
+        "windows-2022-containerd": false
+    }
+}
+```
+
+Enum features keep a separate mapping for each setting within the same file.
+For example, an abbreviated `gpudevicepluginmode.json`:
+
+```json
+{
+    "tagName": "gpuDevicePluginMode",
+    "compatibility": {
+        "devicePlugin": {
+            "2204gen2containerd": true,
+            "windows-2022-containerd": false
+        },
+        "dra": {
+            "2204gen2containerd": true,
+            "windows-2022-containerd": false
+        }
+    }
+}
+```
+
+Unlike these excerpts, every actual mapping must include **every image definition
+in scope**, including each setting of an enum feature. Use `false` for unsupported
+combinations; do not omit them or use an implicit default.
+
+## Building the tagging goal
+
+For each image definition being released, use `tagName` to identify the feature
+and look up that definition in `compatibility`. Boolean features supply a support
+value; enum features supply support for each individual setting. Preserve those
+setting distinctions rather than collapsing them into a single supported flag.
+
+These files provide the compatibility data for the goal; publishing and applying
+the resulting tags are separate release operations. Changing a matrix does not
+itself retag previously published images or enable a feature on running nodes.
+A missing image entry is an incomplete matrix, not an indication of support or
+lack of support.
+
+## Keeping image coverage current
+
+**Adding images or removing support for older images requires updating all matrix
+files together.** This includes changes to which build jobs are enabled by default
+in either the [Linux VHD release pipeline](../../../.pipelines/.vsts-vhd-builder-release.yaml)
+or the [Windows VHD release pipeline](../../../.pipelines/.vsts-vhd-builder-release-windows.yaml).
+Review the corresponding gallery image definitions whenever these defaults change;
+do not update only the matrix for the feature that motivated the pipeline change.
+
+- **Add an image:** add its exact gallery definition to every feature mapping and
+  every enum-setting mapping, with the corresponding feature support explicitly
+  set to `true` or `false`. Do not assume it inherits support from a similar image.
+- **Retire an image from the matrix's scope:** remove its definition from every
+  mapping. This differs from removing one feature's support for an image that
+  remains in scope: in that case, keep the image and set that feature to `false`.
+- **Add a feature or enum setting:** include the complete current set of image
+  definitions, not just the supported ones.
+
+Keep the image-definition keys in the same sorted order across all mappings.
+Before submitting changes, check that every mapping has the same image-definition
+set and that the support values reflect the applicable implementation constraints.
