@@ -895,6 +895,12 @@
     },
     {
       "type": "shell",
+      "script": "vhdbuilder/packer/cache-substrate-assets.sh",
+      "environment_vars": ["SKU_NAME={{user `sku_name`}}"],
+      "execute_command": "sudo env {{.Vars}} /bin/bash '{{.Path}}'"
+    },
+    {
+      "type": "shell",
       "inline": [
         "sudo /bin/bash /home/packer/generate-disk-usage.sh"
       ]
