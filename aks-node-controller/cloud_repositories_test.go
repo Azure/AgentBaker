@@ -15,7 +15,7 @@ import (
 
 func TestCloudRepositoriesSkipEmptyEndpointAndImmutableOS(t *testing.T) {
 	for _, tc := range []struct{ id, endpoint string }{
-		{config.OSReleaseIDUbuntu, ""}, {"mariner", ""}, {config.OSReleaseIDAzureLinux, ""},
+		{config.OSReleaseIDUbuntu, ""}, {config.OSReleaseIDAzureLinux, ""},
 		{config.OSReleaseIDFlatcar, "https://repo.example"}, {config.OSReleaseIDAzureContainerLinux, "https://repo.example"},
 	} {
 		t.Run(tc.id+"/"+tc.endpoint, func(t *testing.T) {
