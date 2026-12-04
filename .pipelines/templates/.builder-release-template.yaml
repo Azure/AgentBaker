@@ -206,6 +206,15 @@ steps:
       azureSubscription: $(VHD_ARM_SERVICE_CONNECTION)
       scriptType: bash
       scriptLocation: inlineScript
+      inlineScript: bash .pipelines/scripts/resolve-acl-image-version.sh
+    condition: and(succeeded(), eq(variables.OS_SKU, 'AzureContainerLinux'))
+    displayName: Resolve ACL base image version
+
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: $(VHD_ARM_SERVICE_CONNECTION)
+      scriptType: bash
+      scriptLocation: inlineScript
       inlineScript: |
         make -f packer.mk run-packer
     condition: and(succeeded(), ne(variables['BUILDER'], 'imagecustomizer'))
