@@ -145,6 +145,9 @@ type Config struct {
 	// VHD is the node image used by the scenario.
 	VHD *config.Image
 
+	// VMSize overrides the test VM size without changing the shared cluster's system pool.
+	VMSize string
+
 	// BootstrapConfigMutator is a function which mutates the base NodeBootstrappingConfig according to the scenario's requirements
 	BootstrapConfigMutator func(*Cluster, *datamodel.NodeBootstrappingConfiguration)
 

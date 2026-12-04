@@ -55,6 +55,7 @@ ENABLE_SECURE_TLS_BOOTSTRAPPING="${ENABLE_SECURE_TLS_BOOTSTRAPPING:-false}"
 TAGS_TO_SKIP="${TAGS_TO_SKIP:-}"
 TAGS_TO_RUN="${TAGS_TO_RUN:-}"
 E2E_GO_TEST_TIMEOUT="${E2E_GO_TEST_TIMEOUT:-80m}"
+E2E_PARALLEL="${E2E_PARALLEL:-60}"
 E2E_FAILED_TESTS_RETRY_COUNT="${E2E_FAILED_TESTS_RETRY_COUNT:-0}"
 GALLERY_NAME="${GALLERY_NAME:-}"
 SIG_GALLERY_NAME="${SIG_GALLERY_NAME:-}"
@@ -77,6 +78,7 @@ echo "TAGS_TO_RUN: ${TAGS_TO_RUN}"
 echo "GALLERY_NAME: ${GALLERY_NAME}"
 echo "SIG_GALLERY_NAME: ${SIG_GALLERY_NAME}"
 echo "E2E_GO_TEST_TIMEOUT: ${E2E_GO_TEST_TIMEOUT}"
+echo "E2E_PARALLEL: ${E2E_PARALLEL}"
 echo "E2E_FAILED_TESTS_RETRY_COUNT: ${E2E_FAILED_TESTS_RETRY_COUNT}"
 
 # set variables that the go program expects if we are running a specific build
@@ -99,7 +101,7 @@ cd e2e
 go test -count=1 ./...
 
 go run . run \
-  --parallel 60 \
+  --parallel "${E2E_PARALLEL}" \
   --suite-timeout "${E2E_GO_TEST_TIMEOUT}" \
   --retries "${E2E_FAILED_TESTS_RETRY_COUNT}" \
   --log-dir "${LOGGING_DIR}" \

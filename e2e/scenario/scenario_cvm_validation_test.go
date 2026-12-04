@@ -24,7 +24,11 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const cvmTestImageID = "/subscriptions/test/resourceGroups/rg/providers/Microsoft.Compute/galleries/test/images/cvm/versions/1.2.3"
+const (
+	cvmTestImageID = "/subscriptions/test/resourceGroups/rg/providers/Microsoft.Compute/galleries/test/images/cvm/versions/1.2.3"
+	cvmSNPSKU      = "Standard_DC2ads_v7"
+	cvmTDXSKU      = "Standard_DC2eds_v6"
+)
 
 func TestUbuntu2004CVMProxyFailureException(t *testing.T) {
 	previousLogDir := config.Config.E2ELoggingDir
@@ -180,8 +184,9 @@ func TestCVMPlatformUsesHCLReportNotSystemdDiagnostics(t *testing.T) {
 }
 
 func cvmModelTestScenario(name string, vmss *armcompute.VirtualMachineScaleSet) *Scenario {
-	return &Scenario{
+	s := &Scenario{
 		artifactName: name,
+		Location:     cvmLocation,
 		Runtime: &ScenarioRuntime{
 			ResolvedVHD: cvmTestImageID,
 			VM: &ScenarioVM{
@@ -195,6 +200,8 @@ func cvmModelTestScenario(name string, vmss *armcompute.VirtualMachineScaleSet) 
 			},
 		},
 	}
+	s.VMSize = stringValue(vmss.SKU.Name)
+	return s
 }
 
 func TestValidateObservedCVMModel(t *testing.T) {
@@ -216,7 +223,7 @@ func TestValidateObservedCVMModel(t *testing.T) {
 	configureConfidentialVM(vmss, cvmSNPSKU, armcompute.SecurityEncryptionTypesVMGuestStateOnly)
 	scenario := cvmModelTestScenario("cvm-model", vmss)
 
-	checks, err := validateObservedCVMModel(scenario, cvmPlatformSEVSNP, armcompute.SecurityEncryptionTypesVMGuestStateOnly)
+	checks, err := validateObservedCVMModel(scenario, armcompute.SecurityEncryptionTypesVMGuestStateOnly, false)
 	require.NoError(t, err)
 	require.NotEmpty(t, checks)
 	for _, check := range checks {
@@ -236,15 +243,18 @@ func TestValidateObservedCVMModelReportsConfigurationDrift(t *testing.T) {
 
 	scenario := &Scenario{
 		artifactName: "cvm-drift",
+		Location:     cvmLocation,
 		Runtime: &ScenarioRuntime{VM: &ScenarioVM{VMSS: &armcompute.VirtualMachineScaleSet{
 			Location: to.Ptr("eastus"),
 			SKU:      &armcompute.SKU{Name: to.Ptr("wrong-sku")},
 		}}},
 	}
+	scenario.VMSize = cvmSNPSKU
 
-	checks, err := validateObservedCVMModel(scenario, cvmPlatformTDX, armcompute.SecurityEncryptionTypesDiskWithVMGuestState)
+	checks, err := validateObservedCVMModel(scenario, armcompute.SecurityEncryptionTypesDiskWithVMGuestState, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "vmss.location")
+	assert.Contains(t, err.Error(), "vmss.sku")
 	assert.Condition(t, func() bool {
 		for _, check := range checks {
 			if !check.Passed {
@@ -284,14 +294,14 @@ func TestValidateObservedCVMDiskSecurity(t *testing.T) {
 				configureConfidentialVM(vmss, sku, encryptionType)
 				s := cvmModelTestScenario("cvm-disk-security", vmss)
 
-				_, err := validateObservedCVMModel(s, platform, encryptionType)
+				_, err := validateObservedCVMModel(s, encryptionType, false)
 				require.NoError(t, err)
 
 				otherType := armcompute.SecurityEncryptionTypesVMGuestStateOnly
 				if encryptionType == otherType {
 					otherType = armcompute.SecurityEncryptionTypesDiskWithVMGuestState
 				}
-				checks, err := validateObservedCVMModel(s, platform, otherType)
+				checks, err := validateObservedCVMModel(s, otherType, false)
 				require.ErrorContains(t, err, "vmss.osDiskSecurity")
 				for _, check := range checks {
 					if check.Name == "vmss.osDiskSecurity" {
@@ -389,7 +399,7 @@ func TestRefreshCVMModelDoesNotTrustCreationResponse(t *testing.T) {
 			require.Len(t, paths, 2)
 			assert.Equal(t, "/subscriptions/test/resourceGroups/rg/providers/Microsoft.Compute/virtualMachineScaleSets/vmss", paths[0])
 			assert.Equal(t, paths[0]+"/virtualMachines/0", paths[1])
-			_, err = validateObservedCVMModel(s, cvmPlatformSEVSNP, armcompute.SecurityEncryptionTypesVMGuestStateOnly)
+			_, err = validateObservedCVMModel(s, armcompute.SecurityEncryptionTypesVMGuestStateOnly, false)
 			switch {
 			case tt.vmssDrift:
 				require.ErrorContains(t, err, "vmss.imageReference")

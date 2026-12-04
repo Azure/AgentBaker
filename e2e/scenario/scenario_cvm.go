@@ -1,7 +1,7 @@
 package scenario
 
 import (
-	"context"
+	"fmt"
 	"time"
 
 	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
@@ -12,122 +12,78 @@ import (
 )
 
 const (
-	cvmLocation = "westus"
-	cvmSNPSKU   = "Standard_DC2ads_v5"
-	cvmTDXSKU   = "Standard_DC2eds_v6"
-	// Ubuntu 20.04 CVM uses cgroup v1, which kubelet rejects by default from 1.35.
-	cvmUbuntu2004KubernetesVersion = "1.34.11"
+	cvmLocation = "southcentralus"
 )
 
-var (
-	_ = Register(newCVMScenario(
-		"Ubuntu2004_CVM_SNP",
-		"Tests that an Ubuntu 20.04 Confidential VM node passes standard node validation and CVM security and attestation checks",
-		config.VHDUbuntu2004CVMGen2Containerd,
-		ClusterKubenet,
-		cvmSNPSKU,
-		cvmPlatformSEVSNP,
-		false,
-		armcompute.SecurityEncryptionTypesVMGuestStateOnly,
-	))
-	_ = Register(newCVMScenario(
-		"Ubuntu2404_CVM_SNP",
-		"Tests that an Ubuntu 24.04 Confidential VM node passes standard node validation and CVM security and attestation checks",
-		config.VHDUbuntu2404CVMGen2Containerd,
-		ClusterKubenet,
-		cvmSNPSKU,
-		cvmPlatformSEVSNP,
-		false,
-		armcompute.SecurityEncryptionTypesVMGuestStateOnly,
-	))
-	_ = Register(newCVMScenario(
-		"AzureLinuxV3_CVM_SNP",
-		"Tests that an Azure Linux V3 Confidential VM node passes standard node validation and CVM security and attestation checks",
-		config.VHDAzureLinuxV3CVMGen2,
-		ClusterKubenet,
-		cvmSNPSKU,
-		cvmPlatformSEVSNP,
-		false,
-		armcompute.SecurityEncryptionTypesVMGuestStateOnly,
-	))
-	_ = Register(newCVMScenario(
-		"AzureContainerLinux_CVM_SNP",
-		"Tests that an Azure Container Linux Confidential VM node can be provisioned and pass standard node validation",
-		config.VHDACLCVMGen2,
-		ClusterKubenet,
-		cvmSNPSKU,
-		cvmPlatformSEVSNP,
-		false,
-		armcompute.SecurityEncryptionTypesVMGuestStateOnly,
-	))
-	_ = Register(newCVMScenario(
-		"Ubuntu2604Minimal_CVM_SNP",
-		"Tests that an Ubuntu 26.04 minimal SEV-SNP node passes standard node validation and CVM security and attestation checks",
-		config.VHDUbuntu2604MinimalCVMGen2Containerd,
-		ClusterLatestKubernetesVersionKubenet,
-		cvmSNPSKU,
-		cvmPlatformSEVSNP,
-		false,
-		armcompute.SecurityEncryptionTypesDiskWithVMGuestState,
-	))
-	_ = Register(newCVMScenario(
-		"Ubuntu2604Minimal_CVM_TDX",
-		"Tests that an Ubuntu 26.04 minimal TDX node passes standard node validation and CVM security and attestation checks",
-		config.VHDUbuntu2604MinimalCVMGen2Containerd,
-		ClusterLatestKubernetesVersionKubenet,
-		cvmTDXSKU,
-		cvmPlatformTDX,
-		true,
-		armcompute.SecurityEncryptionTypesDiskWithVMGuestState,
-	))
-)
+func init() {
+	sizes := []int{2, 4, 8, 16, 32, 48, 64, 96, 128, 160}
+	for _, series := range []struct {
+		prefix      string
+		suffix      string
+		sizes       []int
+		ephemeralOS bool
+	}{
+		{"DC", "als", sizes, false},
+		{"DC", "alds", sizes, true},
+		{"DC", "as", sizes, false},
+		{"DC", "ads", sizes, true},
+		{"EC", "as", sizes, false},
+		{"EC", "ads", sizes, true},
+		{"EC", "ias", []int{160}, false},
+		{"EC", "iads", []int{160}, true},
+	} {
+		for _, size := range series.sizes {
+			vmSize := fmt.Sprintf("Standard_%s%d%s_v7", series.prefix, size, series.suffix)
+			Register(newCVMScenario(vmSize, false))
+			if series.ephemeralOS {
+				Register(newCVMScenario(vmSize, true))
+			}
+		}
+	}
+}
 
-func newCVMScenario(
-	name string,
-	description string,
-	vhd *config.Image,
-	cluster func(context.Context, ClusterRequest) (*Cluster, error),
-	vmSize string,
-	platform cvmPlatform,
-	useNVMe bool,
-	securityEncryptionType armcompute.SecurityEncryptionTypes,
-) *Scenario {
-	s := &Scenario{
-		Name:        name,
-		Description: description,
+func newCVMScenario(vmSize string, ephemeralOS bool) *Scenario {
+	diskMode := "ManagedOS"
+	if ephemeralOS {
+		diskMode = "EphemeralOS"
+	}
+	const securityEncryptionType = armcompute.SecurityEncryptionTypesDiskWithVMGuestState
+	return &Scenario{
+		Name:        fmt.Sprintf("Ubuntu2604Minimal_CVM_SNP_%s_%s", diskMode, vmSize),
+		Description: fmt.Sprintf("Tests Ubuntu 26.04 minimal on %s with %s, standard node validation, and SEV-SNP security and attestation checks", vmSize, diskMode),
 		Location:    cvmLocation,
 		Tags: Tags{
-			CVM: true,
+			CVM:                  true,
+			VMSeriesCoverageTest: true,
 		},
 		Config: Config{
-			Cluster: cluster,
-			VHD:     vhd,
-			UseNVMe: useNVMe,
+			Cluster: ClusterLatestKubernetesVersionKubenet,
+			VHD:     config.VHDUbuntu2604MinimalCVMGen2Containerd,
+			VMSize:  vmSize,
+			UseNVMe: true,
 			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 				nbc.AgentPoolProfile.VMSize = vmSize
-				if vhd.Distro == datamodel.AKSUbuntuContainerd2004CVMGen2 {
-					nbc.AgentPoolProfile.LocalDNSProfile = nil
-					nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion = cvmUbuntu2004KubernetesVersion
-				}
 			},
 			AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
 				cfg.VmSize = vmSize
-				if vhd.Distro == datamodel.AKSUbuntuContainerd2004CVMGen2 {
-					cfg.LocalDnsProfile = nil
-					cfg.KubernetesVersion = cvmUbuntu2004KubernetesVersion
-				}
 			},
 			VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 				configureConfidentialVM(vmss, vmSize, securityEncryptionType)
+				osDisk := vmss.Properties.VirtualMachineProfile.StorageProfile.OSDisk
+				osDisk.Caching = to.Ptr(armcompute.CachingTypesNone)
+				osDisk.DiffDiskSettings = nil
+				if ephemeralOS {
+					osDisk.Caching = to.Ptr(armcompute.CachingTypesReadOnly)
+					osDisk.DiffDiskSettings = &armcompute.DiffDiskSettings{
+						Option:    to.Ptr(armcompute.DiffDiskOptionsLocal),
+						Placement: to.Ptr(armcompute.DiffDiskPlacementNvmeDisk),
+					}
+				}
 			},
+			Validator:         validateCVM(cvmPlatformSEVSNP, securityEncryptionType, ephemeralOS),
+			ValidationTimeout: 12 * time.Minute,
 		},
 	}
-	// ACL retains standard validation until the collector supports its immutable OS.
-	if vhd.Distro != datamodel.AKSACLCVMGen2 {
-		s.Validator = validateCVM(platform, securityEncryptionType)
-		s.ValidationTimeout = 12 * time.Minute
-	}
-	return s
 }
 
 func configureConfidentialVM(
@@ -151,7 +107,7 @@ func configureConfidentialVM(
 		profile.SecurityProfile = &armcompute.SecurityProfile{}
 	}
 	profile.SecurityProfile.SecurityType = to.Ptr(armcompute.SecurityTypesConfidentialVM)
-	profile.SecurityProfile.EncryptionAtHost = to.Ptr(true)
+	profile.SecurityProfile.EncryptionAtHost = new(securityEncryptionType != armcompute.SecurityEncryptionTypesDiskWithVMGuestState)
 	if profile.SecurityProfile.UefiSettings == nil {
 		profile.SecurityProfile.UefiSettings = &armcompute.UefiSettings{}
 	}

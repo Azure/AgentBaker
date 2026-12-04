@@ -670,15 +670,25 @@ func createVMSSModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachin
 	}
 
 	if s.Config.UseNVMe {
-		if model.Properties == nil || model.Properties.VirtualMachineProfile == nil ||
-			model.Properties.VirtualMachineProfile.StorageProfile == nil ||
-			model.Properties.VirtualMachineProfile.StorageProfile.OSDisk == nil ||
-			model.Properties.VirtualMachineProfile.StorageProfile.OSDisk.DiffDiskSettings == nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("VMSS model is missing diff disk settings required for NVMe placement")
+		if err := configureNVMeStorage(&model); err != nil {
+			return armcompute.VirtualMachineScaleSet{}, err
 		}
-		model.Properties.VirtualMachineProfile.StorageProfile.OSDisk.DiffDiskSettings.Placement = to.Ptr(armcompute.DiffDiskPlacementNvmeDisk)
 	}
 	return model, nil
+}
+
+func configureNVMeStorage(model *armcompute.VirtualMachineScaleSet) error {
+	if model.Properties == nil || model.Properties.VirtualMachineProfile == nil ||
+		model.Properties.VirtualMachineProfile.StorageProfile == nil ||
+		model.Properties.VirtualMachineProfile.StorageProfile.OSDisk == nil {
+		return fmt.Errorf("VMSS model is missing storage settings required for NVMe")
+	}
+	storage := model.Properties.VirtualMachineProfile.StorageProfile
+	storage.DiskControllerType = to.Ptr(string(armcompute.DiskControllerTypesNVMe))
+	if storage.OSDisk.DiffDiskSettings != nil {
+		storage.OSDisk.DiffDiskSettings.Placement = to.Ptr(armcompute.DiffDiskPlacementNvmeDisk)
+	}
+	return nil
 }
 
 func usesScriptlessNBCCSECmd(s *Scenario) bool {

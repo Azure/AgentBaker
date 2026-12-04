@@ -66,11 +66,14 @@ type observedCVMModel struct {
 	SecureBootEnabled      bool                               `json:"secureBootEnabled"`
 	VTPMEnabled            bool                               `json:"vTPMEnabled"`
 	EncryptionAtHost       bool                               `json:"encryptionAtHost"`
+	DiskControllerType     string                             `json:"diskControllerType"`
+	EphemeralOS            bool                               `json:"ephemeralOS"`
+	EphemeralOSPlacement   armcompute.DiffDiskPlacement       `json:"ephemeralOSPlacement,omitempty"`
 	SecurityEncryptionType armcompute.SecurityEncryptionTypes `json:"securityEncryptionType"`
 	DiskEncryptionSetID    string                             `json:"diskEncryptionSetId,omitempty"`
 }
 
-func validateCVM(platform cvmPlatform, securityEncryptionType armcompute.SecurityEncryptionTypes) func(context.Context, *Scenario) error {
+func validateCVM(platform cvmPlatform, securityEncryptionType armcompute.SecurityEncryptionTypes, ephemeralOS bool) func(context.Context, *Scenario) error {
 	return func(ctx context.Context, s *Scenario) error {
 		var checks []cvmCheck
 		var validationErrors []error
@@ -78,7 +81,7 @@ func validateCVM(platform cvmPlatform, securityEncryptionType armcompute.Securit
 		err := refreshCVMModel(ctx, s)
 		if err == nil {
 			var modelChecks []cvmCheck
-			modelChecks, err = validateObservedCVMModel(s, platform, securityEncryptionType)
+			modelChecks, err = validateObservedCVMModel(s, securityEncryptionType, ephemeralOS)
 			checks = append(checks, modelChecks...)
 		} else {
 			check := newCVMCheck("vmss.observedModel", "fresh VMSS and VM-instance reads", err.Error(), false, "cvm/cvm-checks.json", "")
@@ -195,7 +198,7 @@ func writeFailedCVMAttestationSummary(s *Scenario, verifiedSummary *cvmAttestati
 	return nil
 }
 
-func validateObservedCVMModel(s *Scenario, platform cvmPlatform, securityEncryptionType armcompute.SecurityEncryptionTypes) ([]cvmCheck, error) {
+func validateObservedCVMModel(s *Scenario, securityEncryptionType armcompute.SecurityEncryptionTypes, ephemeralOS bool) ([]cvmCheck, error) {
 	const evidencePath = "cvm/vmss-model.json"
 	if s == nil || s.Runtime == nil || s.Runtime.VM == nil || s.Runtime.VM.VMSS == nil {
 		return nil, errors.New("CVM validation requires the observed VMSS model")
@@ -231,13 +234,12 @@ func validateObservedCVMModel(s *Scenario, platform cvmPlatform, securityEncrypt
 		return nil, fmt.Errorf("write Encryption at Host evidence: %w", err)
 	}
 
-	expectedSKU := cvmSNPSKU
-	if platform == cvmPlatformTDX {
-		expectedSKU = cvmTDXSKU
-	}
+	encryptionAtHost := securityEncryptionType != armcompute.SecurityEncryptionTypesDiskWithVMGuestState
 	checks := []cvmCheck{
-		newCVMCheck("vmss.location", cvmLocation, model.Location, strings.EqualFold(model.Location, cvmLocation), evidencePath, "/location"),
-		newCVMCheck("vmss.sku", expectedSKU, model.SKU, model.SKU == expectedSKU, evidencePath, "/sku"),
+		newCVMCheck("vmss.location", s.Location, model.Location,
+			s.Location != "" && strings.EqualFold(model.Location, s.Location), evidencePath, "/location"),
+		newCVMCheck("vmss.sku", s.VMSize, model.SKU,
+			s.VMSize != "" && model.SKU == s.VMSize, evidencePath, "/sku"),
 		newCVMCheck("vmss.imageReference", model.ExpectedImageID, model.ImageReference,
 			cvmImageMatches(model.ExpectedImageID, model.ImageReference), evidencePath, "/imageReference"),
 		newCVMCheck("vm.imageReference", model.ExpectedImageID, model.InstanceImageReference,
@@ -248,11 +250,22 @@ func validateObservedCVMModel(s *Scenario, platform cvmPlatform, securityEncrypt
 		),
 		newCVMCheck("vmss.secureBoot", true, model.SecureBootEnabled, model.SecureBootEnabled, evidencePath, "/secureBootEnabled"),
 		newCVMCheck("vmss.vTPM", true, model.VTPMEnabled, model.VTPMEnabled, evidencePath, "/vTPMEnabled"),
-		newCVMCheck("vmss.encryptionAtHost", true, model.EncryptionAtHost, model.EncryptionAtHost, evidencePath, "/encryptionAtHost"),
+		newCVMCheck("vmss.encryptionAtHost", encryptionAtHost, model.EncryptionAtHost,
+			model.EncryptionAtHost == encryptionAtHost, evidencePath, "/encryptionAtHost"),
+		newCVMCheck("vmss.ephemeralOS", ephemeralOS, model.EphemeralOS,
+			model.EphemeralOS == ephemeralOS, evidencePath, "/ephemeralOS"),
 		newCVMCheck(
 			"vmss.osDiskSecurity", securityEncryptionType, model.SecurityEncryptionType,
 			model.SecurityEncryptionType == securityEncryptionType, "cvm/disk-security.json", "/securityEncryptionType",
 		),
+	}
+	if s.UseNVMe {
+		checks = append(checks, newCVMCheck("vmss.diskController", armcompute.DiskControllerTypesNVMe,
+			model.DiskControllerType, model.DiskControllerType == string(armcompute.DiskControllerTypesNVMe), evidencePath, "/diskControllerType"))
+	}
+	if ephemeralOS {
+		checks = append(checks, newCVMCheck("vmss.ephemeralOSPlacement", armcompute.DiffDiskPlacementNvmeDisk,
+			model.EphemeralOSPlacement, model.EphemeralOSPlacement == armcompute.DiffDiskPlacementNvmeDisk, evidencePath, "/ephemeralOSPlacement"))
 	}
 	return checks, failedCVMChecks(checks)
 }
@@ -283,6 +296,13 @@ func readObservedCVMModel(vmss *armcompute.VirtualMachineScaleSet) observedCVMMo
 		return model
 	}
 	model.ImageReference = profile.StorageProfile.ImageReference
+	model.DiskControllerType = enumValue(profile.StorageProfile.DiskControllerType)
+	if profile.StorageProfile.OSDisk != nil {
+		if diffDisk := profile.StorageProfile.OSDisk.DiffDiskSettings; diffDisk != nil {
+			model.EphemeralOS = enumValue(diffDisk.Option) == armcompute.DiffDiskOptionsLocal
+			model.EphemeralOSPlacement = enumValue(diffDisk.Placement)
+		}
+	}
 	if profile.StorageProfile.OSDisk == nil || profile.StorageProfile.OSDisk.ManagedDisk == nil {
 		return model
 	}

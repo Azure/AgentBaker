@@ -46,6 +46,16 @@ func TestPartitionScenariosAcceptsLegacyTestNameFilter(t *testing.T) {
 	assert.Equal(t, "Ubuntu2204", filtered[0].Name)
 }
 
+func TestCVMFilterSelectsOnlyThe93Ubuntu2604SKUCases(t *testing.T) {
+	runnable, _, err := partitionScenarios(scenario.List(), tagFilter{run: "cvm=true"})
+	require.NoError(t, err)
+	require.Len(t, runnable, 93)
+	for _, s := range runnable {
+		assert.True(t, strings.HasPrefix(s.Name, "Ubuntu2604Minimal_CVM_SNP_"), s.Name)
+		assert.True(t, strings.HasSuffix(s.Name, s.VMSize), s.Name)
+	}
+}
+
 func TestFilterReasonIsConcise(t *testing.T) {
 	s := &scenario.Scenario{
 		Name: "Windows2025Gen2_McrChinaCloud_Windows",

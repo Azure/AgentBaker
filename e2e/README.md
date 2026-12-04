@@ -82,6 +82,34 @@ Use `<OS/image>_<distinguishing configuration>[_<lifecycle>]`, for example
   `nbc.AgentPoolProfile.VMSize` equal. See [vmss.go](scenario/vmss.go).
 - Use `Validator` to check the resulting node state.
 
+### Ubuntu 26.04 CVM v7 SKU validation (test branch)
+
+On `zb/newCVMTests`, `cvm=true` selects exactly 93 Ubuntu 26.04 minimal
+SEV-SNP scenarios: one managed-OS-disk case for each of the 62 requested
+v7 sizes and an additional ephemeral-OS-disk case for the 31 sizes with
+local NVMe storage. The previous CVM scenarios are not registered on this branch.
+Names end with the exact VM size, for example
+`Ubuntu2604Minimal_CVM_SNP_ManagedOS_Standard_DC2als_v7` and
+`Ubuntu2604Minimal_CVM_SNP_EphemeralOS_Standard_DC2ads_v7`.
+
+Both disk modes run standard node/workload validation and CVM security and
+attestation checks, with Secure Boot, vTPM, and `DiskWithVMGuestState`.
+Encryption at host is disabled for this confidential OS disk encryption mode.
+Every test uses an NVMe controller; only ephemeral cases use `NvmeDisk` OS
+placement. A requested size cannot fall back to another size.
+
+Run the standalone **Agentbaker E2E - TME Tenant** pipeline (451455) against
+this branch with `TAGS_TO_RUN=cvm=true`, an empty `TAGS_TO_SKIP`, and
+`SUBSCRIPTION_ID_OVERRIDE=6025ea9d-cd32-47fc-b23b-fc77f85f88b7`.
+Set `VHD_BUILD_ID` to a build containing the Ubuntu 26.04 minimal **CVM**
+image (`2604minimalgen2CVMcontainerd`), accessible to the service connection
+and replicated to South Central US. Test nodes are fixed to `southcentralus`;
+`DEFAULT_VM_SKU` remains the ordinary shared-cluster system-pool size.
+The branch's standalone YAML defaults to CVM selection, 16 concurrent
+scenarios, a 180-minute suite timeout, and a 210-minute job timeout.
+`E2E_PARALLEL` controls runner concurrency; other pipelines retain the default
+of 60. Capacity failures and missing images must not be treated as completed coverage.
+
 ### Windows exporter readiness
 
 Common Windows validation checks the exporter service and scrapes its metrics
