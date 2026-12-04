@@ -119,7 +119,7 @@ func getBaseNBC(ctx context.Context, cluster *Cluster, vhd *config.Image) (*data
 			return nil, err
 		}
 		if version != components.RemoveLeadingV(clusterVersion) {
-			logging.Logf(ctx, "Using Kubernetes %s on %s instead of cluster version %s to satisfy Windows OS support and kubelet version skew", version, vhd.Distro, clusterVersion)
+			logging.Logf(ctx, "Using cached Kubernetes %s on %s instead of cluster version %s, respecting Windows OS support and kubelet version skew", version, vhd.Distro, clusterVersion)
 		}
 		nbc, err = baseTemplateWindows(*cluster.Model.Location, version)
 		if err != nil {
@@ -872,9 +872,6 @@ func selectWindowsKubernetesVersion(distro datamodel.Distro, clusterVersion stri
 	controlPlane, err := semver.StrictNewVersion(components.RemoveLeadingV(clusterVersion))
 	if err != nil {
 		return "", fmt.Errorf("parse Windows cluster Kubernetes version %q: %w", clusterVersion, err)
-	}
-	if windowsKubernetesVersionSupported(distro, controlPlane) {
-		return controlPlane.String(), nil
 	}
 	var selected *semver.Version
 	for _, raw := range cachedVersions {

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/Azure/agentbaker/e2e/components"
+	"github.com/Azure/agentbaker/e2e/config"
+	"github.com/Azure/agentbaker/e2e/logging"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
 	"github.com/Masterminds/semver/v3"
 )
@@ -21,20 +23,38 @@ type windowsPISVersions struct {
 	containerd       string
 }
 
-func configureWindowsPISBinaries(_ context.Context, cluster *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
-	versions, err := windowsPISPackageVersions(cluster, nbc.AgentPoolProfile.Distro)
-	if err != nil {
-		return err
+func windowsPISBinariesEnabled(ctx context.Context, baseVHD *config.Image) bool {
+	reason := skipUnlessCurrentBuildWindowsVHD(baseVHD, "Windows PIS binary customization requires this pipeline run's CSE and cached components")
+	if reason != "" {
+		logging.Logf(ctx, "Skipping Windows PIS binary customization checks; retaining VHD-caching lifecycle checks: %s", reason)
+		return false
 	}
+	return true
+}
+
+func windowsPISBootstrapConfigMutator(baseVHD *config.Image) func(context.Context, *Cluster, *datamodel.NodeBootstrappingConfiguration) error {
+	return func(ctx context.Context, cluster *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
+		if !windowsPISBinariesEnabled(ctx, baseVHD) {
+			return nil
+		}
+		versions, err := windowsPISPackageVersions(cluster, nbc.AgentPoolProfile.Distro)
+		if err != nil {
+			return err
+		}
+		configureWindowsPISBinaries(nbc, versions)
+		return nil
+	}
+}
+
+func configureWindowsPISBinaries(nbc *datamodel.NodeBootstrappingConfiguration, versions windowsPISVersions) {
 	nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion = versions.baseKubernetes
 	nbc.K8sComponents.WindowsPackageURL = fmt.Sprintf("https://packages.aks.azure.com/kubernetes/v%[1]s/windowszip/v%[1]s-1int.zip", versions.baseKubernetes)
 	kc := nbc.ContainerService.Properties.OrchestratorProfile.KubernetesConfig
-	// BasePrep resolves this stock URL to DALEC; customization installs the cached combined archive directly.
-	kc.WindowsContainerdURL = fmt.Sprintf("https://packages.aks.azure.com/containerd/windows/v%[1]s/binaries/containerd-v%[1]s-windows-amd64.tar.gz", versions.containerd)
+	// This stock request selects cached DALEC 2.0 packages, independently of the customer archive.
+	kc.WindowsContainerdURL = "https://packages.aks.azure.com/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"
 	kc.WindowsHcsshimURL = ""
 	kc.WindowsMobyContainerdURL = ""
 	kc.WindowsCrictlURL = ""
-	return nil
 }
 
 func windowsPISPackageVersions(cluster *Cluster, distro datamodel.Distro) (windowsPISVersions, error) {
@@ -112,6 +132,9 @@ func selectWindowsPISVersions(kubernetes, containerd2022, containerd2025 []strin
 }
 
 func customizeWindowsPISBinaries(ctx context.Context, s *Scenario) error {
+	if !windowsPISBinariesEnabled(ctx, s.VHD) {
+		return nil
+	}
 	versions, err := windowsPISPackageVersions(s.Runtime.Cluster, s.VHD.Distro)
 	if err != nil {
 		return err
@@ -124,7 +147,11 @@ func customizeWindowsPISBinaries(ctx context.Context, s *Scenario) error {
 	return nil
 }
 
-func validateWindowsPISBinaries(ctx context.Context, s *Scenario) error {
+func validateWindowsPISBinaries(ctx context.Context, s *Scenario, baseVHD *config.Image) error {
+	// The provisioned scenario uses the captured image, not the original VHD selector.
+	if !windowsPISBinariesEnabled(ctx, baseVHD) {
+		return nil
+	}
 	script := windowsPISBinariesScript + "\nTest-WindowsPISBinaries\n"
 	_, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, script, 0, "NodePrep must preserve customer-installed PIS binaries")
 	return err

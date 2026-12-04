@@ -547,11 +547,11 @@ var _ = Register(&Scenario{
 			// Therefore, tests may incorrectly pass more often than they fail in these cases.
 			vmss.SKU.Capacity = to.Ptr[int64](2)
 		},
-		BootstrapConfigMutatorWithError: configureWindowsPISBinaries,
+		BootstrapConfigMutatorWithError: windowsPISBootstrapConfigMutator(config.VHDWindows2022Containerd),
 		PISCustomizationScript:          customizeWindowsPISBinaries,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
-				validateWindowsPISBinaries(ctx, s),
+				validateWindowsPISBinaries(ctx, s, config.VHDWindows2022Containerd),
 				ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
 				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2022-containerd"),
 				ValidateWindowsProductName(ctx, s, "Windows Server 2022 Datacenter"),
@@ -578,11 +578,11 @@ var _ = Register(&Scenario{
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			vmss.SKU.Capacity = to.Ptr[int64](2)
 		},
-		BootstrapConfigMutatorWithError: configureWindowsPISBinaries,
+		BootstrapConfigMutatorWithError: windowsPISBootstrapConfigMutator(config.VHDWindows2025Gen2),
 		PISCustomizationScript:          customizeWindowsPISBinaries,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
-				validateWindowsPISBinaries(ctx, s),
+				validateWindowsPISBinaries(ctx, s, config.VHDWindows2025Gen2),
 				ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
 				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2025-gen2"),
 				ValidateWindowsProductName(ctx, s, "Windows Server 2025 Datacenter"),

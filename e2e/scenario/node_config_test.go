@@ -36,7 +36,8 @@ func TestWindowsKubeletCloudConfigFlagCompatibility(t *testing.T) {
 	}
 }
 
-func TestWindowsDefaultsFollowCurrentClusterVersion(t *testing.T) {
+func TestWindowsDefaultsPreferCachedVersionsNearCurrentClusterVersion(t *testing.T) {
+	cached := components.GetExpectedPackageVersions("kubernetes-binaries", "windows", "default")
 	for _, vhd := range []*config.Image{
 		config.VHDWindows2022Containerd, config.VHDWindows2022ContainerdGen2,
 		config.VHDWindows2025, config.VHDWindows2025Gen2, config.VHDWindows2025Gen2TL,
@@ -47,8 +48,10 @@ func TestWindowsDefaultsFollowCurrentClusterVersion(t *testing.T) {
 				cluster.Model.Properties.KubernetesVersion = to.Ptr("1.30.12")
 				nbc, err := getBaseNBC(t.Context(), cluster, vhd)
 				require.NoError(t, err)
-				require.Equal(t, version, nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion)
-				require.Equal(t, fmt.Sprintf("https://packages.aks.azure.com/kubernetes/v%[1]s/windowszip/v%[1]s-1int.zip", version), nbc.K8sComponents.WindowsPackageURL)
+				selected, err := selectWindowsKubernetesVersion(vhd.Distro, version, cached)
+				require.NoError(t, err)
+				require.Equal(t, selected, nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion)
+				require.Equal(t, fmt.Sprintf("https://packages.aks.azure.com/kubernetes/v%[1]s/windowszip/v%[1]s-1int.zip", selected), nbc.K8sComponents.WindowsPackageURL)
 			})
 		}
 	}
@@ -87,9 +90,11 @@ func TestWindowsKubernetesVersionSelection(t *testing.T) {
 		cached  []string
 		want    string
 	}{
-		{"WS2022 uses actual patch even when not cached", datamodel.AKSWindows2022Containerd, "v1.36.5", []string{"1.36.10"}, "1.36.5"},
-		{"WS2025 supports 1.32 exactly", datamodel.AKSWindows2025, "1.32.0", nil, "1.32.0"},
-		{"WS2025 has no 1.36 ceiling", datamodel.AKSWindows2025Gen2, "1.37.1", nil, "1.37.1"},
+		{"prefers cached patch over uncached cluster patch", datamodel.AKSWindows2022Containerd, "v1.36.5", []string{"v1.35.10", "v1.36.4"}, "1.36.4"},
+		{"prefers newest cached patch even when cluster patch is cached", datamodel.AKSWindows2022Containerd, "1.36.5", []string{"1.36.5", "1.36.10", "1.36.9"}, "1.36.10"},
+		{"prefers closest older minor when cluster minor is uncached", datamodel.AKSWindows2025Gen2, "1.36.5", []string{"v1.34.11", "v1.37.0", "v1.35.8", "v1.33.13"}, "1.35.8"},
+		{"WS2025 supports 1.32 exactly", datamodel.AKSWindows2025, "1.32.0", []string{"v1.32.12"}, "1.32.12"},
+		{"WS2025 has no 1.36 ceiling", datamodel.AKSWindows2025Gen2, "1.37.1", []string{"v1.36.4", "v1.37.0"}, "1.37.0"},
 		{"WS2022 caps below 1.37 with semantic patch ordering", datamodel.AKSWindows2022Containerd, "1.37.1",
 			[]string{"v1.36.9", "v1.37.0", "v1.36.10", "v1.36.11-rc.1", "invalid"}, "1.36.10"},
 		{"WS2022 Gen2 allows three-minor skew", datamodel.AKSWindows2022ContainerdGen2, "1.39.0", []string{"v1.36.10"}, "1.36.10"},
@@ -97,6 +102,7 @@ func TestWindowsKubernetesVersionSelection(t *testing.T) {
 		{"WS2022 rejects unsupported cached versions", datamodel.AKSWindows2022Containerd, "1.37.0", []string{"v1.37.0"}, ""},
 		{"WS2025 cannot upgrade beyond an old control plane", datamodel.AKSWindows2025Gen2TL, "1.31.14", []string{"v1.32.0", "v1.31.14"}, ""},
 		{"missing compatible metadata fails", datamodel.AKSWindows2022Containerd, "1.37.0", nil, ""},
+		{"supported cluster version still requires cached metadata", datamodel.AKSWindows2022Containerd, "1.36.5", nil, ""},
 		{"invalid cluster version fails", datamodel.AKSWindows2025, "invalid", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,7 +117,7 @@ func TestWindowsKubernetesVersionSelection(t *testing.T) {
 	}
 }
 
-func TestWindows2025ScenarioMutatorsPreserveClusterVersion(t *testing.T) {
+func TestWindows2025ScenarioMutatorsPreserveDefaultVersion(t *testing.T) {
 	for _, name := range []string{"Windows2025", "Windows2025Gen2", "Windows2025Gen2TrustedLaunch"} {
 		t.Run(name, func(t *testing.T) {
 			var registered *Scenario
@@ -125,10 +131,12 @@ func TestWindows2025ScenarioMutatorsPreserveClusterVersion(t *testing.T) {
 			cluster := nodeConfigTestCluster("1.36.5")
 			nbc, err := getBaseNBC(t.Context(), cluster, registered.VHD)
 			require.NoError(t, err)
+			version := nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion
+			packageURL := nbc.K8sComponents.WindowsPackageURL
 			s := &Scenario{Config: registered.Config, Runtime: &ScenarioRuntime{Cluster: cluster}}
 			require.NoError(t, prepareNodeConfiguration(t.Context(), s, nbc))
-			require.Equal(t, "1.36.5", nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion)
-			require.Contains(t, nbc.K8sComponents.WindowsPackageURL, "/v1.36.5/windowszip/v1.36.5-1int.zip")
+			require.Equal(t, version, nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion)
+			require.Equal(t, packageURL, nbc.K8sComponents.WindowsPackageURL)
 		})
 	}
 }

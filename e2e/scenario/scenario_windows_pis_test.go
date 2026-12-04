@@ -4,10 +4,96 @@ import (
 	"testing"
 
 	"github.com/Azure/agentbaker/e2e/components"
+	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
 	"github.com/Masterminds/semver/v3"
 	"github.com/stretchr/testify/require"
 )
+
+func TestWindowsPISBinaryCustomizationEligibility(t *testing.T) {
+	savedConfig := *config.Config
+	t.Cleanup(func() { *config.Config = savedConfig })
+
+	for _, vhd := range []*config.Image{config.VHDWindows2022Containerd, config.VHDWindows2025Gen2} {
+		t.Run(vhd.Name, func(t *testing.T) {
+			image := *vhd
+			mutator := windowsPISBootstrapConfigMutator(&image)
+			for _, tc := range []struct {
+				name         string
+				currentBuild string
+				tagName      string
+				tagValue     string
+				version      string
+				metadataFile string
+				enabled      bool
+			}{
+				{name: "default dev image", currentBuild: "123", tagName: "branch", tagValue: config.DEFAULT_SIG_IMAGE_BRANCH},
+				{name: "older build", currentBuild: "123", tagName: "buildId", tagValue: "122"},
+				{name: "unknown current build", tagName: "buildId", tagValue: "123"},
+				{name: "pinned image", currentBuild: "123", tagName: "buildId", tagValue: "123", version: "202601.01.0"},
+				{name: "metadata override", currentBuild: "123", tagName: "buildId", tagValue: "123", metadataFile: "images.json"},
+				{name: "current build", currentBuild: "123", tagName: "buildId", tagValue: "123", enabled: true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					t.Setenv("BUILD_BUILDID", tc.currentBuild)
+					config.Config.SIGVersionTagName = tc.tagName
+					config.Config.SIGVersionTagValue = tc.tagValue
+					config.Config.VHDMetadataFile = tc.metadataFile
+					image.Version = tc.version
+					require.Equal(t, tc.enabled, windowsPISBinariesEnabled(t.Context(), &image))
+
+					nbc, err := baseTemplateWindows("westus2", "1.36.5")
+					require.NoError(t, err)
+					nbc.AgentPoolProfile.Distro = image.Distro
+					if !tc.enabled {
+						expected, err := baseTemplateWindows("westus2", "1.36.5")
+						require.NoError(t, err)
+						expected.AgentPoolProfile.Distro = image.Distro
+						require.NoError(t, mutator(t.Context(), nil, nbc))
+						require.Equal(t, expected, nbc)
+						s := &Scenario{Config: Config{VHD: &image}}
+						require.NoError(t, customizeWindowsPISBinaries(t.Context(), s))
+						require.NoError(t, validateWindowsPISBinaries(t.Context(), s, &image))
+						return
+					}
+					cluster := nodeConfigTestCluster("1.36.5")
+					versions, err := windowsPISPackageVersions(cluster, image.Distro)
+					require.NoError(t, err)
+					require.NoError(t, mutator(t.Context(), cluster, nbc))
+					require.Equal(t, versions.baseKubernetes, nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion)
+					require.ErrorContains(t, mutator(t.Context(), nil, nbc), "requires the cluster's current Kubernetes version")
+
+					captured := image
+					captured.Version = "captured-image"
+					s := &Scenario{Config: Config{VHD: &captured}, Runtime: &ScenarioRuntime{}}
+					require.ErrorContains(t, validateWindowsPISBinaries(t.Context(), s, &image), "cannot execute script on a nil VM")
+				})
+			}
+		})
+	}
+}
+
+func TestConfigureWindowsPISBinariesKeepsDalecBaseline(t *testing.T) {
+	for _, containerd := range []string{"2.0.4-azure.1", "2.3.7-azure.10"} {
+		t.Run(containerd, func(t *testing.T) {
+			nbc, err := baseTemplateWindows("westus2", "1.36.5")
+			require.NoError(t, err)
+			kc := nbc.ContainerService.Properties.OrchestratorProfile.KubernetesConfig
+			kc.WindowsHcsshimURL = "explicit-hcsshim-package"
+			kc.WindowsMobyContainerdURL = "explicit-containerd-package"
+			kc.WindowsCrictlURL = "explicit-crictl-package"
+			configureWindowsPISBinaries(nbc, windowsPISVersions{
+				baseKubernetes: "1.35.8", customKubernetes: "1.36.4", containerd: containerd,
+			})
+			require.Equal(t, "1.35.8", nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion)
+			require.Equal(t, "https://packages.aks.azure.com/kubernetes/v1.35.8/windowszip/v1.35.8-1int.zip", nbc.K8sComponents.WindowsPackageURL)
+			require.Equal(t, "https://packages.aks.azure.com/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz", kc.WindowsContainerdURL)
+			require.Empty(t, kc.WindowsHcsshimURL)
+			require.Empty(t, kc.WindowsMobyContainerdURL)
+			require.Empty(t, kc.WindowsCrictlURL)
+		})
+	}
+}
 
 func TestWindowsPISKubernetesVersions(t *testing.T) {
 	for _, tc := range []struct {
