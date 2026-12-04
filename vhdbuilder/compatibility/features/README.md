@@ -61,11 +61,6 @@ combinations; do not omit them or use an implicit default.
 
 ## Building the tagging goal
 
-For each image definition being released, use `tagName` to identify the feature
-and use `isEnum` to interpret `compatibility`. Boolean features supply a support
-value; enum features supply support for each individual setting. Preserve those
-setting distinctions rather than collapsing them into a single supported flag.
-
 These files provide the compatibility data for the goal; publishing and applying
 the resulting tags are separate release operations. Changing a matrix does not
 itself retag previously published images or enable a feature on running nodes.
