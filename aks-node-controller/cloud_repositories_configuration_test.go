@@ -62,8 +62,8 @@ func TestCloudRPMRepositoryConfiguration(t *testing.T) {
 	}
 	require.NoError(t, c.initializeRepositories(t.Context(), cloudPlatform{ID: config.OSReleaseIDAzureLinux}, "https://repo.example/ubuntu"))
 	require.Equal(t, []string{"dnf makecache -y"}, commands)
-	_, err := os.Stat(c.path(defaultYumReposDir + "/azurelinux-old.repo"))
-	require.ErrorIs(t, err, os.ErrNotExist)
+	_, statErr := os.Stat(c.path(defaultYumReposDir + "/azurelinux-old.repo"))
+	require.ErrorIs(t, statErr, os.ErrNotExist)
 	for _, repo := range []string{"amd", "base", "cloud-native", "extended", "ms-non-oss", "ms-oss", "nvidia"} {
 		source, err := os.ReadFile(c.path(defaultYumReposDir + "/azurelinux-" + repo + ".repo"))
 		require.NoError(t, err)
