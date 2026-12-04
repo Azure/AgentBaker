@@ -142,8 +142,16 @@ configGPUDrivers() {
         ctr -n k8s.io images rm $NVIDIA_DRIVER_IMAGE:$NVIDIA_DRIVER_IMAGE_TAG
     elif isMarinerOrAzureLinux "$OS" && ! isAzureLinuxOSGuard "$OS" "$OS_VARIANT"; then
         logs_to_events "AKS.CSE.configGPUDrivers.downloadGPUDrivers" downloadGPUDrivers
-        logs_to_events "AKS.CSE.configGPUDrivers.installNvidiaContainerToolkit" installNvidiaContainerToolkit
-        enableNvidiaPersistenceMode
+        if isConfidentialVM; then
+            # Start nvidia-persistenced (--uvm-persistence-mode) before installing the toolkit
+            # (which may invoke nvidia-ctk/NVML) or nvidia-smi, so the confidential GPU stays
+            # initialized and does not wedge requiring a PCIe FLR.
+            enableNvidiaPersistenceMode
+            logs_to_events "AKS.CSE.configGPUDrivers.installNvidiaContainerToolkit" installNvidiaContainerToolkit
+        else
+            logs_to_events "AKS.CSE.configGPUDrivers.installNvidiaContainerToolkit" installNvidiaContainerToolkit
+            enableNvidiaPersistenceMode
+        fi
     elif isACL "$OS" "$OS_VARIANT"; then
         logs_to_events "AKS.CSE.configGPUDrivers.installNvidiaContainerToolkitSysext" installNvidiaContainerToolkitSysext
         logs_to_events "AKS.CSE.configGPUDrivers.installGPUDriverSysext" installGPUDriverSysext

@@ -377,4 +377,45 @@ Describe 'cse_install.sh'
             The output should not include "installKubeletKubectlFromURL"
         End
     End
+
+    Describe 'enableNvidiaPersistenceMode'
+        setup() {
+            TEST_TMP_DIR=$(mktemp -d)
+            NVIDIA_PERSISTENCED_SERVICE_FILE_PATH="${TEST_TMP_DIR}/nvidia-persistenced.service"
+            NVIDIA_CC_MODPROBE_CONF_PATH="${TEST_TMP_DIR}/nvidia-cc-lkca.conf"
+            NVIDIA_PERSISTENCED_RUN_DIR="${TEST_TMP_DIR}/run-nvidia-persistenced"
+        }
+        cleanup() {
+            rm -rf "${TEST_TMP_DIR}"
+        }
+        BeforeEach 'setup'
+        AfterEach 'cleanup'
+        systemctl() { echo "systemctl $*"; return 0; }
+        modprobe() { echo "modprobe $*"; return 0; }
+        retrycmd_if_failure() { echo "retrycmd_if_failure $*"; return 0; }
+
+        It 'uses standard --verbose flag on non-confidential VMs'
+            isConfidentialVM() { return 1; }
+            When call enableNvidiaPersistenceMode
+            The status should be success
+            The contents of file "${NVIDIA_PERSISTENCED_SERVICE_FILE_PATH}" should include "ExecStart=/usr/bin/nvidia-persistenced --verbose"
+            The contents of file "${NVIDIA_PERSISTENCED_SERVICE_FILE_PATH}" should not include "--uvm-persistence-mode"
+            The path "${NVIDIA_CC_MODPROBE_CONF_PATH}" should not be exist
+            The output should include "systemctl enable nvidia-persistenced.service"
+            The output should include "systemctl restart nvidia-persistenced.service"
+        End
+
+        It 'configures LKCA prereqs and --uvm-persistence-mode on confidential VMs'
+            isConfidentialVM() { return 0; }
+            When call enableNvidiaPersistenceMode
+            The status should be success
+            The contents of file "${NVIDIA_PERSISTENCED_SERVICE_FILE_PATH}" should include "ExecStart=/usr/bin/nvidia-persistenced --uvm-persistence-mode --verbose"
+            The contents of file "${NVIDIA_CC_MODPROBE_CONF_PATH}" should include "softdep nvidia pre: ecdsa_generic ecdh"
+            The path "${NVIDIA_PERSISTENCED_RUN_DIR}" should be directory
+            The output should include "modprobe ecdh"
+            The output should include "retrycmd_if_failure 120 5 25 nvidia-modprobe -u -c0"
+            The output should include "systemctl enable nvidia-persistenced.service"
+            The output should include "systemctl restart nvidia-persistenced.service"
+        End
+    End
 End
