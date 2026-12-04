@@ -199,6 +199,15 @@ Native initialization and periodic refresh emit guest-agent events through
 `EventLogger` using `CloudInitialization`, `CloudRepositoryInitialization`, and
 `CloudCertificateRefresh` task suffixes, alongside the existing ANC logs.
 
+##### Real-VM validation
+
+The [native cloud-initialization E2E gate](../e2e/README.md#native-cloud-initialization-integration-gate)
+runs on Ubuntu 22.04 and Azure Linux 3, with the PR-built ANC installed as both
+the VHD binary that runs `init-cloud` and the provisioning hotfix, and actual
+provisioning through Node Ready. The temporary-root/mock-command tests in this
+module remain unit/component coverage, not VM acceptance. The production
+WireServer default is unchanged and VM provisioning uses the real Azure endpoint.
+
 ### Validating and normalizing AKSNodeConfig
 
 Before serializing a typed config, producers such as RP should call:
