@@ -47,13 +47,13 @@ func TestCloudPlatform(t *testing.T) {
 		name, release, want string
 	}{
 		{"Ubuntu", cloudTestUbuntu, config.OSReleaseIDUbuntu},
-		{"Mariner", "ID=mariner\nNAME=CBL-Mariner\nVERSION_ID=2.0\n", "mariner"},
 		{"AzureLinux", "ID=azurelinux\nNAME=\"Microsoft Azure Linux\"\nVERSION_ID=3.0\n", config.OSReleaseIDAzureLinux},
 		{"OSGuard", "ID=azurelinux\nVARIANT_ID=osguard\nVERSION_ID=3.0\n", config.OSReleaseIDAzureLinux},
 		{"Flatcar", "ID=flatcar\n", config.OSReleaseIDFlatcar},
 		{"ACL", "ID=azurecontainerlinux\n", config.OSReleaseIDAzureContainerLinux},
 		{"ACL variant", "ID=azurelinux\nVARIANT_ID=azurecontainerlinux\n", config.OSReleaseIDAzureContainerLinux},
 		{"Mixed-case ACL variant", "ID=azurelinux\nVARIANT_ID=AzureContainerLinux\n", config.OSReleaseIDAzureContainerLinux},
+		{"unsupported legacy Mariner", "ID=mariner\nNAME=CBL-Mariner\nVERSION_ID=2.0\n", ""},
 		{"unsupported", "ID=debian\n", ""},
 		{"missing ID", "", ""},
 	} {

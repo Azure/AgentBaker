@@ -91,8 +91,6 @@ func (c *cloudInitializer) platform() (cloudPlatform, error) {
 	case id == config.OSReleaseIDAzureContainerLinux,
 		id == config.OSReleaseIDAzureLinux && strings.ToLower(values["VARIANT_ID"]) == config.OSReleaseIDAzureContainerLinux:
 		id = config.OSReleaseIDAzureContainerLinux
-	case strings.Contains(values["NAME"], "Mariner"), id == config.OSReleaseIDMariner:
-		id = config.OSReleaseIDMariner
 	case strings.Contains(values["NAME"], "Microsoft Azure Linux"), id == config.OSReleaseIDAzureLinux:
 		id = config.OSReleaseIDAzureLinux
 	default:

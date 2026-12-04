@@ -9,7 +9,6 @@ const (
 	OSReleaseIDAzureContainerLinux = "azurecontainerlinux"
 	OSReleaseIDAzureLinux          = "azurelinux"
 	OSReleaseIDFlatcar             = "flatcar"
-	OSReleaseIDMariner             = "mariner"
 	OSReleaseIDUbuntu              = "ubuntu"
 	OSVariantIDOSGuard             = "osguard"
 )

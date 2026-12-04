@@ -52,40 +52,25 @@ func TestCloudUbuntuRepositoryConfiguration(t *testing.T) {
 }
 
 func TestCloudRPMRepositoryConfiguration(t *testing.T) {
-	for _, id := range []string{config.OSReleaseIDMariner, config.OSReleaseIDAzureLinux} {
-		t.Run(id, func(t *testing.T) {
-			c := newTestCloudInitializer(t, "ID="+id+"\n")
-			require.NoError(t, c.writeFile(defaultYumReposDir+"/keep.repo", []byte("keep this repository")))
-			require.NoError(t, c.writeFile(defaultYumReposDir+"/azurelinux-old.repo", []byte("obsolete")))
-			require.NoError(t, c.writeFile(defaultYumReposDir+"/mariner-extras.repo",
-				[]byte("[mariner-extras]\nname=Mariner Extras\nbaseurl=https://packages.microsoft.com/cbl-mariner/$releasever/extras/$basearch\n")))
-			var commands []string
-			c.run = func(cmd *exec.Cmd) error {
-				commands = append(commands, strings.Join(cmd.Args, " "))
-				return nil
-			}
-			require.NoError(t, c.initializeRepositories(t.Context(), cloudPlatform{ID: id}, "https://repo.example/ubuntu"))
-			require.Equal(t, []string{"dnf makecache -y"}, commands)
-			if id == config.OSReleaseIDMariner {
-				for _, repo := range []string{"extras", "extended", "nvidia", "cloud-native"} {
-					source, err := os.ReadFile(c.path(defaultYumReposDir + "/mariner-" + repo + ".repo"))
-					require.NoError(t, err)
-					require.Contains(t, string(source), "https://repo.example/mariner/packages.microsoft.com/")
-					require.Contains(t, string(source), "/"+repo+"/")
-				}
-			} else {
-				_, err := os.Stat(c.path(defaultYumReposDir + "/azurelinux-old.repo"))
-				require.ErrorIs(t, err, os.ErrNotExist)
-				for _, repo := range []string{"amd", "base", "cloud-native", "extended", "ms-non-oss", "ms-oss", "nvidia"} {
-					source, err := os.ReadFile(c.path(defaultYumReposDir + "/azurelinux-" + repo + ".repo"))
-					require.NoError(t, err)
-					require.Contains(t, string(source), "https://repo.example/azurelinux/$releasever/prod/"+repo+"/$basearch")
-					require.Contains(t, string(source), "gpgcheck=1\nrepo_gpgcheck=1")
-				}
-			}
-			keep, err := os.ReadFile(c.path(defaultYumReposDir + "/keep.repo"))
-			require.NoError(t, err)
-			require.Equal(t, "keep this repository", string(keep))
-		})
+	c := newTestCloudInitializer(t, "ID=azurelinux\n")
+	require.NoError(t, c.writeFile(defaultYumReposDir+"/keep.repo", []byte("keep this repository")))
+	require.NoError(t, c.writeFile(defaultYumReposDir+"/azurelinux-old.repo", []byte("obsolete")))
+	var commands []string
+	c.run = func(cmd *exec.Cmd) error {
+		commands = append(commands, strings.Join(cmd.Args, " "))
+		return nil
 	}
+	require.NoError(t, c.initializeRepositories(t.Context(), cloudPlatform{ID: config.OSReleaseIDAzureLinux}, "https://repo.example/ubuntu"))
+	require.Equal(t, []string{"dnf makecache -y"}, commands)
+	_, err := os.Stat(c.path(defaultYumReposDir + "/azurelinux-old.repo"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	for _, repo := range []string{"amd", "base", "cloud-native", "extended", "ms-non-oss", "ms-oss", "nvidia"} {
+		source, err := os.ReadFile(c.path(defaultYumReposDir + "/azurelinux-" + repo + ".repo"))
+		require.NoError(t, err)
+		require.Contains(t, string(source), "https://repo.example/azurelinux/$releasever/prod/"+repo+"/$basearch")
+		require.Contains(t, string(source), "gpgcheck=1\nrepo_gpgcheck=1")
+	}
+	keep, err := os.ReadFile(c.path(defaultYumReposDir + "/keep.repo"))
+	require.NoError(t, err)
+	require.Equal(t, "keep this repository", string(keep))
 }

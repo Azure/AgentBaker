@@ -22,7 +22,6 @@ func TestCloudCertificateRefreshModes(t *testing.T) {
 	cert := cloudTestCertificate(t)
 	for _, platform := range []struct{ name, release, directory, filename, command string }{
 		{"Ubuntu", cloudTestUbuntu, "/usr/local/share/ca-certificates", "root.crt", "update-ca-certificates"},
-		{"Mariner", "ID=mariner\n", "/etc/pki/ca-trust/source/anchors", "root.crt", "update-ca-trust"},
 		{"AzureLinux", "ID=azurelinux\n", "/etc/pki/ca-trust/source/anchors", "root.crt", "update-ca-trust"},
 		{"Flatcar", "ID=flatcar\n", "/etc/ssl/certs", "root.pem", "update-ca-certificates"},
 		{"ACL", "ID=azurecontainerlinux\n", "/etc/pki/ca-trust/source/anchors", "root.crt", "update-ca-trust"},

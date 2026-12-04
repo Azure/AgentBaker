@@ -16,7 +16,6 @@ import (
 func TestCloudCertificateStorePlatformInstallation(t *testing.T) {
 	for _, tc := range []struct{ id, target, command string }{
 		{config.OSReleaseIDUbuntu, "/usr/local/share/ca-certificates/root.crt", "update-ca-certificates"},
-		{config.OSReleaseIDMariner, "/etc/pki/ca-trust/source/anchors/root.crt", "update-ca-trust"},
 		{config.OSReleaseIDAzureLinux, "/etc/pki/ca-trust/source/anchors/root.crt", "update-ca-trust"},
 		{config.OSReleaseIDAzureContainerLinux, "/etc/pki/ca-trust/source/anchors/root.crt", "update-ca-trust"},
 		{config.OSReleaseIDFlatcar, "/etc/ssl/certs/root.pem", "update-ca-certificates"},

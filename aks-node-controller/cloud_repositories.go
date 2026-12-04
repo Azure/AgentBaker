@@ -69,11 +69,6 @@ func (c *cloudInitializer) initializeRepositories(ctx context.Context, platform 
 			return err
 		}
 		return c.updateRepositoryCache(ctx, "apt-get", "update")
-	case config.OSReleaseIDMariner:
-		if err := c.initializeMarinerRepositories(endpoint); err != nil {
-			return err
-		}
-		return c.updateRepositoryCache(ctx, "dnf", "makecache", "-y")
 	case config.OSReleaseIDAzureLinux:
 		if err := c.initializeAzureLinuxRepositories(endpoint); err != nil {
 			return err
@@ -189,37 +184,6 @@ func (c *cloudInitializer) ubuntuRepositoryKeyrings(ctx context.Context, endpoin
 		keyPaths = append(keyPaths, path)
 	}
 	return keyPaths, nil
-}
-
-func (c *cloudInitializer) initializeMarinerRepositories(endpoint string) error {
-	source, err := os.ReadFile(c.path(defaultYumReposDir + "/mariner-extras.repo"))
-	if err != nil {
-		return err
-	}
-	for _, repo := range []struct{ id, title string }{
-		{"extended", "Extended"}, {"nvidia", "Nvidia"}, {"cloud-native", "Cloud-Native"},
-	} {
-		content := strings.ReplaceAll(string(source), "extras", repo.id)
-		content = strings.ReplaceAll(content, "Extras", repo.title)
-		if writeErr := c.writeFile(defaultYumReposDir+"/mariner-"+repo.id+".repo", []byte(content)); writeErr != nil {
-			return writeErr
-		}
-	}
-	paths, err := filepath.Glob(c.path(defaultYumReposDir + "/*.repo"))
-	if err != nil {
-		return err
-	}
-	for _, path := range paths {
-		content, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		content = []byte(strings.ReplaceAll(string(content), "https://packages.microsoft.com", endpoint+"/mariner/packages.microsoft.com"))
-		if err := writeCloudFile(path, content); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (c *cloudInitializer) initializeAzureLinuxRepositories(endpoint string) error {

@@ -62,7 +62,7 @@ func publicCloudCertificates(data []byte) ([]byte, error) {
 func (c *cloudInitializer) installCertificates(ctx context.Context, platform cloudPlatform, certificates map[string][]byte) error {
 	destination, update := "/usr/local/share/ca-certificates", "update-ca-certificates"
 	switch platform.ID {
-	case config.OSReleaseIDAzureLinux, config.OSReleaseIDMariner, config.OSReleaseIDAzureContainerLinux:
+	case config.OSReleaseIDAzureLinux, config.OSReleaseIDAzureContainerLinux:
 		destination, update = "/etc/pki/ca-trust/source/anchors", "update-ca-trust"
 	case config.OSReleaseIDFlatcar:
 		destination = "/etc/ssl/certs"

@@ -198,7 +198,6 @@ func TestCloudInitializationCertificateModes(t *testing.T) {
 	cert := cloudTestCertificate(t)
 	for _, osCase := range []struct{ name, release, trustDir, update string }{
 		{"Ubuntu", cloudTestUbuntu, "/usr/local/share/ca-certificates", "update-ca-certificates"},
-		{"Mariner", "ID=mariner\n", "/etc/pki/ca-trust/source/anchors", "update-ca-trust"},
 		{"AzureLinux", "ID=azurelinux\n", "/etc/pki/ca-trust/source/anchors", "update-ca-trust"},
 		{"Flatcar", "ID=flatcar\n", "/etc/ssl/certs", "update-ca-certificates"},
 		{"ACL", "ID=azurecontainerlinux\n", "/etc/pki/ca-trust/source/anchors", "update-ca-trust"},
@@ -440,16 +439,11 @@ func TestCloudInitializationContinuesAfterCronFailures(t *testing.T) {
 func TestCloudInitializationContinuesAfterCacheFailures(t *testing.T) {
 	for _, tc := range []struct{ id, release, command string }{
 		{config.OSReleaseIDUbuntu, cloudTestUbuntu, "apt-get"},
-		{config.OSReleaseIDMariner, "ID=mariner\n", "dnf"},
 		{config.OSReleaseIDAzureLinux, "ID=azurelinux\n", "dnf"},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			c := newTestCloudInitializer(t, tc.release)
 			serveCloudTestResponses(t, c, cloudTestCertificate(t), `{"IsOptedInForRootCerts":true}`)
-			if tc.id == config.OSReleaseIDMariner {
-				require.NoError(t, c.writeFile(defaultYumReposDir+"/mariner-extras.repo",
-					[]byte("[mariner-extras]\nbaseurl=https://packages.microsoft.com/extras\n")))
-			}
 			run := c.run
 			attempts, schedules := 0, 0
 			c.run = func(cmd *exec.Cmd) error {
