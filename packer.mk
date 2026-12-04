@@ -63,7 +63,7 @@ else
 endif
 else ifeq (${OS_SKU},AzureContainerLinux)
 ifeq ($(findstring cvm,$(FEATURE_FLAGS)),cvm)
-	@./vhdbuilder/packer/build-acl-cvm.sh
+	@bash ./vhdbuilder/packer/build-acl.sh "$${ACL_PACKER_TEMPLATE:-vhdbuilder/packer/vhd-image-builder-acl.json}" --cvm
 else
 	@echo "Using packer template file vhd-image-builder-acl.json"
 	@bash ./vhdbuilder/packer/build-acl.sh vhdbuilder/packer/vhd-image-builder-acl.json
