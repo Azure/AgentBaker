@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Azure/agentbaker/aks-node-controller/parser"
 	"github.com/Azure/agentbaker/aks-node-controller/pkg/nodeconfigutils"
@@ -20,24 +22,35 @@ const (
 	nbcCloudInitGuard = `if [ -f "${INIT_AKS_CLOUD_FILEPATH}" ] && [ ! -f "/run/aks/init-aks-cloud.done" ]; then`
 )
 
-func cloudInitializationSettings(flags ProvisionFlags) (string, string, bool, error) {
-	if flags.NBCCmd != "" {
-		return nbcCloudInitializationSettings(flags.NBCCmd)
-	}
+type cloudInitConfig struct {
+	Location          string
+	RepoDepotEndpoint string
+	Timeout           time.Duration
+}
 
-	if flags.ProvisionConfig == "" {
-		return "", "", false, fmt.Errorf("--provision-config or --nbc-cmd is required")
+func newCloudInitConfig(location, repoDepotEndpoint, cseTimeout string) (cloudInitConfig, error) {
+	timeout, err := time.ParseDuration(cseTimeout + "s")
+	if err != nil || timeout <= 0 {
+		return cloudInitConfig{}, fmt.Errorf("invalid cloud initialization timeout %q", cseTimeout)
 	}
-	content, err := os.ReadFile(flags.ProvisionConfig)
+	return cloudInitConfig{Location: location, RepoDepotEndpoint: repoDepotEndpoint, Timeout: timeout}, nil
+}
+
+// nativeCloudInitConfig reads the settings that the CSE command would use from AKSNodeConfig.
+func nativeCloudInitConfig(path string) (cloudInitConfig, error) {
+	if path == "" {
+		return cloudInitConfig{}, errors.New("--provision-config or --nbc-cmd is required")
+	}
+	content, err := os.ReadFile(path)
 	if err != nil {
-		return "", "", false, fmt.Errorf("read provision config: %w", err)
+		return cloudInitConfig{}, fmt.Errorf("read provision config: %w", err)
 	}
 	config, err := nodeconfigutils.UnmarshalConfigurationV1(content)
 	if err != nil {
-		return "", "", false, fmt.Errorf("decode provision config: %w", err)
+		return cloudInitConfig{}, fmt.Errorf("decode provision config: %w", err)
 	}
 	location, endpoint := parser.CloudInitializationSettings(config)
-	return location, endpoint, true, nil
+	return newCloudInitConfig(location, endpoint, parser.GetCSETimeout(int(config.GetCseTimeout())))
 }
 
 func nbcCloudInitializationSettings(path string) (string, string, bool, error) {
@@ -64,8 +77,24 @@ func nbcCloudInitializationSettings(path string) (string, string, bool, error) {
 	return location, endpoint, true, nil
 }
 
+// initializeCloud runs before hotfix acquisition so that custom clouds can reach RepoDepot.
+// AKSNodeConfig provisioning initializes natively; NBC provisioning keeps the shell initializer.
+// The marker makes the provisioning CSE command skip init-aks-cloud.sh. Without it, for example
+// after a failure, provisioning runs the VHD's init-aks-cloud.sh as it did before this handoff.
 func (a *App) initializeCloud(ctx context.Context, flags ProvisionFlags, scriptPath, markerPath string) error {
-	location, endpoint, supported, err := cloudInitializationSettings(flags)
+	if flags.NBCCmd == "" {
+		config, err := nativeCloudInitConfig(flags.ProvisionConfig)
+		if err != nil {
+			return err
+		}
+		if err := a.runNativeCloudInitialization(ctx, config); err != nil {
+			return err
+		}
+		writeCloudInitMarker(markerPath)
+		return nil
+	}
+
+	location, endpoint, supported, err := nbcCloudInitializationSettings(flags.NBCCmd)
 	if err != nil {
 		return err
 	}
@@ -82,10 +111,62 @@ func (a *App) initializeCloud(ctx context.Context, flags ProvisionFlags, scriptP
 	if err := a.cmdRun(cmd); err != nil {
 		return fmt.Errorf("initialize cloud: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(markerPath), 0755); err != nil {
+	writeCloudInitMarker(markerPath)
+	return nil
+}
+
+func (a *App) runNativeCloudInitialization(ctx context.Context, config cloudInitConfig) error {
+	if a.initializeNativeCloud != nil {
+		return a.initializeNativeCloud(ctx, config)
+	}
+	initializer := newCloudInitializer(a)
+	defer initializer.close()
+	return initializer.initialize(ctx, config)
+}
+
+func writeCloudInitMarker(path string) {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		slog.Warn("failed to create cloud initialization marker; provisioning will initialize again", "error", err)
-	} else if err := os.WriteFile(markerPath, nil, 0600); err != nil {
+	} else if err := os.WriteFile(path, nil, 0600); err != nil {
 		slog.Warn("failed to create cloud initialization marker; provisioning will initialize again", "error", err)
 	}
-	return nil
+}
+
+func (c *cloudInitializer) initialize(ctx context.Context, config cloudInitConfig) error {
+	initCtx, cancel := context.WithTimeout(ctx, config.Timeout)
+	defer cancel()
+	return c.withEvent("CloudInitialization", func() error {
+		location, err := normalizeCloudLocation(config.Location)
+		if err != nil {
+			return err
+		}
+		platform, err := c.platform()
+		if err != nil {
+			return err
+		}
+		eligible, err := c.refresh(initCtx, platform, location)
+		if err != nil {
+			return err
+		}
+		// Like init-aks-cloud.sh, configure repositories before scheduling certificate refresh.
+		repositoryErr := c.withEvent("CloudRepositoryInitialization", func() error {
+			return c.initializeRepositories(initCtx, platform, config.RepoDepotEndpoint)
+		})
+		if errors.Is(repositoryErr, errCloudRepositoryCacheRefresh) {
+			if contextErr := initCtx.Err(); contextErr != nil {
+				return contextErr
+			}
+			// The shell reports cache-refresh failures without propagating them to CSE.
+			slog.Warn("RepoDepot package cache refresh failed, continuing cloud initialization", "error", repositoryErr)
+		} else if repositoryErr != nil {
+			return repositoryErr
+		}
+		if !eligible {
+			return nil
+		}
+		if err := c.installRefreshSchedule(initCtx, platform, location); err != nil {
+			return fmt.Errorf("schedule Azure cloud certificate refresh: %w", err)
+		}
+		return nil
+	})
 }
