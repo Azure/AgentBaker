@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -105,6 +106,9 @@ func TestCloudCommandAlreadyCanceled(t *testing.T) {
 }
 
 func TestCloudCommandCancellation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cloud command cancellation kills process groups only on Unix")
+	}
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -223,7 +227,7 @@ func runCloudCommandHelperProcess(t *testing.T) {
 		child := exec.Command(executable, os.Args[1], "--", "hold", os.Args[4])
 		child.Stdout, child.Stderr = os.Stdout, os.Stderr
 		if os.Args[3] == "detached" {
-			child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			setNewProcessGroup(child)
 		}
 		require.NoError(t, child.Start())
 		defer killCloudCommandTestProcess(t, child.Process)
