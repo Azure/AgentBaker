@@ -434,6 +434,49 @@ Describe 'init-aks-cloud.sh functional tests'
     BeforeEach 'setup'
     AfterEach 'cleanup'
 
+    Describe 'early proxy trust'
+        It 'adds newly installed cloud certificates to the process-local bundle'
+            printf 'system and proxy\n' > "${TEST_DIR}/bundle"
+            printf 'cloud-root\n' > "${TEST_DIR}/cloud.crt"
+            printf 'cloud-intermediate\n' > "${TEST_DIR}/intermediate.crt"
+
+            When call extend_early_proxy_bundle "${TEST_DIR}/bundle" "${TEST_DIR}/cloud.crt" "${TEST_DIR}/intermediate.crt"
+            The status should be success
+            The contents of file "${TEST_DIR}/bundle" should include 'system and proxy'
+            The contents of file "${TEST_DIR}/bundle" should include 'cloud-root'
+            The contents of file "${TEST_DIR}/bundle" should include 'cloud-intermediate'
+        End
+
+        It 'fails if a cloud certificate cannot be read'
+            touch "${TEST_DIR}/bundle"
+            When call extend_early_proxy_bundle "${TEST_DIR}/bundle" "${TEST_DIR}/missing.crt"
+            The status should be failure
+        End
+
+        It 'passes the temporary CA bundle to curl for HTTPS proxy verification'
+            AKS_EARLY_PROXY_CA_BUNDLE="${TEST_DIR}/bundle"
+            curl() { printf '%s\n' "$@"; }
+            When call repo_curl -fsSL https://repo.example/key
+            The status should be success
+            The output should include "--proxy-cacert"
+            The output should include "${TEST_DIR}/bundle"
+        End
+    End
+
+    Describe 'WireServer bypass'
+        It 'does not use a configured proxy for WireServer'
+            curl() {
+                printf '%s\n' "$@" > "${TEST_DIR}/curl-args"
+                printf 'body\n200\n'
+            }
+            When call make_request_with_retry 'http://168.63.129.16/test'
+            The status should be success
+            The output should eq 'body'
+            The contents of file "${TEST_DIR}/curl-args" should include '--noproxy'
+            The contents of file "${TEST_DIR}/curl-args" should include '*'
+        End
+    End
+
     Describe 'package cache retries'
         setup_cache_retries() {
             RETRY_ATTEMPTS_FILE="${TEST_DIR}/attempts"
@@ -595,16 +638,26 @@ EOF
 
     Describe 'init_ubuntu_pmc_repo_depot'
         Mock curl
-            printf 'HTTP/1.1 200 OK\n'
-        End
-        Mock wget
-            echo 'fake-key-data'
+            if [ "$1" = "-fsSL" ]; then echo 'fake-key-data'; else printf 'HTTP/1.1 200 OK\n'; fi
         End
         Mock gpg
             cat
         End
         Mock lsb_release
             echo "Codename:	jammy"
+        End
+
+        Describe 'RepoDepot key failures'
+            It 'stops when a signing key download fails'
+                add_key_ubuntu() {
+                    echo "$1" >> "${TEST_DIR}/keys"
+                    return 1
+                }
+                When call add_ms_keys https://repo.example
+                The status should be failure
+                The output should include 'Adding Microsoft keys'
+                The contents of file "${TEST_DIR}/keys" should equal 'microsoft.asc'
+            End
         End
 
         It 'writes microsoft-prod sources files pointing at the depot only'

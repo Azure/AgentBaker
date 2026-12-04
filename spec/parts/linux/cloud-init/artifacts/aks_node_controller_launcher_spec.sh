@@ -149,6 +149,76 @@ EOF
     BeforeEach setup_wrapper_test
     AfterEach cleanup_wrapper_test
 
+    It 'runs early initialization and acquisition inside the proxy wrapper, not provisioning'
+        printf '{}\n' > "$CONFIG_PATH"
+        touch "$HOTFIX_JSON"
+        export ENABLE_PROVISIONING_HOTFIX=true
+        cat > "$BIN_PATH" <<'EOF'
+#!/bin/bash
+if [ "$1" = early-proxy ]; then
+    shift
+    while [ "$1" != "--" ]; do shift; done
+    shift
+    export EARLY_PROXY_TEST=present
+    exec /bin/bash "$@"
+fi
+printf '%s:%s\n' "$1" "${EARLY_PROXY_TEST:-absent}" >> "$TEST_DIR/calls"
+EOF
+        chmod +x "$BIN_PATH"
+
+        When run bash "$SCRIPT"
+        The status should be success
+        The output should include 'Early cloud initialization command completed'
+        calls=$(cat "$TEST_DIR/calls")
+        The variable calls should eq "$(printf 'init-cloud:present\ncheck-hotfix:present\ndownload-hotfix:present\nprovision:absent')"
+    End
+
+    It 'skips early acquisition and preserves the staged binary when proxy setup fails'
+        printf '{}\n' > "$CONFIG_PATH"
+        touch "$HOTFIX_JSON"
+        create_staged_hotfix_binary
+        cat > "$BIN_PATH" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$1" >> "$TEST_DIR/calls"
+[ "$1" = early-proxy ] && exit 1
+EOF
+        chmod +x "$BIN_PATH"
+
+        When run bash "$SCRIPT"
+        The status should be success
+        The output should include 'Early proxy setup failed'
+        calls=$(cat "$TEST_DIR/calls")
+        The variable calls should eq "early-proxy"
+        calls=$(cat "$TEST_DIR/hotfix_calls")
+        The variable calls should eq "$(printf 'apply-embedded-hotfix\nprovision')"
+    End
+
+    It 'skips acquisition when cloud initialization fails inside the proxy wrapper'
+        printf '{}\n' > "$CONFIG_PATH"
+        touch "$HOTFIX_JSON"
+        export ENABLE_PROVISIONING_HOTFIX=true
+        cat > "$BIN_PATH" <<'EOF'
+#!/bin/bash
+if [ "$1" = early-proxy ]; then
+    shift
+    while [ "$1" != "--" ]; do shift; done
+    shift
+    exec /bin/bash "$@"
+fi
+printf '%s\n' "$1" >> "$TEST_DIR/calls"
+[ "$1" = init-cloud ] && exit 5
+exit 0
+EOF
+        chmod +x "$BIN_PATH"
+
+        When run bash "$SCRIPT"
+        The status should be success
+        The output should include 'Early cloud initialization failed with exit code 5'
+        The output should include 'Skipping ANC hotfix acquisition'
+        calls=$(cat "$TEST_DIR/calls")
+        The variable calls should eq "$(printf 'init-cloud\nprovision')"
+    End
+
     It 'passes both inputs to init-cloud before hotfix acquisition'
         touch "$CONFIG_PATH" "$NBC_CMD_PATH" "$HOTFIX_JSON"
         export ENABLE_PROVISIONING_HOTFIX=true
