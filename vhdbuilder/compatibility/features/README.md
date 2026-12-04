@@ -59,6 +59,25 @@ Unlike these excerpts, every actual mapping must include **every image definitio
 in scope**, including each setting of an enum feature. Use `false` for unsupported
 combinations; do not omit them or use an implicit default.
 
+## Cilium and ACNS Performance
+
+`ciliumDataplane` and `networkPolicy.cilium` describe basic Cilium compatibility,
+not support for every Cilium feature. Ubuntu 22.04 supports legacy host routing
+but not eBPF host routing, so its Cilium entries remain `true` while
+`networkAccelerationMode.bpfVeth` is `false`.
+
+`networkAccelerationMode.bpfVeth` separately represents ACNS Performance / eBPF
+host routing; a duplicate `acns-performance-suite` tag is not needed. It requires
+a supported kernel with BPF LSM enabled. Eligible OS families are Ubuntu 24.04,
+Ubuntu 26.04, and Azure Linux 3, excluding CVM, Kata, and OSGuard variants. ACL
+and Windows are also excluded. OSGuard's build explicitly skips BPF-LSM
+enablement because it uses a signed UKI.
+
+Ubuntu 20.04 entries are `false` in both Cilium mappings rather than advertising
+unconditional compatibility: RP blocks Cilium on Ubuntu 20.04 for Kubernetes
+1.34 and newer. This does not imply that older Kubernetes/Cilium combinations
+never supported Ubuntu 20.04.
+
 ## Building the tagging goal
 
 These files provide the compatibility data for the goal; publishing and applying
@@ -66,6 +85,14 @@ the resulting tags are separate release operations. Changing a matrix does not
 itself retag previously published images or enable a feature on running nodes.
 A missing image entry is an incomplete matrix, not an indication of support or
 lack of support.
+
+The matrix is an input for tagging new releases, not a declaration that every
+historical version of an image definition has the same capabilities. Historical
+tagging must use evidence for the specific image version, not today's matrix.
+Image-version requirements still apply: current RP ACNS Performance validation
+requires node image version `202508.06.0` or newer in addition to its OS/variant
+checks. A definition-level `true` does not bypass that requirement or other
+Kubernetes/Cilium-version and feature-specific constraints.
 
 ## Keeping image coverage current
 

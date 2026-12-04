@@ -2,9 +2,9 @@
     "tagName": "ciliumDataplane",
     "isEnum": false,
     "compatibility": {
-        "2004fipscontainerd": true,
-        "2004gen2CVMcontainerd": true,
-        "2004gen2fipscontainerd": true,
+        "2004fipscontainerd": false,
+        "2004gen2CVMcontainerd": false,
+        "2004gen2fipscontainerd": false,
         "2204containerd": true,
         "2204fipscontainerd": true,
         "2204gen2TLcontainerd": true,
