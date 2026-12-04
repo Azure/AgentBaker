@@ -894,6 +894,11 @@ testAzureLinuxArm64DualKernel() {
   if [ ! -s /usr/lib/grub/arm64-efi/smbios.mod ]; then
     err "$test" "/usr/lib/grub/arm64-efi/smbios.mod is missing or empty"
   fi
+  # 10_azure_nvidia emits `insmod regexp` to gate irqchip.gicv3_nolpi by CPU (Vera vs Grace);
+  # fail the build loudly here rather than risk a boot-time insmod failure in grub.cfg.
+  if [ ! -s /usr/lib/grub/arm64-efi/regexp.mod ]; then
+    err "$test" "/usr/lib/grub/arm64-efi/regexp.mod is missing or empty"
+  fi
 
   if [ ! -x /etc/grub.d/10_azure_nvidia ] || [ ! -f /etc/default/grub.d/51-azure-nvidia.cfg ]; then
     err "$test" "NVIDIA GRUB selector files are missing"
@@ -903,6 +908,9 @@ testAzureLinuxArm64DualKernel() {
   fi
   if ! grep -q 'smbios --type 4 --get-string 7 --set cpu_manufacturer' /boot/grub2/grub.cfg; then
     err "$test" "generated grub.cfg does not contain NVIDIA SMBIOS detection"
+  fi
+  if ! grep -q 'regexp -- Vera "$cpu_version"' /boot/grub2/grub.cfg; then
+    err "$test" "generated grub.cfg does not contain the Vera irqchip.gicv3_nolpi gate"
   fi
 
   local running_kernel_package
