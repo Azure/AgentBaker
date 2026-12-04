@@ -162,7 +162,9 @@ Eligible nodes require a nonempty region and register a daily 19:00 certificate
 refresh using the running ANC binary, which is the VHD binary because
 initialization runs before hotfix acquisition. Ubuntu and Azure Linux use cron;
 Flatcar and Azure Container Linux use the existing
-`azure-ca-refresh.service` and timer. Existing shell refresh entries are replaced.
+`azure-ca-refresh.service` and timer. Existing shell refresh entries are replaced,
+and a later `init-aks-cloud.sh` fallback likewise replaces the native entry, so
+only one refresh job remains.
 As in the shell, an unreadable crontab is treated as empty. Unexpected read errors
 and cron installation failures are logged without stopping initialization;
 context cancellation and systemd refresh failures still stop initialization.
