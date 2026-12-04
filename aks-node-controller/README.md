@@ -113,76 +113,17 @@ acquisition, are left to follow-up changes.
 
 #### Native Azure cloud initialization
 
-When provisioning with `--provision-config` alone, `init-cloud` initializes Azure
-cloud certificates and RepoDepot in Go and does not execute `init-aks-cloud.sh`.
-NBC takes precedence when `--nbc-cmd` is supplied, so Phase 2, Phase 2.5, and
-traditional CSE retain their existing shell initialization. The shell artifact is
-still delivered for those paths, older VHDs, and the fallback above; this change
-does not remove it from AgentBaker CustomData. As in the shell, certificates are
-installed first, then repositories are configured, then certificate refresh is
-scheduled. Legacy Mariner is not supported by this native path.
+`init-cloud` uses two paths based on input:
+- **AKSNodeConfig only** (`--provision-config`): initializes Azure cloud (certificates + RepoDepot) **in Go**
+- **NBC present** (`--nbc-cmd`): runs shell `init-aks-cloud.sh` (preserves existing behavior)
 
-Regions starting with `ussec` or `usnat` use the legacy certificate endpoint.
-Other regions check WireServer's root-certificate opt-in before downloading root
-and intermediate certificates. Certificate handling retains the shell behavior:
-only a JSON boolean `true` enables opt-in; malformed or non-true opt-in responses
-skip installation, while failed or empty opt-in requests stop initialization.
-Individual operation-certificate download failures are logged and skipped; the
-remaining `.crt` files are installed. Missing operation lists and an absence of
-installable certificates fail the opted-in path. Legacy certificate retrieval
-errors still fail, but legacy trust-store installation errors are logged without
-blocking repository initialization or refresh scheduling.
+Like the shell version, initialization: (1) installs certificates, (2) configures repositories, (3) schedules refresh. Legacy Mariner is not supported by the Go path.
 
-WireServer helpers retrieve legacy certificate packages and RCV1P root/intermediate
-operation groups. Requests preserve the shell's `comp=acmspackage&type=...&ext=...`
-parameter order and raw values without additional URL escaping. WireServer's
-special-character decoding contract is not verified. Request/retry bounds, flat
-download caching, and per-certificate download skipping are preserved.
+Regions starting with `ussec` or `usnat` use legacy certificate endpoints. Other regions check WireServer opt-in before downloading RCV1P certificates. Behavior mirrors the shell: only `true` enables opt-in, and individual certificate download failures are logged and skipped (but are non-fatal). Downloaded certificates are passed to system trust-store tools without additional validation.
 
-RCV1P manifests are decoded as JSON from `OperationsInfo[].ResouceFileName`;
-the field's misspelling is part of the protocol. JSON whitespace does not affect
-parsing, and same-named fields at other levels are ignored. Invalid JSON or an
-incompatible `OperationsInfo` structure returns an error rather than falling back
-to text matching.
+Eligible nodes schedule daily 19:00 certificate refresh via cron (Ubuntu/Azure Linux) or systemd (Flatcar/ACL). Refresh uses the running ANC binary (which is the VHD binary during init-cloud, since it runs before hotfix acquisition).
 
-HTTP 2xx responses must also be read without errors. Detectable transfer
-truncation, such as a body shorter than `Content-Length`, is retried rather than
-returning partial certificate bytes, unlike the shell's status-only success
-check. This is not certificate-content validation: a close-delimited response
-without a length or chunk-framing error can still contain incomplete content.
-
-Downloaded payloads are passed to the system trust-store tools without additional
-PEM/X.509 validation. Refresh clears all files, including hidden files, in the flat
-certificate staging directory, not existing certificates in the system trust store. Raw certificate
-responses are never logged; `AKS_CLOUD_LOG_CERTIFICATES=true` enables diagnostics
-containing re-encoded public certificates only. Diagnostic parsing errors do not
-block installation.
-
-Eligible nodes require a nonempty region and register a daily 19:00 certificate
-refresh using the running ANC binary, which is the VHD binary because
-initialization runs before hotfix acquisition. Ubuntu and Azure Linux use cron;
-Flatcar and Azure Container Linux use the existing
-`azure-ca-refresh.service` and timer. Existing shell refresh entries are replaced.
-As in the shell, an unreadable crontab is treated as empty. Unexpected read errors
-and cron installation failures are logged without stopping initialization;
-context cancellation and systemd refresh failures still stop initialization.
-The refresh command takes the location explicitly and does not configure
-repositories or reinstall its schedule:
-
-```sh
-/opt/azure/containers/aks-node-controller refresh-cloud-certificates --location westus2
-```
-
-RepoDepot initialization is independent of certificate opt-in and runs only when
-a repository endpoint is configured. Ubuntu sources, Microsoft keyrings, and
-Azure Linux repositories retain their existing roles;
-immutable Flatcar/ACL images do not configure package repositories. Cache refreshes
-retry up to ten times and report exhausted failures in logs and repository events
-without blocking provisioning, matching the shell's best-effort handling. The
-cache operation still reports failure; repository configuration errors and
-context cancellation still stop initialization. Native initialization honors
-the configured CSE timeout, with 30-second HTTP requests and two-minute command
-timeouts. Periodic certificate refresh has a 15-minute budget.
+Repository configuration is independent of certificate opt-in. Ubuntu sources, Microsoft keyrings, and Azure Linux repositories are configured when a repository endpoint is present. Cache refresh retries up to 10 times and reports failures in guest-agent events, matching the shell's best-effort approach.
 
 Cloud commands run in their own process groups with a two-minute timeout, or
 the caller's earlier cancellation. Cancellation kills the entire group. A
