@@ -280,7 +280,8 @@ Node Ready results. The systemd refresh backend and injected failures, such as a
 exhausted repository cache refresh, have unit/component coverage only. Azure
 Linux's complete public-vendor repository fixture targets AMD64; the vendor AMD
 repository does not publish ARM64 metadata.
-Mariner and Flatcar/ACL full-native VM acceptance remain separate coverage.
+Flatcar/ACL full-native VM acceptance remains separate coverage. Legacy Mariner
+is not supported by the native path.
 
 ### LocalDNS fallback checks
 
