@@ -103,8 +103,11 @@ this branch with `TAGS_TO_RUN=cvm=true`, an empty `TAGS_TO_SKIP`, and
 `SUBSCRIPTION_ID_OVERRIDE=6025ea9d-cd32-47fc-b23b-fc77f85f88b7`.
 Set `VHD_BUILD_ID` to a build containing the Ubuntu 26.04 minimal **CVM**
 image (`2604minimalgen2CVMcontainerd`), accessible to the service connection
-and replicated to South Central US. Test nodes are fixed to `southcentralus`;
-`DEFAULT_VM_SKU` remains the ordinary shared-cluster system-pool size.
+and replicated to South Central US. Test nodes are fixed to `southcentralus`.
+CVM scenarios pin the ordinary shared-cluster system pool to `Standard_D2ds_v6`,
+independently of `DEFAULT_VM_SKU` (including queue-time overrides). Each test
+node still uses its exact requested v7 CVM size. Other scenarios retain their
+existing system-pool defaults.
 The branch's standalone YAML defaults to CVM selection, 16 concurrent
 scenarios, a 180-minute suite timeout, and a 210-minute job timeout.
 `E2E_PARALLEL` controls runner concurrency; other pipelines retain the default

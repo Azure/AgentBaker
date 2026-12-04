@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	cvmLocation = "southcentralus"
+	cvmLocation      = "southcentralus"
+	cvmSystemPoolSKU = "Standard_D2ds_v6"
 )
 
 func init() {
@@ -49,9 +50,10 @@ func newCVMScenario(vmSize string, ephemeralOS bool) *Scenario {
 	}
 	const securityEncryptionType = armcompute.SecurityEncryptionTypesDiskWithVMGuestState
 	return &Scenario{
-		Name:        fmt.Sprintf("Ubuntu2604Minimal_CVM_SNP_%s_%s", diskMode, vmSize),
-		Description: fmt.Sprintf("Tests Ubuntu 26.04 minimal on %s with %s, standard node validation, and SEV-SNP security and attestation checks", vmSize, diskMode),
-		Location:    cvmLocation,
+		Name:             fmt.Sprintf("Ubuntu2604Minimal_CVM_SNP_%s_%s", diskMode, vmSize),
+		Description:      fmt.Sprintf("Tests Ubuntu 26.04 minimal on %s with %s, standard node validation, and SEV-SNP security and attestation checks", vmSize, diskMode),
+		Location:         cvmLocation,
+		K8sSystemPoolSKU: cvmSystemPoolSKU,
 		Tags: Tags{
 			CVM:                  true,
 			VMSeriesCoverageTest: true,

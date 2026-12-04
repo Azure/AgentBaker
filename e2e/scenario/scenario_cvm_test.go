@@ -1,6 +1,8 @@
 package scenario
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -8,9 +10,47 @@ import (
 	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
 	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v8"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestCVMSystemPoolIgnoresDefaultVMSKU(t *testing.T) {
+	oldDefault := config.Config.DefaultVMSKU
+	oldVHD, oldRG, oldIdentity := CachedPrepareVHD, CachedEnsureResourceGroup, CachedCreateVMManagedIdentity
+	t.Cleanup(func() {
+		config.Config.DefaultVMSKU = oldDefault
+		CachedPrepareVHD, CachedEnsureResourceGroup, CachedCreateVMManagedIdentity = oldVHD, oldRG, oldIdentity
+	})
+	config.Config.DefaultVMSKU = "Standard_D2ds_v5"
+	CachedPrepareVHD = func(context.Context, GetVHDRequest) (config.VHDResourceID, error) {
+		return "fixture-image", nil
+	}
+	CachedEnsureResourceGroup = func(context.Context, string) (armresources.ResourceGroup, error) {
+		return armresources.ResourceGroup{}, nil
+	}
+	CachedCreateVMManagedIdentity = func(context.Context, string) (string, error) {
+		return "fixture-identity", nil
+	}
+
+	s := newCVMScenario("Standard_DC2ads_v7", false)
+	stop := errors.New("stop before cluster creation")
+	var request ClusterRequest
+	s.Cluster = func(_ context.Context, r ClusterRequest) (*Cluster, error) {
+		request = r
+		return nil, stop
+	}
+	require.ErrorIs(t, runScenario(t.Context(), s.Name, s), stop)
+
+	model := getKubenetClusterModel("cvm-system-pool", request.Location, request.K8sSystemPoolSKU)
+	require.Equal(t, "Standard_D2ds_v6", *model.Properties.AgentPoolProfiles[0].VMSize)
+	previousModel := getKubenetClusterModel("cvm-system-pool", request.Location, config.Config.VMSKU())
+	assert.NotEqual(t, hash(previousModel), hash(model), "a different system-pool SKU must get a separate shared cluster")
+
+	vmss := &armcompute.VirtualMachineScaleSet{}
+	s.VMConfigMutator(vmss)
+	assert.Equal(t, "Standard_DC2ads_v7", *vmss.SKU.Name)
+}
 
 func TestRegisteredCVMScenarios(t *testing.T) {
 	expected := map[string]bool{}
