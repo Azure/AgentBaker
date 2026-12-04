@@ -21,6 +21,7 @@
         "2604minimalgen2CVMcontainerd": true,
         "2604minimalgen2arm64containerd": true,
         "2604minimalgen2containerd": true,
+        "OSGuardV3gen2fipsTL": true,
         "V3": true,
         "V3fips": true,
         "V3gen2": true,
