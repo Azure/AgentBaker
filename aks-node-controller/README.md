@@ -120,7 +120,7 @@ traditional CSE retain their existing shell initialization. The shell artifact i
 still delivered for those paths, older VHDs, and the fallback above; this change
 does not remove it from AgentBaker CustomData. As in the shell, certificates are
 installed first, then repositories are configured, then certificate refresh is
-scheduled.
+scheduled. Legacy Mariner is not supported by this native path.
 
 Regions starting with `ussec` or `usnat` use the legacy certificate endpoint.
 Other regions check WireServer's root-certificate opt-in before downloading root
@@ -160,8 +160,8 @@ block installation.
 
 Eligible nodes require a nonempty region and register a daily 19:00 certificate
 refresh using the running ANC binary, which is the VHD binary because
-initialization runs before hotfix acquisition. Ubuntu, Mariner, and Azure Linux
-use cron; Flatcar and Azure Container Linux use the existing
+initialization runs before hotfix acquisition. Ubuntu and Azure Linux use cron;
+Flatcar and Azure Container Linux use the existing
 `azure-ca-refresh.service` and timer. Existing shell refresh entries are replaced.
 As in the shell, an unreadable crontab is treated as empty. Unexpected read errors
 and cron installation failures are logged without stopping initialization;
@@ -174,8 +174,8 @@ repositories or reinstall its schedule:
 ```
 
 RepoDepot initialization is independent of certificate opt-in and runs only when
-a repository endpoint is configured. Ubuntu sources and Microsoft keyrings,
-Mariner mirrors, and Azure Linux repositories retain their existing roles;
+a repository endpoint is configured. Ubuntu sources, Microsoft keyrings, and
+Azure Linux repositories retain their existing roles;
 immutable Flatcar/ACL images do not configure package repositories. Cache refreshes
 retry up to ten times and report exhausted failures in logs and repository events
 without blocking provisioning, matching the shell's best-effort handling. The
