@@ -14,8 +14,9 @@ Auto-detects what needs a hotfix and generates the version numbers for it:
    selects their write_files entries from parts/linux/cloud-init/nodecustomdata.yml,
    injects entries not already supplied by the scriptless section into
    nodecustomdata.yml, and renders self-contained ANC payloads for Ubuntu and
-   Mariner with AgentBaker's canonical Go-template renderer. Diffing against the
-   frozen baseline keeps both delivery paths cumulative.
+   Mariner with AgentBaker's canonical Go-template renderer. For ANC-enabled
+   VHD bases from 202612.02, scriptless overrides are limited to ACL.
+   Diffing against the frozen baseline keeps both delivery paths cumulative.
 
 3. Writes `scripts_version` for script hotfixes. With --use-anc-for-scripts, also
    writes the `hotfixes` map to activate the embedded ANC payload. Independent ANC
@@ -50,6 +51,7 @@ ANC_DIR = "aks-node-controller/"
 GENERATED_DIR = os.path.join(ANC_DIR, "generated")
 
 VERSION_RE = re.compile(r'^\d{6}\.\d{2}\.\d+$')
+ANC_SCRIPT_MIN_BASE = (202612, 2)
 
 # Marker comments for idempotent injection of the selected script blocks.
 SCRIPTS_BEGIN = "# ---- hotfix-scripts: auto-generated ----"
@@ -218,20 +220,22 @@ def path_changed(base_ref, *paths):
 
 
 def write_hotfix_file(version, scripts_version):
-    """Write resolved hotfix pointers while retaining inherited pointers if idle."""
+    """Update resolved pointers without discarding inherited entries."""
+    if not version and not scripts_version:
+        print(f"No new hotfix version; preserving {TARGET_FILE} if present", file=sys.stderr)
+        return
+
     payload = {}
+    if os.path.exists(TARGET_FILE):
+        with open(TARGET_FILE) as f:
+            payload = json.load(f)
+        if not isinstance(payload, dict) or not isinstance(payload.get("hotfixes", {}), dict):
+            raise GenerationError(f"invalid hotfix pointers in {TARGET_FILE}")
     if version:
         base = ".".join(version.split(".")[:2])
-        payload["hotfixes"] = {base: version}
+        payload.setdefault("hotfixes", {})[base] = version
     if scripts_version:
         payload["scripts_version"] = scripts_version
-
-    if not payload:
-        print(
-            f"No new hotfix version; preserving {TARGET_FILE} if present",
-            file=sys.stderr,
-        )
-        return
 
     with open(TARGET_FILE, "w") as f:
         json.dump(payload, f, indent=4)
@@ -447,7 +451,7 @@ def build_hotfix_template(target_varkeys, traditional_lines):
     return "".join(rendered)
 
 
-def update_nodecustomdata(target_varkeys):
+def update_nodecustomdata(target_varkeys, acl_only=False):
     """Replace the generated script block in the scriptless template section."""
     with open(TEMPLATE) as template_file:
         content = template_file.read()
@@ -493,8 +497,12 @@ def update_nodecustomdata(target_varkeys):
     injected_lines = []
     if selected_blocks:
         injected_lines = ["\n", f"{SCRIPTS_BEGIN}\n"]
+        if acl_only:
+            injected_lines.append("{{if IsACL}}\n")
         for block_lines in selected_blocks:
             injected_lines.extend(block_lines)
+        if acl_only:
+            injected_lines.append("{{end}}\n")
         injected_lines.append(f"{SCRIPTS_END}\n")
 
     with open(TEMPLATE, "w") as template_file:
@@ -598,7 +606,9 @@ def main():
             available_varkeys=available_varkeys,
         )
         write_rendered_payload(changed_varkeys, traditional_lines)
-        update_nodecustomdata(changed_varkeys)
+        month, day, _ = base_version.split(".")
+        acl_only = args.use_anc_for_scripts and (int(month), int(day)) >= ANC_SCRIPT_MIN_BASE
+        update_nodecustomdata(changed_varkeys, acl_only=acl_only)
     except GenerationError as err:
         print(f"ERROR: {err}", file=sys.stderr)
         sys.exit(1)
