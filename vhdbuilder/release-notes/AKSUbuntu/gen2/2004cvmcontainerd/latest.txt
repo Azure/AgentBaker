@@ -1,4 +1,4 @@
-Starting build on  Fri Nov 27 00:28:06 UTC 2026
+Starting build on  Wed Dec 2 00:29:40 UTC 2026
 Components downloaded in this VHD build (some of the below components might get deleted during cluster provisioning if they are not needed):
   - oras version 1.3.6
   - aks-secure-tls-bootstrap-client package version 1.1.6-ubuntu20.04u1 (requested 1.1.6)
@@ -50,69 +50,69 @@ Components installed at node provisioning time (CSE) for supported GPU VM sizes 
   - nvidia-grid-driver=580.178.04-20261006181431
   - bpftrace v0.9.4
 images pre-pulled:
+  - mcr.microsoft.com/containernetworking/azure-ipam:v0.4.0-0
   - mcr.microsoft.com/containernetworking/azure-ipam:v0.3.0
   - mcr.microsoft.com/containernetworking/azure-ipam:v0.2.1
-  - mcr.microsoft.com/containernetworking/azure-ipam:v0.4.0-0
-  - mcr.microsoft.com/oss/v2/kubernetes/pause:3.6
   - mcr.microsoft.com/oss/v2/kubernetes/pause:3.10.2
   - mcr.microsoft.com/containernetworking/azure-cni:v1.7.17-0
-  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.13.1-33
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.8-261006
-  - mcr.microsoft.com/containernetworking/azure-cni:v1.6.44-0
-  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.3-27
-  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.7-6
-  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.12.1-36
+  - mcr.microsoft.com/oss/v2/kubernetes/pause:3.6
   - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.11.3-41
-  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/addon-resizer:v1.8.23-37
+  - mcr.microsoft.com/containernetworking/azure-cni:v1.6.44-0
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.8-261006
+  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.12.1-36
+  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.13.1-33
   - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.6-260811
+  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.7-6
+  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.3-27
   - mcr.microsoft.com/containernetworking/v2/azure-cni:v1.8.13
-  - mcr.microsoft.com/containernetworking/v2/azure-cns:v1.8.13
+  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/addon-resizer:v1.8.23-37
   - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.20.2-261006
+  - mcr.microsoft.com/containernetworking/v2/azure-cns:v1.8.13
   - mcr.microsoft.com/containernetworking/azure-cns:v1.7.17-0
-  - mcr.microsoft.com/containernetworking/azure-cns:v1.6.44-0
   - mcr.microsoft.com/containernetworking/azure-npm:v1.6.42
   - mcr.microsoft.com/containernetworking/cilium-log-collector:v0.0.2-0
+  - mcr.microsoft.com/containernetworking/azure-cns:v1.6.44-0
+  - mcr.microsoft.com/azuremonitor/containerinsights/ciprod:3.8.0-ci-prod-09-03-2026-fd42f68c
   - mcr.microsoft.com/containernetworking/azure-iptables-monitor:v0.0.5-0
   - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b
-  - mcr.microsoft.com/azuremonitor/containerinsights/ciprod:3.8.0-ci-prod-09-03-2026-fd42f68c
-  - mcr.microsoft.com/oss/v2/kubernetes/kube-state-metrics:v2.15.0-4
-  - mcr.microsoft.com/oss/v2/azure/secrets-store/provider-azure:v1.8.2-19
   - mcr.microsoft.com/oss/v2/kubernetes/apiserver-network-proxy/agent:v0.32.1-11
+  - mcr.microsoft.com/oss/v2/azure/secrets-store/provider-azure:v1.8.2-19
+  - mcr.microsoft.com/oss/v2/kubernetes/kube-state-metrics:v2.15.0-4
   - mcr.microsoft.com/oss/v2/kubernetes-csi/secrets-store/driver:v1.5.7-9
   - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.33.20-2
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.34.16-2
-  - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-17
-  - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-16
   - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.8.11-34
+  - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-16
+  - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-17
   - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b-targetallocator
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.36.8-2
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.37.1-1
-  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.9.0-29
   - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.35.11-2
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azuredisk-csi:v1.34.5
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.36.8-2
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.34.16-2
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.37.1-1
+  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.9.0-29
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azuredisk-csi:v1.33.11
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.9
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.8
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.6
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/livenessprobe:v2.20.0-9
-  - mcr.microsoft.com/oss/v2/kubernetes/windows-gmsa-webhook:v0.14.1
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/csi-node-driver-registrar:v2.18.0-9
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.20.2-261006
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.6-260811
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.10
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.7
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.26.16
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.7
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.27.9
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.26.15
-  - mcr.microsoft.com/aks/aks-node-ca-watcher:master.261029.1
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.10
+  - mcr.microsoft.com/oss/v2/kubernetes/windows-gmsa-webhook:v0.14.1
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.6-260811
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.20.2-261006
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/livenessprobe:v2.20.0-9
   - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.11-5
   - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.33.13-11
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/csi-node-driver-registrar:v2.18.0-9
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.7
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.9
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.26.15
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.8
   - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.27.8
   - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.8-261006
-  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.36.4-4
-  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.35.8-4
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.27.9
+  - mcr.microsoft.com/aks/aks-node-ca-watcher:master.261029.1
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.26.16
   - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b-cfg
+  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.35.8-4
+  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.36.4-4
   - bcc-tools
   - libbcc-examples
 Successfully copied coredns binary of v1.14.7-6
@@ -121,10 +121,10 @@ kubelet/kubectl downloaded:
 -rwxr-xr-x 1 root root 60395704 May 27  2026 /opt/bin/kubectl-1.33.12
 -rwxr-xr-x 1 root root 82022692 Jun 26 00:26 /opt/bin/kubelet-1.33.13
 -rwxr-xr-x 1 root root 60444856 Jun 26 00:26 /opt/bin/kubectl-1.33.13
--rwxr-xr-x 1 root root 61647616 Nov 27 00:35 /opt/bin/kubelet-1.34.12
--rwxr-xr-x 1 root root 61647616 Nov 27 00:35 /opt/bin/kubelet-1.34.11
--rwxr-xr-x 1 root root 80042040 Nov 27 00:35 /opt/bin/kubectl-1.34.12
--rwxr-xr-x 1 root root 80037944 Nov 27 00:35 /opt/bin/kubectl-1.34.11
+-rwxr-xr-x 1 root root 61647616 Dec  2 00:36 /opt/bin/kubelet-1.34.12
+-rwxr-xr-x 1 root root 61647616 Dec  2 00:36 /opt/bin/kubelet-1.34.11
+-rwxr-xr-x 1 root root 80042040 Dec  2 00:36 /opt/bin/kubectl-1.34.12
+-rwxr-xr-x 1 root root 80037944 Dec  2 00:37 /opt/bin/kubectl-1.34.11
 === Installed Packages Begin
 Listing...
 accountsservice/now 0.6.55-0ubuntu12~20.04.7+esm1 amd64 [installed,local]
@@ -162,7 +162,7 @@ busybox-initramfs/focal-updates,focal-security,now 1:1.30.1-4ubuntu6.5 amd64 [in
 busybox-static/focal-updates,focal-security,now 1:1.30.1-4ubuntu6.5 amd64 [installed]
 byobu/focal,now 5.133-0ubuntu1 all [installed]
 bzip2/now 1.0.8-2ubuntu0.1~esm1 amd64 [installed,local]
-ca-certificates/now 20240203~20.04.2ubuntu0.1~esm3 all [installed,local]
+ca-certificates/now 20240203~20.04.2ubuntu0.1~esm4 all [installed,local]
 ceph-common/now 15.2.17-0ubuntu0.20.04.6+esm2 amd64 [installed,local]
 cgroup-lite/focal,now 1.15 all [installed]
 chrony/focal-updates,focal-security,now 3.5-6ubuntu6.2 amd64 [installed]
@@ -319,10 +319,10 @@ libboost-thread1.71.0/focal,now 1.71.0-6ubuntu6 amd64 [installed,automatic]
 libbrotli1/now 1.0.7-6ubuntu0.1+esm1 amd64 [installed,local]
 libbsd0/focal,now 0.10.0-1 amd64 [installed,automatic]
 libbz2-1.0/now 1.0.8-2ubuntu0.1~esm1 amd64 [installed,local]
-libc-bin/now 2.31-0ubuntu9.18+esm1 amd64 [installed,local]
-libc-dev-bin/now 2.31-0ubuntu9.18+esm1 amd64 [installed,local]
-libc6-dev/now 2.31-0ubuntu9.18+esm1 amd64 [installed,local]
-libc6/now 2.31-0ubuntu9.18+esm1 amd64 [installed,local]
+libc-bin/now 2.31-0ubuntu9.18+esm2 amd64 [installed,local]
+libc-dev-bin/now 2.31-0ubuntu9.18+esm2 amd64 [installed,local]
+libc6-dev/now 2.31-0ubuntu9.18+esm2 amd64 [installed,local]
+libc6/now 2.31-0ubuntu9.18+esm2 amd64 [installed,local]
 libcanberra0/focal,now 0.30-7ubuntu1 amd64 [installed,automatic]
 libcap-ng0/focal,now 0.7.9-2.1build1 amd64 [installed,automatic]
 libcap2-bin/now 1:2.32-1ubuntu0.2+esm1 amd64 [installed,local]
@@ -355,7 +355,7 @@ libefiboot1/focal-updates,now 37-2ubuntu2.2 amd64 [installed,automatic]
 libefivar1/focal-updates,now 37-2ubuntu2.2 amd64 [installed,automatic]
 libelf1/focal-updates,focal-security,now 0.176-1.1ubuntu0.1 amd64 [installed,automatic]
 libestr0/focal,now 0.1.10-2.1 amd64 [installed,automatic]
-libevent-2.1-7/now 2.1.11-stable-1ubuntu0.1~esm2 amd64 [installed,local]
+libevent-2.1-7/now 2.1.11-stable-1ubuntu0.1~esm3 amd64 [installed,local]
 libexpat1/now 2.2.9-1ubuntu0.8+esm3 amd64 [installed,local]
 libext2fs2/focal-updates,now 1.45.5-2ubuntu1.2 amd64 [installed,automatic]
 libfastjson4/focal,now 0.99.8-2 amd64 [installed,automatic]
@@ -465,19 +465,19 @@ libnpth0/focal,now 1.6-1 amd64 [installed,automatic]
 libnspr4/focal-updates,focal-security,now 2:4.35-0ubuntu0.20.04.1 amd64 [installed,automatic]
 libnss-systemd/now 245.4-4ubuntu3.24+esm7 amd64 [installed,local]
 libnss3/now 2:3.98-0ubuntu0.20.04.2+esm2 amd64 [installed,local]
-libntfs-3g883/focal-updates,focal-security,now 1:2017.3.23AR.3-3ubuntu1.3 amd64 [installed,automatic]
+libntfs-3g883/now 1:2017.3.23AR.3-3ubuntu1.3+esm1 amd64 [installed,local]
 libnuma1/focal,now 2.0.12-1 amd64 [installed,automatic]
 liboath0/focal,now 2.6.1-1.3 amd64 [installed,automatic]
 libogg0/focal,now 1.3.4-0ubuntu1 amd64 [installed,automatic]
 libonig5/focal,focal-updates,now 6.9.4-1 amd64 [installed,automatic]
 libp11-kit0/now 0.23.20-1ubuntu0.1+esm1 amd64 [installed,local]
 libpam-cap/now 1:2.32-1ubuntu0.2+esm1 amd64 [installed,local]
-libpam-modules-bin/now 1.3.1-5ubuntu4.7+esm1 amd64 [installed,local]
-libpam-modules/now 1.3.1-5ubuntu4.7+esm1 amd64 [installed,local]
+libpam-modules-bin/now 1.3.1-5ubuntu4.7+esm2 amd64 [installed,local]
+libpam-modules/now 1.3.1-5ubuntu4.7+esm2 amd64 [installed,local]
 libpam-pwquality/focal,now 1.4.2-1build1 amd64 [installed]
-libpam-runtime/now 1.3.1-5ubuntu4.7+esm1 all [installed,local]
+libpam-runtime/now 1.3.1-5ubuntu4.7+esm2 all [installed,local]
 libpam-systemd/now 245.4-4ubuntu3.24+esm7 amd64 [installed,local]
-libpam0g/now 1.3.1-5ubuntu4.7+esm1 amd64 [installed,local]
+libpam0g/now 1.3.1-5ubuntu4.7+esm2 amd64 [installed,local]
 libparted-fs-resize0/focal-updates,now 3.3-4ubuntu0.20.04.1 amd64 [installed,automatic]
 libparted2/focal-updates,now 3.3-4ubuntu0.20.04.1 amd64 [installed,automatic]
 libpcap0.8/now 1.9.1-3ubuntu1.20.04.1+esm1 amd64 [installed,local]
@@ -515,9 +515,9 @@ libreadline5/focal,now 5.2+dfsg-3build3 amd64 [installed,automatic]
 libreadline8/focal,now 8.0-4 amd64 [installed,automatic]
 libroken18-heimdal/focal-updates,focal-security,now 7.7.0+dfsg-1ubuntu1.4 amd64 [installed,automatic]
 librtmp1/focal,now 2.4+20151223.gitfa8646d.1-2build1 amd64 [installed,automatic]
-libsasl2-2/focal-updates,focal-security,now 2.1.27+dfsg-2ubuntu0.1 amd64 [installed,automatic]
-libsasl2-modules-db/focal-updates,focal-security,now 2.1.27+dfsg-2ubuntu0.1 amd64 [installed,automatic]
-libsasl2-modules/focal-updates,focal-security,now 2.1.27+dfsg-2ubuntu0.1 amd64 [installed,automatic]
+libsasl2-2/now 2.1.27+dfsg-2ubuntu0.1+esm1 amd64 [installed,local]
+libsasl2-modules-db/now 2.1.27+dfsg-2ubuntu0.1+esm1 amd64 [installed,local]
+libsasl2-modules/now 2.1.27+dfsg-2ubuntu0.1+esm1 amd64 [installed,local]
 libseccomp2/focal-updates,focal-security,now 2.5.1-1ubuntu1~20.04.2 amd64 [installed,automatic]
 libselinux1/focal,now 3.0-1build2 amd64 [installed,automatic]
 libsemanage-common/focal,now 3.0-1build2 all [installed,automatic]
@@ -601,7 +601,7 @@ linux-modules-extra-5.15.0-1126-azure-fde/now 5.15.0-1126.135~20.04.1 amd64 [ins
 linux-tools-5.15.0-1126-azure-fde/now 5.15.0-1126.135~20.04.1 amd64 [installed,local]
 linux-tools-azure-fde/now 5.15.0.1126.135~20.04.1 amd64 [installed,local]
 linux-tools-common/now 5.4.0-247.267 all [installed,local]
-locales/now 2.31-0ubuntu9.18+esm1 all [installed,local]
+locales/now 2.31-0ubuntu9.18+esm2 all [installed,local]
 login/focal-updates,focal-security,now 1:4.8.1-1ubuntu5.20.04.5 amd64 [installed,automatic]
 logrotate/focal,now 3.14.0-4ubuntu3 amd64 [installed]
 logsave/focal-updates,now 1.45.5-2ubuntu1.2 amd64 [installed,automatic]
@@ -640,7 +640,7 @@ nftables/focal,now 0.9.3-2 amd64 [installed]
 node-exporter-kubernetes/focal,now 1.12.1-ubuntu20.04u16 amd64 [installed,upgradable to: 1.13.1-ubuntu20.04u2]
 node-problem-detector-aks-config/focal,now 1.0.0-ubuntu20.04u3 amd64 [installed]
 node-problem-detector-kubernetes/focal,now 0.8.25-ubuntu20.04u31 amd64 [installed]
-ntfs-3g/focal-updates,focal-security,now 1:2017.3.23AR.3-3ubuntu1.3 amd64 [installed]
+ntfs-3g/now 1:2017.3.23AR.3-3ubuntu1.3+esm1 amd64 [installed,local]
 nullboot/focal-updates,now 0.4.0-0ubuntu0.20.04.1 amd64 [installed]
 nvme-cli/focal-updates,now 1.9-1ubuntu0.2 amd64 [installed]
 open-iscsi/focal-updates,now 2.0.874-7.1ubuntu6.5 amd64 [installed]
@@ -820,7 +820,7 @@ xfsprogs/focal-updates,now 5.3.0-1ubuntu2.1 amd64 [installed]
 xkb-data/focal,now 2.29-2 all [installed,automatic]
 xxd/now 2:8.1.2269-1ubuntu5.32+esm13 amd64 [installed,local]
 xz-utils/now 5.2.4-1ubuntu1.1+esm2 amd64 [installed,local]
-zip/focal,now 3.0-11build1 amd64 [installed]
+zip/now 3.0-11ubuntu0.20.04.1~esm1 amd64 [installed,local]
 zlib1g/focal-updates,focal-security,now 1:1.2.11.dfsg-2ubuntu1.5 amd64 [installed,automatic]
 === Installed Packages End
 Disk usage:
@@ -854,10 +854,10 @@ BootOrder: 0001
 Boot0001* Ubuntu with kernel 5.15.0-1126-azure-fde	HD(15,GPT,172f4ca2-adb2-47ff-9bcf-a201999d528c,0x2800,0x200000)/File(FIuntu\shimx64.efi)\.k.e.r.n.e.l...e.f.i.-.5...1.5...0.-.1.1.2.6.-.a.z.u.r.e.-.f.d.e...
 Using kernel:
 Linux version 5.15.0-1126-azure-fde (buildd@lcy02-amd64-002) (gcc (Ubuntu 9.4.0-1ubuntu1~20.04.3) 9.4.0, GNU ld (GNU Binutils for Ubuntu) 2.34) #135~20.04.1-Ubuntu SMP Tue Nov 17 00:31:08 UTC 2026
-Install completed successfully on  Fri Nov 27 00:41:55 UTC 2026
-VSTS Build NUMBER: 20261127.1_main_193427427
-VSTS Build ID: 193427427
-Commit: 774c08579b9644e87b5f1482676f7903d67059d6
+Install completed successfully on  Wed Dec 2 00:43:15 UTC 2026
+VSTS Build NUMBER: 20261202.1_main_194086344
+VSTS Build ID: 194086344
+Commit: 2f2df7997d1cc228e0d447d704e69b63f8148502
 Ubuntu version: 20.04
 Hyperv generation: V2
 Feature flags: cvm
