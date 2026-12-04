@@ -62,7 +62,7 @@ func uploadSSHScript(ctx context.Context, client *ssh.Client, command string, is
 		uploadCommand = fmt.Sprintf("umask 077; set -C; cat > %s", remotePath)
 	}
 
-	copyCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	copyCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	stop := context.AfterFunc(copyCtx, func() { _ = client.Close() })
 	defer func() {
