@@ -956,6 +956,43 @@ logs_to_events() {
     fi
 }
 
+prepullImages() (
+    set +x
+    if [ "${ANC_IMAGE_CACHE_MODE:-}" != "json" ] && [ "${ANC_IMAGE_CACHE_MODE:-}" != "nbc" ]; then
+        return 0
+    fi
+    local image_cache_anc="${ANC_SELECTED_BIN_PATH:-/opt/azure/containers/aks-node-controller}"
+    local variable
+    local -a environment=()
+    export ANC_IMAGE_CACHE_MODE ANC_IMAGE_CACHE_INPUT
+    # Forward only bootstrap/runtime context, not CSE secrets or its invocation identity.
+    for variable in ANC_IMAGE_CACHE_MODE ANC_IMAGE_CACHE_INPUT \
+        HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy \
+        SSL_CERT_FILE SSL_CERT_DIR CONTAINERD_SOCKET CONTAINERD_NAMESPACE; do
+        if printenv "$variable" > /dev/null; then
+            environment+=("--setenv=$variable")
+        fi
+    done
+    echo "Default scriptless image prefetch; requesting imageCache/image-cache"
+    # A separate service survives CSE exit; wait only for exec, never for image pulls.
+    # Finish readiness waiting before the outer launch deadline; no queued dependency can start later.
+    if timeout --signal=TERM --kill-after=2s 15s systemd-run \
+        --unit=aks-image-prefetch --property=Type=exec \
+        "--property=ExecStartPre=/usr/bin/timeout --kill-after=1s 12s /bin/sh -c 'until systemctl is-active --quiet containerd.service; do systemctl is-failed --quiet containerd.service && exit 1; sleep 0.1; done'" \
+        "--property=ExecStopPost=${image_cache_anc} image-cache-unit-status" \
+        --property=RuntimeMaxSec=330 --property=TimeoutStartSec=15 \
+        --property=TimeoutStopSec=10 --property=KillMode=control-group \
+        --property=UMask=0077 "${environment[@]}" \
+        "${image_cache_anc}" prepull-images --source image-cache; then
+        logs_to_events "AKS.CSE.prepullImages.launchSucceeded" \
+            echo "ANC async image pre-pull launched; outcome is in image-cache-status.json" || true
+    else
+        local launch_exit_code=$?
+        logs_to_events "AKS.CSE.prepullImages.launchFailed" \
+            echo "ANC async image pre-pull launch failed or timed out (exit ${launch_exit_code}); continuing (fail-open)" || true
+    fi
+)
+
 # Cache file for IMDS instance metadata to avoid redundant network calls.
 # The IMDS endpoint provides VM metadata that doesn't change during provisioning,
 # so we can safely cache it for the duration of CSE execution.
