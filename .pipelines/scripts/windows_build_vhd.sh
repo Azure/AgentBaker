@@ -89,6 +89,40 @@ configure_windows_build_mode() {
   echo "##vso[task.setvariable variable=DRY_RUN]${DRY_RUN}"
 }
 
+# Packer's WinRM file upload sends about 6 KB per command. The aks-node-controller binary took
+# 15+ minutes and failed intermittently, so stage it in blob storage like vhd-scanning.sh does
+# for Linux, and let the build VM download it with its managed identity.
+# Uses CLASSIC_BLOB or BLOB_STORAGE_NAME, BUILD_ID, WINDOWS_SKU.
+# Sets ANC_STORAGE_ACCOUNT_NAME, ANC_BLOB_NAME, AKS_NODE_CONTROLLER_URL.
+ANC_CONTAINER_NAME="vhd-scans"
+ANC_LOCAL_PATH="aks-node-controller/bin/aks-node-controller-windows-amd64.exe"
+stage_aks_node_controller() {
+  local blob_url_regex='^https://[^/]+\.blob\.core\.windows\.net/vhds?$'
+  # shellcheck disable=SC3010
+  if [[ "${CLASSIC_BLOB:-}" =~ $blob_url_regex ]]; then
+    ANC_STORAGE_ACCOUNT_NAME="${CLASSIC_BLOB#https://}"
+    ANC_STORAGE_ACCOUNT_NAME="${ANC_STORAGE_ACCOUNT_NAME%%.*}"
+  elif [ -n "${BLOB_STORAGE_NAME:-}" ]; then
+    ANC_STORAGE_ACCOUNT_NAME="${BLOB_STORAGE_NAME}"
+  else
+    echo "##vso[task.logissue type=error]Set the CLASSIC_BLOB or BLOB_STORAGE_NAME pipeline variable to stage aks-node-controller for the VHD build VM."
+    return 1
+  fi
+
+  ANC_BLOB_NAME="aks-node-controller-${BUILD_ID}-${WINDOWS_SKU}.exe"
+  echo "Uploading ${ANC_LOCAL_PATH} to ${ANC_STORAGE_ACCOUNT_NAME}/${ANC_CONTAINER_NAME}/${ANC_BLOB_NAME}"
+  az storage blob upload --account-name "${ANC_STORAGE_ACCOUNT_NAME}" --container-name "${ANC_CONTAINER_NAME}" \
+    --name "${ANC_BLOB_NAME}" --file "${ANC_LOCAL_PATH}" --overwrite --auth-mode login --only-show-errors
+  export AKS_NODE_CONTROLLER_URL="https://${ANC_STORAGE_ACCOUNT_NAME}.blob.core.windows.net/${ANC_CONTAINER_NAME}/${ANC_BLOB_NAME}"
+}
+
+delete_staged_aks_node_controller() {
+  if [ -n "${ANC_BLOB_NAME:-}" ]; then
+    az storage blob delete --account-name "${ANC_STORAGE_ACCOUNT_NAME}" --container-name "${ANC_CONTAINER_NAME}" \
+      --name "${ANC_BLOB_NAME}" --auth-mode login --only-show-errors || echo "Failed to delete staged blob ${ANC_BLOB_NAME}"
+  fi
+}
+
 configure_windows_build_mode
 
 export MODE="windowsVhdMode"
@@ -134,6 +168,9 @@ echo "Modified SIG_IMAGE_NAME: ${SIG_IMAGE_NAME}"
 echo "Modified SIG_GALLERY_NAME: ${SIG_GALLERY_NAME}"
 echo "Set build date to $BUILD_DATE"
 echo "Use CSE pacakge at URI: ${WINDOWS_CSE_PACKAGE_URI}"
+
+trap delete_staged_aks_node_controller EXIT
+stage_aks_node_controller
 
 # Finally, we invoke packer to build the VHD.
 packer init ./vhdbuilder/packer/packer-plugin.pkr.hcl
