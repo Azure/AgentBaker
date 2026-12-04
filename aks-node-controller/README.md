@@ -278,6 +278,7 @@ the steps below in order, and stops at the first failed step.
 | ACL only: restore the UKI `firstboot.addon.efi` and create `/boot/flatcar/first_boot`, so clones run Ignition | yes | yes |
 | `waagent -force -deprovision+user` | yes | no |
 | Install the downloaded WALinuxAgent | yes | no |
+| Sanitize authentication/system logs, login history, and persistent journals | yes | no |
 | `sync` | yes | yes |
 
 - **Image mode** (no flag) is for Packer and Azure Image Builder builds. Packer runs
@@ -292,8 +293,8 @@ the steps below in order, and stops at the first failed step.
   the agent. It keeps `/var/lib/waagent/provisioned`: on a clone, the agent detects the
   changed VM ID and cleans its own state.
 
-Both modes keep basePrep outputs, so clones skip basePrep. The command writes logs only
-to stderr, so no log file goes into the image.
+Both modes keep basePrep outputs, so clones skip basePrep. The command writes its own
+logs only to stderr.
 
 ### Provisioning script hotfix payloads
 
