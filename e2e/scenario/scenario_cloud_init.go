@@ -179,6 +179,8 @@ if sudo crontab -l 2>/dev/null | grep -q refresh-cloud-certificates; then exit 1
 `, 0, "opt-out must skip certificates and scheduling without skipping RepoDepot")
 		return optOutErr
 	}
+	// WireServer can serve expired CA certificates, which the legacy script also installs as-is,
+	// so check trust-bundle membership without the validity period.
 	_, err = execScriptOnVMForScenarioValidateExitCode(ctx, s, `sudo bash -s <<'CLOUD_TRUST_VALIDATION'
 set -euo pipefail
 bundle=/etc/ssl/certs/ca-certificates.crt
@@ -186,7 +188,7 @@ if [ -e /etc/pki/tls/certs/ca-bundle.crt ]; then bundle=/etc/pki/tls/certs/ca-bu
 count=0
 for certificate in /root/AzureCACertificates/*.crt; do
     test -f "$certificate"
-    openssl verify -partial_chain -CAfile "$bundle" "$certificate"
+    openssl verify -no_check_time -partial_chain -CAfile "$bundle" "$certificate"
     count=$((count + 1))
 done
 test "$count" -gt 0
@@ -214,12 +216,12 @@ sudo grep -Fq 'Early cloud initialization command completed' %[6]s
 	// init-cloud runs the shell once from the VHD binary, and provisioning skips it.
 	// Initialization calls have no arguments; cron refreshes do. The VHD binary's path
 	// is a prefix of the hotfix path, so it must end its ancestry token.
+	// Provisioning deletes its inputs after success, so its log proves both were present.
 	return script + fmt.Sprintf(`test "$(sudo grep -c '^|' %[1]s)" = 1
 sudo grep -Eq '^[|].* %[2]s( |$)' %[1]s
 if sudo grep -q '^|.*%[3]s' %[1]s; then exit 1; fi
-sudo test -s /opt/azure/containers/aks-node-controller-nbc-cmd.sh
-sudo test -s /opt/azure/containers/aks-node-controller-config.json
-`, cloudInitLegacyLog, cloudInitANCPath, cloudInitHotfixPath)
+sudo grep -Fq 'ProvisionConfig and NBCCmd both provided' %[4]s
+`, cloudInitLegacyLog, cloudInitANCPath, cloudInitHotfixPath, ancLogPath)
 }
 
 func validateCloudInitializationRefresh(ctx context.Context, s *Scenario) error {

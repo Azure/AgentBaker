@@ -34,7 +34,9 @@ type RepositoryProxy struct {
 }
 
 func NewRepositoryProxy() *RepositoryProxy {
-	ubuntu := &url.URL{Scheme: repositoryHTTPScheme, Host: "archive.ubuntu.com", Path: ubuntuPrefix}
+	// Azure VMs use this mirror by default, and the E2E egress firewall allows it only
+	// over HTTP. apt still verifies the vendor-signed metadata.
+	ubuntu := &url.URL{Scheme: "http", Host: "azure.archive.ubuntu.com", Path: ubuntuPrefix}
 	if runtime.GOARCH == "arm64" {
 		ubuntu = &url.URL{Scheme: repositoryHTTPScheme, Host: "ports.ubuntu.com", Path: "/ubuntu-ports"}
 	}
