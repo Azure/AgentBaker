@@ -962,6 +962,24 @@ func ValidateFileHasContent(ctx context.Context, s *Scenario, fileName string, c
 	return fmt.Errorf("expected file %s to have contents %q, but it does not. It had contents %s", fileName, contents, actualContents)
 }
 
+// validateFileHasAnyContent passes the test if the specified file contains at least one of the specified contents.
+func validateFileHasAnyContent(ctx context.Context, s *Scenario, fileName string, contents ...string) error {
+	for _, content := range contents {
+		hasContent, err := fileHasContent(ctx, s, fileName, content)
+		if err != nil {
+			return fmt.Errorf("check whether file %s has contents %q: %w", fileName, content, err)
+		}
+		if hasContent {
+			return nil
+		}
+	}
+	actualContents, err := getFileContent(ctx, s, fileName)
+	if err != nil {
+		return fmt.Errorf("expected file %s to have any of contents %q. Could not determine actual contents due to %w", fileName, contents, err)
+	}
+	return fmt.Errorf("expected file %s to have any of contents %q, but it does not. It had contents %s", fileName, contents, actualContents)
+}
+
 func ValidateKubeletEventBurst(ctx context.Context, s *Scenario, expected int32) error {
 	content, err := getFileContent(ctx, s, "/etc/default/kubeletconfig.json")
 	if err != nil {
@@ -5126,15 +5144,20 @@ func validateDRAMIGAllocation(claim *resourcev1.ResourceClaim, resourceSlices *r
 
 // ValidateRCV1PCertMode validates that the rcv1p certificate endpoint mode was used during
 // Linux node provisioning, certificates were downloaded and installed, and a refresh task was scheduled.
+// Nodes initialize the cloud with either init-aks-cloud.sh or aks-node-controller's native
+// implementation, which log and schedule refresh differently, so the checks accept either one.
 func ValidateRCV1PCertMode(ctx context.Context, s *Scenario) error {
 	var errs []error
 	errs = append(errs,
 		// Validate the provisioning log shows rcv1p mode was selected
-		ValidateFileHasContent(ctx, s, "/var/log/azure/cluster-provision.log",
-			"Using custom cloud certificate endpoint mode: rcv1p"),
-		// Validate the subscription is opted in for root certs
-		ValidateFileHasContent(ctx, s, "/var/log/azure/cluster-provision.log",
-			"IsOptedInForRootCerts=true"),
+		validateFileHasAnyContent(ctx, s, "/var/log/azure/cluster-provision.log",
+			"Using custom cloud certificate endpoint mode: rcv1p",
+			`selecting Azure cloud certificate endpoint","legacy":false`),
+		// Validate the subscription is opted in for root certs.
+		// aks-node-controller installs rcv1p certificates only after wireserver reports the opt-in.
+		validateFileHasAnyContent(ctx, s, "/var/log/azure/cluster-provision.log",
+			"IsOptedInForRootCerts=true",
+			"installed Azure cloud CA certificates"),
 		// Validate certificates were downloaded
 		ValidateNonEmptyDirectory(ctx, s, "/root/AzureCACertificates"),
 	)
@@ -5157,14 +5180,17 @@ func ValidateRCV1PCertMode(ctx context.Context, s *Scenario) error {
 		}
 	} else {
 		// Ubuntu, Mariner, AzureLinux use cron
-		if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
-			"sudo crontab -l 2>/dev/null | grep -q ca-refresh",
-			0, "expected ca-refresh cron entry"); err != nil {
-			errs = append(errs, fmt.Errorf("check ca-refresh cron entry: %w", err))
+		if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, rcv1pRefreshCronCheck,
+			0, "expected certificate refresh cron entry"); err != nil {
+			errs = append(errs, fmt.Errorf("check certificate refresh cron entry: %w", err))
 		}
 	}
 	return errors.Join(errs...)
 }
+
+// rcv1pRefreshCronCheck succeeds when root's crontab has the certificate refresh entry of
+// init-aks-cloud.sh (ca-refresh) or aks-node-controller (refresh-cloud-certificates).
+const rcv1pRefreshCronCheck = "sudo crontab -l 2>/dev/null | grep -qE 'ca-refresh|refresh-cloud-certificates'"
 
 // rcv1pTrustStoreDir returns the OS trust store directory for the given scenario's distro.
 func rcv1pTrustStoreDir(s *Scenario) string {
@@ -5222,15 +5248,18 @@ func ValidateRCV1PCertModeWindows(ctx context.Context, s *Scenario) error {
 // ValidateRCV1PNotOptedIn validates that when the VM does NOT have the opt-in tag,
 // wireserver returns IsOptedInForRootCerts=false and no certificates are installed,
 // even in the RCV1P subscription with PlatformSettingsOverride registered.
+// Like ValidateRCV1PCertMode, the checks accept init-aks-cloud.sh or aks-node-controller output.
 func ValidateRCV1PNotOptedIn(ctx context.Context, s *Scenario) error {
 	var errs []error
 	errs = append(errs,
 		// Validate the provisioning log shows rcv1p mode was selected
-		ValidateFileHasContent(ctx, s, "/var/log/azure/cluster-provision.log",
-			"Using custom cloud certificate endpoint mode: rcv1p"),
+		validateFileHasAnyContent(ctx, s, "/var/log/azure/cluster-provision.log",
+			"Using custom cloud certificate endpoint mode: rcv1p",
+			`selecting Azure cloud certificate endpoint","legacy":false`),
 		// Validate wireserver reported not opted in
-		ValidateFileHasContent(ctx, s, "/var/log/azure/cluster-provision.log",
-			"Skipping custom cloud root cert installation because IsOptedInForRootCerts is not true"),
+		validateFileHasAnyContent(ctx, s, "/var/log/azure/cluster-provision.log",
+			"Skipping custom cloud root cert installation because IsOptedInForRootCerts is not true",
+			"Azure cloud root certificates are not opted in, skipping certificate installation"),
 		// Validate no certificates were downloaded
 		ValidateEmptyDirectory(ctx, s, "/root/AzureCACertificates"),
 	)
@@ -5245,10 +5274,9 @@ func ValidateRCV1PNotOptedIn(ctx context.Context, s *Scenario) error {
 		}
 	} else {
 		// Ubuntu, Mariner, AzureLinux use cron.
-		if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
-			"sudo crontab -l 2>/dev/null | grep -q ca-refresh",
-			1, "expected no ca-refresh cron entry when not opted in"); err != nil {
-			errs = append(errs, fmt.Errorf("check that no ca-refresh cron entry exists: %w", err))
+		if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, rcv1pRefreshCronCheck,
+			1, "expected no certificate refresh cron entry when not opted in"); err != nil {
+			errs = append(errs, fmt.Errorf("check that no certificate refresh cron entry exists: %w", err))
 		}
 	}
 	return errors.Join(errs...)
