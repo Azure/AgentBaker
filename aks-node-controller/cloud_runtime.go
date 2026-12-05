@@ -21,10 +21,9 @@ import (
 
 const cloudResponseLimit = 8 << 20
 
-const (
-	cloudCommandTimeout   = 2 * time.Minute
-	cloudCommandWaitDelay = 5 * time.Second
-)
+var cloudCommandTimeout = 2 * time.Minute
+
+const cloudCommandWaitDelay = 5 * time.Second
 
 type cloudPlatform struct {
 	ID, Version, Codename string
@@ -137,11 +136,16 @@ func (c *cloudInitializer) withEvent(task string, action func() error) error {
 }
 
 func (c *cloudInitializer) command(ctx context.Context, input []byte, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, cloudCommandTimeout)
+	defer cancel()
+	return c.commandWithCallerDeadline(ctx, input, name, args...)
+}
+
+// commandWithCallerDeadline runs a command bounded only by ctx, without cloudCommandTimeout.
+func (c *cloudInitializer) commandWithCallerDeadline(ctx context.Context, input []byte, name string, args ...string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, cloudCommandTimeout)
-	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	configureCloudCommandCancellation(cmd)
 	// A descendant that survives cancellation can still hold an output pipe open.
