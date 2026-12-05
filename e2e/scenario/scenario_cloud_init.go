@@ -266,7 +266,7 @@ func validateCloudInitializationRefresh(ctx context.Context, s *Scenario, locati
 		cronFile = "/var/spool/cron/root"
 		keyFiles = "/etc/pki/rpm-gpg/MICROSOFT-RPM-GPG-KEY"
 	}
-	expected := "0 19 * * * " + strconv.Quote(cloudInitANCPath) +
+	expected := "0 19 * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " + strconv.Quote(cloudInitANCPath) +
 		" refresh-cloud-certificates --location " + strconv.Quote(strings.ToLower(location))
 	script := fmt.Sprintf(`set -euo pipefail
 before="$(sudo find %[1]s -maxdepth 1 -type f -exec sha256sum {} + | sort)"
