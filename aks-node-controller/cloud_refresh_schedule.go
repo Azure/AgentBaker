@@ -93,7 +93,8 @@ func (c *cloudInitializer) installCronRefresh(ctx context.Context, command strin
 		}
 		lines = append(lines, line)
 	}
-	lines = append(lines, "0 19 * * * "+command)
+	// Cron starts jobs with PATH=/usr/bin:/bin, which omits update-ca-certificates in /usr/sbin.
+	lines = append(lines, "0 19 * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "+command)
 	_, err = c.command(ctx, []byte(strings.Join(lines, "\n")+"\n"), "crontab", "-")
 	if err != nil {
 		if contextErr := ctx.Err(); contextErr != nil {
