@@ -567,28 +567,34 @@ EOF
             The variable GRID_CALLED should not equal "true"
         End
 
-        It 'selects the newest HWE OpenRM package for GB200'
+        Parameters
+            "GB200 on R580"      "Standard_ND128isr_NDR_GB200_v6" "580.159.04" "nvidia-imex-580.159.04"
+            "Vera Rubin on R620" "Standard_ND168isr_VR_NVL72_v7"  "620.70.10"  "nvidia-imex-direct"
+        End
+
+        It "selects the newest HWE OpenRM and IMEX packages for $1"
             OS_VERSION="3.0"
             NVIDIA_GPU_DRIVER_TYPE="cuda-lts"
-            MOCK_VM_SKU="Standard_ND128isr_NDR_GB200_v6"
+            MOCK_VM_SKU="$2"
+            MOCK_DRIVER_VER="$3"
             MOCK_OPEN_RET=0
             MOCK_KERNEL_PACKAGE="kernel-hwe"
             uname() { echo "9.9.2-1.azl3"; }
             dnf() {
-                echo "cuda-open-999.1.2-2_9.9.2.1.azl3.aarch64"
-                echo "cuda-open-hwe-999.1.2-1_9.9.2.1.azl3.aarch64"
-                echo "cuda-open-hwe-999.1.2-2_9.9.2.1.azl3.aarch64"
-                echo "cuda-open-hwe-999.1.2-2_9.8.1.1.azl3.aarch64"
+                echo "cuda-open-${MOCK_DRIVER_VER}-2_9.9.2.1.azl3.aarch64"
+                echo "cuda-open-hwe-${MOCK_DRIVER_VER}-1_9.9.2.1.azl3.aarch64"
+                echo "cuda-open-hwe-${MOCK_DRIVER_VER}-2_9.9.2.1.azl3.aarch64"
+                echo "cuda-open-hwe-${MOCK_DRIVER_VER}-2_9.8.1.1.azl3.aarch64"
             }
 
             When call downloadGPUDrivers
 
             The status should be success
             The output should include "updateDnfWithNvidiaPkg"
-            The output should include "dnf install 30 1 600 cuda-open-hwe-999.1.2-2_9.9.2.1.azl3.aarch64 nvidia-imex-999.1.2"
+            The output should include "dnf install 30 1 600 cuda-open-hwe-${3}-2_9.9.2.1.azl3.aarch64 ${4}"
             The output should include "removeNvidiaRepos"
             The output should include "systemctl_disable 20 5 25 nvidia-imex"
-            The output should not include "dnf install 30 1 600 cuda-open-999.1.2-2_9.9.2.1.azl3.aarch64"
+            The output should not include "dnf install 30 1 600 cuda-open-${3}-2_9.9.2.1.azl3.aarch64"
             The output should not include "dracut"
             The output should not include "shutdown"
             The contents of file "$imex_config_path" should equal "options nvidia NVreg_CreateImexChannel0=1"
