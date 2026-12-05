@@ -283,7 +283,7 @@ func startPodAndCheckItRunsWithValidation(ctx context.Context, s *Scenario, pod 
 		}
 	}()
 
-	_, err = kube.WaitUntilPodRunning(ctx, created.Namespace, "", "metadata.name="+created.Name)
+	running, err := kube.WaitUntilPodRunning(ctx, created.Namespace, "", "metadata.name="+created.Name)
 	if err != nil {
 		jsonString, jsonError := json.Marshal(pod)
 		if jsonError != nil {
@@ -299,8 +299,42 @@ func startPodAndCheckItRunsWithValidation(ctx context.Context, s *Scenario, pod 
 			pod.Name, pod.Namespace, s.Runtime.VM.KubeName, timeForReady.Round(time.Millisecond), readinessWarningThreshold))
 	logging.Logf(ctx, "node health validation: test pod %q in namespace %q is running on node %q",
 		pod.Name, pod.Namespace, s.Runtime.VM.KubeName)
+	if want := s.ExpectedContainerSnapshotter; want != "" {
+		err := checkPodSnapshotter(running, want, func(id string) (string, error) {
+			cmd := "set -o pipefail; sudo ctr -n k8s.io containers info -- " + shellQuote(id) + " | jq -er '.Snapshotter'"
+			result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, cmd, 0, "read workload container snapshotter")
+			if err != nil {
+				return "", err
+			}
+			return strings.TrimSpace(result.stdout), nil
+		})
+		if err != nil {
+			return err
+		}
+		logging.Logf(ctx, "Test pod %s/%s used the %s snapshotter", running.Namespace, running.Name, want)
+	}
 	if validate != nil {
 		return validate()
+	}
+	return nil
+}
+
+func checkPodSnapshotter(pod *corev1.Pod, want string, inspect func(string) (string, error)) error {
+	if len(pod.Status.ContainerStatuses) == 0 {
+		return fmt.Errorf("pod %s/%s has no workload container status", pod.Namespace, pod.Name)
+	}
+	for _, status := range pod.Status.ContainerStatuses {
+		id, ok := strings.CutPrefix(status.ContainerID, "containerd://")
+		if !ok || id == "" {
+			return fmt.Errorf("pod %s/%s container %s has invalid containerd ID %q", pod.Namespace, pod.Name, status.Name, status.ContainerID)
+		}
+		got, err := inspect(id)
+		if err != nil {
+			return fmt.Errorf("inspect pod %s/%s container %s (%s): %w", pod.Namespace, pod.Name, status.Name, id, err)
+		}
+		if got != want {
+			return fmt.Errorf("pod %s/%s container %s (%s) used snapshotter %q, want %q", pod.Namespace, pod.Name, status.Name, id, got, want)
+		}
 	}
 	return nil
 }
