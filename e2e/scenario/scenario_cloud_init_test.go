@@ -291,6 +291,7 @@ func TestCloudInitializationHandoffValidation(t *testing.T) {
 		}, true},
 		{"stale hotfix", true, func(f map[string]string) { f[cloudInitHotfixPath] = "stale" }, true},
 		{"NBC", false, nil, false},
+		{"NBC without precedence log", false, func(f map[string]string) { delete(f, ancLogPath) }, true},
 		{"NBC from provisioning", false, func(f map[string]string) { f[cloudInitLegacyLog] = initCall(cloudInitHotfixPath) }, true},
 		{"NBC twice", false, func(f map[string]string) { f[cloudInitLegacyLog] += initCall(cloudInitHotfixPath) }, true},
 	} {
@@ -307,6 +308,7 @@ func TestCloudInitializationHandoffValidation(t *testing.T) {
 				files[cloudInitLegacyLog] = initCall(cloudInitANCPath) + "ca-refresh westus3| /usr/sbin/cron\n"
 				files["/opt/azure/containers/aks-node-controller-nbc-cmd.sh"] = "nbc"
 				files["/opt/azure/containers/aks-node-controller-config.json"] = "{}"
+				files[ancLogPath] = "ProvisionConfig and NBCCmd both provided\n"
 			}
 			if tc.mutate != nil {
 				tc.mutate(files)

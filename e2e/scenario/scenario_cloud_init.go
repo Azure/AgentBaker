@@ -27,6 +27,13 @@ var _ = Register(newCloudInitializationScenario("AzureLinuxV3_NativeCloudInit_Op
 var _ = Register(newCloudInitializationScenario("AzureLinuxV3_NativeCloudInit_NotOptedIn", config.VHDAzureLinuxV3Gen2, true, false))
 var _ = Register(newCloudInitializationScenario("AzureLinuxV3_CloudInit_NBCPrecedence", config.VHDAzureLinuxV3Gen2, false, true))
 
+// USSec/USNat select the legacy certificate endpoint by location alone. The VM stays in
+// public Azure, whose WireServer returns an empty legacy package.
+const cloudInitLegacyLocation = "usseceast"
+
+var _ = Register(newLegacyCloudInitializationScenario("Ubuntu2204_NativeCloudInit_LegacyCertEndpoint", config.VHDUbuntu2204Gen2Containerd))
+var _ = Register(newLegacyCloudInitializationScenario("AzureLinuxV3_NativeCloudInit_LegacyCertEndpoint", config.VHDAzureLinuxV3Gen2))
+
 func newCloudInitializationScenario(name string, image *config.Image, native, optIn bool) *Scenario {
 	properties := &datamodel.Properties{CustomCloudEnv: cloudInitializationPublicEnvironment()}
 	customJSON, err := properties.GetCustomEnvironmentJSON(false)
@@ -72,6 +79,25 @@ func newCloudInitializationScenario(name string, image *config.Image, native, op
 	}
 	s.Validator = func(ctx context.Context, s *Scenario) error {
 		return validateCloudInitialization(ctx, s, native, optIn)
+	}
+	return s
+}
+
+func newLegacyCloudInitializationScenario(name string, image *config.Image) *Scenario {
+	s := newCloudInitializationScenario(name, image, true, true)
+	s.Description = "PR-built ANC selecting the legacy (USSec/USNat) certificate endpoint by location, vendor-signed RepoDepot metadata and real provisioning through Node Ready"
+	// Legacy mode must not depend on the opt-in, so don't request it.
+	s.VMConfigMutator = nil
+	mutate := s.AKSNodeConfigMutator
+	s.AKSNodeConfigMutator = func(cluster *Cluster, cfg *aksnodeconfigv1.Configuration) {
+		mutate(cluster, cfg)
+		cfg.ClusterConfig.Location = cloudInitLegacyLocation
+	}
+	s.Validator = func(ctx context.Context, s *Scenario) error {
+		start := time.Now()
+		err := validateLegacyCloudInitialization(ctx, s)
+		s.recordADOTestCase("CloudInitialization", s.Name, time.Since(start), err)
+		return err
 	}
 	return s
 }
@@ -124,7 +150,7 @@ func validateCloudInitialization(ctx context.Context, s *Scenario, native, optIn
 	if err != nil || !native || !optIn {
 		return err
 	}
-	return validateCloudInitializationRefresh(ctx, s)
+	return validateCloudInitializationRefresh(ctx, s, s.Location)
 }
 
 func validateCloudInitializationState(ctx context.Context, s *Scenario, native, optIn bool) error {
@@ -155,6 +181,35 @@ func validateCloudInitializationState(ctx context.Context, s *Scenario, native, 
 	} else if err := ValidateRCV1PCertMode(ctx, s); err != nil {
 		return err
 	}
+	if err := validateCloudInitializationRepositories(ctx, s); err != nil {
+		return err
+	}
+	if !optIn {
+		_, optOutErr := execScriptOnVMForScenarioValidateExitCode(ctx, s, `set -euo pipefail
+test -z "$(sudo find /root/AzureCACertificates -maxdepth 1 -type f -print -quit)"
+if sudo crontab -l 2>/dev/null | grep -q refresh-cloud-certificates; then exit 1; fi
+`, 0, "opt-out must skip certificates and scheduling without skipping RepoDepot")
+		return optOutErr
+	}
+	// WireServer can serve expired CA certificates, which the legacy script also installs as-is,
+	// so check trust-bundle membership without the validity period.
+	_, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, `sudo bash -s <<'CLOUD_TRUST_VALIDATION'
+set -euo pipefail
+bundle=/etc/ssl/certs/ca-certificates.crt
+if [ -e /etc/pki/tls/certs/ca-bundle.crt ]; then bundle=/etc/pki/tls/certs/ca-bundle.crt; fi
+count=0
+for certificate in /root/AzureCACertificates/*.crt; do
+    test -f "$certificate"
+    openssl verify -no_check_time -partial_chain -CAfile "$bundle" "$certificate"
+    count=$((count + 1))
+done
+test "$count" -gt 0
+CLOUD_TRUST_VALIDATION
+`, 0, "actual WireServer certificates must be accepted by the real system trust bundle")
+	return err
+}
+
+func validateCloudInitializationRepositories(ctx context.Context, s *Scenario) error {
 	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
 		"curl --fail --silent --show-error "+cloudInitRepositoryEndpoint+cloudfixture.StatsPath, 0,
 		"repository fixture is not running")
@@ -172,29 +227,7 @@ func validateCloudInitializationState(ctx context.Context, s *Scenario, native, 
 	if stats.Metadata < expectedMetadata || s.VHD.OS != config.OSAzureLinux && stats.Keys < 2 {
 		return fmt.Errorf("repository setup was not exercised: %+v", stats)
 	}
-	if !optIn {
-		_, optOutErr := execScriptOnVMForScenarioValidateExitCode(ctx, s, `set -euo pipefail
-test -z "$(sudo find /root/AzureCACertificates -maxdepth 1 -type f -print -quit)"
-if sudo crontab -l 2>/dev/null | grep -q refresh-cloud-certificates; then exit 1; fi
-`, 0, "opt-out must skip certificates and scheduling without skipping RepoDepot")
-		return optOutErr
-	}
-	// WireServer can serve expired CA certificates, which the legacy script also installs as-is,
-	// so check trust-bundle membership without the validity period.
-	_, err = execScriptOnVMForScenarioValidateExitCode(ctx, s, `sudo bash -s <<'CLOUD_TRUST_VALIDATION'
-set -euo pipefail
-bundle=/etc/ssl/certs/ca-certificates.crt
-if [ -e /etc/pki/tls/certs/ca-bundle.crt ]; then bundle=/etc/pki/tls/certs/ca-bundle.crt; fi
-count=0
-for certificate in /root/AzureCACertificates/*.crt; do
-    test -f "$certificate"
-    openssl verify -no_check_time -partial_chain -CAfile "$bundle" "$certificate"
-    count=$((count + 1))
-done
-test "$count" -gt 0
-CLOUD_TRUST_VALIDATION
-`, 0, "actual WireServer certificates must be accepted by the real system trust bundle")
-	return err
+	return nil
 }
 
 // cloudInitializationHandoffScript checks that both binaries are PR-built and that init-cloud
@@ -224,7 +257,7 @@ sudo grep -Fq 'ProvisionConfig and NBCCmd both provided' %[4]s
 `, cloudInitLegacyLog, cloudInitANCPath, cloudInitHotfixPath, ancLogPath)
 }
 
-func validateCloudInitializationRefresh(ctx context.Context, s *Scenario) error {
+func validateCloudInitializationRefresh(ctx context.Context, s *Scenario, location string) error {
 	directory := "/etc/apt/sources.list.d"
 	cronFile := "/var/spool/cron/crontabs/root"
 	keyFiles := "/etc/apt/keyrings/microsoft.asc.gpg /etc/apt/keyrings/msopentech.asc.gpg"
@@ -234,7 +267,7 @@ func validateCloudInitializationRefresh(ctx context.Context, s *Scenario) error 
 		keyFiles = "/etc/pki/rpm-gpg/MICROSOFT-RPM-GPG-KEY"
 	}
 	expected := "0 19 * * * " + strconv.Quote(cloudInitANCPath) +
-		" refresh-cloud-certificates --location " + strconv.Quote(strings.ToLower(s.Location))
+		" refresh-cloud-certificates --location " + strconv.Quote(strings.ToLower(location))
 	script := fmt.Sprintf(`set -euo pipefail
 before="$(sudo find %[1]s -maxdepth 1 -type f -exec sha256sum {} + | sort)"
 keys="$(sudo sha256sum %[6]s)"
@@ -248,10 +281,123 @@ test "$before" = "$(sudo find %[1]s -maxdepth 1 -type f -exec sha256sum {} + | s
 test "$keys" = "$(sudo sha256sum %[6]s)"
 test "$schedule" = "$(sudo stat -c '%%y:%%i' %[5]s)"
 test "$cron" = "$(sudo crontab -l)"
-`, directory, shellQuoteCloudFixture(expected), cloudInitANCPath, strconv.Quote(s.Location), cronFile, keyFiles)
+`, directory, shellQuoteCloudFixture(expected), cloudInitANCPath, strconv.Quote(location), cronFile, keyFiles)
 	_, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, script, 0,
 		"native initialization must schedule only the VHD binary's refresh, and standalone refresh must not change repositories or schedules")
 	return err
+}
+
+func validateLegacyCloudInitialization(ctx context.Context, s *Scenario) error {
+	if err := ValidateScriptlessPhase3(ctx, s); err != nil {
+		return err
+	}
+	if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, cloudInitializationHandoffScript(true), 0,
+		"wrong ANC binary, shell initialization, or missing init-cloud handoff"); err != nil {
+		return err
+	}
+	if err := validateCloudInitializationRepositories(ctx, s); err != nil {
+		return err
+	}
+	// Runs before any standalone refresh, so the log lines come from init-cloud. Like the shell,
+	// legacy mode only warns when the (public, empty) package leaves nothing to install.
+	if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, fmt.Sprintf(`set -euo pipefail
+sudo grep -F 'selecting Azure cloud certificate endpoint' %[1]s | grep -F '"legacy":true,"location":"%[2]s"' >/dev/null
+sudo grep -F 'legacy Azure cloud CA certificate installation failed, continuing cloud initialization' %[1]s | grep -F 'no *.crt files' >/dev/null
+if sudo grep -q 'RepoDepot package cache refresh failed' %[1]s; then exit 1; fi
+test -z "$(sudo find /root/AzureCACertificates -maxdepth 1 -type f -print -quit)"
+`, ancLogPath, cloudInitLegacyLocation), 0,
+		"initialization must select the legacy endpoint by location and continue past its empty package"); err != nil {
+		return err
+	}
+	if err := validateCloudInitializationRefresh(ctx, s, cloudInitLegacyLocation); err != nil {
+		return err
+	}
+	return validateLegacyCertificateRefresh(ctx, s)
+}
+
+// validateLegacyCertificateRefresh runs the scheduled refresh in a network namespace where
+// WireServer's address is a local double, since public WireServer's legacy package is empty.
+// The double serves one generated root only from the legacy endpoint and logs every request,
+// so the opt-in endpoint must never be queried.
+func validateLegacyCertificateRefresh(ctx context.Context, s *Scenario) error {
+	_, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, legacyWireServerDoubleScript(), 0,
+		"scheduled legacy refresh must fetch only the legacy endpoint and install its certificate into the system trust bundle")
+	return err
+}
+
+func legacyWireServerDoubleScript() string {
+	const name = "AbE2ELegacyRoot"
+	const path = "/machine?comp=acmspackage&type=cacertificates&ext=json"
+	return fmt.Sprintf(`sudo bash -s <<'LEGACY_WIRESERVER_DOUBLE'
+set -euo pipefail
+namespace=abe2e-legacy-wireserver
+work="$(mktemp -d)"
+server=
+cleanup() {
+    status=$?
+    if [ "$status" -ne 0 ] && [ -f "$work/requests.log" ]; then cat "$work/requests.log" >&2; fi
+    if [ -n "$server" ]; then kill "$server" 2>/dev/null || true; fi
+    ip netns delete "$namespace" 2>/dev/null || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+cat > "$work/openssl.cnf" <<'OPENSSL_CONFIG'
+[req]
+prompt = no
+distinguished_name = dn
+x509_extensions = ca
+[dn]
+CN = AgentBaker E2E Legacy Root
+[ca]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+OPENSSL_CONFIG
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -config "$work/openssl.cnf" -keyout "$work/root.key" -out "$work/root.pem" </dev/null 2>/dev/null
+bundle=/etc/ssl/certs/ca-certificates.crt
+if [ -e /etc/pki/tls/certs/ca-bundle.crt ]; then bundle=/etc/pki/tls/certs/ca-bundle.crt; fi
+if openssl verify -CAfile "$bundle" "$work/root.pem" >/dev/null 2>&1; then echo "generated root is already trusted" >&2; exit 1; fi
+cat > "$work/server.py" <<'WIRESERVER_DOUBLE'
+import http.server, json, sys
+work = sys.argv[1]
+with open(work + "/root.pem") as pem:
+    body = pem.read().strip().replace("\n", "\r\n")
+package = json.dumps({"Version": 1, "Certificates": [{"Name": "%[1]s.cer", "CertBody": body}]}).encode()
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with open(work + "/requests.log", "a") as log:
+            log.write(self.path + "\n")
+        if self.path != "%[2]s":
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(package)))
+        self.end_headers()
+        self.wfile.write(package)
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("168.63.129.16", 80), Handler).serve_forever()
+WIRESERVER_DOUBLE
+ip netns add "$namespace"
+ip -n "$namespace" link set lo up
+ip -n "$namespace" addr add 168.63.129.16/32 dev lo
+ip netns exec "$namespace" python3 "$work/server.py" "$work" &
+server=$!
+for _ in $(seq 50); do
+    if ip netns exec "$namespace" curl --silent --output /dev/null http://168.63.129.16/ready; then break; fi
+    sleep 0.2
+done
+ip netns exec "$namespace" curl --silent --output /dev/null http://168.63.129.16/ready
+: > "$work/requests.log"
+ip netns exec "$namespace" %[3]s refresh-cloud-certificates --location %[4]s </dev/null
+test "$(sort -u "$work/requests.log")" = %[5]s
+test ! -e /root/AzureCACertificates/%[1]s.cer
+expected="$(openssl x509 -in "$work/root.pem" -noout -fingerprint -sha256)"
+test "$(openssl x509 -in /root/AzureCACertificates/%[1]s.crt -noout -fingerprint -sha256)" = "$expected"
+openssl verify -CAfile "$bundle" "$work/root.pem"
+LEGACY_WIRESERVER_DOUBLE
+`, name, path, cloudInitANCPath, strconv.Quote(cloudInitLegacyLocation), shellQuoteCloudFixture(path))
 }
 
 func shellQuoteCloudFixture(value string) string {
