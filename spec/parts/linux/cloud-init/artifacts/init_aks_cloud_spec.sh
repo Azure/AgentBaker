@@ -264,12 +264,12 @@ Describe 'init-aks-cloud.sh cron refresh schedule'
     It 'replaces the native and previous shell refresh entries with one shell entry'
         printf '%s\n' \
             '0 1 * * * /usr/local/bin/unrelated' \
-            '0 19 * * * "/opt/azure/containers/aks-node-controller" refresh-cloud-certificates --location "westus2"' \
+            '0 19 * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "/opt/azure/containers/aks-node-controller" refresh-cloud-certificates --location "westus2"' \
             '0 19 * * * "/opt/azure/containers/init-aks-cloud.sh" ca-refresh' >"$CRONTAB_FILE"
 
         When run run_cron_schedule
         The line 1 of output should eq '0 1 * * * /usr/local/bin/unrelated'
-        The line 2 of output should eq '0 19 * * * "/opt/azure/containers/init-aks-cloud.sh" ca-refresh "westus2"'
+        The line 2 of output should eq '0 19 * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "/opt/azure/containers/init-aks-cloud.sh" ca-refresh "westus2"'
         The lines of output should eq 2
         The status should be success
     End

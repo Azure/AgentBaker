@@ -53,7 +53,7 @@ func TestCloudRefreshScheduleReplacesLegacyCron(t *testing.T) {
 	require.Contains(t, cron, "5 2 * * * /usr/bin/keep-me")
 	require.NotContains(t, cron, "init-aks-cloud.sh")
 	require.Equal(t, 1, strings.Count(cron, "refresh-cloud-certificates"))
-	require.Contains(t, cron, fmt.Sprintf(`0 19 * * * "%s" refresh-cloud-certificates --location "usnateast"`, vhdBinaryPath))
+	require.Contains(t, cron, fmt.Sprintf(`0 19 * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "%s" refresh-cloud-certificates --location "usnateast"`, vhdBinaryPath))
 }
 
 func TestCloudRefreshScheduleCrontabErrors(t *testing.T) {
