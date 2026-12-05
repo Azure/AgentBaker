@@ -716,8 +716,9 @@ if [ "$IS_UBUNTU" -eq 1 ] || [ "$IS_MARINER" -eq 1 ] || [ "$IS_AZURELINUX" -eq 1
     # Without the location argument, ca-refresh defaults endpoint mode to rcv1p which is
     # wrong for ussec/usnat legacy environments. Also remove aks-node-controller's native
     # refresh, which initialization may have scheduled before this fallback ran, so only one
-    # job refreshes the shared certificate cache.
-    new_entry="0 19 * * * \"$scriptPath\" ca-refresh \"$LOCATION\""
+    # job refreshes the shared certificate cache. Cron starts jobs with PATH=/usr/bin:/bin,
+    # which omits update-ca-certificates in /usr/sbin.
+    new_entry="0 19 * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \"$scriptPath\" ca-refresh \"$LOCATION\""
     existing=$(crontab -l 2>/dev/null || true)
     filtered=$(printf '%s\n' "$existing" | grep -F -v "\"$scriptPath\" ca-refresh" |
         grep -v -e 'aks-node-controller.*refresh-cloud-certificates' -e 'refresh-cloud-certificates.*aks-node-controller' || true)
