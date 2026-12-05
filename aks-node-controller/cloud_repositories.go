@@ -116,9 +116,6 @@ func (c *cloudInitializer) initializeUbuntuRepositories(ctx context.Context, pla
 		return err
 	}
 	microsoftSource := endpoint + "/microsoft/ubuntu/" + platform.Version + "/prod"
-	if _, err := c.repositoryGET(ctx, microsoftSource); err != nil {
-		return fmt.Errorf("check Ubuntu Microsoft repository: %w", err)
-	}
 	keyPaths, err := c.ubuntuRepositoryKeyrings(ctx, endpoint)
 	if err != nil {
 		return err
