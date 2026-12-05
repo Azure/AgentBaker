@@ -225,6 +225,7 @@ func TestGeneralizeImage(t *testing.T) {
 			"systemctl disable --now containerd",
 			"systemctl kill --signal=SIGKILL gcd.service",
 			"systemctl disable --now gcd.service",
+			"systemctl mask --runtime walinuxagent.service waagent.service",
 			"systemctl stop walinuxagent.service waagent.service azure-walinuxagent-logcollector.slice azure-vmextensions.slice",
 			"waagent -force -deprovision+user",
 			"systemctl stop walinuxagent.service waagent.service",
