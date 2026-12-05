@@ -223,13 +223,13 @@ Run this gate from the PR's checkout: it supplies the ANC binary and the real
 provisioning scripts. The fixture installs the PR-built ANC both at the VHD
 path, where the launcher runs `init-cloud`, and as the provisioning hotfix,
 simulating a VHD built from the PR.
-The `nativecloudinit=true` tag selects six scenarios, all retaining the normal
+The `nativecloudinit=true` tag selects eight scenarios, all retaining the normal
 Node Ready and pod validations:
 
-| Image | Native opt-in | Native opt-out | Both flags / NBC precedence |
-| --- | --- | --- | --- |
-| Ubuntu 22.04 | `Ubuntu2204_NativeCloudInit_OptedIn` | `Ubuntu2204_NativeCloudInit_NotOptedIn` | `Ubuntu2204_CloudInit_NBCPrecedence` |
-| Azure Linux 3 | `AzureLinuxV3_NativeCloudInit_OptedIn` | `AzureLinuxV3_NativeCloudInit_NotOptedIn` | `AzureLinuxV3_CloudInit_NBCPrecedence` |
+| Image | Native opt-in | Native opt-out | Native legacy endpoint | Both flags / NBC precedence |
+| --- | --- | --- | --- | --- |
+| Ubuntu 22.04 | `Ubuntu2204_NativeCloudInit_OptedIn` | `Ubuntu2204_NativeCloudInit_NotOptedIn` | `Ubuntu2204_NativeCloudInit_LegacyCertEndpoint` | `Ubuntu2204_CloudInit_NBCPrecedence` |
+| Azure Linux 3 | `AzureLinuxV3_NativeCloudInit_OptedIn` | `AzureLinuxV3_NativeCloudInit_NotOptedIn` | `AzureLinuxV3_NativeCloudInit_LegacyCertEndpoint` | `AzureLinuxV3_CloudInit_NBCPrecedence` |
 
 These reuse the RCV1P subscription prerequisite and real VM opt-in tag. No
 WireServer endpoint is changed in ANC or redirected on the VM. The public Azure
@@ -248,6 +248,18 @@ On opted-in native VMs, the registered refresh command, which must point at the
 VHD binary, is then executed directly, without waiting until 19:00. Repository
 files/keyrings and the root crontab's contents and inode/timestamp must remain
 unchanged.
+
+The legacy-endpoint scenarios set only the node location to `usseceast`, which
+selects the legacy certificate endpoint used by USSec/USNat; the VM, cluster,
+ARM and identity remain in public Azure, and no opt-in tag is requested. Public
+WireServer returns an empty legacy package, so initialization must log the
+legacy selection, continue past the empty package as the shell does, and still
+schedule the refresh for that location. The scheduled command is then run in a
+network namespace where WireServer's address is a local double that serves one
+generated root CA only from the legacy endpoint: no other request, such as the
+opt-in query, may reach it, and the certificate must be cached as `.crt` and
+trusted by the system bundle. Real sovereign certificates and VHDs, air-gapped
+egress and HTTPS RepoDepot endpoints are not covered.
 
 Standard Phase 3 scenarios install the PR-built ANC only as the hotfix, so their
 `init-cloud` runs the ANC already on the VHD. Before release, changes to early
