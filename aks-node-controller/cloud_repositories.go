@@ -216,7 +216,9 @@ func (c *cloudInitializer) updateRepositoryCache(ctx context.Context, name strin
 			}
 		}
 		attempt++
-		output, err := c.command(ctx, nil, name, args...)
+		// Like init-aks-cloud.sh, bound a refresh only by the initialization deadline; killing a slow
+		// refresh at cloudCommandTimeout would restart it on every attempt until that deadline.
+		output, err := c.commandWithCallerDeadline(ctx, nil, name, args...)
 		slog.Info("refreshing RepoDepot package cache", "command", name, "attempt", attempt, "output", string(output))
 		if err == nil && name == "dnf" && dnfError.Match(output) {
 			err = errors.New("dnf reported repository metadata errors")
