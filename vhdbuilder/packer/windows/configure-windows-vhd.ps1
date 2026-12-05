@@ -655,6 +655,17 @@ function Register-ExpandVolumeTask
     Write-Log "Registered ScheduledTask aks-expand-volume"
 }
 
+function Get-AksNodeControllerOnVHD
+{
+    # windows_build_vhd.sh stages the binary in blob storage because the Packer WinRM upload is too slow.
+    if ([string]::IsNullOrEmpty($env:AksNodeControllerURL))
+    {
+        throw "AksNodeControllerURL is not set. The pipeline must stage aks-node-controller in blob storage."
+    }
+    New-Item -ItemType Directory $global:aksToolsDir -Force | Out-Null
+    Download-FileWithAzCopy -URL $env:AksNodeControllerURL -Dest (Join-Path $global:aksToolsDir "aks-node-controller.exe") -RequireMSILogin
+}
+
 function Get-PrivatePackagesToCacheOnVHD
 {
     if (![string]::IsNullOrEmpty($env:WindowsPrivatePackagesURL))
@@ -1224,6 +1235,7 @@ try
             Get-ContainerImages
             Get-FilesToCacheOnVHD
             Get-PrivatePackagesToCacheOnVHD
+            Get-AksNodeControllerOnVHD
             Install-WindowsCiliumNetworking
             Install-WindowsExporterOnVHD
             # Update all the registry keys again in case the steps in between reset them. Ok, some of the steps in between do reset them. But there's a risk that the steps also need

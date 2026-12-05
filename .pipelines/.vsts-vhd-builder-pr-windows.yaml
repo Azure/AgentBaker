@@ -21,6 +21,8 @@ pr:
       - .pipelines/templates/.builder-release-template-windows.yaml
       - .pipelines/templates/e2e-template.yaml
       - packer.mk
+      - aks-node-controller/**
+      - hack/setup_golang.sh
       - vhdbuilder/packer/packer-plugin.pkr.hcl
       - vhdbuilder/packer/*.ps1
       - vhdbuilder/packer/test/*.ps1

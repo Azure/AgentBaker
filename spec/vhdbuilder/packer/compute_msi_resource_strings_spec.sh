@@ -11,6 +11,7 @@ Describe 'compute_msi_resource_strings function'
     unset WINDOWS_PRIVATE_PACKAGES_URL
     unset WINDOWS_BASE_IMAGE_URL
     unset WINDOWS_CONTAINERIMAGE_JSON_URL
+    unset AKS_NODE_CONTROLLER_URL
     unset COMPONENTS_JSON
     unset msi_resource_strings
   }
@@ -131,6 +132,18 @@ EOF
     It 'populates msi_resource_strings for WINDOWS_CONTAINERIMAGE_JSON_URL alone'
       AZURE_MSI_RESOURCE_STRING="/subscriptions/x/resourceGroups/y/providers/.../uami"
       WINDOWS_CONTAINERIMAGE_JSON_URL="https://example.com/images.json"
+      write_components_json "false"
+      When call compute_msi_resource_strings msi_resource_strings
+      The status should be success
+      The variable msi_resource_strings[0] should eq "$AZURE_MSI_RESOURCE_STRING"
+      The output should be present
+    End
+  End
+
+  Describe 'staged aks-node-controller'
+    It 'populates msi_resource_strings for AKS_NODE_CONTROLLER_URL alone'
+      AZURE_MSI_RESOURCE_STRING="/subscriptions/x/resourceGroups/y/providers/.../uami"
+      AKS_NODE_CONTROLLER_URL="https://example.blob.core.windows.net/vhd-scans/aks-node-controller.exe"
       write_components_json "false"
       When call compute_msi_resource_strings msi_resource_strings
       The status should be success

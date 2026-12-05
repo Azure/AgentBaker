@@ -247,6 +247,40 @@ Describe 'Invoke-PackageDownload' {
     }
 }
 
+Describe 'Get-AksNodeControllerOnVHD' {
+    BeforeEach {
+        $script:originalUrl = $env:AksNodeControllerURL
+        $script:originalToolsDir = $global:aksToolsDir
+        $global:aksToolsDir = Join-Path ([System.IO.Path]::GetTempPath()) "pester-aks-tools-$(New-Guid)"
+        Mock Download-FileWithAzCopy {}
+    }
+
+    AfterEach {
+        $env:AksNodeControllerURL = $script:originalUrl
+        Remove-Item -Recurse -Force $global:aksToolsDir -ErrorAction SilentlyContinue
+        $global:aksToolsDir = $script:originalToolsDir
+    }
+
+    It 'downloads the staged binary with MSI login' {
+        $env:AksNodeControllerURL = "https://account.blob.core.windows.net/vhd-scans/anc.exe"
+
+        Get-AksNodeControllerOnVHD
+
+        Should -Invoke Download-FileWithAzCopy -Times 1 -ParameterFilter {
+            $URL -eq "https://account.blob.core.windows.net/vhd-scans/anc.exe" -and
+            $Dest -eq (Join-Path $global:aksToolsDir "aks-node-controller.exe") -and
+            $RequireMSILogin
+        }
+    }
+
+    It 'fails when the URL is not set' {
+        $env:AksNodeControllerURL = ""
+
+        { Get-AksNodeControllerOnVHD } | Should -Throw "*AksNodeControllerURL is not set*"
+        Should -Invoke Download-FileWithAzCopy -Times 0
+    }
+}
+
 Describe 'Get-ContainerImages with base image overrides' {
     BeforeEach {
         $script:originalCoreUrl = $env:WindowsServerCoreImageURL

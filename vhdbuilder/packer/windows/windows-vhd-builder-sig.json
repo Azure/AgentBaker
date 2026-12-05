@@ -23,7 +23,8 @@
         "build_date": "{{env `BUILD_DATE`}}",
         "branch": "{{env `BRANCH`}}",
         "vnet_resource_group_name": "{{env `VNET_RESOURCE_GROUP_NAME`}}",
-        "windows_cse_package_uri": "{{env `WINDOWS_CSE_PACKAGE_URI`}}"
+        "windows_cse_package_uri": "{{env `WINDOWS_CSE_PACKAGE_URI`}}",
+        "aks_node_controller_url": "{{env `AKS_NODE_CONTROLLER_URL`}}"
     },
     "builders": [
         {
@@ -146,6 +147,7 @@
                 "WindowsNanoServerImageURL={{user `nano_image_url`}}",
                 "WindowsServerCoreImageURL={{user `core_image_url`}}",
                 "WindowsPrivatePackagesURL={{user `windows_private_packages_url`}}",
+                "AksNodeControllerURL={{user `aks_node_controller_url`}}",
                 "INSTALL_OPEN_SSH_SERVER={{ user `INSTALL_OPEN_SSH_SERVER` }}",
                 "AZCOPY_MSI_RESOURCE_STRING={{user `msi_resource_strings`}}"
             ],
