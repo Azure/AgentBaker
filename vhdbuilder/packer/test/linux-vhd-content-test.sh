@@ -2731,6 +2731,7 @@ testNodeProblemDetector() {
       version="$(rpm -q --qf '%{VERSION}-%{RELEASE}' "${npd_package}")" || err "$test" "Missing ${npd_package} package"
       package="/opt/node-problem-detector/downloads/${npd_package}-${version}.$(uname -m).rpm"
       grep -qsx "${npd_package}" /etc/tdnf/locks.d/node-problem-detector.conf || err "$test" "Missing tdnf lock for ${npd_package}"
+      grep -Eqs "^excludepkgs[[:space:]]*=(.*[[:space:]])?${npd_package}([[:space:]]|\$)" /etc/dnf/automatic.conf || err "$test" "Missing dnf-automatic exclude for ${npd_package}"
     fi
     [ -f "${package}" ] || err "$test" "Missing NPD recovery package ${package}"
   done
