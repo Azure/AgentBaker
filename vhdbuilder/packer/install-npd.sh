@@ -3,10 +3,13 @@
 # The NPD packages own the binary, monitors, plugins, startup script and unit. Both are cached in the VHD so
 # npdConfig and npdBinary can roll back without a repo that may no longer carry the old version.
 NPD_TDNF_LOCK_FILE="/etc/tdnf/locks.d/node-problem-detector.conf"
+NPD_DNF_AUTOMATIC_CONF="/etc/dnf/automatic.conf"
 
 # Hold a package against unattended updates and security patching. tdnf reads
 # locks.d; the snapshot security update is a tdnf update over ms-oss, which
 # would otherwise move the config package outside the LPC transaction.
+# dnf-automatic, which CSE enables for nodeOSUpgradeChannel=Unmanaged, runs dnf and ignores tdnf locks,
+# so the package is also excluded there.
 holdNPDPackage() {
     local package="$1"
     if isUbuntu; then
@@ -15,7 +18,29 @@ holdNPDPackage() {
     else
         mkdir -p "$(dirname "${NPD_TDNF_LOCK_FILE}")" || return 1
         grep -qsx "${package}" "${NPD_TDNF_LOCK_FILE}" || printf '%s\n' "${package}" >> "${NPD_TDNF_LOCK_FILE}"
+        excludeNPDPackageFromDNFAutomatic "${package}"
     fi
+}
+
+# Without the exclude, dnf-automatic upgrades the config package and rpm deletes monitors it no longer ships while
+# NPD keeps running the rules it loaded at startup. The [base] section overrides dnf.conf for dnf-automatic only,
+# so dnf_install, tdnf and the LPC rpm transaction can still install the package.
+excludeNPDPackageFromDNFAutomatic() {
+    local package="$1" excluded
+    if [ ! -f "${NPD_DNF_AUTOMATIC_CONF}" ]; then
+        echo "[npd] Missing ${NPD_DNF_AUTOMATIC_CONF}; dnf-automatic must be installed before NPD"
+        return 1
+    fi
+    excluded="$(sed -n 's/^excludepkgs[[:space:]]*=[[:space:]]*//p' "${NPD_DNF_AUTOMATIC_CONF}")"
+    case " ${excluded} " in
+        *" ${package} "*) return 0 ;;
+    esac
+    if [ -n "${excluded}" ]; then
+        sed -i "s/^excludepkgs[[:space:]]*=.*/excludepkgs = ${excluded} ${package}/" "${NPD_DNF_AUTOMATIC_CONF}" || return 1
+    else
+        sed -i "/^\[base\]/a excludepkgs = ${package}" "${NPD_DNF_AUTOMATIC_CONF}" || return 1
+    fi
+    grep -Eq "^excludepkgs[[:space:]]*=(.*[[:space:]])?${package}([[:space:]]|\$)" "${NPD_DNF_AUTOMATIC_CONF}"
 }
 
 # Prints a private apt configuration for releases that use another release's
