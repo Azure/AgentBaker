@@ -216,9 +216,13 @@ func (g *Generalizer) deprovisionAgent(ctx context.Context, _ map[string]string)
 	// Azure Policy installs the Guest Configuration extension on build VMs. Its gcd.service workers write
 	// to /var/lib/waagent/events and survive "stop" (KillMode=process), so kill them first. waagent stops
 	// only its own service; extensions and the log collector run in other units. All best effort.
+	// On ACL, multi-user.target has Upholds=waagent.service, so systemd starts the agent again right after
+	// a stop, and the new daemon writes events during deprovision. A runtime mask blocks that restart and
+	// does not reach the image, because /run is not captured.
 	for _, args := range [][]string{
 		{"kill", "--signal=SIGKILL", "gcd.service"},
 		{"disable", "--now", "gcd.service"},
+		{"mask", "--runtime", "walinuxagent.service", "waagent.service"},
 		{"stop", "walinuxagent.service", "waagent.service", "azure-walinuxagent-logcollector.slice", "azure-vmextensions.slice"},
 	} {
 		if _, stopErr := g.runCmd(ctx, "systemctl", args...); stopErr != nil {
