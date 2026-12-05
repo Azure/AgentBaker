@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -80,4 +82,18 @@ func TestCloudRepositoryCacheRetriesAndFailsExplicitly(t *testing.T) {
 		require.ErrorIs(t, err, context.Canceled)
 		require.NotErrorIs(t, err, errCloudRepositoryCacheRefresh)
 	})
+}
+
+func TestCloudRepositoryCacheRefreshOutlivesCommandTimeout(t *testing.T) {
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	timeout := cloudCommandTimeout
+	t.Cleanup(func() { cloudCommandTimeout = timeout })
+	cloudCommandTimeout = 100 * time.Millisecond
+	c := &cloudInitializer{wait: func(ctx context.Context, _ time.Duration) error { return ctx.Err() }}
+	slowCommand := []string{"-test.run=^TestCloudCommandHelperProcess$", "--", "sleep", "500ms"}
+
+	_, err = c.command(t.Context(), nil, executable, slowCommand...)
+	require.Error(t, err, "other cloud commands must keep the per-command timeout")
+	require.NoError(t, c.updateRepositoryCache(t.Context(), executable, slowCommand...))
 }

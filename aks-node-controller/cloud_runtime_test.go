@@ -221,6 +221,10 @@ func runCloudCommandHelperProcess(t *testing.T) {
 		require.NoError(t, err)
 	case "hold":
 		time.Sleep(time.Minute)
+	case "sleep":
+		delay, err := time.ParseDuration(os.Args[4])
+		require.NoError(t, err)
+		time.Sleep(delay)
 	case "group", "detached":
 		executable, err := os.Executable()
 		require.NoError(t, err)

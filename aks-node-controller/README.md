@@ -184,10 +184,14 @@ without blocking provisioning, matching the shell's best-effort handling. The
 cache operation still reports failure; repository configuration errors and
 context cancellation still stop initialization. Native initialization honors
 the configured CSE timeout, with 30-second HTTP requests and two-minute command
-timeouts. Periodic certificate refresh has a 15-minute budget.
+timeouts. Like the shell, package-cache refreshes (`apt-get update`,
+`dnf makecache`) are bounded only by that initialization deadline, so a slow
+refresh is not killed and restarted on every attempt. Periodic certificate
+refresh has a 15-minute budget.
 
-Cloud commands run in their own process groups with a two-minute timeout, or
-the caller's earlier cancellation. Cancellation kills the entire group. A
+Cloud commands run in their own process groups with a two-minute timeout
+(except package-cache refreshes, as above), or the caller's earlier
+cancellation. Cancellation kills the entire group. A
 five-second `WaitDelay` bounds output draining after cancellation or command
 exit, including when a descendant leaves the group but retains an output pipe.
 
