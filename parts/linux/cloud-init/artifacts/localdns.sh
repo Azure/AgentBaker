@@ -58,6 +58,11 @@ LOCALDNS_SHUTDOWN_DELAY=5
 # Localdns pid file.
 LOCALDNS_PID_FILE="/run/localdns.pid"
 
+# Unit failure counters, one file per systemd result. /run is tmpfs, so they reset only on reboot.
+LOCALDNS_RESTARTS_STATE_DIR="${LOCALDNS_RESTARTS_STATE_DIR:-/run/localdns/restarts}"
+# Every reason is exported at 0 from the start, so a first failure shows as an increase, not a new series.
+LOCALDNS_RESTART_REASONS="exit-code signal core-dump watchdog timeout oom-kill other"
+
 # Path of coredns binary used by localdns.
 COREDNS_BINARY_PATH="${LOCALDNS_SCRIPT_PATH}/binary/coredns"
 
@@ -1122,6 +1127,9 @@ cleanup_iptables_and_dns() {
 # lifecycle separately. It always exits 0 so that a best-effort cleanup failure
 # cannot wedge systemd's recovery. Cleanup failures are logged.
 localdns_cleanup_mode() {
+    # Count the stop first, so the counter moves even if the cleanup below fails or hangs.
+    record_localdns_unit_failure
+    export_restart_metrics
     cleanup_iptables_and_dns || echo "LocalDNS cleanup failed: network drop-in may not have been removed; node DNS may still point at the dead listener ${LOCALDNS_NODE_LISTENER_IP}."
     exit 0
 }
@@ -1255,6 +1263,67 @@ export_resource_metrics() {
         return 0
     fi
 
+    return 0
+}
+
+# Prints the restart count stored in the given state file. A missing or corrupt file counts as 0.
+read_localdns_restart_count() {
+    local count
+    count=$(cat "$1" 2>/dev/null || true)
+    case "$count" in
+        ''|*[!0-9]*) count=0 ;;
+    esac
+    echo "$count"
+}
+
+# Called from ExecStopPost ('localdns.sh cleanup'). systemd sets SERVICE_RESULT there.
+# A requested stop (systemctl stop/restart, node shutdown) ends with "success" and is not counted.
+# Any other result is an unexpected stop: add 1 to the counter for that result.
+# Best effort: it always returns 0, so it cannot block the cleanup that follows.
+record_localdns_unit_failure() {
+    local result="${SERVICE_RESULT:-success}" file count
+    if [ "$result" = "success" ]; then
+        return 0
+    fi
+    # Only known values become label values. Anything else is "other".
+    case " ${LOCALDNS_RESTART_REASONS} " in
+        *" ${result} "*) ;;
+        *) result="other" ;;
+    esac
+
+    if ! mkdir -p "${LOCALDNS_RESTARTS_STATE_DIR}"; then
+        echo "WARNING: Failed to create ${LOCALDNS_RESTARTS_STATE_DIR}. Restart not counted."
+        return 0
+    fi
+    file="${LOCALDNS_RESTARTS_STATE_DIR}/${result}"
+    count=$(read_localdns_restart_count "$file")
+    if ! { echo $((count + 1)) > "${file}.tmp" && mv -f "${file}.tmp" "$file"; }; then
+        echo "WARNING: Failed to update ${file}. Restart not counted."
+        rm -f "${file}.tmp"
+    fi
+    return 0
+}
+
+# Export the restart counters to restarts.prom for the metrics exporter.
+# Same temp file + atomic rename pattern as export_resource_metrics. Best effort: always returns 0.
+export_restart_metrics() {
+    local restarts_prom_file="${LOCALDNS_SCRIPT_PATH}/restarts.prom"
+    local reason tmp
+
+    if ! tmp="$(mktemp "${restarts_prom_file}.XXXXXX")"; then
+        echo "WARNING: Failed to create temp file for ${restarts_prom_file}. Restart metrics export skipped."
+        return 0
+    fi
+    if ! {
+        echo "# HELP localdns_service_restarts_total Unexpected stops of localdns.service since boot, by systemd result. Each one triggers Restart=on-failure unless the start limit is reached."
+        echo "# TYPE localdns_service_restarts_total counter"
+        for reason in ${LOCALDNS_RESTART_REASONS}; do
+            echo "localdns_service_restarts_total{reason=\"${reason}\"} $(read_localdns_restart_count "${LOCALDNS_RESTARTS_STATE_DIR}/${reason}")"
+        done
+    } > "$tmp" || ! chmod 0644 "$tmp" || ! mv -f "$tmp" "${restarts_prom_file}"; then
+        echo "WARNING: Failed to write ${restarts_prom_file}. Restart metrics export skipped."
+        rm -f "$tmp"
+    fi
     return 0
 }
 
@@ -1427,6 +1496,10 @@ if [ "${1:-}" = "cleanup" ]; then
 fi
 
 # --------------------------------------- Main Execution starts here --------------------------------------------------
+
+# Export the restart counters on every start. After a reboot the /run state is gone, so this
+# writes zeros and the exporter never serves counts from before the reboot.
+export_restart_metrics
 
 # Regenerate corefile on every startup to enable dynamic variant selection.
 # ---------------------------------------------------------------------------------------------------------------------
