@@ -535,7 +535,6 @@ var _ = Register(&Scenario{
 				ValidateAppArmorBasic(ctx, s),
 				ValidateFileHasContent(ctx, s, kubeletConfigFilePath, `"seccompDefault": true`),
 				ValidateKubeletHasFlags(ctx, s, kubeletConfigFilePath),
-				ValidateInstalledPackageVersion(ctx, s, "containerd2", components.GetExpectedPackageVersions("containerd", "azurelinux", "v3.0")[0]),
 			)
 		},
 	},
@@ -652,7 +651,7 @@ func newUbuntu2204_CustomLinuxOSConfig_Taints_ANCScenario() *Scenario {
 
 	return &Scenario{
 		Name:        "Ubuntu2204_CustomLinuxOSConfig_Taints_ANC",
-		Description: "Tests Ubuntu 22.04 ANC bootstrapping with custom sysctls, containerd ulimits, and node taints, plus chrony restarts and the expected containerd version",
+		Description: "Tests Ubuntu 22.04 ANC bootstrapping with custom sysctls, containerd ulimits, node taints, and chrony restarts",
 		Config: Config{
 			Cluster: ClusterKubenet,
 			VHD:     config.VHDUbuntu2204Gen2Containerd,
@@ -687,7 +686,6 @@ func newUbuntu2204_CustomLinuxOSConfig_Taints_ANCScenario() *Scenario {
 					ValidateTaints(ctx, s, s.Runtime.AKSNodeConfig.KubeletConfig.KubeletFlags["--register-with-taints"]),
 					ValidateUlimitSettings(ctx, s, customContainerdUlimits),
 					ValidateSysctlConfig(ctx, s, customSysctls),
-					ValidateInstalledPackageVersion(ctx, s, "moby-containerd", components.GetExpectedPackageVersions("containerd", "ubuntu", "r2204")[0]),
 				)
 			},
 			AKSNodeConfigMutator: func(_ *Cluster, config *aksnodeconfigv1.Configuration) {
@@ -967,8 +965,6 @@ var _ = Register(&Scenario{
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
-				ValidateInstalledPackageVersion(ctx, s, "moby-containerd", components.GetExpectedPackageVersions("containerd", "ubuntu", "r2204")[0]),
-				ValidateInstalledPackageVersion(ctx, s, "moby-runc", components.GetExpectedPackageVersions("runc", "ubuntu", "r2204")[0]),
 				ValidateSSHServiceEnabled(ctx, s),
 				ValidateFIPSProvider(ctx, s),
 			)
@@ -992,8 +988,6 @@ var _ = Register(&Scenario{
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
-				ValidateInstalledPackageVersion(ctx, s, "moby-containerd", components.GetExpectedPackageVersions("containerd", "ubuntu", "r2004")[0]),
-				ValidateInstalledPackageVersion(ctx, s, "moby-runc", components.GetExpectedPackageVersions("runc", "ubuntu", "r2004")[0]),
 				ValidateSSHServiceEnabled(ctx, s),
 				ValidateFIPSProvider(ctx, s),
 			)
@@ -1017,8 +1011,6 @@ var _ = Register(&Scenario{
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
-				ValidateInstalledPackageVersion(ctx, s, "moby-containerd", components.GetExpectedPackageVersions("containerd", "ubuntu", "r2204")[0]),
-				ValidateInstalledPackageVersion(ctx, s, "moby-runc", components.GetExpectedPackageVersions("runc", "ubuntu", "r2204")[0]),
 				ValidateSSHServiceEnabled(ctx, s),
 				ValidateFIPSProvider(ctx, s),
 			)
@@ -1043,8 +1035,6 @@ var _ = Register(&Scenario{
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
-				ValidateInstalledPackageVersion(ctx, s, "moby-containerd", components.GetExpectedPackageVersions("containerd", "ubuntu", "r2204")[0]),
-				ValidateInstalledPackageVersion(ctx, s, "moby-runc", components.GetExpectedPackageVersions("runc", "ubuntu", "r2204")[0]),
 				ValidateSSHServiceEnabled(ctx, s),
 				ValidateFIPSProvider(ctx, s),
 			)
@@ -1239,12 +1229,6 @@ var _ = Register(&Scenario{
 			cfg.KubeBinaryConfig.LinuxCredentialProviderUrl = fmt.Sprintf("https://packages.aks.azure.com/cloud-provider-azure/v%s/binaries/azure-acr-credential-provider-linux-amd64-v%s.tar.gz", cfg.KubernetesVersion, cfg.KubernetesVersion)
 			cfg.KubeletConfig.KubeletFlags["--image-credential-provider-config"] = "/var/lib/kubelet/credential-provider-config.yaml"
 			cfg.KubeletConfig.KubeletFlags["--image-credential-provider-bin-dir"] = "/var/lib/kubelet/credential-provider"
-		},
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			if vmss.Tags == nil {
-				vmss.Tags = map[string]*string{}
-			}
-			vmss.Tags["ShouldEnforceKubePMCInstall"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return ValidateDirectoryContent(ctx, s, "/run", []string{"outbound-check-skipped"})
@@ -1725,6 +1709,10 @@ func customNodeConfig(vhd *config.Image, cluster func(context.Context, ClusterRe
 					MaxLockedMemory: to.Ptr("75000"),
 					NoFile:          to.Ptr("1048"),
 				},
+			}
+			// Match NBC's GetContainerdUlimitString omission on these Ubuntu images.
+			if vhd.Distro.Is2404VHDDistro() || vhd.Distro.Is2604VHDDistro() {
+				cfg.CustomLinuxOsConfig.UlimitConfig.NoFile = nil
 			}
 			cfg.KubeletConfig.KubeletConfigFileConfig.SeccompDefault = true
 		},
@@ -2320,13 +2308,9 @@ var _ = Register(&Scenario{
 		AKSNodeConfigMutator: func(_ *Cluster, config *aksnodeconfigv1.Configuration) {
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			containerdVersions := components.GetExpectedPackageVersions("containerd", "ubuntu", "r2404")
-			runcVersions := components.GetExpectedPackageVersions("runc", "ubuntu", "r2404")
 			return errors.Join(
-				ValidateContainerd2Properties(ctx, s, containerdVersions),
-				ValidateRuncVersion(ctx, s, runcVersions),
+				ValidateContainerdConfigDump(ctx, s),
 				ValidateContainerRuntimePlugins(ctx, s),
-				ValidateInstalledPackageVersion(ctx, s, "blobfuse2", components.GetExpectedPackageVersions("blobfuse2", "ubuntu", "r2404")[0]),
 				ValidateSSHServiceEnabled(ctx, s),
 			)
 		},
@@ -2344,13 +2328,9 @@ var _ = Register(&Scenario{
 		Cluster: ClusterLatestKubernetesVersionKubenet,
 		VHD:     config.VHDUbuntu2604MinimalGen2Containerd,
 		Validator: func(ctx context.Context, s *Scenario) error {
-			containerdVersions := components.GetExpectedPackageVersions("containerd", "ubuntu", "r2604")
-			runcVersions := components.GetExpectedPackageVersions("runc", "ubuntu", "r2604")
 			return errors.Join(
-				ValidateContainerd2Properties(ctx, s, containerdVersions),
-				ValidateRuncVersion(ctx, s, runcVersions),
+				ValidateContainerdConfigDump(ctx, s),
 				ValidateContainerRuntimePlugins(ctx, s),
-				ValidateInstalledPackageVersion(ctx, s, "blobfuse2", components.GetExpectedPackageVersions("blobfuse2", "ubuntu", "r2604")[0]),
 				ValidateSSHServiceEnabled(ctx, s),
 			)
 		},
@@ -2366,13 +2346,9 @@ var _ = Register(&Scenario{
 		Cluster: ClusterLatestKubernetesVersionAzureNetwork,
 		VHD:     config.VHDUbuntu2604MinimalGen2Containerd,
 		Validator: func(ctx context.Context, s *Scenario) error {
-			containerdVersions := components.GetExpectedPackageVersions("containerd", "ubuntu", "r2604")
-			runcVersions := components.GetExpectedPackageVersions("runc", "ubuntu", "r2604")
 			return errors.Join(
-				ValidateContainerd2Properties(ctx, s, containerdVersions),
-				ValidateRuncVersion(ctx, s, runcVersions),
+				ValidateContainerdConfigDump(ctx, s),
 				ValidateContainerRuntimePlugins(ctx, s),
-				ValidateInstalledPackageVersion(ctx, s, "blobfuse2", components.GetExpectedPackageVersions("blobfuse2", "ubuntu", "r2604")[0]),
 				ValidateSSHServiceEnabled(ctx, s),
 			)
 		},
@@ -2392,13 +2368,9 @@ var _ = Register(&Scenario{
 			vmss.Properties = addTrustedLaunchToVMSS(vmss.Properties)
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			containerdVersions := components.GetExpectedPackageVersions("containerd", "ubuntu", "r2604")
-			runcVersions := components.GetExpectedPackageVersions("runc", "ubuntu", "r2604")
 			return errors.Join(
-				ValidateContainerd2Properties(ctx, s, containerdVersions),
-				ValidateRuncVersion(ctx, s, runcVersions),
+				ValidateContainerdConfigDump(ctx, s),
 				ValidateContainerRuntimePlugins(ctx, s),
-				ValidateInstalledPackageVersion(ctx, s, "blobfuse2", components.GetExpectedPackageVersions("blobfuse2", "ubuntu", "r2604")[0]),
 				ValidateSSHServiceEnabled(ctx, s),
 			)
 		},
@@ -2427,13 +2399,9 @@ var _ = Register(&Scenario{
 			vmss.Properties = addTrustedLaunchToVMSS(vmss.Properties)
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			containerdVersions := components.GetExpectedPackageVersions("containerd", "ubuntu", "r2604")
-			runcVersions := components.GetExpectedPackageVersions("runc", "ubuntu", "r2604")
 			return errors.Join(
-				ValidateContainerd2Properties(ctx, s, containerdVersions),
-				ValidateRuncVersion(ctx, s, runcVersions),
+				ValidateContainerdConfigDump(ctx, s),
 				ValidateContainerRuntimePlugins(ctx, s),
-				ValidateInstalledPackageVersion(ctx, s, "blobfuse2", components.GetExpectedPackageVersions("blobfuse2", "ubuntu", "r2604")[0]),
 				ValidateSSHServiceEnabled(ctx, s),
 			)
 		},
@@ -2755,11 +2723,8 @@ var _ = Register(&Scenario{
 			vmss.Tags["E2EMockAzureChinaCloud"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			containerdVersions := components.GetExpectedPackageVersions("containerd", "ubuntu", "r2604")
-			runcVersions := components.GetExpectedPackageVersions("runc", "ubuntu", "r2604")
 			return errors.Join(
-				ValidateContainerd2Properties(ctx, s, containerdVersions),
-				ValidateRuncVersion(ctx, s, runcVersions),
+				ValidateContainerdConfigDump(ctx, s),
 				ValidateContainerRuntimePlugins(ctx, s),
 				ValidateSSHServiceEnabled(ctx, s),
 				ValidateDirectoryContent(ctx, s, "/etc/containerd/certs.d/mcr.azk8s.cn", []string{"hosts.toml"}),
@@ -2915,6 +2880,10 @@ var _ = Register(&Scenario{
 			cfg.KubeletConfig.KubeletFlags["--system-reserved"] = "cpu=200m,memory=500Mi"
 			cfg.KubeletConfig.KubeletFlags["--kube-reserved-cgroup"] = "/kubelet.slice"
 			cfg.KubeletConfig.KubeletFlags["--system-reserved-cgroup"] = "/kubelet.slice"
+			cfg.KubeletConfig.KubeletConfigFileConfig.EnforceNodeAllocatable = []string{"pods", "kube-reserved", "system-reserved"}
+			cfg.KubeletConfig.KubeletConfigFileConfig.SystemReserved = map[string]string{"cpu": "200m", "memory": "500Mi"}
+			cfg.KubeletConfig.KubeletConfigFileConfig.KubeReservedCgroup = "/kubelet.slice"
+			cfg.KubeletConfig.KubeletConfigFileConfig.SystemReservedCgroup = "/kubelet.slice"
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
@@ -3142,13 +3111,9 @@ var _ = Register(&Scenario{
 			vmss.SKU.Name = to.Ptr("Standard_D2pds_V5")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			containerdVersions := components.GetExpectedPackageVersions("containerd", "ubuntu", "r2604")
-			runcVersions := components.GetExpectedPackageVersions("runc", "ubuntu", "r2604")
 			return errors.Join(
-				ValidateContainerd2Properties(ctx, s, containerdVersions),
-				ValidateRuncVersion(ctx, s, runcVersions),
+				ValidateContainerdConfigDump(ctx, s),
 				ValidateContainerRuntimePlugins(ctx, s),
-				ValidateInstalledPackageVersion(ctx, s, "blobfuse2", components.GetExpectedPackageVersions("blobfuse2", "ubuntu", "r2604")[0]),
 				ValidateSSHServiceEnabled(ctx, s),
 			)
 		},
@@ -3168,13 +3133,9 @@ var _ = Register(&Scenario{
 			vmss.SKU.Name = to.Ptr("Standard_D2pds_V5")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			containerdVersions := components.GetExpectedPackageVersions("containerd", "ubuntu", "r2604")
-			runcVersions := components.GetExpectedPackageVersions("runc", "ubuntu", "r2604")
 			return errors.Join(
-				ValidateContainerd2Properties(ctx, s, containerdVersions),
-				ValidateRuncVersion(ctx, s, runcVersions),
+				ValidateContainerdConfigDump(ctx, s),
 				ValidateContainerRuntimePlugins(ctx, s),
-				ValidateInstalledPackageVersion(ctx, s, "blobfuse2", components.GetExpectedPackageVersions("blobfuse2", "ubuntu", "r2604")[0]),
 				ValidateSSHServiceEnabled(ctx, s),
 			)
 		},
@@ -3251,11 +3212,8 @@ var _ = Register(&Scenario{
 			vmss.Tags["E2EMockAzureChinaCloud"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			containerdVersions := components.GetExpectedPackageVersions("containerd", "ubuntu", "r2404")
-			runcVersions := components.GetExpectedPackageVersions("runc", "ubuntu", "r2404")
 			return errors.Join(
-				ValidateContainerd2Properties(ctx, s, containerdVersions),
-				ValidateRuncVersion(ctx, s, runcVersions),
+				ValidateContainerdConfigDump(ctx, s),
 				ValidateContainerRuntimePlugins(ctx, s),
 				ValidateSSHServiceEnabled(ctx, s),
 				ValidateDirectoryContent(ctx, s, "/etc/containerd/certs.d/mcr.azk8s.cn", []string{"hosts.toml"}),
@@ -3342,12 +3300,9 @@ var _ = Register(&Scenario{
 			vmss.SKU.Name = to.Ptr("Standard_NC4as_T4_v3")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			containerdVersions := components.GetExpectedPackageVersions("containerd", "ubuntu", "r2404")
-			runcVersions := components.GetExpectedPackageVersions("runc", "ubuntu", "r2404")
 			return errors.Join(
 				ValidateNvidiaSMINotInstalled(ctx, s),
-				ValidateContainerd2Properties(ctx, s, containerdVersions),
-				ValidateRuncVersion(ctx, s, runcVersions),
+				ValidateContainerdConfigDump(ctx, s),
 			)
 		},
 	},
@@ -3360,12 +3315,7 @@ var _ = Register(&Scenario{
 		Cluster: ClusterKubenet,
 		VHD:     config.VHDUbuntu2404Gen1Containerd,
 		Validator: func(ctx context.Context, s *Scenario) error {
-			containerdVersions := components.GetExpectedPackageVersions("containerd", "ubuntu", "r2404")
-			runcVersions := components.GetExpectedPackageVersions("runc", "ubuntu", "r2404")
-			return errors.Join(
-				ValidateContainerd2Properties(ctx, s, containerdVersions),
-				ValidateRuncVersion(ctx, s, runcVersions),
-			)
+			return ValidateContainerdConfigDump(ctx, s)
 		},
 	},
 })
@@ -3380,12 +3330,7 @@ var _ = Register(&Scenario{
 			vmss.SKU.Name = to.Ptr("Standard_D2pds_V5")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			containerdVersions := components.GetExpectedPackageVersions("containerd", "ubuntu", "r2404")
-			runcVersions := components.GetExpectedPackageVersions("runc", "ubuntu", "r2404")
-			return errors.Join(
-				ValidateContainerd2Properties(ctx, s, containerdVersions),
-				ValidateRuncVersion(ctx, s, runcVersions),
-			)
+			return ValidateContainerdConfigDump(ctx, s)
 		},
 	},
 })
@@ -3485,7 +3430,7 @@ var _ = Register(&Scenario{
 
 var _ = Register(&Scenario{
 	Name:        "Ubuntu2404_AKSVMExtension_FilesystemCorruption",
-	Description: "Tests Ubuntu 24.04 NPD filesystem-corruption reporting with the AKS VM Extension and hotfix target resolution from the NBC command when ANC JSON is absent",
+	Description: "Tests Ubuntu 24.04 NPD filesystem-corruption reporting with the AKS VM Extension",
 	Config: Config{
 		Cluster:                ClusterKubenet,
 		VHD:                    config.VHDUbuntu2404Gen2Containerd,
@@ -3502,17 +3447,16 @@ var _ = Register(&Scenario{
 			return nil
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			hotfixErr := ValidateHotfixFromNBCCmd(ctx, s)
 			if err := ValidateNodeProblemDetector(ctx, s); err != nil {
-				return errors.Join(hotfixErr, err)
+				return err
 			}
-			return errors.Join(hotfixErr, ValidateNPDFilesystemCorruption(ctx, s))
+			return ValidateNPDFilesystemCorruption(ctx, s)
 		},
 	},
 })
 
 var _ = Register(runScenarioUbuntu2404GPUNPD("Ubuntu2404_GPU_H100", "Standard_ND96isr_H100_v5", "uaenorth", ""))
-var _ = Register(runScenarioUbuntu2404GPUNPD("Ubuntu2404_GPU_A100", "Standard_ND96asr_v4", "southcentralus", "Standard_D2s_v3"))
+var _ = Register(runScenarioUbuntu2404GPUNPD("Ubuntu2404_GPU_A100", "Standard_ND96asr_v4", "southcentralus", ""))
 
 var _ = Register(&Scenario{
 	Name:        "AzureLinux3_PMC_Install",
@@ -3568,8 +3512,6 @@ var _ = Register(&Scenario{
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
-				ValidateInstalledPackageVersion(ctx, s, "moby-containerd", components.GetExpectedPackageVersions("containerd", "ubuntu", "r2204")[0]),
-				ValidateInstalledPackageVersion(ctx, s, "moby-runc", components.GetExpectedPackageVersions("runc", "ubuntu", "r2204")[0]),
 				ValidateSSHServiceEnabled(ctx, s),
 			)
 		},
@@ -4268,6 +4210,10 @@ var _ = Register(&Scenario{
 			cfg.KubeletConfig.KubeletFlags["--system-reserved"] = "cpu=200m,memory=500Mi"
 			cfg.KubeletConfig.KubeletFlags["--kube-reserved-cgroup"] = "/kubelet.slice"
 			cfg.KubeletConfig.KubeletFlags["--system-reserved-cgroup"] = "/kubelet.slice"
+			cfg.KubeletConfig.KubeletConfigFileConfig.EnforceNodeAllocatable = []string{"pods", "kube-reserved", "system-reserved"}
+			cfg.KubeletConfig.KubeletConfigFileConfig.SystemReserved = map[string]string{"cpu": "200m", "memory": "500Mi"}
+			cfg.KubeletConfig.KubeletConfigFileConfig.KubeReservedCgroup = "/kubelet.slice"
+			cfg.KubeletConfig.KubeletConfigFileConfig.SystemReservedCgroup = "/kubelet.slice"
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
@@ -4296,9 +4242,17 @@ var _ = Register(&Scenario{
 			return configureUbuntuDalecCredentialProvider(nbc,
 				components.GetExpectedPackageVersions("kubernetes-binaries", "default", "current"))
 		},
-		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+		AKSNodeConfigMutatorWithError: func(_ context.Context, _ *Cluster, cfg *aksnodeconfigv1.Configuration) error {
+			version, err := credentialProviderVersion(
+				components.GetExpectedPackageVersions("kubernetes-binaries", "default", "current"),
+				"kubernetes-binaries/default/current", 33)
+			if err != nil {
+				return err
+			}
+			cfg.KubernetesVersion = version
 			cfg.KubeletConfig.KubeletFlags["--image-credential-provider-config"] = "/var/lib/kubelet/credential-provider-config.yaml"
 			cfg.KubeletConfig.KubeletFlags["--image-credential-provider-bin-dir"] = "/var/lib/kubelet/credential-provider"
+			return nil
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(

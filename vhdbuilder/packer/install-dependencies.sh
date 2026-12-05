@@ -100,8 +100,9 @@ configureServiceExecutionTelemetryForSystemdVersion() {
             -e '/^OnSuccess=service-execution-telemetry@/d' \
             -e '/^OnFailure=service-execution-telemetry@/d' \
             "${unit_dir}/${service}" || return 1
+        # ExecStopPost consumes one escape layer before systemctl receives the unit name.
         printf 'ExecStopPost=-/bin/systemctl --no-block start %s\n' \
-            "$collector_unit" >> "${unit_dir}/${service}" || return 1
+            "${collector_unit//\\/\\\\}" >> "${unit_dir}/${service}" || return 1
     done
 }
 
@@ -1324,7 +1325,7 @@ EOF
 capture_benchmark "${SCRIPT_NAME}_install_deps_and_set_configs"
 
 if [ "$(isARM64)" -eq 1 ]; then
-  # shellcheck disable=SC3010
+  # shellcheck disable=SC3010,SC3014
   if [[ ${HYPERV_GENERATION,,} == "v1" ]]; then
     echo "No arm64 support on V1 VM, exiting..."
     exit 1

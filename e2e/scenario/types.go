@@ -96,6 +96,7 @@ func (s *Scenario) recordADOTestCase(name, className string, duration time.Durat
 }
 
 type ScenarioRuntime struct {
+	ResolvedVHD               config.VHDResourceID
 	NBC                       *datamodel.NodeBootstrappingConfiguration
 	AKSNodeConfig             *aksnodeconfigv1.Configuration
 	Cluster                   *Cluster
@@ -157,10 +158,13 @@ type Config struct {
 	// so that staleness regressions in the BasePrep->NodePrep split are caught positively.
 	PreProvisionBootstrapConfigMutator func(*Cluster, *datamodel.NodeBootstrappingConfiguration)
 
-	// AKSNodeConfigMutator customizes the converted config before it is delivered to ANC.
+	// AKSNodeConfigMutator customizes the directly constructed config before it is delivered to ANC.
 	// Eligible non-caching scenarios default to Phase 3 when this is set or both bootstrap mutators are nil.
 	// Bootstrap mutators can override the default through EnableScriptlessAKSNodeConfig.
 	AKSNodeConfigMutator func(*Cluster, *aksnodeconfigv1.Configuration)
+
+	// AKSNodeConfigMutatorWithError runs after AKSNodeConfigMutator when configuration can fail.
+	AKSNodeConfigMutatorWithError func(context.Context, *Cluster, *aksnodeconfigv1.Configuration) error
 
 	// VMConfigMutator is a function which mutates the base VMSS model according to the scenario's requirements
 	VMConfigMutator func(*armcompute.VirtualMachineScaleSet)
@@ -185,6 +189,9 @@ type Config struct {
 	// Validator is a function where the scenario can perform any extra validation checks
 	Validator func(ctx context.Context, s *Scenario) error
 
+	// ValidationTimeout, when set, gives validation a separate budget within the scenario deadline.
+	ValidationTimeout time.Duration
+
 	// SkipDefaultValidation is a flag to indicate whether the common validation (like spawning a pod) should be skipped.
 	// It shouldn't be used for the majority of scenarios; VHD caching uses it while preparing the image.
 	SkipDefaultValidation bool
@@ -207,6 +214,10 @@ type Config struct {
 	// if VHDCaching is set then a VHD will be created first for the test scenario and then a VM will be created from that VHD.
 	// The main purpose is to validate VHD Caching logic and ensure a reboot step between basePrep and nodePrep doesn't break anything.
 	VHDCaching bool
+
+	// PISCustomizationScript applies customer customization after a successful
+	// bake and before image capture.
+	PISCustomizationScript func(context.Context, *Scenario) error
 
 	// ExpectedError, when set, indicates that VMSS creation is expected to fail with an error containing this substring.
 	// The assertion is performed during the scenario run.
@@ -261,6 +272,10 @@ func (s *Scenario) PrepareVMSSModel(ctx context.Context, vmss *armcompute.Virtua
 		vmss.Properties.VirtualMachineProfile.StorageProfile = &armcompute.VirtualMachineScaleSetStorageProfile{}
 	}
 	vmss.Properties.VirtualMachineProfile.StorageProfile.ImageReference = imageReference
+	if s.Runtime == nil {
+		s.Runtime = &ScenarioRuntime{}
+	}
+	s.Runtime.ResolvedVHD = config.VHDResourceID(stringValue(imageReference.ID))
 
 	// Override OS disk size if the VHD requires a non-default size.
 	if s.VHD.OSDiskSizeGB > 0 {

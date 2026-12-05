@@ -404,6 +404,20 @@ EOF
         logs_to_events "AKS.CSE.ensureContainerd.ensureArtifactStreaming" ensureArtifactStreaming || exit $ERR_ARTIFACT_STREAMING_INSTALL
     fi
 
+    # Determine if GPU driver installation should be skipped
+    local skip_gpu_driver_install
+    skip_gpu_driver_install=$(should_skip_nvidia_drivers)
+    if [ "$?" -ne 0 ]; then
+        echo "Failed to determine if nvidia driver install should be skipped"
+        exit $ERR_NVIDIA_DRIVER_INSTALL
+    fi
+
+    # Clean up GPU drivers before customer customization. Derived PIS nodes skip
+    # basePrep, so their customer-installed drivers are preserved.
+    if [ "${GPU_NODE}" != "true" ] || [ "${skip_gpu_driver_install}" = "true" ]; then
+        logs_to_events "AKS.CSE.cleanUpGPUDrivers" cleanUpGPUDrivers
+    fi
+
     # Enable localdns to handle node and pod DNS traffic via a local CoreDNS instance.
     # If hosts plugin is enabled, enableAKSLocalDNSHostsSetup() was already called at the
     # very start of basePrep (before disableSystemdResolved) to give the timer a head start
@@ -582,7 +596,7 @@ function nodePrep {
     if ! [[ ${API_SERVER_NAME} =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         API_SERVER_CONN_RETRIES=34
         API_SERVER_DNS_RETRY_TIMEOUT=300
-        # shellcheck disable=SC3010
+        # shellcheck disable=SC3010,SC3014
         if [[ $API_SERVER_NAME == *.privatelink.* ]]; then
            API_SERVER_CONN_RETRIES=68
            API_SERVER_DNS_RETRY_TIMEOUT=600
@@ -595,7 +609,7 @@ function nodePrep {
         fi
         if [ "$STS" -ne 0 ]; then
             time nslookup ${API_SERVER_NAME}
-            # shellcheck disable=SC3010
+            # shellcheck disable=SC3010,SC3014
             if [[ $RES == *"168.63.129.16"*  ]]; then
                 VALIDATION_ERR=$ERR_K8S_API_SERVER_AZURE_DNS_LOOKUP_FAIL
             else
@@ -656,11 +670,6 @@ function nodePrep {
     logs_to_events "AKS.CSE.configureNodeExporter" configureNodeExporter
     logs_to_events "AKS.CSE.configureNodeProblemDetector" configureNodeProblemDetector
 
-
-    # Clean up GPU drivers if not a GPU node or if skipping driver install
-    if [ "${GPU_NODE}" != "true" ] || [ "${skip_nvidia_driver_install}" = "true" ]; then
-        logs_to_events "AKS.CSE.cleanUpGPUDrivers" cleanUpGPUDrivers
-    fi
 
     checkServiceHealth kubelet || exit $ERR_KUBELET_FAIL
 

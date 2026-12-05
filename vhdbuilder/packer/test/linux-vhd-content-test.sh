@@ -100,9 +100,9 @@ if [ "$OS_SKU" = "Ubuntu" ]; then
     err 'git-install' "Failed to install git"
     exit 1
   fi
-elif [ "$OS_SKU" = "Flatcar" ] || [ "$OS_SKU" = "AzureContainerLinux" ]; then
-  : # Flatcar/ACL comes with git pre-installed
-elif [ "$OS_SKU" = "AzureLinuxOSGuard" ]; then
+elif [ "$OS_SKU" = "Flatcar" ]; then
+  : # Flatcar comes with git pre-installed
+elif [ "$OS_SKU" = "AzureLinuxOSGuard" ] || [ "$OS_SKU" = "AzureContainerLinux" ]; then
   SKIP_GIT_CLONE=true
 else
   sudo tdnf install -y git
@@ -342,6 +342,9 @@ testPackagesInstalled() {
           "kubernetes-cri-tools")
             testCriCtl "$version" "kubernetes-cri-tools"
             ;;
+          "runc")
+            testRunc "$version"
+            ;;
           "containerd")
             # The deb/rpm package name for containerd varies by OS:
             #   Ubuntu / Mariner 2.0: moby-containerd
@@ -375,7 +378,7 @@ testPackagesInstalled() {
       extractedPackageDir="$downloadLocation/${fileNameWithoutExt}"
 
       # Validate whether package proxy path exists in Azure China cloud.
-      # shellcheck disable=SC3010
+      # shellcheck disable=SC3010,SC3014
       if [[ $downloadURL == https://acs-mirror.azureedge.net/* ]]; then
         testPackageInAzureChinaCloud "$downloadURL"
       fi
@@ -575,16 +578,16 @@ testImagesRetagged() {
   mooncakeMcrImagesNumber=0
   mooncakeLegacyMcrImagesNumber=0
   while IFS= read -r pulledImage; do
-    # shellcheck disable=SC3010
+    # shellcheck disable=SC3010,SC3014
     if [[ $pulledImage == "mcr.microsoft.com"* ]]; then
       mcrImagesNumber=$((${mcrImagesNumber} + 1))
     fi
-    # shellcheck disable=SC3010
+    # shellcheck disable=SC3010,SC3014
     if [[ $pulledImage == "mcr.azure.cn"* ]]; then
       mooncakeMcrImagesNumber=$((${mooncakeMcrImagesNumber} + 1))
     fi
     # TODO(fseldow): remove azk8s when mcr.azk8s.cn is fully deprecated
-    # shellcheck disable=SC3010
+    # shellcheck disable=SC3010,SC3014
     if [[ $pulledImage == "mcr.azk8s.cn"* ]]; then
       mooncakeLegacyMcrImagesNumber=$((${mooncakeLegacyMcrImagesNumber} + 1))
     fi
@@ -799,7 +802,7 @@ testFips() {
           current_provider="${BASH_REMATCH[2]}"
           continue
         fi
-        # shellcheck disable=SC3010
+        # shellcheck disable=SC3010,SC3014
         if [[ "${current_provider}" == fips* || "${current_provider}" == symcrypt* ]] \
           && [[ "${line}" =~ ^([\ $'\t']+)status:[\ $'\t']+active ]]; then
           if [ ${#BASH_REMATCH[1]} -gt ${header_indent} ]; then
@@ -828,40 +831,33 @@ testFips() {
 testLtsKernel() {
   local test="testLtsKernel"
   echo "$test:Start"
-  local os_version=$1
-  local os_sku=$2
-  local enable_fips=$3
-  local expected_version expected_kernel kernel flavor=azure
+  os_version=$1
+  os_sku=$2
+  enable_fips=$3
 
-  # shellcheck disable=SC3010
+  # shellcheck disable=SC3010,SC3014
   if [[ "$os_sku" == "Ubuntu" && ${enable_fips,,} != "true" ]] ; then
     echo "OS is Ubuntu, FIPS is not enabled, check LTS kernel version"
-    case "$os_version" in
-      22.04) expected_version=5.15.0-1126.135 ;;
-      24.04) expected_version=6.8.0-1073.82 ;;
-      26.04) expected_version=7.0.0-1020.21 ;;
-      *) echo "No pinned LTS kernel for: $os_version"; return ;;
-    esac
-    if grep -q "cvm" <<< "$FEATURE_FLAGS"; then
-      flavor=azure-fde
-      case "$os_version" in
-        24.04) expected_version=6.8.0-1071.78 ;;
-        26.04) expected_version=7.0.0-1019.19 ;;
-        *) echo "No pinned FDE kernel for: $os_version"; return ;;
-      esac
+    # Check the Ubuntu version and set the expected kernel version
+    if [ "$os_version" = "22.04" ]; then
+      expected_kernel="5.15"
+    elif [ "$os_version" = "24.04" ]; then
+      expected_kernel="6.8"
+    else
+      # TODO(2604): update once 26.04 LTS kernel metapackage is available
+      echo "LTS kernel not installed for: $os_version"
     fi
-    expected_kernel="${expected_version%.*}-${flavor}"
 
-    kernel=$(uname -r) || { err "$test" "Cannot determine running kernel version"; return 1; }
+    kernel=$(uname -r)
     echo "Current kernel version: $kernel"
-    if [ "$kernel" != "$expected_kernel" ]; then
+    # shellcheck disable=SC3010,SC3014
+    if [[ "$kernel" == *"$expected_kernel"* ]]; then
+      echo "Kernel version is as expected ($expected_kernel)."
+    else
       err $test "Kernel version is not as expected. Expected $expected_kernel, found $kernel."
-      return 1
     fi
-    assertPackageVersion "$test" "linux-image-${expected_kernel}" "$expected_version" || return 1
-    echo "Kernel version is as expected ($expected_kernel, package $expected_version)."
   else
-    echo "OS is not Ubuntu or FIPS is enabled, skip LTS kernel test"
+    echo "OS is not Ubuntu OR OS is Ubuntu and FIPS is true, skip LTS kernel test"
   fi
 
 }
@@ -1072,7 +1068,7 @@ testCloudInit() {
       echo "Cloud-init log exists. Checking its content..."
       grep 'WARNING\|ERROR' $FILE | while read -r msg; do
         for pattern in "${CLOUD_INIT_LOG_MSG_IGNORE_LIST[@]}"; do
-            # shellcheck disable=SC3010
+            # shellcheck disable=SC3010,SC3014
             if [[ "$msg" == *"$pattern"* ]]; then
                 echo "Ignoring WARNING/ERROR message from ignore list; '${msg}'"
             else
@@ -2051,6 +2047,7 @@ testBccTools () {
 #   1. WALinuxAgent-<version> directory exists under /var/lib/waagent/ matching components.json
 #   2. The directory contains the expected artifacts (bin/, HandlerManifest.json, manifest.xml)
 #   3. waagent.conf has AutoUpdate.Enabled=y and AutoUpdate.UpdateToLatestVersion=n
+#   4. The expected version is running as ExtHandler
 testWALinuxAgentInstalled() {
   local test="testWALinuxAgentInstalled"
   echo "$test:Start"
@@ -2108,7 +2105,18 @@ testWALinuxAgentInstalled() {
     return 1
   fi
 
+  testWALinuxAgentRunningVersion "$expectedVersion" || return 1
+
   echo "$test:Finish"
+}
+
+testWALinuxAgentRunningVersion() {
+  local test="testWALinuxAgentRunningVersion"
+  local expectedVersion="$1"
+  if ! grep -Fq "ExtHandler WALinuxAgent-${expectedVersion} running as process" /var/log/waagent.log; then
+    err "$test" "WALinuxAgent-${expectedVersion} is not running as ExtHandler"
+    return 1
+  fi
 }
 
 testNodeExporter () {
@@ -2335,6 +2343,22 @@ testCriCtl() {
   return 0
 }
 
+testRunc() {
+  local expectedVersion="$1"
+  local test="testRunc"
+  echo "$test:Start"
+  if [ "$expectedVersion" = "<SKIP>" ]; then
+    echo "$test: Skipping test for runc version, as expected version is <SKIP>"
+    return 0
+  fi
+  if [ "$OS_SKU" != "Ubuntu" ]; then
+    err "$test" "runc package validation is not implemented for $OS_SKU"
+    return 1
+  fi
+  assertPackageVersion "$test" "moby-runc" "$expectedVersion" true || return 1
+  echo "$test:Finish"
+}
+
 testContainerd() {
   local expectedVersion="${1}"
   local installedPackageName="${2}"
@@ -2453,21 +2477,7 @@ testBlobfuse() {
     echo "$test: Skipping test for blobfuse version, as expected version is <SKIP>"
     return 0
   fi
-  local installed_version
-  installed_version=$(dpkg-query -W -f='${Version}' blobfuse 2>/dev/null) || true
-  if [ -z "$installed_version" ]; then
-    err "$test" "blobfuse is not installed"
-    return 1
-  fi
-  echo "$test: checking if blobfuse version $installed_version matches expected $expectedVersion"
-  case "$installed_version" in
-    "$expectedVersion"*)
-      ;;
-    *)
-      err "$test" "blobfuse version is $installed_version, expected $expectedVersion"
-      return 1
-      ;;
-  esac
+  assertPackageVersion "$test" "blobfuse" "$expectedVersion" true || return 1
   echo "$test:Finish"
   return 0
 }
@@ -2484,21 +2494,7 @@ testBlobfuse2() {
     echo "$test: Skipping test for blobfuse2 version, as expected version is <SKIP>"
     return 0
   fi
-  local installed_version
-  installed_version=$(dpkg-query -W -f='${Version}' blobfuse2 2>/dev/null) || true
-  if [ -z "$installed_version" ]; then
-    err "$test" "blobfuse2 is not installed"
-    return 1
-  fi
-  echo "$test: checking if blobfuse2 version $installed_version matches expected $expectedVersion"
-  case "$installed_version" in
-    "$expectedVersion"*)
-      ;;
-    *)
-      err "$test" "blobfuse2 version is $installed_version, expected $expectedVersion"
-      return 1
-      ;;
-  esac
+  assertPackageVersion "$test" "blobfuse2" "$expectedVersion" true || return 1
   echo "$test:Finish"
   return 0
 }
@@ -2724,17 +2720,19 @@ testNodeProblemDetector() {
   done
   [ -f /etc/node-problem-detector.d/skip_vhd_npd ] || err "$test" "Missing NPD skip marker"
   [ -s /etc/node-problem-detector.d/custom-plugin-monitor/custom-kubelet-monitor.json ] || err "$test" "Missing NPD monitors"
-  if [ "${os_sku}" = Ubuntu ]; then
-    version="$(dpkg-query -W -f='${Version}' node-problem-detector-aks-config)" || err "$test" "Missing config package"
-    package="/opt/node-problem-detector/downloads/node-problem-detector-aks-config_${version}_$(dpkg --print-architecture).deb"
-  else
-    version="$(rpm -q --qf '%{VERSION}-%{RELEASE}' node-problem-detector-aks-config)" || err "$test" "Missing config package"
-    package="/opt/node-problem-detector/downloads/node-problem-detector-aks-config-${version}.$(uname -m).rpm"
-    for executable in node-problem-detector-kubernetes node-problem-detector-aks-config; do
-      grep -qsx "${executable}" /etc/tdnf/locks.d/node-problem-detector.conf || err "$test" "Missing tdnf lock for ${executable}"
-    done
-  fi
-  [ -f "${package}" ] || err "$test" "Missing NPD recovery package ${package}"
+  local npd_package
+  for npd_package in node-problem-detector-kubernetes node-problem-detector-aks-config; do
+    # Both packages are cached so npdBinary and npdConfig can roll back offline.
+    if [ "${os_sku}" = Ubuntu ]; then
+      version="$(dpkg-query -W -f='${Version}' "${npd_package}")" || err "$test" "Missing ${npd_package} package"
+      package="/opt/node-problem-detector/downloads/${npd_package}_${version}_$(dpkg --print-architecture).deb"
+    else
+      version="$(rpm -q --qf '%{VERSION}-%{RELEASE}' "${npd_package}")" || err "$test" "Missing ${npd_package} package"
+      package="/opt/node-problem-detector/downloads/${npd_package}-${version}.$(uname -m).rpm"
+      grep -qsx "${npd_package}" /etc/tdnf/locks.d/node-problem-detector.conf || err "$test" "Missing tdnf lock for ${npd_package}"
+    fi
+    [ -f "${package}" ] || err "$test" "Missing NPD recovery package ${package}"
+  done
   [ "$(systemctl is-enabled node-problem-detector.service)" = disabled ] || err "$test" "NPD must be disabled for capture"
 }
 

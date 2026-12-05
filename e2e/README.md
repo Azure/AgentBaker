@@ -73,6 +73,28 @@ Use `<OS/image>_<distinguishing configuration>[_<lifecycle>]`, for example
   `nbc.AgentPoolProfile.VMSize` equal. See [vmss.go](scenario/vmss.go).
 - Use `Validator` to check the resulting node state.
 
+### Windows containerd restart plugin
+
+The Windows 2022/2025 base scenarios, combined containerd package scenario,
+Windows 2022 Kubernetes 1.33 scenario, and Windows VHD-caching scenarios inspect
+the running daemon with `ctr plugins list`. They require a healthy CRI plugin
+and reject both the containerd 1.x and 2.x restart plugins. This checks that
+the plugin is disabled in the running daemon, not just in its config file.
+
+### PIS GPU coverage
+
+`Ubuntu2404_ManagedGPU_VHDCaching` and `AzureLinuxV3_ManagedGPU_VHDCaching`
+validate managed drivers, device-plugin registration, and a GPU workload on
+nodes created from prepared images. `Ubuntu2404_GPUDriverOptOut_VHDCaching`
+installs a real customer driver after `basePrep` and checks that it survives
+capture and provisioning with AKS driver installation disabled. These use
+separate bake and real-node VMs and the current source CSE scripts in both phases.
+The customer-driver case uses the CUDA LTS installer image already cached in
+the source VHD, even when its version differs from the current branch. It fails
+rather than downloading an installer when the cache is missing or ambiguous.
+To run only these cases, queue the Ubuntu and Azure Linux GPU pipelines with
+the `tagsToRun` parameter set to `gpu=true,VHDCaching=true`.
+
 ### DRA MIG workload validation
 
 The existing `Ubuntu2404_NvidiaDRADriver_With_MIG_Mixed` scenario uses
@@ -93,19 +115,30 @@ Common Linux validation checks that the running kubelet uses
 
 Scenarios specifically covering legacy CLI flags must set
 `nbc.EnableKubeletConfigFile = false` and leave both `CustomKubeletConfig` and
-`CustomLinuxOSConfig` nil. ANC conversion preserves that opt-out. Windows defaults
-are unchanged.
+`CustomLinuxOSConfig` nil. Their ANC mutator must independently set
+`KubeletConfig.EnableKubeletConfigFile = false` and supply any flag overrides.
+Windows defaults are unchanged.
 
-Eligible non-caching scenarios with an `AKSNodeConfigMutator`, or with neither
+Eligible non-caching scenarios with an `AKSNodeConfigMutator` or
+`AKSNodeConfigMutatorWithError`, or with neither
 `BootstrapConfigMutator` nor `BootstrapConfigMutatorWithError`, default to Phase 3
 provisioning, using AKSNodeConfig instead of the NBC command. A bootstrap config mutator can opt out
 by setting `EnableScriptlessAKSNodeConfig = false`, or explicitly select Phase 3
 without an AKSNodeConfig mutator by setting it to `true`.
-The runner converts the NBC, applies the AKSNodeConfig mutator if present, validates and
+The runner constructs AKSNodeConfig directly from the cluster and VHD using
+`createAKSNodeConfig`, applies the ANC mutators, validates and
 normalizes Phase 3 settings with `nodeconfigutils.Validate`,
 and serializes the result for AgentBaker. The early-failure scenario checks that an
 unsupported version is rejected before VM creation. Common validation checks config-only execution and absence
 of the NBC command and comparison path.
+
+ANC provisioning inputs do not inherit bootstrap-mutator changes. Set ANC settings
+through `AKSNodeConfigMutator`, or `AKSNodeConfigMutatorWithError` when resolving an
+input can fail; the error-returning mutator runs after the ordinary mutator.
+The constructor applies options before filtering kubelet flags for config-file
+mode and resolving the temporary-disk container-data path. NBC remains only for
+legacy provisioning and AgentBaker artifact delivery; its provisioning-mode and
+pre-provision lifecycle selections are still honored.
 
 Scenarios with a bootstrap mutator but no AKSNodeConfig mutator retain their
 existing provisioning mode unless they explicitly select Phase 3. This includes

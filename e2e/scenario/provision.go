@@ -99,6 +99,15 @@ func runVHDCachingScenario(ctx context.Context, name string, original *Scenario)
 			original.AKSNodeConfigMutator(cluster, nodeconfig)
 			nodeconfig.PreProvisionOnly = true
 		}
+		if original.AKSNodeConfigMutatorWithError != nil {
+			bakeScenario.AKSNodeConfigMutatorWithError = func(ctx context.Context, cluster *Cluster, nodeconfig *aksnodeconfigv1.Configuration) error {
+				if err := original.AKSNodeConfigMutatorWithError(ctx, cluster, nodeconfig); err != nil {
+					return err
+				}
+				nodeconfig.PreProvisionOnly = true
+				return nil
+			}
+		}
 	}
 
 	err := runScenario(ctx, name, bakeScenario)
@@ -107,8 +116,13 @@ func runVHDCachingScenario(ctx context.Context, name string, original *Scenario)
 		return err
 	}
 
-	logging.Log(ctx, "=== Creating VHD Image ===")
 	bakeScenario.failed = true
+	if original.PISCustomizationScript != nil {
+		if err := original.PISCustomizationScript(ctx, bakeScenario); err != nil {
+			return fmt.Errorf("customize prepared image: %w", err)
+		}
+	}
+	logging.Log(ctx, "=== Creating VHD Image ===")
 	customVHD, err := CreateImage(ctx, bakeScenario)
 	if err != nil {
 		return fmt.Errorf("create VHD image: %w", err)
@@ -280,6 +294,11 @@ func runScenario(ctx context.Context, scenarioName string, s *Scenario) (runErr 
 
 	logging.Logf(ctx, "Choosing the private ACR %q for the vm validation", config.GetPrivateACRName(s.Tags.NonAnonymousACR, s.Location))
 
+	if s.ValidationTimeout > 0 {
+		validationCtx, validationCancel := context.WithTimeout(ctx, s.ValidationTimeout)
+		defer validationCancel()
+		return validateVM(validationCtx, s)
+	}
 	return validateVM(vmssCtx, s)
 }
 
@@ -287,7 +306,7 @@ func prepareNodeConfiguration(ctx context.Context, s *Scenario, nbc *datamodel.N
 	if !config.Config.DisableScriptless {
 		nbc.EnableScriptlessCSECmd = true
 		if !s.VHDCaching {
-			nbc.EnableScriptlessAKSNodeConfig = s.AKSNodeConfigMutator != nil ||
+			nbc.EnableScriptlessAKSNodeConfig = s.AKSNodeConfigMutator != nil || s.AKSNodeConfigMutatorWithError != nil ||
 				(s.BootstrapConfigMutator == nil && s.BootstrapConfigMutatorWithError == nil)
 		}
 	}
@@ -324,13 +343,21 @@ func prepareNodeConfiguration(ctx context.Context, s *Scenario, nbc *datamodel.N
 	if nbc.EnableScriptlessAKSNodeConfig {
 		nbc.EnableScriptlessNBCCSECmd = false
 	}
-	if nbc.EnableScriptlessAKSNodeConfig || s.AKSNodeConfigMutator != nil {
-		nodeconfig, err := nbcToAKSNodeConfigV1(nbc)
+	if nbc.EnableScriptlessAKSNodeConfig || s.AKSNodeConfigMutator != nil || s.AKSNodeConfigMutatorWithError != nil {
+		nodeconfig, err := createAKSNodeConfig(s.Runtime.Cluster, s.VHD, func(cluster *Cluster, cfg *aksnodeconfigv1.Configuration) error {
+			cfg.PreProvisionOnly = nbc.PreProvisionOnly
+			if s.AKSNodeConfigMutator != nil {
+				s.AKSNodeConfigMutator(cluster, cfg)
+			}
+			if s.AKSNodeConfigMutatorWithError != nil {
+				if err := s.AKSNodeConfigMutatorWithError(ctx, cluster, cfg); err != nil {
+					return fmt.Errorf("mutate AKS node config: %w", err)
+				}
+			}
+			return nil
+		})
 		if err != nil {
-			return fmt.Errorf("convert NBC to AKS node config: %w", err)
-		}
-		if s.AKSNodeConfigMutator != nil {
-			s.AKSNodeConfigMutator(s.Runtime.Cluster, nodeconfig)
+			return fmt.Errorf("create AKS node config: %w", err)
 		}
 		s.Runtime.AKSNodeConfig = nodeconfig
 
@@ -804,14 +831,14 @@ func createVMExtensionLinuxAKSNode(ctx context.Context, location *string) (*armc
 // resource on the VM and waits for it to provision.
 func RunCommand(ctx context.Context, s *Scenario, command string) (armcompute.VirtualMachineRunCommandInstanceView, error) {
 	view, err := runCommand(ctx, s, command)
-	if err != nil {
+	if err != nil && view.ExecutionState == nil && view.ExitCode == nil {
 		return view, err
 	}
-	return view, runCommandScriptError(view)
+	return view, errors.Join(err, runCommandScriptError(view))
 }
 
 // runCommand preserves script exit codes for validators that expect non-zero results.
-func runCommand(ctx context.Context, s *Scenario, command string) (armcompute.VirtualMachineRunCommandInstanceView, error) {
+func runCommand(ctx context.Context, s *Scenario, command string) (result armcompute.VirtualMachineRunCommandInstanceView, err error) {
 	if s.Runtime == nil || s.Runtime.Cluster == nil || s.Runtime.Cluster.Model == nil ||
 		s.Runtime.Cluster.Model.Properties == nil || s.Runtime.Cluster.Model.Properties.NodeResourceGroup == nil ||
 		s.Runtime.VM == nil || s.Runtime.VM.VM == nil || s.Runtime.VM.VM.InstanceID == nil {
@@ -821,7 +848,7 @@ func runCommand(ctx context.Context, s *Scenario, command string) (armcompute.Vi
 	instanceID := *s.Runtime.VM.VM.InstanceID
 	// VirtualMachineRunCommand resources persist on the VM until explicitly deleted;
 	// use a unique name per call so concurrent / repeated calls don't collide, and
-	// best-effort delete it on the way out below.
+	// delete it before returning below.
 	runCommandName := fmt.Sprintf("e2e-runcmd-%d", time.Now().UnixNano())
 	start := time.Now()
 	defer func() {
@@ -843,13 +870,16 @@ func runCommand(ctx context.Context, s *Scenario, command string) (armcompute.Vi
 		return armcompute.VirtualMachineRunCommandInstanceView{}, fmt.Errorf("failed to start RunCommand on VMSS VM: %w", err)
 	}
 	defer func() {
-		// Best-effort cleanup: VirtualMachineRunCommand resources persist on the VM
-		// otherwise and can accumulate across many RunCommand calls in a single run.
+		// Finish deletion before subsequent VM operations, such as a restart.
 		// Use a fresh context so we still clean up if the caller's ctx is cancelled.
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		if _, derr := config.Azure.VMSSVMRunCommands.BeginDelete(cleanupCtx, rg, s.Runtime.VMSSName, instanceID, runCommandName, nil); derr != nil {
-			logging.Logf(ctx, "best-effort RunCommand %s delete failed: %v", runCommandName, derr)
+		deletePoller, deleteErr := config.Azure.VMSSVMRunCommands.BeginDelete(cleanupCtx, rg, s.Runtime.VMSSName, instanceID, runCommandName, nil)
+		if deleteErr == nil {
+			_, deleteErr = deletePoller.PollUntilDone(cleanupCtx, config.PollUntilDoneOptions())
+		}
+		if deleteErr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to delete RunCommand %s: %w", runCommandName, deleteErr))
 		}
 	}()
 	if _, err := poller.PollUntilDone(ctx, config.PollUntilDoneOptions()); err != nil {
@@ -1117,6 +1147,10 @@ func CreateSIGImageVersionFromDisk(ctx context.Context, s *Scenario, version str
 					},
 				},
 				ReplicaCount: to.Ptr[int32](1),
+			},
+			// Temporary scenario images must remain deletable before their end-of-life date.
+			SafetyProfile: &armcompute.GalleryImageVersionSafetyProfile{
+				BlockDeletionBeforeEndOfLife: to.Ptr(false),
 			},
 		},
 	}, nil)

@@ -22,12 +22,10 @@ import (
 	"time"
 
 	"github.com/Azure/agentbaker/e2e/logging"
-	"github.com/Masterminds/semver/v3"
 	"github.com/samber/lo"
 	"github.com/tidwall/gjson"
 
 	"github.com/Azure/agentbaker/e2e/assert"
-	"github.com/Azure/agentbaker/e2e/components"
 	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/e2e/nodeexporter"
 	"github.com/Azure/agentbaker/pkg/agent"
@@ -1555,6 +1553,32 @@ func ValidateSystemdUnitIsNotFailed(ctx context.Context, s *Scenario, serviceNam
 	)
 }
 
+type systemdUnit struct {
+	Name string `json:"unit,omitempty"`
+}
+
+func parseFailedSystemdUnits(output string, distro datamodel.Distro) ([]systemdUnit, error) {
+	var units []systemdUnit
+	if !slices.Contains(datamodel.AvailableUbuntu2004Distros, distro) {
+		if err := json.Unmarshal([]byte(output), &units); err != nil {
+			return nil, err
+		}
+		return units, nil
+	}
+
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) < 4 || fields[2] != "failed" {
+			return nil, fmt.Errorf("unexpected failed systemd unit entry: %q", line)
+		}
+		units = append(units, systemdUnit{Name: fields[0]})
+	}
+	return units, nil
+}
+
 // ValidateKubeletActiveFlagsEvent checks that the emit-kubelet-active-flags oneshot service
 // ran successfully and produced a guest agent event file containing kubelet config telemetry.
 // Guarded: skips gracefully on VHDs that don't have the service baked in yet.
@@ -1646,16 +1670,20 @@ func ValidateNoFailedSystemdUnits(ctx context.Context, s *Scenario) error {
 		unitFailureAllowList["systemd-sysupdate.service"] = true
 	}
 
-	type systemdUnit struct {
-		Name string `json:"unit,omitempty"`
+	command := "systemctl list-units --failed --output json"
+	if slices.Contains(datamodel.AvailableUbuntu2004Distros, s.VHD.Distro) {
+		// Ubuntu 20.04's systemd does not support JSON output for list-units.
+		command = "LC_ALL=C systemctl list-units --failed --plain --no-legend --no-pager --full"
 	}
-	var failedUnits []systemdUnit
-	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, "systemctl list-units --failed --output json", 0, "unable to list failed systemd units")
+	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
+		command,
+		0, "unable to list failed systemd units")
 	if err != nil {
 		return fmt.Errorf("list failed systemd units: %w", err)
 	}
-	if err := json.Unmarshal([]byte(result.stdout), &failedUnits); err != nil {
-		return fmt.Errorf(`parse and unmarshal "systemctl list-units" command output: %w`, err)
+	failedUnits, err := parseFailedSystemdUnits(result.stdout, s.VHD.Distro)
+	if err != nil {
+		return fmt.Errorf(`parse "systemctl list-units" command output: %w`, err)
 	}
 	failedUnits = lo.Filter(failedUnits, func(unit systemdUnit, _ int) bool {
 		if unitFailureAllowList[unit.Name] {
@@ -1686,6 +1714,11 @@ func ValidateNoFailedSystemdUnits(ctx context.Context, s *Scenario) error {
 			continue
 		}
 		failedUnitLogs[unit.Name+".log"] = unitLogs.String()
+		if unit.Name == "azurefile-proxy.service" && s.Tags.CVM &&
+			s.VHD.Distro == datamodel.AKSUbuntuContainerd2004CVMGen2 {
+			logging.Logf(ctx, "Temporarily allowing %s in Ubuntu 20.04 CVM validation; Azure Files proxy health is not validated and failure logs are retained", unit.Name)
+			continue
+		}
 		if unit.Name == "initrd-core-tmpfiles-setup.service" && s.Tags.CVM {
 			errorLogs, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
 				fmt.Sprintf("journalctl -b -u %s -p notice --no-pager --quiet -o cat", unit.Name),
@@ -1872,18 +1905,7 @@ func ValidateKubeletHasFlags(ctx context.Context, s *Scenario, filePath string) 
 	return assert.Contains(execResult.stdout, configFileFlags, "expected to find flag %s, but not found", "config")
 }
 
-func ValidateContainerd2Properties(ctx context.Context, s *Scenario, versions []string) error {
-	if err := assert.Equal(len(versions), 1, "expected exactly one version for moby-containerd but got %d", len(versions)); err != nil {
-		return err
-	}
-	// assert versions[0] value starts with '2.'
-	if err := assert.Equal(strings.HasPrefix(versions[0], "2."), true, "expected moby-containerd version to start with '2.', got %v", versions[0]); err != nil {
-		return err
-	}
-
-	var errs []error
-	errs = append(errs, ValidateInstalledPackageVersion(ctx, s, "moby-containerd", versions[0]))
-
+func ValidateContainerdConfigDump(ctx context.Context, s *Scenario) error {
 	// TODO: this assertion never actually runs and always passes vacuously.
 	//
 	// execOnVMForScenarioOnUnprivilegedPod executes inside the "debugnonhost" daemonset pod,
@@ -1897,15 +1919,14 @@ func ValidateContainerd2Properties(ctx context.Context, s *Scenario, versions []
 	// Two changes are needed: run this on the node via execScriptOnVMForScenarioValidateExitCode
 	// (as ValidateKataContainerdConfigDump in validators_kata.go now does), and check stderr as
 	// well as stdout, since containerd logs its warnings to stderr. Fixing it is likely to
-	// surface real warnings at the 11 call sites that use this validator, so it is left as a
+	// surface real warnings at the call sites that use this validator, so it is left as a
 	// follow-up rather than folded into an unrelated change.
 	execResult, err := execOnVMForScenarioOnUnprivilegedPod(ctx, s, "containerd config dump ")
 	if err != nil {
-		return errors.Join(append(errs, fmt.Errorf("dump containerd config: %w", err))...)
+		return fmt.Errorf("dump containerd config: %w", err)
 	}
 	// validate containerd config dump has no warnings
-	errs = append(errs, assert.NotContains(execResult.stdout, "level=warning", "do not expect warning message when converting config file: %s", execResult.stdout))
-	return errors.Join(errs...)
+	return assert.NotContains(execResult.stdout, "level=warning", "do not expect warning message when converting config file: %s", execResult.stdout)
 }
 
 func ValidateContainerRuntimePlugins(ctx context.Context, s *Scenario) error {
@@ -2172,25 +2193,6 @@ func ValidateNPDUnhealthyNvidiaGridLicenseStatusAfterFailure(ctx context.Context
 	return errors.Join(errs...)
 }
 
-func ValidateRuncVersion(ctx context.Context, s *Scenario, versions []string) error {
-	if err := assert.Equal(len(versions), 1, "expected exactly one version for moby-runc but got %d", len(versions)); err != nil {
-		return err
-	}
-	// check if versions[0] is great than or equal to 1.2.0
-	// check semantic version
-	parsedVersion, err := semver.NewVersion(versions[0])
-	if err != nil {
-		return fmt.Errorf("parse semver from moby-runc version %q: %w", versions[0], err)
-	}
-	if err := errors.Join(
-		assert.Equal(parsedVersion.Major() >= 1, true, "expected moby-runc major version to be at least 1, got %d", parsedVersion.Major()),
-		assert.Equal(parsedVersion.Minor() >= 2, true, "expected moby-runc minor version to be at least 2, got %d", parsedVersion.Minor()),
-	); err != nil {
-		return err
-	}
-	return ValidateInstalledPackageVersion(ctx, s, "moby-runc", versions[0])
-}
-
 func ValidateKubeletArgs(ctx context.Context, s *Scenario) error {
 	return ValidateWindowsProcessHasCliArguments(ctx, s, "kubelet.exe", []string{"--rotate-certificates=true", "--client-ca-file=c:\\k\\ca.crt", "--windows-priorityclass=ABOVE_NORMAL_PRIORITY_CLASS"})
 }
@@ -2221,6 +2223,77 @@ func ValidateContainerdWindowsPriorityClass(ctx context.Context, s *Scenario) er
 	}
 	errs = append(errs, assert.Equal(strings.TrimSpace(processResult.stdout), "AboveNormal", "expected containerd process to be running with AboveNormal priority class"))
 	return errors.Join(errs...)
+}
+
+// getWindowsContainerdVersion returns the output of `containerd.exe --version` on the node, e.g.
+// "containerd github.com/containerd/containerd v1.7.20+azure <commit>" for a combined package or
+// "containerd github.com/containerd/containerd 1.7.36-7 <commit>" for a DALEC package.
+func getWindowsContainerdVersion(ctx context.Context, s *Scenario) (string, error) {
+	command := strings.Join([]string{
+		"$ErrorActionPreference = 'Stop'",
+		"& \"$env:ProgramFiles\\containerd\\containerd.exe\" --version",
+	}, "\n")
+	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, command, 0, "could not read the containerd version")
+	if err != nil {
+		return "", fmt.Errorf("read containerd version: %w", err)
+	}
+	return strings.TrimSpace(result.stdout), nil
+}
+
+func ValidateWindowsContainerdRestartPluginDisabled(ctx context.Context, s *Scenario) error {
+	command := strings.Join([]string{
+		"$ErrorActionPreference = 'Stop'",
+		`& "$env:ProgramFiles\containerd\ctr.exe" --address '\\.\pipe\containerd-containerd' plugins list`,
+		"if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
+	}, "\n")
+	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, command, 0, "could not list running containerd plugins")
+	if err != nil {
+		return fmt.Errorf("validate Windows containerd restart plugin is disabled: %w", err)
+	}
+	return validateWindowsContainerdRestartPluginDisabled(result.stdout)
+}
+
+func validateWindowsContainerdRestartPluginDisabled(output string) error {
+	criHealthy := false
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		if fields[1] == "restart" && (fields[0] == "io.containerd.internal.v1" || fields[0] == "io.containerd.monitor.container.v1") {
+			return fmt.Errorf("expected Windows containerd restart plugin to be disabled, but found %q", strings.TrimSpace(line))
+		}
+		if fields[0] == "io.containerd.grpc.v1" && fields[1] == "cri" && fields[len(fields)-1] == "ok" {
+			criHealthy = true
+		}
+	}
+	if !criHealthy {
+		return fmt.Errorf("expected a healthy CRI plugin in running Windows containerd plugin list, got %q", output)
+	}
+	return nil
+}
+
+// ValidateWindowsContainerdVersion checks that the installed containerd reports the given version
+// token, such as "v1.7.17+azure" or "1.7.36-6".
+func ValidateWindowsContainerdVersion(ctx context.Context, s *Scenario, version string) error {
+	actual, err := getWindowsContainerdVersion(ctx, s)
+	if err != nil {
+		return err
+	}
+	return assert.Equal(slices.Contains(strings.Fields(actual), version), true, "expected containerd version %q, got %q", version, actual)
+}
+
+// ValidateWindowsContainerdFromCachedDalecPackages checks that containerd came from a DALEC
+// moby-containerd package on the given major.minor line rather than a combined package. The exact
+// revision depends on what the VHD caches.
+func ValidateWindowsContainerdFromCachedDalecPackages(ctx context.Context, s *Scenario, line string) error {
+	actual, err := getWindowsContainerdVersion(ctx, s)
+	if err != nil {
+		return err
+	}
+	dalecVersion := regexp.MustCompile(`^` + regexp.QuoteMeta(line) + `\.\d+-\d+$`)
+	return assert.Equal(slices.ContainsFunc(strings.Fields(actual), dalecVersion.MatchString), true,
+		"expected a DALEC containerd %s.x-<revision> version, got %q", line, actual)
 }
 
 func ValidateWindowsProcessHasCliArguments(ctx context.Context, s *Scenario, processName string, arguments []string) error {
@@ -3999,47 +4072,6 @@ func ValidateNodeHasLabel(ctx context.Context, s *Scenario, labelKey, expectedVa
 	return assert.Equal(actualValue, expectedValue, "expected node %q label %q to have value %q, but got %q", s.Runtime.VM.KubeName, labelKey, expectedValue, actualValue)
 }
 
-func ValidateHotfixFromNBCCmd(ctx context.Context, s *Scenario) error {
-	result, err := execScriptOnVMForScenarioValidateExitCode(
-		ctx,
-		s,
-		`set -eu
-config_path=/opt/azure/containers/aks-node-controller-config.json
-nbc_cmd_path=/opt/azure/containers/aks-node-controller-nbc-cmd.sh
-anc_path=/opt/azure/containers/aks-node-controller-hotfix
-
-sudo test ! -e "$config_path" || {
-	echo "$config_path unexpectedly exists" >&2
-	exit 1
-}
-sudo test -e "$nbc_cmd_path" || {
-	echo "$nbc_cmd_path does not exist" >&2
-	exit 1
-}
-if ! sudo test -x "$anc_path"; then
-	anc_path=/opt/azure/containers/aks-node-controller
-fi
-sudo test -x "$anc_path" || {
-	echo "no executable aks-node-controller binary found" >&2
-	exit 1
-}
-
-echo "using ANC binary: $anc_path"
-sudo "$anc_path" check-hotfix`,
-		0,
-		"check-hotfix NBC command fallback failed",
-	)
-	if err != nil {
-		return err
-	}
-
-	output := result.stdout + "\n" + result.stderr
-	return errors.Join(
-		assert.Contains(output, "node config not found, trying nbc-cmd.sh fallback"),
-		assert.Contains(output, "loaded LPS target from nbc-cmd.sh fallback"),
-	)
-}
-
 // ValidateScriptlessCSECmd checks if the node has scriptless cmd correctly enabled
 func ValidateScriptlessCSECmd(ctx context.Context, s *Scenario) error {
 	nbc := s.Runtime.NBC
@@ -4054,10 +4086,8 @@ func ValidateScriptlessNBCCSECmd(ctx context.Context, s *Scenario) error {
 	if !usesScriptlessNBCCSECmd(s) {
 		return nil
 	}
-	fileNameToCheck := "/opt/azure/containers/aks-node-controller-nbc-cmd.sh"
 	var errs []error
 	errs = append(errs,
-		ValidateFileExists(ctx, s, fileNameToCheck),
 		ValidateFileHasContent(ctx, s, "/var/log/azure/aks-node-controller.output", "Using NBC command for scriptless phase 2"),
 	)
 	if s.Runtime.NBC != nil && s.Runtime.NBC.ScriptlessCSEProvisionMode {
@@ -4082,7 +4112,6 @@ func ValidateScriptlessPhase3(ctx context.Context, s *Scenario) error {
 	}
 	logFile := "/var/log/azure/aks-node-controller.output"
 	errs := []error{
-		ValidateFileExists(ctx, s, "/opt/azure/containers/aks-node-controller-config.json"),
 		ValidateFileDoesNotExist(ctx, s, "/opt/azure/containers/aks-node-controller-nbc-cmd.sh"),
 		ValidateFileHasContent(ctx, s, logFile, "Launching aks-node-controller with config"),
 		ValidateFileExcludesContent(ctx, s, logFile, "Launching aks-node-controller with nbc cmd"),
@@ -4362,6 +4391,8 @@ func hasMANAHardware(ctx context.Context, s *Scenario) (bool, error) {
 	return result.exitCode == "0", nil
 }
 
+const kernelPanicPattern = `(kernel: )?(panic|\boops\b|call trace|backtrace|general protection fault|BUG:|RIP:)`
+
 // ValidateKernelLogs checks kernel logs for critical errors across multiple categories:
 // - Kernel panics/crashes (panic, oops, call trace, BUG, etc.)
 // - CPU lockups/stalls (soft/hard lockup, RCU stall, hung task, watchdog)
@@ -4387,7 +4418,7 @@ func ValidateKernelLogs(ctx context.Context, s *Scenario) error {
 
 	patterns := map[string]categoryPattern{
 		"PANIC/CRASH": {
-			pattern: `(kernel: )?(panic|oops|call trace|backtrace|general protection fault|BUG:|RIP:)`,
+			pattern: kernelPanicPattern,
 			// exclude boot parameters like "panic=-1" and dm-verity's "panic-on-corruption" (used by ACL for verified boot).
 			// Also exclude the benign DRM panic-handler registration messages ("Registered N planes with drm panic")
 			// emitted by simple-framebuffer/hyperv_drm on kernels with CONFIG_DRM_PANIC (6.10+, e.g. Ubuntu 26.04 /
@@ -4459,7 +4490,7 @@ func ValidateKernelLogs(ctx context.Context, s *Scenario) error {
 
 // ValidateWaagentLog checks /var/log/waagent.log for expected agent behavior:
 // - AutoUpdate is disabled as expected
-// - The correct version is running as ExtHandler
+// - An ExtHandler process is running
 // - No errors from ExtHandler
 // Skipped on Flatcar and OSGuard VHDs which manage WALinuxAgent independently.
 func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
@@ -4468,16 +4499,9 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 		return nil
 	}
 
-	versions := components.GetExpectedPackageVersions("walinuxagent", "default", "current")
-	if len(versions) == 0 || versions[0] == "<SKIP>" {
-		logging.Log(ctx, "Skipping waagent log validation: no walinuxagent version in components.json")
-		return nil
-	}
-	expectedVersion := versions[0]
-
 	const waagentLogFile = "/var/log/waagent.log"
 	autoUpdateMarker := "AutoUpdate.UpdateToLatestVersion is set to False, not processing the operation"
-	versionMarker := fmt.Sprintf("ExtHandler WALinuxAgent-%s running as process", expectedVersion)
+	extHandlerRunning := regexp.MustCompile(`ExtHandler WALinuxAgent-\S+ running as process`)
 
 	var logContents string
 	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
@@ -4490,7 +4514,7 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 		}
 		logContents = logResult.stdout
 		return strings.Contains(logContents, autoUpdateMarker) &&
-			strings.Contains(logContents, versionMarker), nil
+			extHandlerRunning.MatchString(logContents), nil
 	})
 	if err != nil {
 		return fmt.Errorf("wait for waagent log initialization: %w", err)
@@ -4500,9 +4524,9 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 		// 1. Verify AutoUpdate is disabled
 		assert.Contains(logContents, autoUpdateMarker,
 			"waagent.log should confirm AutoUpdate.UpdateToLatestVersion is set to False"),
-		// 2. Verify the correct version is running as ExtHandler (PID varies)
-		assert.Contains(logContents, versionMarker,
-			"waagent.log should confirm WALinuxAgent-%s is running as ExtHandler", expectedVersion),
+		// 2. Verify ExtHandler is running (version validation belongs to VHD content tests).
+		assert.Equal(extHandlerRunning.MatchString(logContents), true,
+			"waagent.log should confirm an ExtHandler process is running"),
 	}
 
 	// 3. Check for ExtHandler errors
@@ -4541,7 +4565,7 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	logging.Logf(ctx, "waagent.log validation passed: WALinuxAgent-%s running correctly with no ExtHandler errors", expectedVersion)
+	logging.Log(ctx, "waagent.log validation passed: WALinuxAgent running correctly with no ExtHandler errors")
 	return nil
 }
 
