@@ -161,6 +161,10 @@ func (c *cloudInitializer) commandWithCallerDeadline(ctx context.Context, input 
 	if err := run(cmd); err != nil {
 		return stdout.Bytes(), fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
 	}
+	if name == "update-ca-certificates" || name == "update-ca-trust" {
+		slog.Info("Azure cloud trust-store update output", "command", name,
+			"stdout", stdout.String(), "stderr", stderr.String())
+	}
 	if name == "dnf" {
 		// DNF can report unavailable repositories on stderr despite exiting zero.
 		_, _ = stdout.Write(stderr.Bytes())
