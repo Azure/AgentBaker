@@ -20,4 +20,55 @@ message ContainerdConfig {
   // Maximum time without image download progress, in Go duration format.
   // Zero disables the timeout. Absence preserves the existing setting.
   optional string image_pull_progress_timeout = 5;
+
+  // Settings for io.containerd.transfer.v1.local.
+  TransferConfig transfer_config = 6;
+}
+
+message TransferConfig {
+  // MaxConcurrentDownloads is the max concurrent content downloads for pull.
+  optional int32 max_concurrent_downloads = 1;
+
+  // ConcurrentLayerFetchBuffer sets the maximum size in bytes for each chunk
+  // when downloading layers in parallel. Larger chunks reduce coordination
+  // overhead but use more memory. When concurrent_layer_fetch_buffer is above
+  // 512 bytes, parallel layer fetch is enabled. It can accelerate pulls for
+  // big images.
+  optional int64 concurrent_layer_fetch_buffer = 2;
+
+  // MaxConcurrentUploadedLayers is the max concurrent uploads for push.
+  optional int32 max_concurrent_uploaded_layers = 3;
+
+  // CheckPlatformSupported enables platform checks specified in UnpackConfiguration.
+  optional bool check_platform_supported = 4;
+
+  // ConfigPath (RegistryConfigPath in upsteam) is a path to the root directory containing registry-specific configurations.
+  optional string config_path = 5;
+
+  // MaxConcurrentUnpacks controls the number of concurrent layer unpack operations.
+  optional int32 max_concurrent_unpacks = 6;
+
+  // UnpackConfig is used to read unpack configurations from TOML.
+  // A nonempty list overrides containerd's default unpack configurations.
+  repeated UnpackConfiguration unpack_config = 7;
+}
+
+message UnpackConfiguration {
+  // Platform is the target unpack platform to match, for example linux/amd64 or linux/arm64.
+  string platform = 1;
+
+  // Snapshotter is the snapshotter to use to unpack.
+  string snapshotter = 2;
+
+  // Differ is the diff plugin to use for apply.
+  string differ = 3;
+
+  // ConfigType is the configuration media type for this unpack configuration.
+  string config_type = 4;
+
+  // LayerTypes are the allowed layer types for this unpack configuration.
+  repeated string layer_types = 5;
+
+  // Optional skips the configuration when initialization fails.
+  optional bool optional = 6;
 }

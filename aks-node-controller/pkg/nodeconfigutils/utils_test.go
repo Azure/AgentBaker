@@ -48,6 +48,42 @@ func TestContainerdImagePullPresenceRoundTrip(t *testing.T) {
 	}
 }
 
+func TestContainerdTransferPresenceRoundTrip(t *testing.T) {
+	for _, raw := range []string{
+		`{"containerdConfig":{"transferConfig":{"maxConcurrentDownloads":0,"concurrentLayerFetchBuffer":"0","maxConcurrentUploadedLayers":0,"checkPlatformSupported":false,"configPath":"","maxConcurrentUnpacks":0,"unpackConfig":[{"platform":"linux/amd64","snapshotter":"overlayfs","differ":"walking","configType":"application/vnd.oci.image.config.v1+json","layerTypes":["application/vnd.oci.image.layer.v1.tar"],"optional":false}]}}}`,
+		`{"containerd_config":{"transfer_config":{"max_concurrent_downloads":3,"concurrent_layer_fetch_buffer":"1048576","max_concurrent_uploaded_layers":2,"check_platform_supported":true,"config_path":"/etc/containerd/certs.d","max_concurrent_unpacks":3}}}`,
+		`{"containerd_config":{"transfer_config":{}}}`,
+		`{"containerd_config":{}}`,
+	} {
+		cfg, err := UnmarshalConfigurationV1([]byte(raw))
+		require.NoError(t, err)
+		encoded, err := MarshalConfigurationV1(cfg)
+		require.NoError(t, err)
+		restored, err := UnmarshalConfigurationV1(encoded)
+		require.NoError(t, err)
+		require.True(t, proto.Equal(cfg, restored))
+		wire, err := proto.Marshal(cfg)
+		require.NoError(t, err)
+		decoded := &aksnodeconfigv1.Configuration{}
+		require.NoError(t, proto.Unmarshal(wire, decoded))
+		require.True(t, proto.Equal(cfg, decoded))
+		if transfer := cfg.GetContainerdConfig().GetTransferConfig(); transfer != nil && transfer.MaxConcurrentDownloads != nil {
+			var fields map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(encoded, &fields))
+			var containerd map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(fields["containerd_config"], &containerd))
+			var settings map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(containerd["transfer_config"], &settings))
+			for _, name := range []string{
+				"max_concurrent_downloads", "concurrent_layer_fetch_buffer", "max_concurrent_uploaded_layers",
+				"check_platform_supported", "config_path", "max_concurrent_unpacks",
+			} {
+				require.Contains(t, settings, name)
+			}
+		}
+	}
+}
+
 func decodeFlatcarCustomData(t *testing.T, cfg *aksnodeconfigv1.Configuration) map[string]any {
 	t.Helper()
 	customData, err := CustomDataFlatcar(cfg)
