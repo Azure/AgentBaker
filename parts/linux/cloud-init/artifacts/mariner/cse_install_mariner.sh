@@ -25,7 +25,8 @@ installDeps() {
     elif [ "$OS_VERSION" = "4.0" ]; then
       echo "Using Azure Linux 4 production repositories with scoped AKS package exceptions"
       dnf_install 30 1 600 azurelinux-repos azurelinux-release-identity-cloud || exit "$ERR_APT_INSTALL_TIMEOUT"
-      rpm --import https://packages.microsoft.com/keys/microsoft.asc \
+      # The import fails at once if another process holds the rpm database lock, which can happen right after boot.
+      retrycmd_if_failure 60 2 60 rpm --import https://packages.microsoft.com/keys/microsoft.asc \
         https://packages.microsoft.com/keys/microsoft-2025.asc || exit "$ERR_APT_INSTALL_TIMEOUT"
       cat > /etc/yum.repos.d/aks-azl4-compat.repo <<'EOF'
 [aks-azl3-compat]
