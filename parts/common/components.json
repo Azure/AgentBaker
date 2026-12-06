@@ -1680,7 +1680,8 @@
               {
                 "k8sVersion": "1.37",
                 "renovateTag": "<DO_NOT_UPDATE>",
-                "latestVersion": "1.37.0"
+                "latestVersion": "1.37.1",
+                "previousLatestVersion": "1.37.0"
               }
             ]
           },
@@ -1817,7 +1818,8 @@
               {
                 "k8sVersion": "1.37",
                 "renovateTag": "<DO_NOT_UPDATE>",
-                "latestVersion": "1.37.0"
+                "latestVersion": "1.37.1",
+                "previousLatestVersion": "1.37.0"
               }
             ]
           },
