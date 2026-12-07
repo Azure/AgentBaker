@@ -300,7 +300,7 @@ Describe 'Get-ContainerImages test isolation' {
 
 Describe 'Install-OpenSSH' {
     BeforeAll {
-        $script:stubs = @('Add-WindowsCapability', 'Remove-WindowsCapability', 'Stop-Service', 'Start-Service')
+        $script:stubs = @('Add-WindowsCapability', 'Stop-Service', 'Start-Service')
         foreach ($stub in $script:stubs) {
             if (-not (Get-Command $stub -ErrorAction SilentlyContinue)) {
                 New-Item -Path "Function:\global:$stub" -Value {} | Out-Null
@@ -317,21 +317,13 @@ Describe 'Install-OpenSSH' {
     }
 
     BeforeEach {
-        $script:originalSku = $env:WindowsSKU
-        $env:WindowsSKU = '2022-containerd'
-
         Mock Write-Log {}
         Mock Add-WindowsCapability {}
-        Mock Remove-WindowsCapability {}
         Mock New-Item {}
         Mock Get-Content { @('#RekeyLimit default none', '#LoginGraceTime 2m') }
         Mock Out-File {} -RemoveParameterType Encoding
         Mock Stop-Service {}
         Mock Start-Service {}
-    }
-
-    AfterEach {
-        $env:WindowsSKU = $script:originalSku
     }
 
     It 'writes the hardened config without stopping sshd, which carries the Packer SSH session' {
