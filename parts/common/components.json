@@ -1577,8 +1577,6 @@
                 "renovateTag": "name=kubelet, repository=production, os=ubuntu, release=26.04",
                 "latestVersion": "1.36.6",
                 "previousLatestVersion": "1.36.5"
-                "latestVersion": "1.36.6",
-                "previousLatestVersion": "1.36.5"
               }
             ]
           },
@@ -1587,8 +1585,6 @@
               {
                 "k8sVersion": "1.34",
                 "renovateTag": "name=kubelet, repository=production, os=ubuntu, release=24.04",
-                "latestVersion": "1.34.13",
-                "previousLatestVersion": "1.34.12"
                 "latestVersion": "1.34.13",
                 "previousLatestVersion": "1.34.12"
               },
@@ -1613,14 +1609,10 @@
                 "renovateTag": "name=kubelet, repository=production, os=ubuntu, release=22.04",
                 "latestVersion": "1.34.13",
                 "previousLatestVersion": "1.34.12"
-                "latestVersion": "1.34.13",
-                "previousLatestVersion": "1.34.12"
               },
               {
                 "k8sVersion": "1.35",
                 "renovateTag": "name=kubelet, repository=production, os=ubuntu, release=22.04",
-                "latestVersion": "1.35.10",
-                "previousLatestVersion": "1.35.9"
                 "latestVersion": "1.35.10",
                 "previousLatestVersion": "1.35.9"
               },
@@ -1637,8 +1629,6 @@
               {
                 "k8sVersion": "1.34",
                 "renovateTag": "name=kubelet, repository=production, os=ubuntu, release=20.04",
-                "latestVersion": "1.34.13",
-                "previousLatestVersion": "1.34.12"
                 "latestVersion": "1.34.13",
                 "previousLatestVersion": "1.34.12"
               }
