@@ -197,6 +197,7 @@ function create_windows_storage_account() {
 			--sku "Standard_RAGRS" \
 			--tags "now=${CREATE_TIME}" "${mirs_classification_tag}" \
 			--allow-shared-key-access false \
+			--allow-blob-public-access false \
 			--min-tls-version TLS1_2 \
 			--location "${AZURE_LOCATION}"
 		echo "creating new container system"
