@@ -17,7 +17,7 @@ holdNPDPackage() {
         printf '%s hold\n' "${package}" | dpkg --set-selections
     else
         mkdir -p "$(dirname "${NPD_TDNF_LOCK_FILE}")" || return 1
-        grep -qsx "${package}" "${NPD_TDNF_LOCK_FILE}" || printf '%s\n' "${package}" >> "${NPD_TDNF_LOCK_FILE}"
+        grep -qsx "${package}" "${NPD_TDNF_LOCK_FILE}" || printf '%s\n' "${package}" >> "${NPD_TDNF_LOCK_FILE}" || return 1
         excludeNPDPackageFromDNFAutomatic "${package}"
     fi
 }

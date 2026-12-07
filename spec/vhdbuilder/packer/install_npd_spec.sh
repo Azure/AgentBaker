@@ -121,6 +121,14 @@ excludepkgs = node-problem-detector-kubernetes
         The status should be failure
         The output should include 'dnf-automatic must be installed before NPD'
     End
+
+    It 'fails when the tdnf lock cannot be written'
+        mkdir -p "${NPD_TDNF_LOCK_FILE}"
+        When call holdNPDPackage node-problem-detector-kubernetes
+        The status should be failure
+        The stderr should include 'Is a directory'
+        The contents of file "${NPD_DNF_AUTOMATIC_CONF}" should not include 'excludepkgs'
+    End
 End
 
 Describe 'NPD VHD installation helper on Ubuntu'
