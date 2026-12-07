@@ -58,8 +58,10 @@ LOCALDNS_SHUTDOWN_DELAY=5
 # Localdns pid file.
 LOCALDNS_PID_FILE="/run/localdns.pid"
 
-# Unit failure counters, one file per systemd result. /run is tmpfs, so they reset only on reboot.
-LOCALDNS_RESTARTS_STATE_DIR="${LOCALDNS_RESTARTS_STATE_DIR:-/run/localdns/restarts}"
+# Runtime state for the restart counter. /run is tmpfs, so everything here is gone after a reboot.
+LOCALDNS_RUN_DIR="/run/localdns"
+# Unit failure counters, one file per systemd result.
+LOCALDNS_RESTARTS_STATE_DIR="${LOCALDNS_RUN_DIR}/restarts"
 # Every reason is exported at 0 from the start, so a first failure shows as an increase, not a new series.
 LOCALDNS_RESTART_REASONS="exit-code signal core-dump watchdog timeout oom-kill other"
 
@@ -1305,11 +1307,17 @@ record_localdns_unit_failure() {
 }
 
 # Export the restart counters to restarts.prom for the metrics exporter.
+# The file lives in /run, not next to the other .prom files in /opt: the exporter socket starts
+# before localdns.service, so a file that survived a reboot would serve the previous boot's counts.
 # Same temp file + atomic rename pattern as export_resource_metrics. Best effort: always returns 0.
 export_restart_metrics() {
-    local restarts_prom_file="${LOCALDNS_SCRIPT_PATH}/restarts.prom"
+    local restarts_prom_file="${LOCALDNS_RUN_DIR}/restarts.prom"
     local reason tmp
 
+    if ! mkdir -p "${LOCALDNS_RUN_DIR}"; then
+        echo "WARNING: Failed to create ${LOCALDNS_RUN_DIR}. Restart metrics export skipped."
+        return 0
+    fi
     if ! tmp="$(mktemp "${restarts_prom_file}.XXXXXX")"; then
         echo "WARNING: Failed to create temp file for ${restarts_prom_file}. Restart metrics export skipped."
         return 0
@@ -1497,8 +1505,8 @@ fi
 
 # --------------------------------------- Main Execution starts here --------------------------------------------------
 
-# Export the restart counters on every start. After a reboot the /run state is gone, so this
-# writes zeros and the exporter never serves counts from before the reboot.
+# Export the restart counters on every start. On the first start after a reboot this writes
+# all reasons at 0, so the series exist before the first failure.
 export_restart_metrics
 
 # Regenerate corefile on every startup to enable dynamic variant selection.
