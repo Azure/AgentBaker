@@ -750,6 +750,16 @@ function Test-SSHDConfig {
     }
 }
 
+# The VHD build connects through SSH (vhdbuilder/packer/windows/ssh-bootstrap.ps1). The image must not start sshd
+# before CSE applies the node's SSH policy.
+function Test-SSHBuildLeftovers {
+    $sshd = Get-Service -Name sshd -ErrorAction SilentlyContinue
+    if ($sshd -and $sshd.StartType -eq 'Automatic') {
+        Write-ErrorWithTimestamp "sshd startup type is Automatic; the VHD build did not restore it"
+        exit 1
+    }
+    Write-OutputWithTimestamp "No SSH build leftovers found"
+}
 
 # Verify .NET is not installed at all on the VHD (dotnet command should not be available)
 function Test-DotnetNotInstalled {
@@ -860,6 +870,9 @@ Test-WindowsExporterOnVHD
 
 Write-OutputWithTimestamp "Test: ExpandVolumeTask"
 Test-ExpandVolumeTask
+
+Write-OutputWithTimestamp "Test: SSHBuildLeftovers"
+Test-SSHBuildLeftovers
 
 Write-OutputWithTimestamp "Test: DotnetNotInstalled"
 Test-DotnetNotInstalled

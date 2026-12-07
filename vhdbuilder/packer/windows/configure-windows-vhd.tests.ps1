@@ -297,3 +297,54 @@ Describe 'Get-ContainerImages test isolation' {
         Test-Path Function:\crictl | Should -BeFalse
     }
 }
+
+Describe 'Install-OpenSSH' {
+    BeforeAll {
+        $script:stubs = @('Add-WindowsCapability', 'Remove-WindowsCapability', 'Stop-Service', 'Start-Service')
+        foreach ($stub in $script:stubs) {
+            if (-not (Get-Command $stub -ErrorAction SilentlyContinue)) {
+                New-Item -Path "Function:\global:$stub" -Value {} | Out-Null
+            }
+        }
+    }
+
+    AfterAll {
+        foreach ($stub in $script:stubs) {
+            if (Test-Path "Function:\$stub") {
+                $ExecutionContext.SessionState.InvokeProvider.Item.Remove("Function:\$stub", $false)
+            }
+        }
+    }
+
+    BeforeEach {
+        $script:originalInstall = $env:INSTALL_OPEN_SSH_SERVER
+        $script:originalSku = $env:WindowsSKU
+        $env:INSTALL_OPEN_SSH_SERVER = 'True'
+        $env:WindowsSKU = '2022-containerd'
+
+        Mock Write-Log {}
+        Mock Add-WindowsCapability {}
+        Mock Remove-WindowsCapability {}
+        Mock New-Item {}
+        Mock Get-Content { @('#RekeyLimit default none', '#LoginGraceTime 2m') }
+        Mock Out-File {} -RemoveParameterType Encoding
+        Mock Stop-Service {}
+        Mock Start-Service {}
+    }
+
+    AfterEach {
+        $env:INSTALL_OPEN_SSH_SERVER = $script:originalInstall
+        $env:WindowsSKU = $script:originalSku
+    }
+
+    It 'writes the hardened config without stopping sshd, which carries the Packer SSH session' {
+        Install-OpenSSH
+
+        Should -Invoke Stop-Service -Times 0
+        Should -Invoke Out-File -Times 1 -ParameterFilter {
+            $FilePath -eq 'C:\programdata\ssh\sshd_config' -and
+            ($InputObject -join "`n") -match 'Ciphers -chacha20-poly1305@openssh.com' -and
+            $InputObject -contains 'LoginGraceTime 0'
+        }
+    }
+}

@@ -762,7 +762,7 @@ function Install-OpenSSH
         | %{ $_ -replace "#RekeyLimit default none", "$&`r`n# Disable cipher to mitigate CVE-2023-48795`r`nCiphers -chacha20-poly1305@openssh.com`r`nMacs -*-etm@openssh.com`r`n" }
     Write-Log "Updating $ConfigPath for CVE-2006-5051"
     $ModifiedConfigContents = $ModifiedConfigContents.Replace("#LoginGraceTime 2m", "LoginGraceTime 0")
-    Stop-Service sshd
+    # Packer is connected through sshd (see ssh-bootstrap.ps1), so do not stop it. The next restart applies the new config.
     Out-File -FilePath $ConfigPath -InputObject $ModifiedConfigContents -Encoding UTF8
     Start-Service sshd
     Write-Log "Updated $ConfigPath for CVEs"
@@ -1155,31 +1155,6 @@ function Log-ReofferUpdate
     }
 }
 
-function Test-AzureExtensions
-{
-    if ($env:SKIP_EXTENSION_CHECK -eq "True")
-    {
-        Write-Log "Skipping extension check because SKIP_EXTENSION_CHECK is set to True"
-        return
-    }
-
-    # Expect the Windows VHD without any other extensions
-    if (Test-Path "C:\Packages\Plugins")
-    {
-        $actualExtensions = (Get-ChildItem "C:\Packages\Plugins").Name
-        if ($actualExtensions.Length -gt 0)
-        {
-            Write-Log "Azure extensions are not expected and skip extension checks was $env:SKIP_EXTENSION_CHECK. Details:"
-            foreach ($extension in $actualExtensions)
-            {
-                Write-Log "*  $extension"
-            }
-            exit 1
-        }
-    }
-    Write-Log "Azure extensions are not found"
-}
-
 function Run-BcdEdit
 {
     Write-Host "Running bcdedit /set hypervisorlaunchtype auto"
@@ -1237,7 +1212,6 @@ try
             (New-Guid).Guid | Out-File -FilePath 'c:\vhd-id.txt'
             Clear-TempFolder
             Log-VHDFreeSize
-            Test-AzureExtensions
         }
         default {
             Write-Log "Unable to determine provisiong phase... exiting"

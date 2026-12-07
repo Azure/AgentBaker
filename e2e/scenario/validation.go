@@ -121,6 +121,7 @@ func ValidateCommonWindows(ctx context.Context, s *Scenario) error {
 		ValidateTLSBootstrapping,
 		ValidateKubeletServingCertificateRotation,
 		ValidateWindowsExporter,
+		ValidateWindowsNoSSHBuildLeftovers,
 	)
 }
 
