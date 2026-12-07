@@ -41,7 +41,7 @@ if [ -z "$NVIDIA" ] || [ -z "$OTHER" ]; then
 	# shellcheck disable=SC2086 # reverse_sorted_list is a space-separated path list from 10_linux.
 	for linux in ${reverse_sorted_list}; do
 		case $linux in
-			*-azure-nvidia) : "${NVIDIA:="${linux}"}" ;;
+			*-azure-nvidia|*-azure-64k) : "${NVIDIA:="${linux}"}" ;;
 			*) : "${OTHER:="${linux}"}" ;;
 		esac
 	done
@@ -90,11 +90,18 @@ else
 fi
 
 cat << EOF
+insmod regexp
 smbios --type 4 --get-string 7 --set cpu_manufacturer
+smbios --type 4 --get-string 16 --set cpu_version
 
 if [ x\$cpu_manufacturer = xNVIDIA ]; then
 	set default="gnulinux-${NVIDIA}-advanced-${boot_device_id}"
-	set nvidia_args="iommu.passthrough=1 irqchip.gicv3_nolpi=y arm_smmu_v3.disable_msipolling=1"
+	# Vera (Vera Rubin) GPUs require GICv3 LPIs for MSI-X; only disable LPIs on Grace-Blackwell.
+	if regexp -- Vera "\$cpu_version"; then
+		set nvidia_args="iommu.passthrough=1 arm_smmu_v3.disable_msipolling=1"
+	else
+		set nvidia_args="iommu.passthrough=1 irqchip.gicv3_nolpi=y arm_smmu_v3.disable_msipolling=1"
+	fi
 else
 	set default="gnulinux-${OTHER}-advanced-${boot_device_id}"
 fi
