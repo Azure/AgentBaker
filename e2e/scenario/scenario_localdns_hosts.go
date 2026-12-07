@@ -122,6 +122,12 @@ func init() {
 // new-MainPID requirement; this is a last check that the final kill was recovered by
 // Restart=on-failure and not by something else.
 //
+// The restart counter (localdns_service_restarts_total, see
+// scenario_localdns_restart_counter.go) is checked twice: unchanged after the planned
+// restart and stop/start, which end with SERVICE_RESULT=success, and up by exactly 3
+// reason="signal" after the kills. reset-failed does not touch it, which is why the
+// counter is built on ExecStopPost and not on NRestarts.
+//
 // The StartLimit journal check is scoped with --since to these cycles: deliberately
 // exhausting the budget is the expected outcome of driveLocalDNSToTerminalFailed, which
 // runs after this returns. The cgroup teardown warning is surfaced but not failed on --
@@ -179,7 +185,7 @@ func validateLocalDNSLifecycle(ctx context.Context, s *Scenario) (err error) {
 // Split out from the caller so the assembled result can be measured by a size guard -- see
 // this file's doc comment for why the size matters.
 func localdnsLifecycleScript() string {
-	return `
+	return localdnsRestartCounterHelpers + `
 set -eu
 
 
@@ -223,6 +229,19 @@ test "$control_group" = "/localdns.slice/localdns.service" || {
     exit 1
 }
 
+# Restart counter: planned restarts must not count, each kill -9 must count once.
+counter_checked=false
+if restart_counter_supported; then
+    signal_before=$(restart_counter signal) || {
+        echo "FAIL: could not read localdns_service_restarts_total{reason=\"signal\"} before the restarts"
+        restart_counter_diagnostics
+        exit 1
+    }
+    counter_checked=true
+else
+    echo "WARNING: this VHD's localdns.sh has no restart counter; skipping restart counter checks"
+fi
+
 # A normal stop must complete cleanup and return success.
 sudo systemctl restart localdns.service
 sudo systemctl is-active --quiet localdns.service
@@ -230,6 +249,10 @@ sudo systemctl stop localdns.service
 test "$(sudo systemctl show localdns.service -p ActiveState --value)" = inactive
 sudo systemctl start localdns.service
 sudo systemctl is-active --quiet localdns.service
+
+if [ "$counter_checked" = true ]; then
+    expect_restart_count signal "$signal_before" "after a planned restart and a stop/start"
+fi
 
 # Kill the supervisor three times; each must recover with a new MainPID.
 test_start=$(date +%s)
@@ -259,6 +282,11 @@ test "$restarts_after" -ge 1 || {
     echo "FAIL: expected >=1 systemd restart after the final kill, got $restarts_after"
     exit 1
 }
+
+# Unlike NRestarts, the counter is not zeroed by reset-failed, so all three kills show.
+if [ "$counter_checked" = true ]; then
+    expect_restart_count signal "$((signal_before + 3))" "after three kill -9 cycles"
+fi
 
 state=$(sudo systemctl show localdns.service -p ActiveState -p SubState -p Result -p ControlGroup)
 printf '%s\n' "$state"
