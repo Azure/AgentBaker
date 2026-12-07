@@ -438,4 +438,41 @@ EOF
             The stderr should be present
         End
     End
+
+    Describe 'localdns_live_patching_enabled'
+        setup_environment_file() {
+            LOCALDNS_ENVIRONMENT_FILE="${TEST_DIR}/environment"
+            printf '%s\n' "$@" > "${LOCALDNS_ENVIRONMENT_FILE}"
+        }
+
+        It 'is enabled when CSE wrote SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=true'
+            setup_environment_file "SHOULD_ENABLE_HOSTS_PLUGIN=false" "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=true"
+            When call localdns_live_patching_enabled
+            The status should be success
+        End
+
+        It 'is not enabled when CSE wrote false'
+            setup_environment_file "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=false"
+            When call localdns_live_patching_enabled
+            The status should be failure
+        End
+
+        It 'is not enabled when an older CSE wrote the file without the flag'
+            setup_environment_file "SHOULD_ENABLE_HOSTS_PLUGIN=true"
+            When call localdns_live_patching_enabled
+            The status should be failure
+        End
+
+        It 'is not enabled when the environment file is missing'
+            LOCALDNS_ENVIRONMENT_FILE="${TEST_DIR}/missing-environment"
+            When call localdns_live_patching_enabled
+            The status should be failure
+        End
+
+        It 'is not enabled for a value other than true'
+            setup_environment_file "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=True"
+            When call localdns_live_patching_enabled
+            The status should be failure
+        End
+    End
 End

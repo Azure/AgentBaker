@@ -350,6 +350,17 @@ refresh_localdns_corefile_from_lps() {
         return 0
     fi
 
+    # The RP opts an agent pool into live patching through provisioning. A node it did not opt in runs
+    # the Corefile and limits provisioning wrote, whatever LPS publishes, so a pool the RP reimages
+    # instead of live patching gets the config it was reimaged with rather than one from LPS.
+    if ! command -v localdns_live_patching_enabled >/dev/null 2>&1 || ! localdns_live_patching_enabled; then
+        echo "LocalDNS live patching is not enabled for this node's agent pool; skipping LocalDNS LPS config fetch and serving the baked corefile."
+        if ! discard_livepatched_localdns_corefile "LocalDNS live patching not enabled"; then
+            echo "WARNING: this start serves the live-patched corefile because it could not be removed."
+        fi
+        return 0
+    fi
+
     # LPS is only for bootstrap: the node has no usable kubeconfig yet, so it cannot read the
     # live-patching ConfigMap and asks LPS instead. Once the kubelet kubeconfig exists this is a
     # restart or a reboot, and the runtime live-patching loop owns the live-patched corefile. Fetching

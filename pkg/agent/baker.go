@@ -1749,6 +1749,9 @@ func getContainerServiceFuncMap(config *datamodel.NodeBootstrappingConfiguration
 		"ShouldEnableHostsPlugin": func() bool {
 			return profile.ShouldEnableHostsPlugin()
 		},
+		"ShouldEnableLocalDNSLivePatching": func() bool {
+			return profile.ShouldEnableLocalDNSLivePatching()
+		},
 		"GetGeneratedLocalDNSCoreFile": func() (string, error) {
 			// Legacy variable: kept for backward compat with old VHDs that only know
 			// LOCALDNS_GENERATED_COREFILE. Must use includeHostsPlugin=false because

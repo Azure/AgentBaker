@@ -578,6 +578,18 @@ localDNSUpdate() {
 
     LOCALDNS_FAILURE_MESSAGE=""
 
+    # The RP opts an agent pool into live patching through provisioning. A node it did not opt in keeps
+    # the Corefile and limits provisioning wrote and leaves the payload alone. That is the intended state
+    # rather than a failure, so the component reports Succeeded with no current version, as for a pool
+    # the payload has no config for. Without localdns-limits.sh there is no way to tell, and a node is
+    # only opted in when it says so.
+    if ! command -v localdns_live_patching_enabled > /dev/null 2>&1 || ! localdns_live_patching_enabled; then
+        echo "localDNS live patching is not enabled for this node's agent pool; leaving the provisioned corefile and limits in place"
+        LOCALDNS_EVENT_OUTCOME="NoAction"
+        LOCALDNS_EVENT_MESSAGE="live patching is not enabled for this node's agent pool"
+        return 0
+    fi
+
     if [ ! -x "${LOCALDNS_AKS_NODE_CONTROLLER}" ]; then
         echo "aks-node-controller binary is required for localDNS live patching"
         LOCALDNS_FAILURE_MESSAGE="aks-node-controller binary not found"

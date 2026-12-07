@@ -1036,6 +1036,13 @@ func shouldEnableHostsPlugin(aksnodeconfig *aksnodeconfigv1.Configuration) strin
 	return fmt.Sprintf("%v", shouldEnableLocalDns(aksnodeconfig) == "true" && aksnodeconfig.GetLocalDnsProfile().GetEnableHostsPlugin())
 }
 
+// shouldEnableLocalDnsLivePatching returns true if LocalDNS is enabled and the RP live patches this
+// pool's LocalDNS config. Only then does the node take LocalDNS config from LPS or the
+// live-patching-controller instead of the one provisioning wrote.
+func shouldEnableLocalDnsLivePatching(aksnodeconfig *aksnodeconfigv1.Configuration) string {
+	return fmt.Sprintf("%v", shouldEnableLocalDns(aksnodeconfig) == "true" && aksnodeconfig.GetLocalDnsProfile().GetEnableLivePatching())
+}
+
 // GetLocalDnsCpuLimitInPercentage returns CPU limit in percentage unit that will be used in localdns systemd unit.
 func GetLocalDnsCpuLimitInPercentage(aksnodeconfig *aksnodeconfigv1.Configuration) string {
 	if shouldEnableLocalDns(aksnodeconfig) == "true" && aksnodeconfig.GetLocalDnsProfile().GetCpuLimitInMilliCores() != 0 {

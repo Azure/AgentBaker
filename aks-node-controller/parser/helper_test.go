@@ -2792,6 +2792,45 @@ func Test_shouldEnableHostsPlugin(t *testing.T) {
 	}
 }
 
+func Test_shouldEnableLocalDnsLivePatching(t *testing.T) {
+	tests := []struct {
+		name          string
+		aksnodeconfig *aksnodeconfigv1.Configuration
+		want          string
+	}{
+		{name: "nil config", aksnodeconfig: nil, want: "false"},
+		{name: "nil LocalDnsProfile", aksnodeconfig: &aksnodeconfigv1.Configuration{}, want: "false"},
+		{
+			name: "LocalDns disabled, live patching enabled",
+			aksnodeconfig: &aksnodeconfigv1.Configuration{
+				LocalDnsProfile: &aksnodeconfigv1.LocalDnsProfile{EnableLocalDns: false, EnableLivePatching: true},
+			},
+			want: "false",
+		},
+		{
+			name: "LocalDns enabled, live patching not set",
+			aksnodeconfig: &aksnodeconfigv1.Configuration{
+				LocalDnsProfile: &aksnodeconfigv1.LocalDnsProfile{EnableLocalDns: true},
+			},
+			want: "false",
+		},
+		{
+			name: "LocalDns and live patching enabled",
+			aksnodeconfig: &aksnodeconfigv1.Configuration{
+				LocalDnsProfile: &aksnodeconfigv1.LocalDnsProfile{EnableLocalDns: true, EnableLivePatching: true},
+			},
+			want: "true",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := shouldEnableLocalDnsLivePatching(tt.aksnodeconfig); got != tt.want {
+				t.Errorf("shouldEnableLocalDnsLivePatching() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func Test_getLocalDnsCpuLimitInPercentage(t *testing.T) {
 	type args struct {
 		aksnodeconfig *aksnodeconfigv1.Configuration

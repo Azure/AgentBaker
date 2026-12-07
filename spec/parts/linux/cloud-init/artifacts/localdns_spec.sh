@@ -44,6 +44,10 @@ Describe 'localdns.sh'
             # No kubelet kubeconfig yet, i.e. a bootstrap start.
             KUBECONFIG="${TEST_DIR}/var/lib/kubelet/kubeconfig"
             mkdir -p "$LOCALDNS_SCRIPT_PATH"
+            # CSE opted this node's agent pool into live patching.
+            LOCALDNS_ENVIRONMENT_FILE="${TEST_DIR}/etc/localdns/environment"
+            mkdir -p "$(dirname "${LOCALDNS_ENVIRONMENT_FILE}")"
+            echo "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=true" > "${LOCALDNS_ENVIRONMENT_FILE}"
             # Use production-realistic corefile format with brace syntax
             cat > "$LOCALDNS_CORE_FILE" <<'EOF'
 .:5353 {
@@ -605,6 +609,10 @@ EOF
             # No kubelet kubeconfig yet, i.e. a bootstrap start, where the LPS fetch runs.
             KUBECONFIG="${TEST_DIR}/var/lib/kubelet/kubeconfig"
             mkdir -p "$LOCALDNS_SCRIPT_PATH"
+            # CSE opted this node's agent pool into live patching.
+            LOCALDNS_ENVIRONMENT_FILE="${TEST_DIR}/etc/localdns/environment"
+            mkdir -p "$(dirname "${LOCALDNS_ENVIRONMENT_FILE}")"
+            echo "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=true" > "${LOCALDNS_ENVIRONMENT_FILE}"
 
             # The baked corefile is rewritten from live CustomData on every startup by
             # regenerate_localdns_corefile, so it always reflects the node's current desired config.
@@ -683,6 +691,47 @@ EOF
             When call discard_livepatched_localdns_corefile "test reason"
             The status should be success
             The output should include "Discarded live-patched localdns corefile (test reason)"
+            The path "${LIVEPATCHED_LOCALDNS_CORE_FILE}.version" should not be exist
+        End
+
+        #------------------------ refresh_localdns_corefile_from_lps live patching opt-in ---------------
+        It 'should not fetch from LPS when live patching is not enabled for the agent pool'
+            echo "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=false" > "${LOCALDNS_ENVIRONMENT_FILE}"
+            stub_aks_node_controller "anc called" "rendered"
+            When call refresh_localdns_corefile_from_lps
+            The status should be success
+            The output should include "LocalDNS live patching is not enabled for this node's agent pool; skipping LocalDNS LPS config fetch and serving the baked corefile."
+            The output should not include "anc called"
+            The path "${LIVEPATCHED_LOCALDNS_CORE_FILE}" should not be exist
+        End
+
+        It 'should treat an environment file without the flag as not enabled'
+            echo "SHOULD_ENABLE_HOSTS_PLUGIN=false" > "${LOCALDNS_ENVIRONMENT_FILE}"
+            stub_aks_node_controller "anc called" "rendered"
+            When call refresh_localdns_corefile_from_lps
+            The status should be success
+            The output should include "LocalDNS live patching is not enabled for this node's agent pool"
+            The output should not include "anc called"
+        End
+
+        It 'should treat a missing environment file as not enabled'
+            rm -f "${LOCALDNS_ENVIRONMENT_FILE}"
+            stub_aks_node_controller "anc called" "rendered"
+            When call refresh_localdns_corefile_from_lps
+            The status should be success
+            The output should include "LocalDNS live patching is not enabled for this node's agent pool"
+            The output should not include "anc called"
+        End
+
+        It 'should discard a livepatched corefile and serve the baked one when live patching is not enabled'
+            echo "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=false" > "${LOCALDNS_ENVIRONMENT_FILE}"
+            write_stale_livepatched_corefile
+            stub_aks_node_controller "anc called" "rendered"
+            When call refresh_localdns_corefile_from_lps
+            The status should be success
+            The output should include "Discarded live-patched localdns corefile (LocalDNS live patching not enabled)"
+            The output should not include "anc called"
+            The path "${LIVEPATCHED_LOCALDNS_CORE_FILE}" should not be exist
             The path "${LIVEPATCHED_LOCALDNS_CORE_FILE}.version" should not be exist
         End
 
