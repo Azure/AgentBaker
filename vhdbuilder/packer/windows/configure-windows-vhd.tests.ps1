@@ -317,9 +317,7 @@ Describe 'Install-OpenSSH' {
     }
 
     BeforeEach {
-        $script:originalInstall = $env:INSTALL_OPEN_SSH_SERVER
         $script:originalSku = $env:WindowsSKU
-        $env:INSTALL_OPEN_SSH_SERVER = 'True'
         $env:WindowsSKU = '2022-containerd'
 
         Mock Write-Log {}
@@ -333,7 +331,6 @@ Describe 'Install-OpenSSH' {
     }
 
     AfterEach {
-        $env:INSTALL_OPEN_SSH_SERVER = $script:originalInstall
         $env:WindowsSKU = $script:originalSku
     }
 

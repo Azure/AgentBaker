@@ -112,8 +112,7 @@
             "environment_vars": [
                 "ProvisioningPhase=0",
                 "WindowsSKU={{user `windows_sku`}}",
-                "CustomizedDiskSize={{user `os_disk_size_gb`}}",
-                "INSTALL_OPEN_SSH_SERVER={{ user `INSTALL_OPEN_SSH_SERVER` }}"
+                "CustomizedDiskSize={{user `os_disk_size_gb`}}"
             ],
             "type": "powershell",
             "scripts": [
@@ -131,8 +130,7 @@
             "environment_vars": [
                 "ProvisioningPhase=1",
                 "WindowsSKU={{user `windows_sku`}}",
-                "CustomizedDiskSize={{user `os_disk_size_gb`}}",
-                "INSTALL_OPEN_SSH_SERVER={{ user `INSTALL_OPEN_SSH_SERVER` }}"
+                "CustomizedDiskSize={{user `os_disk_size_gb`}}"
             ],
             "type": "powershell",
             "scripts": [
@@ -154,7 +152,6 @@
                 "WindowsNanoServerImageURL={{user `nano_image_url`}}",
                 "WindowsServerCoreImageURL={{user `core_image_url`}}",
                 "WindowsPrivatePackagesURL={{user `windows_private_packages_url`}}",
-                "INSTALL_OPEN_SSH_SERVER={{ user `INSTALL_OPEN_SSH_SERVER` }}",
                 "AZCOPY_MSI_RESOURCE_STRING={{user `msi_resource_strings`}}"
             ],
             "type": "powershell",
@@ -172,8 +169,7 @@
             "elevated_password": "{{ build `Password` }}",
             "environment_vars": [
                 "ProvisioningPhase=3",
-                "WindowsSKU={{user `windows_sku`}}",
-                "INSTALL_OPEN_SSH_SERVER={{ user `INSTALL_OPEN_SSH_SERVER` }}"
+                "WindowsSKU={{user `windows_sku`}}"
             ],
             "type": "powershell",
             "scripts": [
@@ -226,8 +222,7 @@
             "elevated_user": "packer",
             "elevated_password": "{{ build `Password` }}",
             "environment_vars": [
-                "SKIP_EXTENSION_CHECK={{ user `SKIP_EXTENSION_CHECK` }}",
-                "INSTALL_OPEN_SSH_SERVER={{ user `INSTALL_OPEN_SSH_SERVER` }}"
+                "SKIP_EXTENSION_CHECK={{ user `SKIP_EXTENSION_CHECK` }}"
             ],
             "type": "powershell",
             "script": "vhdbuilder/packer/windows/sysprep.ps1"

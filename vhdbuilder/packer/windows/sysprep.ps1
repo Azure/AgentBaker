@@ -45,8 +45,7 @@ if ($env:SKIP_EXTENSION_CHECK -ne 'True' -and (Test-Path 'C:\Packages\Plugins'))
 
 # ssh-bootstrap.ps1 sets sshd to Automatic for the build. A WinRM-built image keeps the OpenSSH.Server default (Manual)
 # because Install-OpenSSH does not change the startup type. Packer stays connected through sshd until it deallocates the VM.
-$sshdStartupType = if ($env:INSTALL_OPEN_SSH_SERVER -eq 'False') { 'Disabled' } else { 'Manual' }
-Set-Service -Name sshd -StartupType $sshdStartupType -ErrorAction Stop
+Set-Service -Name sshd -StartupType Manual -ErrorAction Stop
 Remove-Item -Path "$env:SystemRoot\Temp\packer-ssh-bootstrap.ps1" -Force -ErrorAction Stop
 
 # Images do not keep a WinRM listener.

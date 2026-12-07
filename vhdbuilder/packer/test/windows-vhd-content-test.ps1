@@ -754,8 +754,8 @@ function Test-SSHDConfig {
 # before CSE applies the node's SSH policy.
 function Test-SSHBuildLeftovers {
     $sshd = Get-Service -Name sshd -ErrorAction SilentlyContinue
-    if ($sshd -and $sshd.StartType -eq 'Automatic') {
-        Write-ErrorWithTimestamp "sshd startup type is Automatic; the VHD build did not restore it"
+    if (-not $sshd -or $sshd.StartType -ne 'Manual') {
+        Write-ErrorWithTimestamp "sshd startup type is '$($sshd.StartType)', expected Manual"
         exit 1
     }
     Write-OutputWithTimestamp "No SSH build leftovers found"
