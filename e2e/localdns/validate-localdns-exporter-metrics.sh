@@ -11,6 +11,7 @@ echo ""
 # before running this script. If we get here, the label exists, which means CSE confirmed the
 # exporter socket unit is installed on this VHD. Every check below MUST hard-fail on errors —
 # there is no "skip gracefully" path. If something is broken, we want to know.
+# The one exception is the VHD-version gate in step 13 (restart counter), see there.
 
 # Generate sustained DNS traffic through localdns so that systemd resource accounting
 # (CPUUsageNSec, MemoryCurrent) accumulates clearly measurable values before we scrape.
@@ -415,6 +416,63 @@ if [ -n "$FAILED_UNITS" ]; then
     exit 1
 fi
 echo "   ✓ No exporter worker units left in failed state after ${DISCONNECT_ITERATIONS} early-close scrapes"
+echo ""
+
+# ---------------------------------------------------------------------------
+# 13. Restart counter: localdns_service_restarts_total{reason=...}.
+#
+# localdns.sh counts unexpected unit stops (SERVICE_RESULT != success) in ExecStopPost
+# and writes /run/localdns/restarts.prom. This runs in the common validation, before any
+# scenario validator injects faults. Planned restarts during provisioning end with
+# 'success' and are not counted, so on a fresh node every reason must be 0.
+#
+# Gate: PR e2e can run on VHDs built before this metric existed. Those nodes have no
+# export_restart_metrics in localdns.sh, so skip with a WARNING there. This is the one
+# exception to the hard-fail rule above.
+# TODO: remove the gate once every supported VHD ships the restart counter.
+# ---------------------------------------------------------------------------
+print_restart_diagnostics() {
+    echo "   restarts.prom:"
+    sed 's/^/     /' /run/localdns/restarts.prom 2>/dev/null || echo "     (missing)"
+    echo "   Counter state files:"
+    grep -H . /run/localdns/restarts/* 2>/dev/null | sed 's/^/     /' || echo "     (no state files)"
+    echo "   localdns.service: $(systemctl show localdns.service -p Result -p NRestarts 2>/dev/null | tr '\n' ' ')"
+}
+
+echo "13. Validating localdns_service_restarts_total..."
+if ! grep -q 'export_restart_metrics' /opt/azure/containers/localdns/localdns.sh 2>/dev/null; then
+    echo "   ⚠️  WARNING: this VHD's localdns.sh has no export_restart_metrics — skipping restart counter checks"
+else
+    if ! grep -qx '# TYPE localdns_service_restarts_total counter' <<< "$METRICS"; then
+        echo "   ❌ ERROR: Missing '# TYPE localdns_service_restarts_total counter'"
+        print_restart_diagnostics
+        exit 1
+    fi
+    EXPECTED_RESTART_REASONS="exit-code signal core-dump watchdog timeout oom-kill other"
+    RESTART_LINE_COUNT=$(grep -c '^localdns_service_restarts_total{' <<< "$METRICS" || true)
+    if [ "$RESTART_LINE_COUNT" -ne 7 ]; then
+        echo "   ❌ ERROR: Expected 7 localdns_service_restarts_total lines (one per reason), got $RESTART_LINE_COUNT"
+        print_restart_diagnostics
+        exit 1
+    fi
+    for reason in $EXPECTED_RESTART_REASONS; do
+        RESTART_LINE=$(grep -F "localdns_service_restarts_total{reason=\"${reason}\"} " <<< "$METRICS" || true)
+        RESTART_VALUE=$(awk '{print $2}' <<< "$RESTART_LINE")
+        if ! grep -Eq '^[0-9]+$' <<< "$RESTART_VALUE"; then
+            echo "   ❌ ERROR: reason=\"${reason}\" is missing or not an integer: '${RESTART_LINE}'"
+            print_restart_diagnostics
+            exit 1
+        fi
+        if [ "$RESTART_VALUE" -ne 0 ]; then
+            echo "   ❌ ERROR: reason=\"${reason}\" is ${RESTART_VALUE} on a freshly provisioned node; expected 0"
+            echo "   localdns.service stopped unexpectedly during provisioning. Recent log:"
+            journalctl -u localdns.service --no-pager -n 30 2>/dev/null | sed 's/^/     /' || true
+            print_restart_diagnostics
+            exit 1
+        fi
+    done
+    echo "   ✓ localdns_service_restarts_total has all 7 reasons, each 0"
+fi
 echo ""
 
 echo "=== ✓ All localdns exporter functional validations passed ==="
