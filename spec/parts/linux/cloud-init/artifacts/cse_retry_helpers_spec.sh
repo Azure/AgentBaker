@@ -299,6 +299,34 @@ Describe 'long running cse helper functions'
                     The stdout should include "2 file curl retries"
                     The stdout should include "curl mock failure"
                 End
+                It "curl_file does not accept a partial file left by a timed-out curl"
+                    partialFile="${SHELLSPEC_WORKDIR}/partial.${SHELLSPEC_EXAMPLE_NO}.deb"
+                    timeout() {
+                        echo "partial" > "$partialFile"
+                        return 124
+                    }
+                    When call retrycmd_curl_file 2 1 1 "$partialFile" "https://dummy.url/file"
+                    The status should eq 1
+                    The path "$partialFile" should not be exist
+                    The stdout should include "2 file curl retries"
+                End
+                It "curl_file downloads again after a timed-out curl leaves a partial file"
+                    partialFile="${SHELLSPEC_WORKDIR}/partial.${SHELLSPEC_EXAMPLE_NO}.deb"
+                    curlCalls="${SHELLSPEC_WORKDIR}/curl-calls.${SHELLSPEC_EXAMPLE_NO}"
+                    timeout() {
+                        echo call >> "$curlCalls"
+                        if [ "$(wc -l < "$curlCalls")" -eq 1 ]; then
+                            echo "partial" > "$partialFile"
+                            return 124
+                        fi
+                        echo "complete" > "$partialFile"
+                    }
+                    When call retrycmd_curl_file 3 0 1 "$partialFile" "https://dummy.url/file"
+                    The status should eq 0
+                    The contents of file "$partialFile" should eq "complete"
+                    The lines of contents of file "$curlCalls" should eq 2
+                    The stdout should include "3 file curl retries"
+                End
                 It "curl_file returns 0 if curl succeeds"
                     touch /tmp/testFile
                     When call retrycmd_curl_file 1 1 1 "/tmp/testFile" "https://dummy.url/file"
@@ -321,7 +349,7 @@ Describe 'long running cse helper functions'
                         echo "curl mock timeout" >> $CURL_OUTPUT
                         return 124
                     }
-                    When call _retry_file_curl_internal 2 1 1 0 "/tmp/nonexistent" "https://dummy.url/file" "return 2"
+                    When call _retry_file_curl_internal 2 1 1 0 "/tmp/nonexistent-curl-file" "https://dummy.url/file" "return 2"
                     The status should eq 1
                     The stdout should include "2 file curl retries"
                 End
@@ -352,7 +380,7 @@ Describe 'long running cse helper functions'
                         echo "curl mock timeout" >> $CURL_OUTPUT
                         return 124
                     }
-                    When call _retry_file_curl_internal 2 1 1 0 "/tmp/nonexistent" "https://dummy.url/file" "return 2"
+                    When call _retry_file_curl_internal 2 1 1 0 "/tmp/nonexistent-curl-file" "https://dummy.url/file" "return 2"
                     The status should eq 1
                     The stdout should include "curl mock timeout"
                 End

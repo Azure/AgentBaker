@@ -419,6 +419,8 @@ _retry_file_curl_internal() {
         timeout $effectiveTimeout curl -fsSLv $url -o $filePath > $CURL_OUTPUT 2>&1
         if [ "$?" -ne 0 ]; then
             cat $CURL_OUTPUT
+            # A timed-out curl leaves a partial file that would pass a file-exists check.
+            rm -f "$filePath"
         fi
 
         # On the last attempt, do a final check so every retry gets a curl attempt
