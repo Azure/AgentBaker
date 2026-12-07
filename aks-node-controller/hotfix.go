@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Azure/agentbaker/aks-node-controller/config"
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
 	"github.com/Masterminds/semver/v3"
 )
@@ -301,16 +302,16 @@ func (a *App) parseLinuxPlatformInfo() (platformInfo, error) {
 		arch = runtime.GOARCH
 	}
 	info := platformInfo{OS: "linux", Arch: arch}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "ID=") {
-			info.ID = strings.ToLower(strings.Trim(strings.TrimPrefix(line, "ID="), `"`))
+		if after, ok := strings.CutPrefix(line, "ID="); ok {
+			info.ID = strings.ToLower(strings.Trim(after, `"`))
 		}
-		if strings.HasPrefix(line, "VARIANT_ID=") {
-			info.VariantID = strings.ToLower(strings.Trim(strings.TrimPrefix(line, "VARIANT_ID="), `"`))
+		if after, ok := strings.CutPrefix(line, "VARIANT_ID="); ok {
+			info.VariantID = strings.ToLower(strings.Trim(after, `"`))
 		}
-		if strings.HasPrefix(line, "VERSION_ID=") {
-			info.VersionID = strings.Trim(strings.TrimPrefix(line, "VERSION_ID="), `"`)
+		if after, ok := strings.CutPrefix(line, "VERSION_ID="); ok {
+			info.VersionID = strings.Trim(after, `"`)
 		}
 	}
 	if info.ID == "" {
@@ -334,7 +335,7 @@ func (a *App) detectPackageManager() (packageManager, error) {
 	if err != nil {
 		return "", err
 	}
-	if info.ID == osReleaseIDAzureLinux && isImageBasedOSVariant(info.VariantID) {
+	if info.ID == config.OSReleaseIDAzureLinux && isImageBasedOSVariant(info.VariantID) {
 		return "", fmt.Errorf(
 			"PMC package-based ANC self-update is not supported on image-based OS %q variant %q",
 			info.ID,
@@ -342,9 +343,9 @@ func (a *App) detectPackageManager() (packageManager, error) {
 		)
 	}
 	switch info.ID {
-	case osReleaseIDUbuntu:
+	case config.OSReleaseIDUbuntu:
 		return pkgMgrApt, nil
-	case osReleaseIDAzureLinux:
+	case config.OSReleaseIDAzureLinux:
 		return preferredRpmManager(), nil
 	default:
 		return "", fmt.Errorf("unsupported OS: %s", info.ID)
@@ -537,5 +538,5 @@ func shouldUpgradeToHotfix(current, hotfix string) (bool, error) {
 // Linux flavour. These ship no package manager repositories, so neither the repository fast
 // path nor a PMC install can serve them.
 func isImageBasedOSVariant(variantID string) bool {
-	return variantID == osReleaseIDAzureContainerLinux || variantID == osVariantIDOSGuard
+	return variantID == config.OSReleaseIDAzureContainerLinux || variantID == config.OSVariantIDOSGuard
 }

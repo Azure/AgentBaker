@@ -18,8 +18,7 @@ import (
 var (
 	//go:embed templates/cse_cmd.sh.gtpl
 	bootstrapTrigger         string
-	bootstrapTriggerTemplate = template.Must(template.New("triggerBootstrapScript").Funcs(getFuncMap()).Parse(bootstrapTrigger)) //nolint:gochecknoglobals
-
+	bootstrapTriggerTemplate = template.Must(template.New("triggerBootstrapScript").Funcs(getFuncMap()).Parse(bootstrapTrigger))
 )
 
 func executeBootstrapTemplate(inputContract *aksnodeconfigv1.Configuration) (string, error) {
@@ -30,14 +29,13 @@ func executeBootstrapTemplate(inputContract *aksnodeconfigv1.Configuration) (str
 	return buffer.String(), nil
 }
 
-//nolint:funlen
 func getCSEEnv(ctx context.Context, config *aksnodeconfigv1.Configuration, gpuConfig *gpu.GPUConfiguration) map[string]string {
 	// streamingConnectionIdleTimeout was removed from KubeletConfiguration in k8s 1.34+.
 	// Clear it from both KubeletFlags and KubeletConfigFileConfig so it doesn't appear
 	// on the command line or in the marshaled config file JSON.
 	if IsKubernetesVersionGe(config.GetKubernetesVersion(), "1.34.0") {
 		if kc := config.GetKubeletConfig(); kc != nil {
-			delete(kc.KubeletFlags, "--streaming-connection-idle-timeout")
+			delete(kc.GetKubeletFlags(), "--streaming-connection-idle-timeout")
 			if kcfg := kc.GetKubeletConfigFileConfig(); kcfg != nil {
 				kcfg.StreamingConnectionIdleTimeout = ""
 			}
@@ -47,6 +45,7 @@ func getCSEEnv(ctx context.Context, config *aksnodeconfigv1.Configuration, gpuCo
 	containerdVersion, _ := detectContainerdVersion(ctx)
 	cloudProviderSettings := getCloudProviderSettings(config)
 	isMIGNode := getIsMIGNode(config.GetGpuConfig().GetGpuInstanceProfile(), config.GetGpuConfig().GetMigProfileLayout())
+	location, repoDepotEndpoint := CloudInitializationSettings(config)
 	env := map[string]string{
 		"PROVISION_OUTPUT":                                     "/var/log/azure/cluster-provision-cse-output.log",
 		"CUSTOM_DATA_ONLY_PROVISIONING":                        fmt.Sprintf("%t", config.GetCustomDataOnlyProvisioning()),
@@ -74,7 +73,7 @@ func getCSEEnv(ctx context.Context, config *aksnodeconfigv1.Configuration, gpuCo
 		"APISERVER_PUBLIC_KEY":                                 config.GetApiServerConfig().GetApiServerPublicKey(),
 		"SUBSCRIPTION_ID":                                      config.GetAuthConfig().GetSubscriptionId(),
 		"RESOURCE_GROUP":                                       config.GetClusterConfig().GetResourceGroup(),
-		"LOCATION":                                             config.GetClusterConfig().GetLocation(),
+		"LOCATION":                                             location,
 		"VM_TYPE":                                              getStringFromVMType(config.GetClusterConfig().GetVmType()),
 		"SUBNET":                                               config.GetClusterConfig().GetClusterNetworkConfig().GetSubnet(),
 		"NETWORK_SECURITY_GROUP":                               config.GetClusterConfig().GetClusterNetworkConfig().GetSecurityGroupName(),
@@ -95,7 +94,7 @@ func getCSEEnv(ctx context.Context, config *aksnodeconfigv1.Configuration, gpuCo
 		"CONTAINERD_DOWNLOAD_URL_BASE":                         config.GetContainerdConfig().GetContainerdDownloadUrlBase(),
 		"USER_ASSIGNED_IDENTITY_ID":                            config.GetAuthConfig().GetAssignedIdentityId(),
 		"API_SERVER_NAME":                                      config.GetApiServerConfig().GetApiServerName(),
-		"IS_VHD":                                               fmt.Sprintf("%v", getIsVHD(config.IsVhd)),
+		"IS_VHD":                                               fmt.Sprintf("%v", getIsVHD(config.IsVhd)), //nolint:protogetter // nil means VHD; GetIsVhd() returns false for nil
 		"GPU_NODE":                                             fmt.Sprintf("%v", getEnableNvidia(config)),
 		"SGX_NODE":                                             fmt.Sprintf("%v", getIsSgxEnabledSKU(config.GetVmSize())),
 		"MIG_NODE":                                             fmt.Sprintf("%v", isMIGNode),
@@ -202,8 +201,8 @@ func getCSEEnv(ctx context.Context, config *aksnodeconfigv1.Configuration, gpuCo
 		"ENABLE_KMPP":                                          fmt.Sprintf("%v", config.GetEnableKmpp()),
 		"SHOULD_ENABLE_LOCALDNS":                               shouldEnableLocalDns(config),
 		"SHOULD_ENABLE_HOSTS_PLUGIN":                           shouldEnableHostsPlugin(config),
-		"LOCALDNS_CPU_LIMIT":                                   getLocalDnsCpuLimitInPercentage(config),
-		"LOCALDNS_MEMORY_LIMIT":                                getLocalDnsMemoryLimitInMb(config),
+		"LOCALDNS_CPU_LIMIT":                                   GetLocalDnsCpuLimitInPercentage(config),
+		"LOCALDNS_MEMORY_LIMIT":                                GetLocalDnsMemoryLimitInMb(config),
 		"LOCALDNS_CRITICAL_FQDNS":                              getLocalDnsCriticalFqdns(config),
 		"LOCALDNS_HOSTS_PLUGIN_REFRESH_INTERVAL_IN_SECONDS":    getLocalDnsHostsPluginRefreshIntervalInSeconds(config),
 		// LOCALDNS_GENERATED_COREFILE is the legacy key read by older VHDs that predate the hosts plugin.
@@ -223,10 +222,10 @@ func getCSEEnv(ctx context.Context, config *aksnodeconfigv1.Configuration, gpuCo
 		"STANDARD_SECONDARY_NIC_COUNT":                 fmt.Sprintf("%d", config.GetNetworkConfig().GetStandardSecondaryNicCount()),
 		"ENABLE_MANAGED_GPU_DRA":                       fmt.Sprintf("%v", config.GetGpuConfig().GetEnableManagedGpuDra()),
 		"INIT_AKS_CLOUD_FILEPATH":                      getInitAKSCloudFilepath(),
-		"REPO_DEPOT_ENDPOINT":                          getRepoDepotEndpoint(config),
+		"REPO_DEPOT_ENDPOINT":                          repoDepotEndpoint,
 	}
 
-	for i, cert := range config.CustomCaCerts {
+	for i, cert := range config.GetCustomCaCerts() {
 		env[fmt.Sprintf("CUSTOM_CA_CERT_%d", i)] = removeNewlines(cert)
 	}
 	return env
@@ -273,7 +272,7 @@ func getCloudProviderSettings(config *aksnodeconfigv1.Configuration) cloudProvid
 	if cloudProviderConfig.Backoff != nil {
 		settings.backoff = cloudProviderConfig.GetBackoff()
 	}
-	if cloudProviderConfig.BackoffMode != "" {
+	if cloudProviderConfig.GetBackoffMode() != "" {
 		settings.backoffMode = cloudProviderConfig.GetBackoffMode()
 	}
 	if cloudProviderConfig.BackoffRetries != nil {

@@ -34,6 +34,33 @@ not yet been validated and requires a rebuilt VHD containing this ANC binary.
 
 ## Usage
 
+### Experimental custom node settings
+
+RP's public `experimentalSettings` maps are converted to explicit internal fields
+in `KubeletConfigFileConfig`, `SysctlConfig`, and `ContainerdConfig`, not passed to
+ANC as maps or JSON fragments. RP owns allowlisting, string-to-type conversion, explicit typed-alias
+conflict checks, and the complete effective configuration for both direct and NBC
+builders. RP must enable kubelet configuration-file mode and remove competing
+command-line flags, which otherwise override file values.
+
+RP must reject values that cannot fit the destination proto type: integer parse
+errors, fractional integers, integer overflow, and invalid boolean text. It must
+not truncate, substitute zero, or drop failed conversions. String fields stay
+strings; using a string proto does not require duration, enum, or sysctl-vector
+validation. Optional scalars preserve explicit zero/false versus omission.
+Omitted fields retain baseline behavior, including the existing sysctl
+port-reservation handling. The swap policy does not provision host swap.
+
+ANC does not add range, enum, dependency, capacity, or runtime-compatibility
+validation for these experimental settings. Kubelet/kernel application failures
+remain failures. Existing containerd timeout validation remains unchanged.
+String-valued sysctls reject CR/LF to prevent additional directives.
+RP preserves public strings for GET and implements omission,
+replacement, reset, eligibility, and rollout semantics.
+RP must gate each setting on an image containing an ANC version that supports
+its proto fields. Older ANC binaries discard unknown fields and can provision
+successfully without applying them; unsupported fields are not reliably rejected.
+
 ### CustomData-only cloud-config-archive delivery
 
 With `CustomDataOnlyProvisioning` enabled, Ubuntu CustomData uses
@@ -66,6 +93,22 @@ are retained. `ScriptlessCSEProvisionMode` selects CSE delivery instead of embed
 the provisioning config in CustomData; the automatic size fallback uses the same
 config-only payload. Leaving the new flag false preserves legacy, Phase 2, and
 Phase 2.5 behavior.
+
+The VHD launcher calls `init-cloud` before acquiring a hotfix. ANC uses the NBC
+command when present, otherwise AKSNodeConfig, and records successful initialization
+in `/run/aks/init-aks-cloud.done` so provisioning does not repeat it. Older NBC
+commands that do not support this marker retain the previous hotfix ordering. On
+failure, the launcher skips acquisition and provisioning retries initialization.
+
+For scriptless nodes using early initialization, `init-aks-cloud.sh` is not
+hotfixable for that initial run: it runs before hotfix acquisition, and the marker
+is not script-version-aware. Fixes to early initialization require rebuilding the
+VHD and provisioning from the rebuilt image; replacing the script in a hotfix does
+not rerun it after a successful early initialization.
+
+The plan is to move the initialization logic into ANC in Go to make it hotfixable
+again. That future design must safely apply updated initialization logic after
+hotfix acquisition while preserving legacy shell-based provisioning.
 
 ### Validating and normalizing AKSNodeConfig
 
@@ -245,6 +288,39 @@ Key components:
         ```
         This indicates the controller exited before emitting `provision.json`. Most commonly the rendered AKSNodeConfig was missing, had the wrong `Version` (expected `v1`), or was written to the wrong path (`/opt/azure/containers/aks-node-controller-config.json`). Fix the config generation, redeploy, and the bootstrap scripts will then populate `provision.json`.
 - **provision-wait**: waits for `provision.complete` to be present and reads `provision.json` which contains the provision output of type `CSEStatus` and is returned by CSE through capturing stdout.
+
+### Generalizing a VM for image capture
+
+`aks-node-controller generalize` is the single Linux generalization step for every
+image capture path. Windows is not supported. The command reads `/etc/os-release`, runs
+the steps below in order, and stops at the first failed step.
+
+| Step | Image mode | `--keep-agent` |
+| --- | --- | --- |
+| Download the WALinuxAgent version pinned in `components.json`, before any change (skipped on Flatcar, ACL, and OSGuard) | yes | no |
+| Disable and stop containerd | yes | no |
+| Remove VHD build leftovers (`buildArtifactPaths`, and boot-loader copies of the systemd NvPCR anchor) | yes | no |
+| Empty `/etc/machine-id` in place | yes | yes |
+| Remove per-node outputs (`provision.complete`, `provision.json`, AKSNodeConfig, `nbc-cmd.sh`, boothook scripts) | yes | yes |
+| ACL only: restore the UKI `firstboot.addon.efi` and create `/boot/flatcar/first_boot`, so clones run Ignition | yes | yes |
+| `waagent -force -deprovision+user` | yes | no |
+| Install the downloaded WALinuxAgent | yes | no |
+| `sync` | yes | yes |
+
+- **Image mode** (no flag) is for Packer and Azure Image Builder builds. Packer runs
+  the command as its last step. AIB templates (`vhdbuilder/prefetch/templates/optimize.json`
+  and the aks-rp hotfix prefetch template) write `/tmp/DeprovisioningScript.sh`, which
+  runs this command. AIB runs that file in place of its default deprovision.
+  AIB uploads its default file as the SSH user before customizers run, and
+  `fs.protected_regular` stops root from writing to that file in `/tmp`. Thus the
+  templates remove the file before they write it.
+- **`--keep-agent`** is for capture through RunCommand (VHD caching/PIS). RunCommand
+  reports its status through WALinuxAgent, so the command does not stop or deprovision
+  the agent. It keeps `/var/lib/waagent/provisioned`: on a clone, the agent detects the
+  changed VM ID and cleans its own state.
+
+Both modes keep basePrep outputs, so clones skip basePrep. The command writes logs only
+to stderr, so no log file goes into the image.
 
 ### Provisioning script hotfix payloads
 

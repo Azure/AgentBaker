@@ -1341,7 +1341,7 @@ testVHDBuildLogsExist() {
     echo "detected vhd logs file"
   else
     err $test "File $VHD_LOGS_FILEPATH not found"
-    exit $ERR_VHD_FILE_NOT_FOUND
+    exit 1
   fi
   echo "$test:Finish"
 }
@@ -2040,10 +2040,10 @@ testBccTools () {
 }
 
 # testWALinuxAgentInstalled verifies that the WALinuxAgent version from
-# components.json was installed post-deprovision via the wireserver manifest
+# components.json was installed after deprovision via the wireserver manifest
 # and that waagent.conf is configured to use it.
-# The test runs on a VM booted from the captured VHD image, so the post-deprovision
-# script has already executed and self-deleted. We verify its *results*:
+# The test runs on a VM booted from the captured VHD image, so
+# "aks-node-controller generalize" has already run. We verify its *results*:
 #   1. WALinuxAgent-<version> directory exists under /var/lib/waagent/ matching components.json
 #   2. The directory contains the expected artifacts (bin/, HandlerManifest.json, manifest.xml)
 #   3. waagent.conf has AutoUpdate.Enabled=y and AutoUpdate.UpdateToLatestVersion=n
@@ -2660,6 +2660,7 @@ checkLocaldnsScriptsAndConfigs() {
 
   declare -A localdnsfiles=(
     ["/opt/azure/containers/localdns/localdns.sh"]=755
+    ["/opt/azure/containers/localdns/localdns-limits.sh"]=644
     ["/etc/systemd/system/localdns.service"]=644
     ["/etc/systemd/system/localdns.service.d/delegate.conf"]=644
     ["/opt/azure/containers/localdns/localdns-fallback.sh"]=755
@@ -2787,6 +2788,7 @@ testKneadSecurityPatchingAssets() {
     ["/etc/systemd/system/snapshot-update.timer"]=644
     ["/opt/azure/containers/security-update.sh"]=544
     ["/opt/azure/containers/npd-update.sh"]=544
+    ["/opt/azure/containers/localdns-livepatch-handler.sh"]=544
     ["/opt/azure/containers/ubuntu-snapshot-update.sh"]=544
   )
 
@@ -3024,6 +3026,7 @@ testMarinerLivePatchingArtifacts() {
   local update_script="/opt/azure/containers/mariner-package-update.sh"
   local security_script="/opt/azure/containers/security-update.sh"
   local npd_script="/opt/azure/containers/npd-update.sh"
+  local localdns_handler="/opt/azure/containers/localdns-livepatch-handler.sh"
   local service="/etc/systemd/system/snapshot-update.service"
   local timer="/etc/systemd/system/snapshot-update.timer"
 
@@ -3041,6 +3044,10 @@ testMarinerLivePatchingArtifacts() {
   fi
   if [ "$(stat -c '%a' "$npd_script" 2>/dev/null)" != "544" ]; then
     err $test "$npd_script must exist with mode 0544"
+  fi
+  # Both reconcilers source the localDNS handler unconditionally, so a missing file breaks every component.
+  if [ "$(stat -c '%a' "$localdns_handler" 2>/dev/null)" != "544" ]; then
+    err $test "$localdns_handler must exist with mode 0544"
   fi
   if [ "$(stat -c '%a' "$service" 2>/dev/null)" != "644" ]; then
     err $test "$service must exist with mode 0644"
@@ -3079,7 +3086,7 @@ if [ "$OS_SKU" = "Ubuntu" ]; then
     testBlobfuse "$(getPackageExpectedVersion "blobfuse")"
   fi
 fi
-# WALinuxAgent is installed post-deprovision (not via components.json),
+# WALinuxAgent is installed by "aks-node-controller generalize" (not via components.json),
 # so test it separately. Skip on Flatcar, ACL, and AzureLinuxOSGuard which use OS-packaged version.
 if [ "$OS_SKU" != "Flatcar" ] && [ "$OS_SKU" != "AzureContainerLinux" ] && [ "$OS_SKU" != "AzureLinuxOSGuard" ]; then
   testWALinuxAgentInstalled

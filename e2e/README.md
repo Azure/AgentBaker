@@ -82,6 +82,21 @@ Use `<OS/image>_<distinguishing configuration>[_<lifecycle>]`, for example
   `nbc.AgentPoolProfile.VMSize` equal. See [vmss.go](scenario/vmss.go).
 - Use `Validator` to check the resulting node state.
 
+### Windows exporter readiness
+
+Common Windows validation checks the exporter service and scrapes its metrics
+immediately, then retries every 10 seconds for up to two minutes. Each successful
+scrape must include all required metrics. If readiness never succeeds, validation
+fails with the last error; cancellation stops the retries.
+
+### Windows containerd restart plugin
+
+The Windows 2022/2025 base scenarios, combined containerd package scenario,
+Windows 2022 Kubernetes 1.33 scenario, and Windows VHD-caching scenarios inspect
+the running daemon with `ctr plugins list`. They require a healthy CRI plugin
+and reject both the containerd 1.x and 2.x restart plugins. This checks that
+the plugin is disabled in the running daemon, not just in its config file.
+
 ### PIS GPU coverage
 
 `Ubuntu2404_ManagedGPU_VHDCaching` and `AzureLinuxV3_ManagedGPU_VHDCaching`
@@ -106,6 +121,15 @@ node's ResourceSlices before deleting the pod. Missing or mismatched type/profil
 attributes fail validation. Non-MIG DRA scenarios retain their existing scheduling checks.
 
 ### Scriptless provisioning
+
+The existing `Ubuntu2204_CustomLinuxOSConfig_Taints_ANC` and
+`AzureLinuxV3_CustomLinuxOSConfig_ANC_Reboot` scenarios exercise explicit internal
+kubelet and sysctl fields used for experimental settings alongside existing settings.
+They check the kubelet file and live sysctls, including persistence across the
+Azure Linux reboot. They require a rebuilt ANC binary and opt out of legacy NBC
+sampling because that model cannot carry these ANC-only fields.
+These tests do not validate RP's public allowlist, map update/reset
+admission, or node-pool lifecycle orchestration.
 
 Linux scenarios use kubelet configuration-file mode by default, for both NBC/CSE
 and AKSNodeConfig/scriptless provisioning. NBC conversion preserves the effective
@@ -258,8 +282,8 @@ configuration and the VMSS SKU. Command-line arguments take precedence over envi
 
 ## ACL COSI Validation
 
-The four ACL Trusted Launch variants accept `ACL_BASE_IMAGE_SOURCE` (`acg` or
-`acldevel`) and optional `ACL_BASE_IMAGE_VERSION_AMD64` and
+The four ACL Trusted Launch variants accept `ACL_BASE_IMAGE_SOURCE` (`acg`,
+`acldevel` or `aclstaging`) and optional `ACL_BASE_IMAGE_VERSION_AMD64` and
 `ACL_BASE_IMAGE_VERSION_ARM64` gallery-version overrides. Each takes precedence
 over the existing shared `ACL_BASE_IMAGE_VERSION` fallback. Use separate values
 when the selected architectures have different gallery versions. The overrides
@@ -274,6 +298,26 @@ kubeconfig-triggered startup.
 The dev source uses `acldevel` for AMD64 and `acldevel-arm64` for ARM64, with
 architecture-specific version pins in the
 [base-image template](../.pipelines/templates/.acl-base-image-vars.yaml).
+
+The candidate source, `aclstaging`, builds an ACL release candidate: an
+ESRP-signed prod build staged in the `aclstaging` gallery's
+`acl-3.0-candidate-amd64` and `acl-3.0-candidate-arm64` definitions before ACL
+publishes it. Candidates have no pinned versions, so set the version overrides;
+an ACL build job fails without one. The release pipeline's two CVM builds follow
+`acg` and `aclstaging` runs too, and keep the ACG pin for `acldevel` runs. ACL
+candidate jobs do not publish: the pipelines set `GENERATE_PUBLISHING_INFO`
+to `False`, and the release pipeline leaves out the COSI jobs, which upload to PMC.
+Disable non-ACL jobs for candidate-only runs; OSGuard otherwise retains its
+temporary upload to publishing storage.
+Packer tags its ACL images `abe2e-ignore` when it creates them in the test gallery,
+which every tag-based E2E lookup skips, the default `branch` tag and
+`buildId` included. A post-build check hides any version missing the tag, then
+fails the job rather than masking the missed creation tag. That check is not
+automatically retried. To rerun a candidate's E2E, set `E2E_VHD_METADATA_FILE` to
+the run's `e2e-vhd-metadata-*` artifacts, merged into one file as the E2E stage
+does. A candidate run's E2E stage skips all GPU scenarios, since a candidate's
+GPU sysexts reach MCR only when ACL publishes it.
+
 The pipeline resolves `IMAGE_VERSION` once; the ACL image-stamping step fails
 if it does not receive that value.
 
@@ -284,8 +328,7 @@ version. This deliberately disables current-version-based `AlreadyAtTarget`
 shortcuts. Nebraska affinity cookie handling is enabled for annotation-driven
 updates, including cookie persistence across reboot.
 
-ACL CVM builds keep the production ACG source and are not part of the
-four-variant COSI validation.
+ACL CVM builds are not part of the four-variant COSI validation.
 
 TME publishing runs convert the selected ACL variants in architecture-matched
 jobs and produce `cosi-publishing-info-*` artifacts with a base64
@@ -390,6 +433,14 @@ VHD-caching setup deletes and recreates a gallery image definition only when Azu
 its provisioning state as `Failed`. It waits for deletion before recreating the definition
 and stops on deletion errors. It does not delete child image versions or definitions in
 other states.
+
+Shared setup repairs long-lived resources that Azure reports in the `Failed` provisioning
+state, because they otherwise break every later run. It deletes and recreates a failed
+Bastion, which does not recover in place. It reapplies the current definition (GET + PUT) of a
+failed VNet, subnet, Firewall, private endpoint, private DNS zone or link, and gallery. It
+deletes a failed private ACR and its cluster, then recreates the ACR; that run then fails
+because its cluster is gone, and the next run recreates the cluster. Resources in other
+non-terminal states are not changed; a Bastion without a DNS name fails with its state.
 
 Bastion and Firewall provisioning run concurrently after sequential subnet setup.
 Windows Server Core and Nano Server pod checks run concurrently on the scenario node.

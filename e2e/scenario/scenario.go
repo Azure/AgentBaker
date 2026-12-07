@@ -97,7 +97,7 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name:        "ACL_ArtifactStreaming",
 	Description: "Tests that an ACL node with artifact streaming enabled activates OverlayBD and acr-mirror",
-	SkipIf:      skipACLArtifactStreamingOnMainBuiltImage,
+	SkipIf:      skipACLArtifactStreamingOnDefaultBranchImage,
 	Config: Config{
 		Cluster: ClusterKubenet,
 		VHD:     config.VHDACLGen2TL,
@@ -132,10 +132,10 @@ var _ = Register(&Scenario{
 
 // ACL e2e provisions with the CSE scripts baked into the VHD rather than the branch's scripts,
 // so the ACL artifact streaming path only exists on VHDs built from a branch that contains it.
-func skipACLArtifactStreamingOnMainBuiltImage(context.Context) string {
-	if laneResolvedMainBuiltImage() {
+func skipACLArtifactStreamingOnDefaultBranchImage(context.Context) string {
+	if laneResolvedDefaultBranchImage() {
 		return fmt.Sprintf(
-			"this lane resolved a main-built image (%s=%s), which predates ACL artifact streaming support baked into the VHD; run against the PR's VHD build to exercise it",
+			"this lane selected a default-branch image (%s=%s), which may predate ACL artifact streaming support baked into the VHD; run against the PR's VHD build to exercise it",
 			config.Config.SIGVersionTagName,
 			config.Config.SIGVersionTagValue,
 		)
@@ -631,6 +631,8 @@ var _ = Register(newUbuntu2204_CustomLinuxOSConfig_Taints_ANCScenario())
 
 func newUbuntu2204_CustomLinuxOSConfig_Taints_ANCScenario() *Scenario {
 	customSysctls := map[string]string{
+		"fs.inotify.max_user_instances":      "2048",
+		"net.ipv4.tcp_retries2":              "7",
 		"net.ipv4.ip_local_port_range":       "32768 65535",
 		"net.netfilter.nf_conntrack_max":     "2097152",
 		"net.netfilter.nf_conntrack_buckets": "524288",
@@ -645,10 +647,13 @@ func newUbuntu2204_CustomLinuxOSConfig_Taints_ANCScenario() *Scenario {
 
 	return &Scenario{
 		Name:        "Ubuntu2204_CustomLinuxOSConfig_Taints_ANC",
-		Description: "Tests Ubuntu 22.04 ANC bootstrapping with custom sysctls, containerd ulimits, node taints, and chrony restarts",
+		Description: "Tests Ubuntu 22.04 ANC bootstrapping with typed and experimental sysctls/kubelet settings, containerd ulimits, node taints, and chrony restarts",
+		SkipIf:      skipExperimentalSettingsWithoutANC,
 		Config: Config{
-			Cluster: ClusterKubenet,
-			VHD:     config.VHDUbuntu2204Gen2Containerd,
+			// The legacy NBC model cannot carry these ANC-only kubelet/sysctl fields.
+			ExcludeFromNBCSampling: true,
+			Cluster:                ClusterKubenet,
+			VHD:                    config.VHDUbuntu2204Gen2Containerd,
 			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 				nbc.KubeletConfig["--register-with-taints"] = registerWithTaints
 				customLinuxConfig := &datamodel.CustomLinuxOSConfig{
@@ -677,6 +682,7 @@ func newUbuntu2204_CustomLinuxOSConfig_Taints_ANCScenario() *Scenario {
 					return err
 				}
 				return errors.Join(
+					ValidateKubeletEventBurst(ctx, s, 25),
 					ValidateTaints(ctx, s, s.Runtime.AKSNodeConfig.KubeletConfig.KubeletFlags["--register-with-taints"]),
 					ValidateUlimitSettings(ctx, s, customContainerdUlimits),
 					ValidateSysctlConfig(ctx, s, customSysctls),
@@ -684,6 +690,8 @@ func newUbuntu2204_CustomLinuxOSConfig_Taints_ANCScenario() *Scenario {
 			},
 			AKSNodeConfigMutator: func(_ *Cluster, config *aksnodeconfigv1.Configuration) {
 				config.KubeletConfig.EnableKubeletConfigFile = true
+				delete(config.KubeletConfig.KubeletFlags, "--event-burst")
+				config.KubeletConfig.KubeletConfigFileConfig.EventBurst = to.Ptr(int32(25))
 				config.KubeletConfig.KubeletFlags["--register-with-taints"] = registerWithTaints
 				customLinuxOsConfig := &aksnodeconfigv1.CustomLinuxOsConfig{
 					SysctlConfig: &aksnodeconfigv1.SysctlConfig{
@@ -698,6 +706,8 @@ func newUbuntu2204_CustomLinuxOSConfig_Taints_ANCScenario() *Scenario {
 					},
 				}
 				config.CustomLinuxOsConfig = customLinuxOsConfig
+				config.CustomLinuxOsConfig.SysctlConfig.FsInotifyMaxUserInstances = to.Ptr(int32(2048))
+				config.CustomLinuxOsConfig.SysctlConfig.NetIpv4TcpRetries2 = to.Ptr(int32(7))
 			},
 		},
 	}
@@ -2023,6 +2033,8 @@ var _ = Register(newAzureLinuxV3_CustomLinuxOSConfig_ANC_RebootScenario())
 
 func newAzureLinuxV3_CustomLinuxOSConfig_ANC_RebootScenario() *Scenario {
 	customSysctls := map[string]string{
+		"fs.inotify.max_user_instances":      "2048",
+		"net.ipv4.tcp_retries2":              "7",
 		"net.ipv4.ip_local_port_range":       "32768 62535",
 		"net.netfilter.nf_conntrack_max":     "2097152",
 		"net.netfilter.nf_conntrack_buckets": "524288",
@@ -2041,10 +2053,13 @@ func newAzureLinuxV3_CustomLinuxOSConfig_ANC_RebootScenario() *Scenario {
 
 	return &Scenario{
 		Name:        "AzureLinuxV3_CustomLinuxOSConfig_ANC_Reboot",
-		Description: "Tests Azure Linux 3 ANC custom sysctls, containerd ulimits, swap, and transparent huge-page settings before and after a node reboot",
+		Description: "Tests Azure Linux 3 ANC typed and experimental sysctls/kubelet settings, containerd ulimits, swap, and transparent huge-page settings before and after a node reboot",
+		SkipIf:      skipExperimentalSettingsWithoutANC,
 		Config: Config{
-			Cluster: ClusterKubenet,
-			VHD:     config.VHDAzureLinuxV3Gen2,
+			// The legacy NBC model cannot carry these ANC-only kubelet/sysctl fields.
+			ExcludeFromNBCSampling: true,
+			Cluster:                ClusterKubenet,
+			VHD:                    config.VHDAzureLinuxV3Gen2,
 			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 				nbc.AgentPoolProfile.CustomLinuxOSConfig = &datamodel.CustomLinuxOSConfig{
 					Sysctls: &datamodel.SysctlConfig{
@@ -2084,10 +2099,20 @@ func newAzureLinuxV3_CustomLinuxOSConfig_ANC_RebootScenario() *Scenario {
 				}
 				config.KubeletConfig.EnableKubeletConfigFile = true
 				config.KubeletConfig.KubeletConfigFileConfig.FailSwapOn = to.Ptr(false)
+				delete(config.KubeletConfig.KubeletFlags, "--event-burst")
+				config.KubeletConfig.KubeletConfigFileConfig.EventBurst = to.Ptr(int32(25))
+				config.CustomLinuxOsConfig.SysctlConfig.FsInotifyMaxUserInstances = to.Ptr(int32(2048))
+				config.CustomLinuxOsConfig.SysctlConfig.NetIpv4TcpRetries2 = to.Ptr(int32(7))
 			},
 			WaitForSSHAfterReboot: 10 * time.Minute,
 			Validator: func(ctx context.Context, s *Scenario) error {
-				return ValidateCustomLinuxOSConfigPersistsAfterReboot(ctx, s, customSysctls, customContainerdUlimits, swapFileSizeMB, thpEnabled, thpDefrag)
+				if err := ValidateKubeletEventBurst(ctx, s, 25); err != nil {
+					return err
+				}
+				if err := ValidateCustomLinuxOSConfigPersistsAfterReboot(ctx, s, customSysctls, customContainerdUlimits, swapFileSizeMB, thpEnabled, thpDefrag); err != nil {
+					return err
+				}
+				return ValidateKubeletEventBurst(ctx, s, 25)
 			},
 		},
 	}
@@ -3421,7 +3446,7 @@ var _ = Register(&Scenario{
 
 var _ = Register(&Scenario{
 	Name:        "Ubuntu2404_AKSVMExtension_FilesystemCorruption",
-	Description: "Tests Ubuntu 24.04 NPD filesystem-corruption reporting with the AKS VM Extension and hotfix target resolution from the NBC command when ANC JSON is absent",
+	Description: "Tests Ubuntu 24.04 NPD filesystem-corruption reporting with the AKS VM Extension",
 	Config: Config{
 		Cluster:                ClusterKubenet,
 		VHD:                    config.VHDUbuntu2404Gen2Containerd,
@@ -3438,11 +3463,10 @@ var _ = Register(&Scenario{
 			return nil
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			hotfixErr := ValidateHotfixFromNBCCmd(ctx, s)
 			if err := ValidateNodeProblemDetector(ctx, s); err != nil {
-				return errors.Join(hotfixErr, err)
+				return err
 			}
-			return errors.Join(hotfixErr, ValidateNPDFilesystemCorruption(ctx, s))
+			return ValidateNPDFilesystemCorruption(ctx, s)
 		},
 	},
 })

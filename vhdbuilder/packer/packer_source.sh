@@ -181,18 +181,12 @@ copyPackerFiles() {
   USU_SH_DEST=/opt/azure/containers/ubuntu-snapshot-update.sh
   MPU_SH_SRC=/home/packer/mariner-package-update.sh
   MPU_SH_DEST=/opt/azure/containers/mariner-package-update.sh
+  LOCALDNS_LIVEPATCH_HANDLER_SRC=/home/packer/localdns-livepatch-handler.sh
+  LOCALDNS_LIVEPATCH_HANDLER_DEST=/opt/azure/containers/localdns-livepatch-handler.sh
   SNAPSHOT_UPDATE_SERVICE_SRC=/home/packer/snapshot-update.service
   SNAPSHOT_UPDATE_SERVICE_DEST=/etc/systemd/system/snapshot-update.service
   SNAPSHOT_UPDATE_TIMER_SRC=/home/packer/snapshot-update.timer
   SNAPSHOT_UPDATE_TIMER_DEST=/etc/systemd/system/snapshot-update.timer
-  VHD_CLEANUP_SCRIPT_SRC=/home/packer/cleanup-vhd.sh
-  VHD_CLEANUP_SCRIPT_DEST=/opt/azure/containers/cleanup-vhd.sh
-  DEPROVISION_SCRIPT_SRC=/home/packer/deprovision.sh
-  DEPROVISION_SCRIPT_DEST=/opt/azure/containers/deprovision.sh
-  POST_DEPROVISION_WALINUXAGENT_SRC=/home/packer/post-deprovision-walinuxagent.sh
-  POST_DEPROVISION_WALINUXAGENT_DEST=/opt/azure/containers/post-deprovision-walinuxagent.sh
-  INSTALL_WALINUXAGENT_PY_SRC=/home/packer/install_walinuxagent.py
-  INSTALL_WALINUXAGENT_PY_DEST=/opt/azure/containers/install_walinuxagent.py
   CONTAINER_IMAGE_PREFETCH_SCRIPT_SRC=/home/packer/prefetch.sh
   CONTAINER_IMAGE_PREFETCH_SCRIPT_DEST=/opt/azure/containers/prefetch.sh
 
@@ -363,6 +357,12 @@ copyPackerFiles() {
   LOCALDNS_SCRIPT_SRC=/home/packer/localdns.sh
   LOCALDNS_SCRIPT_DEST=/opt/azure/containers/localdns/localdns.sh
   cpAndMode $LOCALDNS_SCRIPT_SRC $LOCALDNS_SCRIPT_DEST 0755
+
+  # Sourced by localdns.sh and by the live-patching handler, so it is installed on every OS
+  # localdns.sh is, including those without the handler.
+  LOCALDNS_LIMITS_SCRIPT_SRC=/home/packer/localdns-limits.sh
+  LOCALDNS_LIMITS_SCRIPT_DEST=/opt/azure/containers/localdns/localdns-limits.sh
+  cpAndMode $LOCALDNS_LIMITS_SCRIPT_SRC $LOCALDNS_LIMITS_SCRIPT_DEST 0644
 
   LOCALDNS_SERVICE_SRC=/home/packer/localdns.service
   LOCALDNS_SERVICE_DEST=/etc/systemd/system/localdns.service
@@ -545,6 +545,7 @@ copyPackerFiles() {
   if isMarinerOrAzureLinux "$OS"; then
     cpAndMode $CONTAINERD_SERVICE_SRC $CONTAINERD_SERVICE_DEST 644
     cpAndMode $MPU_SH_SRC $MPU_SH_DEST 544
+    cpAndMode $LOCALDNS_LIVEPATCH_HANDLER_SRC $LOCALDNS_LIVEPATCH_HANDLER_DEST 544
     cpAndMode /home/packer/security-update.sh /opt/azure/containers/security-update.sh 544
     cpAndMode $NPD_UPDATE_SH_SRC $NPD_UPDATE_SH_DEST 544
 
@@ -592,6 +593,7 @@ copyPackerFiles() {
     cpAndMode $SECURITY_UPDATE_SH_SRC $SECURITY_UPDATE_SH_DEST 544
     cpAndMode $NPD_UPDATE_SH_SRC $NPD_UPDATE_SH_DEST 544
     cpAndMode $USU_SH_SRC $USU_SH_DEST 544
+    cpAndMode $LOCALDNS_LIVEPATCH_HANDLER_SRC $LOCALDNS_LIVEPATCH_HANDLER_DEST 544
 
     if [ "$UBUNTU_RELEASE" = "24.04" ] && [ "$CPU_ARCH" = "arm64" ]; then
       GRUB_AZ_NV_SCRIPT_SRC=/home/packer/10_azure_nvidia
@@ -672,18 +674,6 @@ copyPackerFiles() {
     fi
   fi
 
-  # Always copy the VHD cleanup script responsible for prepping the instance for first boot
-  # to disk so we can run it again if needed in subsequent builds/releases (prefetch during SIG release)
-  cpAndMode $VHD_CLEANUP_SCRIPT_SRC $VHD_CLEANUP_SCRIPT_DEST 644
-
-  # Copy the deprovision scripts and WALinuxAgent installer before waagent removes the build user.
-  # Skip for Flatcar and ACL, which do not manually install WALinuxAgent
-  if ! { isFlatcar "$OS" || isACL "$OS" "$OS_VARIANT"; }; then
-    cpAndMode $DEPROVISION_SCRIPT_SRC $DEPROVISION_SCRIPT_DEST 755
-    cpAndMode $POST_DEPROVISION_WALINUXAGENT_SRC $POST_DEPROVISION_WALINUXAGENT_DEST 755
-    cpAndMode $INSTALL_WALINUXAGENT_PY_SRC $INSTALL_WALINUXAGENT_PY_DEST 644
-  fi
-
   # Copy the generated CNI prefetch script to the appropriate location so AIB can invoke it later
   cpAndMode $CONTAINER_IMAGE_PREFETCH_SCRIPT_SRC $CONTAINER_IMAGE_PREFETCH_SCRIPT_DEST 644
 }
@@ -692,7 +682,7 @@ cpAndMode() {
   src=$1
   dest=$2
   mode=$3
-  DIR=$(dirname "$dest") && mkdir -p ${DIR} && cp $src $dest && chmod $mode $dest || exit $ERR_PACKER_COPY_FILE
+  DIR=$(dirname "$dest") && mkdir -p ${DIR} && cp $src $dest && chmod $mode $dest || exit 1
 }
 
 # Re-apply custom login banners to /etc/issue and /etc/issue.net.
