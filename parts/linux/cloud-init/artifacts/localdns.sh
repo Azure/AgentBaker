@@ -1279,8 +1279,18 @@ read_localdns_restart_count() {
 }
 
 # Called from ExecStopPost ('localdns.sh cleanup'). systemd sets SERVICE_RESULT there.
-# A requested stop (systemctl stop/restart, node shutdown) ends with "success" and is not counted.
-# Any other result is an unexpected stop: add 1 to the counter for that result.
+# A requested stop ends with "success" and is not counted: systemctl stop/restart, the
+# livepatch handler restart, node shutdown (the SIGTERM trap exits 0).
+# Any other result is an unexpected stop: add 1 to the counter for that result. These become
+# localdns_service_restarts_total{reason=...}:
+#   exit-code  localdns.sh exited non-zero, most often a startup error (corefile, slice, binary, network).
+#   watchdog   no WATCHDOG=1 ping for WatchdogSec (5 failed health checks in a row). The sliding
+#              window path (10 failures in 10 min) sends WATCHDOG=trigger and then exits 216, so
+#              it can show as watchdog or exit-code.
+#   signal / core-dump / oom-kill / timeout  as named by systemd. Anything else is "other".
+# Why not systemd's NRestarts: it goes back to 0 on every manual start/restart and on
+# 'systemctl reset-failed', so it is not monotonic. This counter resets only on reboot (/run).
+# The stop that hits the start limit (5 starts in 720s) is counted, but no restart follows it.
 # Best effort: it always returns 0, so it cannot block the cleanup that follows.
 record_localdns_unit_failure() {
     local result="${SERVICE_RESULT:-success}" file count
