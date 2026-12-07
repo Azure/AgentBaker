@@ -57,7 +57,7 @@
             "ssh_timeout": "10m",
             "ssh_file_transfer_method": "sftp",
             "user_data_file": "vhdbuilder/packer/windows/ssh-bootstrap.ps1",
-            "custom_script": "powershell -ExecutionPolicy Unrestricted -NoProfile -NonInteractive -Command \"$userData = (Invoke-RestMethod -Headers @{Metadata=$true} -Method GET -Uri http://169.254.169.254/metadata/instance/compute/userData?api-version=2021-01-01$([char]38)format=text); $contents = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($userData)); Set-Content -Path c:\\Windows\\Temp\\packer-ssh-bootstrap.ps1 -Value $contents; & c:\\Windows\\Temp\\packer-ssh-bootstrap.ps1\"",
+            "custom_script": "powershell -ExecutionPolicy Unrestricted -NoProfile -NonInteractive -Command \"$userData = (Invoke-RestMethod -Headers @{Metadata=$true} -Method GET -Uri http://169.254.169.254/metadata/instance/compute/userData?api-version=2021-01-01$([char]38)format=text); $contents = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($userData)); & ([scriptblock]::Create($contents))\"",
             "azure_tags": {
                 "os": "Windows",
                 "now": "{{user `create_time`}}",

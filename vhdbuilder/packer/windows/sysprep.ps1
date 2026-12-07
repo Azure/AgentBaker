@@ -47,7 +47,7 @@ if ($env:SKIP_EXTENSION_CHECK -ne 'True' -and (Test-Path 'C:\Packages\Plugins'))
 # Packer stays connected through sshd until it deallocates the VM.
 $sshdStartTypePath = "$env:SystemRoot\Temp\packer-sshd-starttype.txt"
 Set-Service -Name sshd -StartupType (Get-Content -Path $sshdStartTypePath -ErrorAction Stop) -ErrorAction Stop
-Remove-Item -Path $sshdStartTypePath, "$env:SystemRoot\Temp\packer-ssh-bootstrap.ps1" -Force -ErrorAction Stop
+Remove-Item -Path $sshdStartTypePath -Force -ErrorAction Stop
 
 # Images do not keep a WinRM listener.
 Remove-Item -Path WSMan:\Localhost\listener\listener* -Recurse

@@ -1355,7 +1355,7 @@ func ValidateWindowsNoSSHBuildLeftovers(ctx context.Context, s *Scenario) error 
 		"foreach ($file in Get-ChildItem -Path \"$env:SystemRoot\\Temp\\packer-*\", \"$env:SystemRoot\\Temp\\script-*.ps1\" -Force) { $problems += \"build file $($file.FullName) exists\" }",
 		// Nodes run their own CustomScriptExtension, so check only for the build's settings, which are stored in clear text.
 		"$cseSettings = Get-ChildItem -Path \"$env:SystemDrive\\Packages\\Plugins\\Microsoft.Compute.CustomScriptExtension\" -Recurse -Filter '*.settings' -ErrorAction SilentlyContinue",
-		"foreach ($match in ($cseSettings | Select-String -SimpleMatch 'packer-ssh-bootstrap' -List)) { $problems += \"build CustomScriptExtension settings $($match.Path) exist\" }",
+		"foreach ($match in ($cseSettings | Select-String -SimpleMatch 'compute/userData' -List)) { $problems += \"build CustomScriptExtension settings $($match.Path) exist\" }",
 		"if ($problems.Count -gt 0) { $problems | ForEach-Object { Write-Host $_ }; exit 1 }",
 		"Write-Host 'No SSH build leftovers found'",
 	}
