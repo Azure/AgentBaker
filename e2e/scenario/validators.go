@@ -3946,13 +3946,30 @@ func ValidateNvidiaDCGMExporterIsScrapable(ctx context.Context, s *Scenario) err
 }
 
 func ValidateNvidiaDCGMExporterScrapeCommonMetric(ctx context.Context, s *Scenario, metric string) error {
-	command := []string{
-		"set -ex",
-		// Verify the most universal GPU metric is present
-		"curl -s http://localhost:19400/metrics | grep -q '" + metric + "'",
-	}
-	if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, strings.Join(command, "\n"), 0, "Nvidia DCGM Exporter is not returning "+metric); err != nil {
+	// dcgm-exporter silently omits a field while its DCGM sample is blank or not OK,
+	// so poll for longer than the default 30s collect interval before failing.
+	command := fmt.Sprintf(`deadline=$((SECONDS + 60))
+fields="<no successful scrape>"
+while :; do
+    if metrics=$(curl -fsS -m 5 http://localhost:19400/metrics); then
+        if echo "$metrics" | grep -qE '^%[1]s[{ ]'; then exit 0; fi
+        fields=$(echo "$metrics" | grep -o '^DCGM_FI_[A-Z0-9_]*' | sort -u)
+        echo "scrape at ${SECONDS}s has no %[1]s sample"
+    else
+        echo "scrape at ${SECONDS}s failed"
+    fi
+    [ "$SECONDS" -lt "$deadline" ] || break
+    sleep 5
+done
+echo "%[1]s missing for 60s; DCGM fields in the last successful scrape:"
+echo "$fields"
+exit 1`, metric)
+	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, command, 0, "Nvidia DCGM Exporter is not returning "+metric)
+	if err != nil {
 		return fmt.Errorf("scrape metric %s from Nvidia DCGM Exporter: %w", metric, err)
+	}
+	if out := strings.TrimSpace(result.stdout); out != "" {
+		logging.Logf(ctx, "%s appeared after retries:\n%s", metric, out)
 	}
 	return nil
 }
