@@ -981,6 +981,7 @@ var _ = Register(&Scenario{
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
+				ValidateKubenetHairpin(ctx, s),
 				ValidateSSHServiceEnabled(ctx, s),
 				ValidateFIPSProvider(ctx, s),
 			)
@@ -2321,6 +2322,7 @@ var _ = Register(&Scenario{
 		VHD:     config.VHDUbuntu2604MinimalGen2Containerd,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
+				ValidateKubenetHairpin(ctx, s),
 				ValidateContainerdConfigDump(ctx, s),
 				ValidateContainerRuntimePlugins(ctx, s),
 				ValidateSSHServiceEnabled(ctx, s),
@@ -3503,6 +3505,7 @@ var _ = Register(&Scenario{
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
+				ValidateKubenetHairpin(ctx, s),
 				ValidateSSHServiceEnabled(ctx, s),
 			)
 		},

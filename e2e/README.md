@@ -97,7 +97,8 @@ rule that can discard legitimate IPVS traffic. Both the NBC and ANC CNI
 templates set `hairpinMode=true` and `promiscMode=false`; the existing
 kubenet/non-Calico template-selection gate is unchanged.
 
-`Ubuntu2404Gen2`, `AzureLinuxV3_ARM64`, and `ACL` use the existing pod helper
+`Ubuntu2004Gen2FIPS`, `Ubuntu2204_PMC_Install`, `Ubuntu2404Gen2`,
+`Ubuntu2604Minimal`, `AzureLinuxV3_ARM64`, and `ACL` use the existing pod helper
 to keep a uniquely named, non-hostNetwork pod on the scenario node while
 inspecting its native networking state. They require the generated CNI
 settings, an up non-promiscuous bridge, hairpin forwarding on its live ports,
