@@ -422,9 +422,12 @@ echo ""
 # 13. Restart counter: localdns_service_restarts_total{reason=...}.
 #
 # localdns.sh counts unexpected unit stops (SERVICE_RESULT != success) in ExecStopPost
-# and writes /run/localdns/restarts.prom. This runs in the common validation, before any
-# scenario validator injects faults. Planned restarts during provisioning end with
-# 'success' and are not counted, so on a fresh node every reason must be 0.
+# and writes /run/localdns/restarts.prom. Before the first stop the file does not exist and
+# the exporter serves its fallback. Either way only exit-code, watchdog, timeout and
+# oom-kill are served at 0; other reasons appear on their first stop. This runs in the
+# common validation, before any scenario validator injects faults. Planned restarts during
+# provisioning end with 'success' and are not counted, so a fresh node must show exactly
+# those 4 reasons, each 0.
 #
 # Gate: PR e2e can run on VHDs built before this metric existed. Those nodes have no
 # export_restart_metrics in localdns.sh, so skip with a WARNING there. This is the one
@@ -448,10 +451,12 @@ else
         print_restart_diagnostics
         exit 1
     fi
-    EXPECTED_RESTART_REASONS="exit-code signal core-dump watchdog timeout oom-kill other"
+    EXPECTED_RESTART_REASONS="exit-code watchdog timeout oom-kill"
     RESTART_LINE_COUNT=$(grep -c '^localdns_service_restarts_total{' <<< "$METRICS" || true)
-    if [ "$RESTART_LINE_COUNT" -ne 7 ]; then
-        echo "   ❌ ERROR: Expected 7 localdns_service_restarts_total lines (one per reason), got $RESTART_LINE_COUNT"
+    if [ "$RESTART_LINE_COUNT" -ne 4 ]; then
+        echo "   ❌ ERROR: Expected 4 localdns_service_restarts_total lines ($EXPECTED_RESTART_REASONS), got $RESTART_LINE_COUNT"
+        echo "   More lines means another reason had an unexpected stop during provisioning:"
+        grep '^localdns_service_restarts_total{' <<< "$METRICS" | sed 's/^/     /' || true
         print_restart_diagnostics
         exit 1
     fi
@@ -471,7 +476,7 @@ else
             exit 1
         fi
     done
-    echo "   ✓ localdns_service_restarts_total has all 7 reasons, each 0"
+    echo "   ✓ localdns_service_restarts_total has the 4 zero-init reasons, each 0"
 fi
 echo ""
 

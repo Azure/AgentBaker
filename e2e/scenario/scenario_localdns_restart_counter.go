@@ -21,14 +21,16 @@ restart_counter_supported() {
 }
 
 # Prints localdns_service_restarts_total{reason="$1"} as served by the exporter.
-# Fails when the exporter cannot be scraped or the series is missing.
+# Only exit-code, watchdog, timeout and oom-kill start at 0; the other reasons appear on their
+# first stop, so a missing series reads as 0. Fails when the scrape fails or the metric is absent.
 restart_counter() {
-    local listen
+    local listen metrics
     # Listen is "ADDR:9353 (Stream)". ADDR is 0.0.0.0 by default, or the node IP via a CSE drop-in.
     listen=$(systemctl show localdns-exporter.socket -p Listen --value | awk 'NR == 1 {print $1}')
     listen=$(printf '%s' "$listen" | sed 's/^0\.0\.0\.0:/127.0.0.1:/')
-    curl -s --connect-timeout 5 --max-time 10 "http://${listen}/metrics" |
-        awk -v want="localdns_service_restarts_total{reason=\"$1\"}" '$1 == want {print $2; found = 1} END {exit !found}'
+    metrics=$(curl -sf --connect-timeout 5 --max-time 10 "http://${listen}/metrics") || return 1
+    grep -qx '# TYPE localdns_service_restarts_total counter' <<< "$metrics" || return 1
+    awk -v want="localdns_service_restarts_total{reason=\"$1\"}" '$1 == want {v = $2} END {print (v == "" ? 0 : v)}' <<< "$metrics"
 }
 
 restart_counter_diagnostics() {

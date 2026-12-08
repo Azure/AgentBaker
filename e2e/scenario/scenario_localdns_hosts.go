@@ -123,10 +123,17 @@ func init() {
 // Restart=on-failure and not by something else.
 //
 // The restart counter (localdns_service_restarts_total, see
-// scenario_localdns_restart_counter.go) is checked twice: unchanged after the planned
+// scenario_localdns_restart_counter.go) is checked three times: unchanged after the planned
 // restart and stop/start, which end with SERVICE_RESULT=success, and up by exactly 3
 // reason="signal" after the kills. reset-failed does not touch it, which is why the
 // counter is built on ExecStopPost and not on NRestarts.
+//
+// # CoreDNS child kill
+//
+// Last, the CoreDNS child (not localdns.sh) is killed once. localdns.sh never restarts
+// CoreDNS itself: the health checks fail, the WATCHDOG=1 pings stop, and systemd kills the
+// unit at WatchdogSec=60. So recovery takes up to about 100s, and the stop must count as
+// reason="watchdog", not "signal". Only runs where the counter exists (same gate).
 //
 // The StartLimit journal check is scoped with --since to these cycles: deliberately
 // exhausting the budget is the expected outcome of driveLocalDNSToTerminalFailed, which
@@ -286,6 +293,39 @@ test "$restarts_after" -ge 1 || {
 # Unlike NRestarts, the counter is not zeroed by reset-failed, so all three kills show.
 if [ "$counter_checked" = true ]; then
     expect_restart_count signal "$((signal_before + 3))" "after three kill -9 cycles"
+fi
+
+# Kill the CoreDNS child once: systemd's watchdog must stop the unit (reason="watchdog").
+if [ "$counter_checked" = true ]; then
+    watchdog_before=$(restart_counter watchdog) || {
+        echo "FAIL: could not read localdns_service_restarts_total{reason=\"watchdog\"} before the CoreDNS kill"
+        restart_counter_diagnostics
+        exit 1
+    }
+    sudo systemctl reset-failed localdns.service || true
+    supervisor=$(sudo systemctl show -p MainPID --value localdns.service)
+    coredns=$(sudo cat /run/localdns.pid)
+    test "$coredns" -gt 0
+    sudo kill -9 "$coredns"
+
+    # WatchdogSec=60, then stop (up to TimeoutStopSec=30), RestartSec=2 and a new start.
+    recovered=false
+    for attempt in $(seq 1 150); do
+        state=$(sudo systemctl show localdns.service -p ActiveState -p SubState --value)
+        main=$(sudo systemctl show -p MainPID --value localdns.service)
+        if [ "$state" = $'active\nrunning' ] && [ "$main" -gt 0 ] && [ "$main" != "$supervisor" ]; then
+            recovered=true
+            break
+        fi
+        sleep 1
+    done
+    test "$recovered" = true || {
+        echo "FAIL: localdns did not recover within 150s after kill -9 on the CoreDNS child"
+        restart_counter_diagnostics
+        exit 1
+    }
+    expect_restart_count watchdog "$((watchdog_before + 1))" "after kill -9 on the CoreDNS child"
+    expect_restart_count signal "$((signal_before + 3))" "after kill -9 on the CoreDNS child"
 fi
 
 state=$(sudo systemctl show localdns.service -p ActiveState -p SubState -p Result -p ControlGroup)
