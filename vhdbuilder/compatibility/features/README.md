@@ -59,6 +59,18 @@ Unlike these excerpts, every actual mapping must include **every image definitio
 in scope**, including each setting of an enum feature. Use `false` for unsupported
 combinations; do not omit them or use an implicit default.
 
+## BYO CNI
+
+`networkPlugin.none` indicates compatibility with AKS's bring-your-own-CNI
+(BYO CNI) configuration. It does not certify compatibility with any particular
+customer-installed CNI. That plugin's OS, kernel, architecture, and security-mode
+requirements still apply.
+
+All image definitions currently in scope, including Windows, declare support
+for this mode. This does not guarantee that the image or provisioned node contains
+no CNI binaries or configuration: Windows provisioning still installs and
+configures Azure CNI assets.
+
 ## Cilium and ACNS Performance
 
 `ciliumDataplane` represents at least Cilium legacy host-routing support, not
