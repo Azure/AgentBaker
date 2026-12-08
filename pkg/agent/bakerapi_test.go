@@ -159,6 +159,29 @@ var _ = Describe("AgentBaker API implementation tests", func() {
 	})
 
 	Context("GetNodeBootstrapping", func() {
+		It("sets the background CPU stats interval only in containerd v2 runtime configs", func() {
+			for _, test := range []struct {
+				name     string
+				template ContainerdConfigTemplate
+				v2       bool
+			}{
+				{"v1", containerdV1ConfigTemplate, false},
+				{"v1-no-gpu", containerdV1NoGPUConfigTemplate, false},
+				{"v2", containerdV2ConfigTemplate, true},
+				{"v2-no-gpu", containerdV2NoGPUConfigTemplate, true},
+			} {
+				By(test.name)
+				rendered, err := containerdConfigFromTemplate(config, config.AgentPoolProfile, test.template)
+				Expect(err).NotTo(HaveOccurred())
+				decoded, err := base64.StdEncoding.DecodeString(rendered)
+				Expect(err).NotTo(HaveOccurred())
+				if test.v2 {
+					Expect(string(decoded)).To(ContainSubstring("[plugins.\"io.containerd.cri.v1.runtime\"]\n  stats_collect_period = \"10s\"\n"))
+				} else {
+					Expect(string(decoded)).NotTo(ContainSubstring("stats_collect_period"))
+				}
+			}
+		})
 		It("resolves and bootstraps the distinct AZL3 Kata-CC identity", func() {
 			config.AgentPoolProfile.Distro = datamodel.AKSAzureLinuxV3Gen2KataCC
 			baker, err := NewAgentBaker()

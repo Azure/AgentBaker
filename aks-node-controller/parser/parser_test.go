@@ -50,6 +50,38 @@ echo "containerd containerd.io %s test"
 	}
 }
 
+func TestBuildCSECmdContainerdStatsCollectPeriod(t *testing.T) {
+	for _, version := range []string{"1.7.22", "2.2.4", "2.3.7-6"} {
+		t.Run(version, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "containerd"), []byte(fmt.Sprintf(`#!/bin/sh
+[ "$1" = "--version" ] || exit 1
+echo "containerd containerd.io %s test"
+`, version)), 0755))
+			t.Setenv("PATH", dir)
+			for _, enableNvidia := range []bool{false, true} {
+				t.Run(fmt.Sprintf("nvidia=%t", enableNvidia), func(t *testing.T) {
+					cmd, err := BuildCSECmd(context.Background(), &aksnodeconfigv1.Configuration{
+						NeedsCgroupv2: proto.Bool(true),
+						GpuConfig:     &aksnodeconfigv1.GpuConfig{EnableNvidia: proto.Bool(enableNvidia)},
+					}, nil)
+					require.NoError(t, err)
+					env := environToMap(cmd.Env)
+					for _, key := range []string{"CONTAINERD_CONFIG_CONTENT", "CONTAINERD_CONFIG_NO_GPU_CONTENT"} {
+						content, err := base64.StdEncoding.DecodeString(env[key])
+						require.NoError(t, err)
+						if strings.HasPrefix(version, "1.") {
+							require.NotContains(t, string(content), "stats_collect_period", key)
+						} else {
+							require.Contains(t, string(content), "[plugins.\"io.containerd.cri.v1.runtime\"]\n  stats_collect_period = \"10s\"\n", key)
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestBuildCSECmd(t *testing.T) {
 	tests := []struct {
 		name                 string

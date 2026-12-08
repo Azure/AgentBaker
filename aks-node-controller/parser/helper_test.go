@@ -808,6 +808,8 @@ oom_score = -999
     sandbox = ""
   [plugins."io.containerd.cri.v1.images".registry.headers]
     X-Meta-Source-Client = ["azure/aks"]
+[plugins."io.containerd.cri.v1.runtime"]
+  stats_collect_period = "10s"
 [plugins."io.containerd.cri.v1.runtime".containerd]
     default_runtime_name = "runc"
     [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc]
@@ -844,6 +846,8 @@ oom_score = -999
     sandbox = ""
   [plugins."io.containerd.cri.v1.images".registry.headers]
     X-Meta-Source-Client = ["azure/aks"]
+[plugins."io.containerd.cri.v1.runtime"]
+  stats_collect_period = "10s"
 [plugins."io.containerd.cri.v1.runtime".containerd]
     default_runtime_name = "nvidia-container-runtime"
     [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.nvidia-container-runtime]
@@ -879,6 +883,8 @@ oom_score = -999
     sandbox = ""
   [plugins."io.containerd.cri.v1.images".registry.headers]
     X-Meta-Source-Client = ["azure/aks"]
+[plugins."io.containerd.cri.v1.runtime"]
+  stats_collect_period = "10s"
 [plugins."io.containerd.cri.v1.runtime".containerd]
     default_runtime_name = "runc"
     [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc]
