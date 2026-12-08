@@ -61,9 +61,17 @@ combinations; do not omit them or use an implicit default.
 
 ## Cilium and ACNS Performance
 
-`ciliumDataplane` and `networkPolicy.cilium` describe basic Cilium compatibility,
-not support for every Cilium feature. Ubuntu 22.04 supports legacy host routing
-but not eBPF host routing, so its Cilium entries remain `true` while
+`ciliumDataplane` represents at least Cilium legacy host-routing support, not
+support for every Cilium feature. It remains a separate boolean feature in
+`ciliumdataplane.json` so ownership can be assigned independently; do not add a
+`cilium` enum setting to `networkplugin.json`.
+
+All images that support Cilium legacy host routing also support Cilium network
+policy. Keep the `ciliumdataplane.json` compatibility block and the `cilium`
+compatibility block in `networkpolicy.json` identical, including image ordering.
+Neither declaration requires BPF LSM: that is an additional requirement for
+eBPF host routing. Ubuntu 22.04 supports legacy host routing but not eBPF host
+routing, so its Cilium entries remain `true` while
 `networkAccelerationMode.bpfVeth` is `false`.
 
 `networkAccelerationMode.bpfVeth` separately represents ACNS Performance / eBPF
