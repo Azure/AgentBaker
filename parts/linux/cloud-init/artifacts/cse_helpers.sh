@@ -1040,9 +1040,9 @@ hostMatchesNoProxy() {
         entry=${entry#.}
         entry=${entry%.}
         [ -n "$entry" ] || continue
-        if [ "$host" = "$entry" ] || [[ "$host" == *".${entry}" ]]; then
-            return 0
-        fi
+        case "$host" in
+            "$entry"|*."$entry") return 0 ;;
+        esac
     done
     return 1
 }
