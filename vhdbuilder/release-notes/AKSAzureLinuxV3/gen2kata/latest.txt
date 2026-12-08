@@ -1,11 +1,11 @@
-Starting build on  Wed Dec 2 00:29:08 UTC 2026
+Starting build on  Mon Dec 7 00:32:06 UTC 2026
 Components downloaded in this VHD build (some of the below components might get deleted during cluster provisioning if they are not needed):
-  - oras package version 1.3.6-3.azl3 (requested 1.3.6)
+  - oras package version 1.3.6-4.azl3 (requested 1.3.6)
   - oras version 1.3.6
   - aks-secure-tls-bootstrap-client package version 1.1.6-1.azl3 (requested 1.1.6)
   - aks-secure-tls-bootstrap-client version 1.1.6
   - CNI plugin version 1.6.2
-  - containernetworking-plugins package version 1.9.1-80.azl3 (requested 1.9.1)
+  - containernetworking-plugins package version 1.9.1-81.azl3 (requested 1.9.1)
   - containernetworking-plugins version 1.9.1
   - Azure CNI version 1.5.38
   - Azure CNI version 1.6.21
@@ -16,78 +16,78 @@ Components downloaded in this VHD build (some of the below components might get 
   - azure-acr-credential-provider version v1.31.12
   - azure-acr-credential-provider version v1.32.11
   - azure-acr-credential-provider version v1.33.7
-  - ig package version 0.57.0-8.azl3 (requested 0.57.0)
+  - ig package version 0.57.0-9.azl3 (requested 0.57.0)
   - ig-gadgets package version 0.57.0-1.azl3 (requested 0.57.0)
   - ig version 0.57.0
-  - node-problem-detector-kubernetes package version 0.8.25-31.azl3 (requested 0.8.25)
+  - node-problem-detector-kubernetes package version 0.8.25-32.azl3 (requested 0.8.25)
   - node-problem-detector-aks-config package version 1.0.0-3.azl3 (requested 1.0.0)
-  - node-exporter-kubernetes package version 1.12.1-16.azl3 (requested 1.12.1)
+  - node-exporter-kubernetes package version 1.12.1-17.azl3 (requested 1.12.1)
   - node-exporter version 1.12.1
   - bpftrace v0.23.5
 images pre-pulled:
-  - mcr.microsoft.com/containernetworking/azure-cni:v1.7.17-0
   - mcr.microsoft.com/containernetworking/azure-ipam:v0.2.1
-  - mcr.microsoft.com/containernetworking/azure-ipam:v0.3.0
   - mcr.microsoft.com/containernetworking/azure-ipam:v0.4.0-0
-  - mcr.microsoft.com/containernetworking/azure-cni:v1.6.44-0
-  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.11.3-41
+  - mcr.microsoft.com/containernetworking/azure-ipam:v0.3.0
+  - mcr.microsoft.com/containernetworking/azure-cni:v1.7.17-0
+  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.7-6
   - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.12.1-36
   - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.3-27
-  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.7-6
+  - mcr.microsoft.com/containernetworking/azure-cni:v1.6.44-0
+  - mcr.microsoft.com/oss/v2/kubernetes/pause:3.6
+  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.11.3-41
   - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.13.1-33
   - mcr.microsoft.com/oss/v2/kubernetes/pause:3.10.2
-  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/addon-resizer:v1.8.23-37
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.8-261006
-  - mcr.microsoft.com/oss/v2/kubernetes/pause:3.6
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.6-260811
-  - mcr.microsoft.com/containernetworking/azure-npm:v1.6.42
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.20.2-261006
   - mcr.microsoft.com/containernetworking/v2/azure-cni:v1.8.13
+  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/addon-resizer:v1.8.23-37
   - mcr.microsoft.com/containernetworking/v2/azure-cns:v1.8.13
-  - mcr.microsoft.com/containernetworking/cilium-log-collector:v0.0.2-0
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.8-261006
+  - mcr.microsoft.com/containernetworking/azure-npm:v1.6.42
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.6-260811
   - mcr.microsoft.com/containernetworking/azure-cns:v1.7.17-0
+  - mcr.microsoft.com/containernetworking/cilium-log-collector:v0.0.2-0
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.20.2-261006
   - mcr.microsoft.com/containernetworking/azure-cns:v1.6.44-0
   - mcr.microsoft.com/azuremonitor/containerinsights/ciprod:3.8.0-ci-prod-09-03-2026-fd42f68c
   - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b
   - mcr.microsoft.com/containernetworking/azure-iptables-monitor:v0.0.5-0
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/secrets-store/driver:v1.5.7-9
   - mcr.microsoft.com/oss/v2/azure/secrets-store/provider-azure:v1.8.2-19
   - mcr.microsoft.com/oss/v2/kubernetes/apiserver-network-proxy/agent:v0.32.1-11
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.33.20-2
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/secrets-store/driver:v1.5.7-9
   - mcr.microsoft.com/oss/v2/kubernetes/kube-state-metrics:v2.15.0-4
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.36.8-2
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.35.11-2
   - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.34.16-2
-  - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-17
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.35.11-2
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.36.8-2
   - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b-targetallocator
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.37.1-1
+  - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-17
   - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.8.11-34
-  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.9.0-29
   - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-16
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azuredisk-csi:v1.33.11
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.33.20-2
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.37.1-1
+  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.9.0-29
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azuredisk-csi:v1.34.5
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.6-260811
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/livenessprobe:v2.20.0-9
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.20.2-261006
-  - mcr.microsoft.com/aks/aks-node-ca-watcher:master.261029.1
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.8-261006
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azuredisk-csi:v1.33.11
   - mcr.microsoft.com/oss/v2/kubernetes-csi/csi-node-driver-registrar:v2.18.0-9
-  - mcr.microsoft.com/oss/v2/kubernetes/windows-gmsa-webhook:v0.14.1
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/livenessprobe:v2.20.0-9
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.10
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.6
-  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.33.13-11
+  - mcr.microsoft.com/oss/v2/kubernetes/windows-gmsa-webhook:v0.14.1
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.7
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.8
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.9
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.7
   - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.26.16
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.27.9
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.6
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.7
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.8
   - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.27.8
   - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.26.15
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.27.9
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.9
+  - mcr.microsoft.com/aks/aks-node-ca-watcher:master.261029.1
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.6-260811
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.20.2-261006
+  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.33.13-11
   - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.11-5
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.8-261006
   - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b-cfg
-  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.36.4-4
   - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.35.8-4
+  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.36.4-4
   - bcc-tools
   - libbcc-examples
 Successfully copied coredns binary of v1.14.7-6
@@ -348,7 +348,6 @@ gc-8.2.2-1.azl3.x86_64
 librelp-1.11.0-2.azl3.x86_64
 cyrus-sasl-2.1.28-8.azl3.x86_64
 librdkafka1-2.3.0-2.azl3.x86_64
-rsyslog-8.2308.0-7.azl3.x86_64
 sgx-backwards-compatibility-1.0.0-2.azl3.x86_64
 openssh-9.8p1-11.azl3.x86_64
 python3-distro-1.9.0-2.azl3.noarch
@@ -362,22 +361,23 @@ oniguruma-6.9.8-1.azl3.x86_64
 jq-1.7.1-8.azl3.x86_64
 inotify-tools-4.23.9.0-1.azl3.x86_64
 openssl-libs-3.3.7-9.azl3.x86_64
-hyperv-daemons-license-6.6.162.1-1.azl3.noarch
+hyperv-daemons-license-6.6.163.1-1.azl3.noarch
 openssl-3.3.7-9.azl3.x86_64
 krb5-1.21.3-8.azl3.x86_64
-hypervfcopyd-6.6.162.1-1.azl3.x86_64
-hypervkvpd-6.6.162.1-1.azl3.x86_64
-hypervvssd-6.6.162.1-1.azl3.x86_64
-gpgme-1.23.2-3.azl3.x86_64
-expat-libs-2.10.0-1.azl3.x86_64
-expat-2.10.0-1.azl3.x86_64
-python3-gpg-1.23.2-3.azl3.x86_64
-hyperv-daemons-6.6.162.1-1.azl3.x86_64
 postgresql-libs-16.16-1.azl3.x86_64
 gnutls-3.8.14-1.azl3.x86_64
+hypervfcopyd-6.6.163.1-1.azl3.x86_64
+hypervkvpd-6.6.163.1-1.azl3.x86_64
+hypervvssd-6.6.163.1-1.azl3.x86_64
+gpgme-1.23.2-3.azl3.x86_64
+expat-libs-2.10.0-2.azl3.x86_64
+expat-2.10.0-2.azl3.x86_64
+python3-gpg-1.23.2-3.azl3.x86_64
+hyperv-daemons-6.6.163.1-1.azl3.x86_64
+rsyslog-8.2308.0-8.azl3.x86_64
 sqlite-libs-3.44.0-5.azl3.x86_64
 python3-pyasn1-0.4.8-4.azl3.noarch
-kernel-6.6.162.1-1.azl3.x86_64
+kernel-6.6.163.1-1.azl3.x86_64
 azurelinux-repos-cloud-native-preview-3.0-5.azl3.noarch
 python3-dateutil-2.7.3-5.azl3.noarch
 python3-dnf-plugins-core-4.0.24-3.azl3.noarch
@@ -437,16 +437,16 @@ containerd2-2.3.7-1.azl3.x86_64
 kata-containers-4.1.0.kata2-1.azl3.x86_64
 kernel-mshv-6.18.58.mshv2-3.azl3.x86_64
 edk2-hvloader-20240524git3e722403cd16-23.azl3.x86_64
-cloud-hypervisor-52.0.187-1.azl3.x86_64
+cloud-hypervisor-52.0.187-2.azl3.x86_64
 kata-packages-host-1.0.0-13.azl3.x86_64
 shim-15.8-6.azl3.x86_64
-containernetworking-plugins-1.9.1-80.azl3.x86_64
+containernetworking-plugins-1.9.1-81.azl3.x86_64
 kubernetes-cri-tools-1.34.0-51.azl3.x86_64
-ig-0.57.0-8.azl3.x86_64
+ig-0.57.0-9.azl3.x86_64
 ig-gadgets-0.57.0-1.azl3.x86_64
-node-problem-detector-kubernetes-0.8.25-31.azl3.x86_64
+node-problem-detector-kubernetes-0.8.25-32.azl3.x86_64
 node-problem-detector-aks-config-1.0.0-3.azl3.x86_64
-node-exporter-kubernetes-1.12.1-16.azl3.x86_64
+node-exporter-kubernetes-1.12.1-17.azl3.x86_64
 perl-if-0.61.000-518.azl3.noarch
 perl-Pod-Escapes-1.07-518.azl3.noarch
 perl-locale-1.10-518.azl3.noarch
@@ -537,10 +537,10 @@ Kata host kernel: 6.18.58.mshv2-3.azl3
 Kata UVM kernel: 6.18.58.mshv1-2.azl3
 Kata runtime: 4.1.0.kata2-1.azl3
 === Kata Default Versions End
-Install completed successfully on  Wed Dec 2 00:40:40 UTC 2026
-VSTS Build NUMBER: 20261202.1_main_194086344
-VSTS Build ID: 194086344
-Commit: 2f2df7997d1cc228e0d447d704e69b63f8148502
+Install completed successfully on  Mon Dec 7 00:45:23 UTC 2026
+VSTS Build NUMBER: 20261207.1_main_194962388
+VSTS Build ID: 194962388
+Commit: 53a51a0ad77351d98e1442406bee6cfb6645a102
 Ubuntu version: 
 Hyperv generation: V2
 Feature flags: kata

@@ -1,4 +1,4 @@
-Starting build on  Wed Dec 2 00:30:24 UTC 2026
+Starting build on  Mon Dec 7 00:30:54 UTC 2026
 Components downloaded in this VHD build (some of the below components might get deleted during cluster provisioning if they are not needed):
   - az-oras package version 1.3.6-ubuntu26.04u3 (requested 1.3.6)
   - oras version 1.3.6
@@ -9,116 +9,116 @@ Components downloaded in this VHD build (some of the below components might get 
   - moby-containerd package version 2.3.7-ubuntu26.04u6 (requested 2.3.7)
   - containerd version 2.3.7
   - CNI plugin version 1.6.2
-  - containernetworking-plugins package version 1.9.1-ubuntu26.04u80 (requested 1.9.1)
+  - containernetworking-plugins package version 1.9.1-ubuntu26.04u81 (requested 1.9.1)
   - containernetworking-plugins version 1.9.1
   - Azure CNI version 1.5.38
   - Azure CNI version 1.6.21
   - kubernetes-cri-tools package version 1.34.0-ubuntu26.04u51 (requested 1.34.0)
-  - kubelet package version 1.36.5-ubuntu26.04u19 (requested 1.36.5)
+  - kubelet package version 1.36.5-ubuntu26.04u20 (requested 1.36.5)
   - cached kubelet binary at /opt/bin/kubelet-1.36.5
   - kubelet version 1.36.5
-  - kubelet package version 1.36.4-ubuntu26.04u23 (requested 1.36.4)
+  - kubelet package version 1.36.4-ubuntu26.04u24 (requested 1.36.4)
   - cached kubelet binary at /opt/bin/kubelet-1.36.4
   - kubelet version 1.36.4
-  - kubectl package version 1.36.5-ubuntu26.04u19 (requested 1.36.5)
+  - kubectl package version 1.36.5-ubuntu26.04u20 (requested 1.36.5)
   - cached kubectl binary at /opt/bin/kubectl-1.36.5
   - kubectl version 1.36.5
-  - kubectl package version 1.36.4-ubuntu26.04u23 (requested 1.36.4)
+  - kubectl package version 1.36.4-ubuntu26.04u24 (requested 1.36.4)
   - cached kubectl binary at /opt/bin/kubectl-1.36.4
   - kubectl version 1.36.4
-  - ig package version 0.57.0-ubuntu26.04u8 (requested 0.57.0)
+  - ig package version 0.57.0-ubuntu26.04u9 (requested 0.57.0)
   - ig-gadgets package version 0.57.0-ubuntu20.04u1 (requested 0.57.0)
   - ig version 0.57.0
   - azure-acr-credential-provider package version 1.36.8-ubuntu26.04u5 (requested 1.36.8)
   - azure-acr-credential-provider version 1.36.8
   - azure-acr-credential-provider package version 1.37.1-ubuntu26.04u4 (requested 1.37.1)
   - azure-acr-credential-provider version 1.37.1
-  - nvidia-device-plugin package version 0.19.3-ubuntu26.04u24 (requested 0.19.3)
+  - nvidia-device-plugin package version 0.19.3-ubuntu26.04u25 (requested 0.19.3)
   - nvidia-device-plugin version 0.19.3
   - datacenter-gpu-manager-4-core package version 1:4.6.0-1 (requested 4.6.0)
   - datacenter-gpu-manager-4-core version 4.6.0
   - datacenter-gpu-manager-4-proprietary package version 1:4.6.0-1 (requested 4.6.0)
   - datacenter-gpu-manager-4-proprietary version 4.6.0
-  - dcgm-exporter package version 4.8.3-ubuntu26.04u16 (requested 4.8.3)
+  - dcgm-exporter package version 4.8.3-ubuntu26.04u17 (requested 4.8.3)
   - dcgm-exporter version 4.8.3
-  - node-problem-detector-kubernetes package version 0.8.25-ubuntu26.04u31 (requested 0.8.25)
+  - node-problem-detector-kubernetes package version 0.8.25-ubuntu26.04u32 (requested 0.8.25)
   - node-problem-detector-aks-config package version 1.0.0-ubuntu24.04u3 (requested 1.0.0)
-  - node-exporter-kubernetes package version 1.12.1-ubuntu26.04u16 (requested 1.12.1)
+  - node-exporter-kubernetes package version 1.12.1-ubuntu26.04u17 (requested 1.12.1)
   - node-exporter version 1.12.1
   - acr-mirror version 1.0.0
   - blobfuse2 version 2.5.6
 Components installed at node provisioning time (CSE) for supported GPU VM sizes (example A10 family):
   - nvidia-grid-driver=580.178.04-20261006181431
 images pre-pulled:
-  - mcr.microsoft.com/containernetworking/azure-ipam:v0.3.0
-  - mcr.microsoft.com/containernetworking/azure-ipam:v0.2.1
   - mcr.microsoft.com/containernetworking/azure-ipam:v0.4.0-0
+  - mcr.microsoft.com/containernetworking/azure-ipam:v0.2.1
   - mcr.microsoft.com/oss/v2/kubernetes/pause:3.10.2
-  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.11.3-41
+  - mcr.microsoft.com/containernetworking/azure-ipam:v0.3.0
+  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.7-6
   - mcr.microsoft.com/containernetworking/azure-cni:v1.7.17-0
-  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/addon-resizer:v1.8.23-37
+  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.11.3-41
   - mcr.microsoft.com/oss/v2/kubernetes/pause:3.6
   - mcr.microsoft.com/containernetworking/azure-cni:v1.6.44-0
-  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.7-6
   - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.12.1-36
-  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.13.1-33
   - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.3-27
-  - mcr.microsoft.com/containernetworking/v2/azure-cni:v1.8.13
+  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.13.1-33
+  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/addon-resizer:v1.8.23-37
   - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.8-261006
-  - mcr.microsoft.com/containernetworking/v2/azure-cns:v1.8.13
-  - mcr.microsoft.com/containernetworking/cilium-log-collector:v0.0.2-0
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.6-260811
-  - mcr.microsoft.com/containernetworking/azure-npm:v1.6.42
+  - mcr.microsoft.com/containernetworking/v2/azure-cni:v1.8.13
   - mcr.microsoft.com/containernetworking/azure-cns:v1.7.17-0
+  - mcr.microsoft.com/containernetworking/v2/azure-cns:v1.8.13
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.6-260811
+  - mcr.microsoft.com/containernetworking/cilium-log-collector:v0.0.2-0
+  - mcr.microsoft.com/containernetworking/azure-npm:v1.6.42
   - mcr.microsoft.com/containernetworking/azure-cns:v1.6.44-0
   - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.20.2-261006
   - mcr.microsoft.com/containernetworking/azure-iptables-monitor:v0.0.5-0
   - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b
-  - mcr.microsoft.com/oss/v2/azure/secrets-store/provider-azure:v1.8.2-19
   - mcr.microsoft.com/oss/v2/kubernetes/apiserver-network-proxy/agent:v0.32.1-11
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.33.20-2
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/secrets-store/driver:v1.5.7-9
-  - mcr.microsoft.com/oss/v2/kubernetes/kube-state-metrics:v2.15.0-4
+  - mcr.microsoft.com/oss/v2/azure/secrets-store/provider-azure:v1.8.2-19
   - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.34.16-2
-  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.8.11-34
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.36.8-2
-  - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b-targetallocator
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.35.11-2
-  - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-17
+  - mcr.microsoft.com/oss/v2/kubernetes/kube-state-metrics:v2.15.0-4
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/secrets-store/driver:v1.5.7-9
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.33.20-2
   - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.9.0-29
-  - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-16
+  - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b-targetallocator
+  - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-17
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.35.11-2
   - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.37.1-1
+  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.8.11-34
+  - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-16
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.36.8-2
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azuredisk-csi:v1.34.5
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azuredisk-csi:v1.33.11
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.10
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.7
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.6
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azuredisk-csi:v1.33.11
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.8
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.7
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.9
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.10
   - mcr.microsoft.com/oss/v2/kubernetes-csi/livenessprobe:v2.20.0-9
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.6-260811
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.26.15
   - mcr.microsoft.com/oss/v2/kubernetes-csi/csi-node-driver-registrar:v2.18.0-9
   - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.26.16
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.7
   - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.27.9
   - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.27.8
-  - mcr.microsoft.com/oss/v2/kubernetes/windows-gmsa-webhook:v0.14.1
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.26.15
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.7
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.8
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.9
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.6-260811
   - mcr.microsoft.com/aks/aks-node-ca-watcher:master.261029.1
+  - mcr.microsoft.com/oss/v2/kubernetes/windows-gmsa-webhook:v0.14.1
   - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.20.2-261006
   - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.8-261006
-  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.11-5
   - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.33.13-11
+  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.11-5
   - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.35.8-4
   - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.36.4-4
   - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b-cfg
   - mcr.microsoft.com/azuremonitor/containerinsights/ciprod:3.8.0-ci-prod-09-03-2026-fd42f68c
 Successfully copied coredns binary of v1.14.7-6
 kubelet/kubectl downloaded:
--rwxr-xr-x 1 root root 57174144 Dec  2 00:37 /opt/bin/kubelet-1.36.5
--rwxr-xr-x 1 root root 57174080 Dec  2 00:37 /opt/bin/kubelet-1.36.4
--rwxr-xr-x 1 root root 73456432 Dec  2 00:37 /opt/bin/kubectl-1.36.5
--rwxr-xr-x 1 root root 73456432 Dec  2 00:37 /opt/bin/kubectl-1.36.4
+-rwxr-xr-x 1 root root 57174144 Dec  7 00:37 /opt/bin/kubelet-1.36.5
+-rwxr-xr-x 1 root root 57174080 Dec  7 00:37 /opt/bin/kubelet-1.36.4
+-rwxr-xr-x 1 root root 73456432 Dec  7 00:37 /opt/bin/kubectl-1.36.5
+-rwxr-xr-x 1 root root 73456432 Dec  7 00:37 /opt/bin/kubectl-1.36.4
 === Installed Packages Begin
 Listing...
 3cpio/resolute,now 0.14.0-1ubuntu1 arm64 [installed,automatic]
@@ -140,7 +140,7 @@ binutils-aarch64-linux-gnu/resolute-updates,resolute-security,now 2.46-3ubuntu2.
 binutils-common/resolute-updates,resolute-security,now 2.46-3ubuntu2.1 arm64 [installed,automatic]
 binutils/resolute-updates,resolute-security,now 2.46-3ubuntu2.1 arm64 [installed,automatic]
 blobfuse2/resolute,now 2.5.6 arm64 [installed]
-bsdutils/resolute-updates,resolute-security,now 1:2.41.3-3ubuntu2.2 arm64 [installed]
+bsdutils/resolute-updates,resolute-security,now 1:2.41.3-3ubuntu2.4 arm64 [installed]
 busybox-initramfs/resolute,now 1:1.37.0-7ubuntu1 arm64 [installed,automatic]
 bzip2/resolute-updates,resolute-security,now 1.0.8-6ubuntu0.1 arm64 [installed,automatic]
 ca-certificates/resolute-updates,resolute-security,now 20261130ubuntu0.26.04.1 all [installed]
@@ -156,7 +156,7 @@ console-setup-linux/resolute-updates,now 1.237ubuntu3.1 all [installed,automatic
 console-setup/resolute-updates,now 1.237ubuntu3.1 all [installed]
 containerd-accelerated-container-image/resolute,now 1.4.5-ubuntu26.04u12 arm64 [installed,automatic]
 containerd-overlaybd/resolute,now 1.0.18-ubuntu26.04u3 arm64 [installed,automatic]
-containernetworking-plugins/resolute,now 1.9.1-ubuntu26.04u80 arm64 [installed]
+containernetworking-plugins/resolute,now 1.9.1-ubuntu26.04u81 arm64 [installed]
 coreutils-from-uutils/resolute,now 0.0.0~ubuntu25 all [installed]
 coreutils/resolute,now 9.5-1ubuntu2+0.0.0~ubuntu25 all [installed]
 cpp-15-aarch64-linux-gnu/resolute,now 15.2.0-16ubuntu1 arm64 [installed,automatic]
@@ -190,7 +190,7 @@ e2fsprogs/resolute,now 1.47.2-3ubuntu4 arm64 [installed]
 ebtables/resolute,now 2.0.11-6build2 arm64 [installed]
 efibootmgr/resolute,now 18-4ubuntu1 arm64 [installed]
 ethtool/resolute,now 1:6.19-1 arm64 [installed]
-fdisk/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.2 arm64 [installed]
+fdisk/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.4 arm64 [installed]
 file/resolute,now 1:5.46-5build2 arm64 [installed,automatic]
 findutils/resolute,now 4.10.0-3build2 arm64 [installed]
 fuse3/resolute,now 3.18.2-1 arm64 [installed,automatic]
@@ -221,7 +221,7 @@ hostname/resolute,now 3.25build1 arm64 [installed]
 htop/resolute,now 3.4.1-5build2 arm64 [installed]
 hwdata/resolute,now 0.394-1build1 all [installed,automatic]
 ig-gadgets/now 0.57.0-ubuntu20.04u1 arm64 [installed,local]
-ig/resolute,now 0.57.0-ubuntu26.04u8 arm64 [installed,upgradable to: 0.58.0-ubuntu26.04u5]
+ig/resolute,now 0.57.0-ubuntu26.04u9 arm64 [installed,upgradable to: 0.58.0-ubuntu26.04u6]
 init-system-helpers/resolute,now 1.69 all [installed]
 initramfs-tools-bin/resolute,now 0.151ubuntu1 arm64 [installed,automatic]
 initramfs-tools-core/resolute,now 0.151ubuntu1 all [installed,automatic]
@@ -252,7 +252,7 @@ libaudit-common/resolute-updates,now 1:4.1.2-1ubuntu0.1 all [installed,automatic
 libaudit1/resolute-updates,now 1:4.1.2-1ubuntu0.1 arm64 [installed,automatic]
 libbabeltrace1/resolute,now 1.5.11-5build1 arm64 [installed,automatic]
 libbinutils/resolute-updates,resolute-security,now 2.46-3ubuntu2.1 arm64 [installed,automatic]
-libblkid1/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.2 arm64 [installed,automatic]
+libblkid1/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.4 arm64 [installed,automatic]
 libboost-context1.90.0/resolute,now 1.90.0-6ubuntu1 arm64 [installed,automatic]
 libboost-filesystem1.90.0/resolute,now 1.90.0-6ubuntu1 arm64 [installed,automatic]
 libboost-iostreams1.90.0/resolute,now 1.90.0-6ubuntu1 arm64 [installed,automatic]
@@ -300,7 +300,7 @@ libevent-core-2.1-7t64/resolute-updates,resolute-security,now 2.1.12-stable-10ub
 libexpat1/resolute-updates,resolute-security,now 2.7.4-1ubuntu0.4 arm64 [installed,automatic]
 libext2fs2t64/resolute,now 1.47.2-3ubuntu4 arm64 [installed,automatic]
 libfastjson4/resolute,now 1.2304.0-2build1 arm64 [installed,automatic]
-libfdisk1/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.2 arm64 [installed,automatic]
+libfdisk1/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.4 arm64 [installed,automatic]
 libffi8/resolute,now 3.5.2-4 arm64 [installed,automatic]
 libfido2-1/resolute,now 1.16.0-2build1 arm64 [installed,automatic]
 libfreetype6/resolute-updates,resolute-security,now 2.14.2+dfsg-1ubuntu0.2 arm64 [installed,automatic]
@@ -361,7 +361,7 @@ libmagic1t64/resolute,now 1:5.46-5build2 arm64 [installed,automatic]
 libmaxminddb0/resolute,now 1.12.2-1build2 arm64 [installed,automatic]
 libmd0/resolute,now 1.1.0-2build4 arm64 [installed,automatic]
 libmnl0/resolute,now 1.0.5-3build1 arm64 [installed,automatic]
-libmount1/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.2 arm64 [installed,automatic]
+libmount1/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.4 arm64 [installed,automatic]
 libmpc3/resolute,now 1.3.1-3 arm64 [installed,automatic]
 libmpfr6/resolute,now 4.2.2-3 arm64 [installed,automatic]
 libncurses6/resolute,now 6.6+20251231-1 arm64 [installed,automatic]
@@ -375,7 +375,7 @@ libnfnetlink0/resolute,now 1.0.2-3build1 arm64 [installed,automatic]
 libnfsidmap1/resolute,now 1:2.8.5-1ubuntu1 arm64 [installed,automatic]
 libnftables1/resolute,now 1.1.6-1 arm64 [installed,automatic]
 libnftnl11/resolute,now 1.3.1-1 arm64 [installed,automatic]
-libnghttp2-14/resolute-updates,resolute-security,now 1.68.0-2ubuntu0.2 arm64 [installed,automatic]
+libnghttp2-14/resolute-updates,resolute-security,now 1.68.0-2ubuntu0.3 arm64 [installed,automatic]
 libnl-3-200/resolute,now 3.12.0-2 arm64 [installed,automatic]
 libnl-genl-3-200/resolute,now 3.12.0-2 arm64 [installed,automatic]
 libnl-route-3-200/resolute,now 3.12.0-2 arm64 [installed,automatic]
@@ -394,7 +394,7 @@ libpam0g/resolute-updates,resolute-security,now 1.7.0-5ubuntu3.2 arm64 [installe
 libparted2t64/resolute,now 3.6-6 arm64 [installed,automatic]
 libpci3/resolute,now 1:3.14.0-1build2 arm64 [installed,automatic]
 libpcre2-8-0/resolute-updates,resolute-security,now 10.46-1ubuntu0.1 arm64 [installed,automatic]
-libperl5.40/resolute-updates,resolute-security,now 5.40.1-7ubuntu0.4 arm64 [installed,automatic]
+libperl5.40/resolute-updates,resolute-security,now 5.40.1-7ubuntu0.5 arm64 [installed,automatic]
 libpmem1/resolute,now 1.13.1-1.1ubuntu4 arm64 [installed,automatic]
 libpmemobj1/resolute,now 1.13.1-1.1ubuntu4 arm64 [installed,automatic]
 libpng16-16t64/resolute-updates,resolute-security,now 1.6.57-1ubuntu0.1 arm64 [installed,automatic]
@@ -425,16 +425,16 @@ libsensors5/resolute,now 1:3.6.2-2build1 arm64 [installed,automatic]
 libsepol2/resolute,now 3.9-2 arm64 [installed,automatic]
 libsframe3/resolute-updates,resolute-security,now 2.46-3ubuntu2.1 arm64 [installed,automatic]
 libslang2/resolute-updates,resolute-security,now 2.3.3-5ubuntu0.1 arm64 [installed,automatic]
-libsmartcols1/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.2 arm64 [installed,automatic]
+libsmartcols1/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.4 arm64 [installed,automatic]
 libsqlite3-0/resolute-updates,resolute-security,now 3.46.1-9ubuntu0.5 arm64 [installed,automatic]
 libss2/resolute,now 1.47.2-3ubuntu4 arm64 [installed,automatic]
 libssh2-1t64/resolute-updates,resolute-security,now 1.11.1-1ubuntu0.26.04.4 arm64 [installed,automatic]
-libssl3t64/resolute-updates,resolute-security,now 3.5.5-1ubuntu3.7 arm64 [installed,automatic]
+libssl3t64/resolute-updates,resolute-security,now 3.5.5-1ubuntu3.8 arm64 [installed,automatic]
 libstdc++6/resolute,now 16-20260322-1ubuntu1 arm64 [installed,automatic]
 libsysfs2/resolute,now 2.1.1-7build1 arm64 [installed,automatic]
 libsystemd-shared/resolute-updates,now 259.9-0ubuntu0.1 arm64 [installed,automatic]
 libsystemd0/resolute-updates,now 259.9-0ubuntu0.1 arm64 [installed,automatic]
-libtalloc2/resolute-updates,resolute-security,now 2:2.4.3+samba4.23.6+dfsg-1ubuntu2.2 arm64 [installed,automatic]
+libtalloc2/resolute-updates,resolute-security,now 2:2.4.3+samba4.23.6+dfsg-1ubuntu2.4 arm64 [installed,automatic]
 libtasn1-6/resolute,now 4.21.0-2 arm64 [installed,automatic]
 libtcmalloc-minimal4t64/resolute,now 2.18.1-1 arm64 [installed,automatic]
 libtext-charwidth-perl/resolute,now 0.04-11build4 arm64 [installed,automatic]
@@ -456,35 +456,35 @@ libudev1/resolute-updates,now 259.9-0ubuntu0.1 arm64 [installed,automatic]
 libunistring5/resolute,now 1.3-2build1 arm64 [installed,automatic]
 liburcu8t64/resolute,now 0.15.6-1 arm64 [installed,automatic]
 libusb-1.0-0/resolute,now 2:1.0.29-2build1 arm64 [installed,automatic]
-libuuid1/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.2 arm64 [installed,automatic]
+libuuid1/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.4 arm64 [installed,automatic]
 libuv1t64/resolute,now 1.51.0-2ubuntu1 arm64 [installed,automatic]
-libwbclient0/resolute-updates,resolute-security,now 2:4.23.6+dfsg-1ubuntu2.2 arm64 [installed,automatic]
+libwbclient0/resolute-updates,resolute-security,now 2:4.23.6+dfsg-1ubuntu2.4 arm64 [installed,automatic]
 libwrap0/resolute,now 7.6.q-36build2 arm64 [installed,automatic]
 libxml2-16/resolute-updates,resolute-security,now 2.15.2+dfsg-0.1ubuntu0.3 arm64 [installed,automatic]
 libxtables12/resolute,now 1.8.11-2ubuntu3 arm64 [installed,automatic]
 libxxhash0/resolute,now 0.8.3-2build1 arm64 [installed,automatic]
 libyaml-0-2/resolute,now 0.2.5-2build3 arm64 [installed,automatic]
 libzstd1/resolute,now 1.5.7+dfsg-3 arm64 [installed,automatic]
-linux-azure-cloud-tools-7.0.0-1021/resolute-updates,now 7.0.0-1021.22 arm64 [installed,automatic]
-linux-azure-headers-7.0.0-1021/resolute-updates,now 7.0.0-1021.22 all [installed,automatic]
-linux-azure-tools-7.0.0-1021/resolute-updates,now 7.0.0-1021.22 arm64 [installed,automatic]
+linux-azure-cloud-tools-7.0.0-1024/resolute-updates,now 7.0.0-1024.25 arm64 [installed,automatic]
+linux-azure-headers-7.0.0-1024/resolute-updates,now 7.0.0-1024.25 all [installed,automatic]
+linux-azure-tools-7.0.0-1024/resolute-updates,now 7.0.0-1024.25 arm64 [installed,automatic]
 linux-base-sgx/resolute,now 4.15ubuntu5 all [installed,automatic]
 linux-base/resolute,now 4.15ubuntu5 all [installed]
-linux-cloud-tools-7.0.0-1021-azure/resolute-updates,now 7.0.0-1021.22 arm64 [installed,automatic]
-linux-cloud-tools-azure-lts-26.04/resolute-updates,now 7.0.0-1021.22 arm64 [installed]
-linux-cloud-tools-common/resolute-updates,resolute-security,now 7.0.0-44.44 all [installed,automatic]
-linux-headers-7.0.0-1021-azure/resolute-updates,now 7.0.0-1021.22 arm64 [installed]
-linux-headers-azure-lts-26.04/resolute-updates,now 7.0.0-1021.22 arm64 [installed]
-linux-image-7.0.0-1021-azure/resolute-updates,now 7.0.0-1021.22 arm64 [installed,automatic]
-linux-image-azure-lts-26.04/resolute-updates,now 7.0.0-1021.22 arm64 [installed]
-linux-libc-dev/resolute-updates,resolute-security,now 7.0.0-44.44 arm64 [installed,automatic]
-linux-main-modules-zfs-7.0.0-1021-azure/resolute-updates,now 7.0.0-1021.22 arm64 [installed,automatic]
-linux-modules-7.0.0-1021-azure/resolute-updates,now 7.0.0-1021.22 arm64 [installed,automatic]
-linux-tools-7.0.0-1021-azure/resolute-updates,now 7.0.0-1021.22 arm64 [installed,automatic]
-linux-tools-azure-lts-26.04/resolute-updates,now 7.0.0-1021.22 arm64 [installed]
-linux-tools-common/resolute-updates,resolute-security,now 7.0.0-44.44 all [installed,automatic]
+linux-cloud-tools-7.0.0-1024-azure/resolute-updates,now 7.0.0-1024.25 arm64 [installed,automatic]
+linux-cloud-tools-azure-lts-26.04/resolute-updates,now 7.0.0-1024.25 arm64 [installed]
+linux-cloud-tools-common/resolute-updates,now 7.0.0-48.48 all [installed,automatic]
+linux-headers-7.0.0-1024-azure/resolute-updates,now 7.0.0-1024.25 arm64 [installed]
+linux-headers-azure-lts-26.04/resolute-updates,now 7.0.0-1024.25 arm64 [installed]
+linux-image-7.0.0-1024-azure/resolute-updates,now 7.0.0-1024.25 arm64 [installed,automatic]
+linux-image-azure-lts-26.04/resolute-updates,now 7.0.0-1024.25 arm64 [installed]
+linux-libc-dev/resolute-updates,now 7.0.0-48.48 arm64 [installed,automatic]
+linux-main-modules-zfs-7.0.0-1024-azure/resolute-updates,now 7.0.0-1024.25 arm64 [installed,automatic]
+linux-modules-7.0.0-1024-azure/resolute-updates,now 7.0.0-1024.25 arm64 [installed,automatic]
+linux-tools-7.0.0-1024-azure/resolute-updates,now 7.0.0-1024.25 arm64 [installed,automatic]
+linux-tools-azure-lts-26.04/resolute-updates,now 7.0.0-1024.25 arm64 [installed]
+linux-tools-common/resolute-updates,now 7.0.0-48.48 all [installed,automatic]
 login.defs/resolute,now 1:4.17.4-2ubuntu3 all [installed,automatic]
-login/resolute-updates,resolute-security,now 1:4.16.0-2+really2.41.3-3ubuntu2.2 arm64 [installed,automatic]
+login/resolute-updates,resolute-security,now 1:4.16.0-2+really2.41.3-3ubuntu2.4 arm64 [installed,automatic]
 logsave/resolute,now 1.47.2-3ubuntu4 arm64 [installed,automatic]
 lsb-release/resolute,now 12.1-2build1 all [installed,automatic]
 lshw/resolute,now 02.19.git.2021.06.19.996aaad9c7-2.1ubuntu3 arm64 [installed]
@@ -494,10 +494,10 @@ lxd-installer/resolute,now 14ubuntu0 all [installed]
 make/resolute,now 4.4.1-3 arm64 [installed]
 mawk/resolute,now 1.3.4.20260129-1 arm64 [installed,automatic]
 media-types/resolute,now 14.0.0build1 all [installed,automatic]
-moby-containerd/resolute,now 2.3.7-ubuntu26.04u6 arm64 [installed,upgradable to: 2.4.2-ubuntu26.04u6]
-moby-runc/resolute,now 1.4.4-ubuntu26.04u2 arm64 [installed,upgradable to: 1.6.0~rc.2-ubuntu26.04u2]
+moby-containerd/resolute,now 2.3.7-ubuntu26.04u6 arm64 [installed,upgradable to: 2.4.3-ubuntu26.04u1]
+moby-runc/resolute,now 1.4.4-ubuntu26.04u2 arm64 [installed,upgradable to: 1.6.0-ubuntu26.04u1]
 mokutil/resolute,now 0.7.2-2 arm64 [installed,automatic]
-mount/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.2 arm64 [installed]
+mount/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.4 arm64 [installed]
 ncurses-base/resolute,now 6.6+20251231-1 all [installed]
 ncurses-bin/resolute,now 6.6+20251231-1 arm64 [installed]
 net-tools/resolute,now 2.10-2ubuntu1 arm64 [installed,automatic]
@@ -507,24 +507,24 @@ netplan-generator/resolute-updates,now 1.2-1ubuntu5.1 arm64 [installed,automatic
 netplan.io/resolute-updates,now 1.2-1ubuntu5.1 arm64 [installed,automatic]
 nfs-common/resolute,now 1:2.8.5-1ubuntu1 arm64 [installed]
 nftables/resolute,now 1.1.6-1 arm64 [installed]
-node-exporter-kubernetes/resolute,now 1.12.1-ubuntu26.04u16 arm64 [installed,upgradable to: 1.13.1-ubuntu26.04u2]
+node-exporter-kubernetes/resolute,now 1.12.1-ubuntu26.04u17 arm64 [installed,upgradable to: 1.13.1-ubuntu26.04u3]
 node-problem-detector-aks-config/now 1.0.0-ubuntu24.04u3 arm64 [installed,local]
-node-problem-detector-kubernetes/resolute,now 0.8.25-ubuntu26.04u31 arm64 [installed]
+node-problem-detector-kubernetes/resolute,now 0.8.25-ubuntu26.04u32 arm64 [installed]
 nvme-cli/resolute,now 2.16-1 arm64 [installed]
 openssh-client/resolute-updates,resolute-security,now 1:10.2p1-2ubuntu3.8 arm64 [installed,automatic]
 openssh-server/resolute-updates,resolute-security,now 1:10.2p1-2ubuntu3.8 arm64 [installed]
 openssh-sftp-server/resolute-updates,resolute-security,now 1:10.2p1-2ubuntu3.8 arm64 [installed,automatic]
-openssl-provider-legacy/resolute-updates,resolute-security,now 3.5.5-1ubuntu3.7 arm64 [installed,automatic]
-openssl/resolute-updates,resolute-security,now 3.5.5-1ubuntu3.7 arm64 [installed,automatic]
+openssl-provider-legacy/resolute-updates,resolute-security,now 3.5.5-1ubuntu3.8 arm64 [installed,automatic]
+openssl/resolute-updates,resolute-security,now 3.5.5-1ubuntu3.8 arm64 [installed,automatic]
 packages-microsoft-prod/resolute,now 1.2-ubuntu26.04 all [installed]
 parted/resolute,now 3.6-6 arm64 [installed]
 passwd/resolute,now 1:4.17.4-2ubuntu3 arm64 [installed,automatic]
 patch/resolute,now 2.8-2build1 arm64 [installed,automatic]
 pci.ids/resolute,now 0.0~2026.02.12-1 all [installed,automatic]
 pciutils/resolute,now 1:3.14.0-1build2 arm64 [installed,automatic]
-perl-base/resolute-updates,resolute-security,now 5.40.1-7ubuntu0.4 arm64 [installed,automatic]
-perl-modules-5.40/resolute-updates,resolute-security,now 5.40.1-7ubuntu0.4 all [installed,automatic]
-perl/resolute-updates,resolute-security,now 5.40.1-7ubuntu0.4 arm64 [installed,automatic]
+perl-base/resolute-updates,resolute-security,now 5.40.1-7ubuntu0.5 arm64 [installed,automatic]
+perl-modules-5.40/resolute-updates,resolute-security,now 5.40.1-7ubuntu0.5 all [installed,automatic]
+perl/resolute-updates,resolute-security,now 5.40.1-7ubuntu0.5 arm64 [installed,automatic]
 pigz/resolute,now 2.8-1build1 arm64 [installed]
 pnp.ids/resolute,now 0.394-1build1 all [installed,automatic]
 procps/resolute,now 2:4.0.4-9ubuntu1 arm64 [installed,automatic]
@@ -599,7 +599,7 @@ readline-common/resolute,now 8.3-4 all [installed,automatic]
 rng-tools-debian/resolute,now 2.6build1 arm64 [installed]
 rpcbind/resolute,now 1.2.7-1build2 arm64 [installed,automatic]
 rpcsvc-proto/resolute,now 1.4.3-1build1 arm64 [installed,automatic]
-rsyslog/resolute-updates,resolute-security,now 8.2512.0-1ubuntu4.3 arm64 [installed]
+rsyslog/resolute-updates,resolute-security,now 8.2512.0-1ubuntu4.4 arm64 [installed]
 rust-coreutils/resolute-updates,resolute-security,now 0.10.0-1ubuntu2~26.04.1 arm64 [installed]
 sbsigntool/resolute,now 0.9.4-3.1ubuntu9 arm64 [installed,automatic]
 screen/resolute,now 4.9.1-3ubuntu2 arm64 [installed,automatic]
@@ -632,8 +632,8 @@ unattended-upgrades/resolute,now 2.12ubuntu9 all [installed]
 unminimize/resolute,now 0.5build1 arm64 [installed]
 usb.ids/resolute,now 2025.12.13-1 all [installed,automatic]
 usbutils/resolute,now 1:019-1 arm64 [installed,automatic]
-util-linux/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.2 arm64 [installed]
-uuid-runtime/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.2 arm64 [installed,automatic]
+util-linux/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.4 arm64 [installed]
+uuid-runtime/resolute-updates,resolute-security,now 2.41.3-3ubuntu2.4 arm64 [installed,automatic]
 walinuxagent/resolute,now 2.15.0.1-0ubuntu2 arm64 [installed]
 wget/resolute-updates,resolute-security,now 1.25.0-2ubuntu4.4 arm64 [installed,automatic]
 whiptail/resolute,now 0.52.25-1ubuntu3 arm64 [installed,automatic]
@@ -679,22 +679,22 @@ LOGO=ubuntu-logo
 PUUID: BootCurrent: 0004
 Timeout: 0 seconds
 BootOrder: 0004,0001,0000
-Boot0000* EFI Network	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c22809ba,635161f83edfc546913ff2d2f965ed0e313a0d0050840d003a318450000d3a31)/MAC(000000000000,0)/IPv4(0.0.0.0,0,DHCP,0.0.0.0,0.0.0.0,0.0.0.0)
-      dp: 02 02 18 00 00 00 00 00 00 00 00 00 00 00 00 00 56 4d 42 75 73 00 00 00 / 01 04 34 00 a2 e5 17 9b 91 08 dd 42 b6 53 80 b5 c2 28 09 ba 63 51 61 f8 3e df c5 46 91 3f f2 d2 f9 65 ed 0e 31 3a 0d 00 50 84 0d 00 3a 31 84 50 00 0d 3a 31 / 03 0b 25 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 / 03 0c 1b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 / 7f ff 04 00
+Boot0000* EFI Network	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c22809ba,635161f83edfc546913ff2d2f965ed0e708ded7cb16bed7c8d706bb17ced8d70)/MAC(000000000000,0)/IPv4(0.0.0.0,0,DHCP,0.0.0.0,0.0.0.0,0.0.0.0)
+      dp: 02 02 18 00 00 00 00 00 00 00 00 00 00 00 00 00 56 4d 42 75 73 00 00 00 / 01 04 34 00 a2 e5 17 9b 91 08 dd 42 b6 53 80 b5 c2 28 09 ba 63 51 61 f8 3e df c5 46 91 3f f2 d2 f9 65 ed 0e 70 8d ed 7c b1 6b ed 7c 8d 70 6b b1 7c ed 8d 70 / 03 0b 25 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 / 03 0c 1b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 / 7f ff 04 00
 Boot0001* EFI SCSI Device	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c22809ba,d96361baa104294db60572e2ffb1dc7f1a78b3f8821e1848a1c363d806ec15bb)/SCSI(0,0)
       dp: 02 02 18 00 00 00 00 00 00 00 00 00 00 00 00 00 56 4d 42 75 73 00 00 00 / 01 04 34 00 a2 e5 17 9b 91 08 dd 42 b6 53 80 b5 c2 28 09 ba d9 63 61 ba a1 04 29 4d b6 05 72 e2 ff b1 dc 7f 1a 78 b3 f8 82 1e 18 48 a1 c3 63 d8 06 ec 15 bb / 03 02 08 00 00 00 00 00 / 7f ff 04 00
 Boot0002* EFI SCSI Device	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c22809ba,d96361baa104294db60572e2ffb1dc7f1a78b3f8821e1848a1c363d806ec15bb)/SCSI(0,1)
       dp: 02 02 18 00 00 00 00 00 00 00 00 00 00 00 00 00 56 4d 42 75 73 00 00 00 / 01 04 34 00 a2 e5 17 9b 91 08 dd 42 b6 53 80 b5 c2 28 09 ba d9 63 61 ba a1 04 29 4d b6 05 72 e2 ff b1 dc 7f 1a 78 b3 f8 82 1e 18 48 a1 c3 63 d8 06 ec 15 bb / 03 02 08 00 00 00 01 00 / 7f ff 04 00
 Boot0003* EFI SCSI Device	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c22809ba,d96361baa104294db60572e2ffb1dc7f1a78b3f8821e1848a1c363d806ec15bb)/SCSI(0,2)
       dp: 02 02 18 00 00 00 00 00 00 00 00 00 00 00 00 00 56 4d 42 75 73 00 00 00 / 01 04 34 00 a2 e5 17 9b 91 08 dd 42 b6 53 80 b5 c2 28 09 ba d9 63 61 ba a1 04 29 4d b6 05 72 e2 ff b1 dc 7f 1a 78 b3 f8 82 1e 18 48 a1 c3 63 d8 06 ec 15 bb / 03 02 08 00 00 00 02 00 / 7f ff 04 00
-Boot0004* Ubuntu	HD(15,GPT,a85d7afb-dc03-433a-bc22-61f28220cbe8,0x800,0x31801)/FIuntu\shimaa64.efi
-      dp: 04 01 2a 00 0f 00 00 00 00 08 00 00 00 00 00 00 01 18 03 00 00 00 00 00 fb 7a 5d a8 03 dc 3a 43 bc 22 61 f2 82 20 cb e8 02 02 / 04 04 36 00 5c 00 45 00 46 00 49 00 5c 00 75 00 62 00 75 00 6e 00 74 00 75 00 5c 00 73 00 68 00 69 00 6d 00 61 00 61 00 36 00 34 00 2e 00 65 00 66 00 69 00 00 00 / 7f ff 04 00
+Boot0004* Ubuntu	HD(15,GPT,43464d01-c9ab-4aa8-9e87-6e43187da2a1,0x800,0x31801)/FIuntu\shimaa64.efi
+      dp: 04 01 2a 00 0f 00 00 00 00 08 00 00 00 00 00 00 01 18 03 00 00 00 00 00 01 4d 46 43 ab c9 a8 4a 9e 87 6e 43 18 7d a2 a1 02 02 / 04 04 36 00 5c 00 45 00 46 00 49 00 5c 00 75 00 62 00 75 00 6e 00 74 00 75 00 5c 00 73 00 68 00 69 00 6d 00 61 00 61 00 36 00 34 00 2e 00 65 00 66 00 69 00 00 00 / 7f ff 04 00
 Using kernel:
-Linux version 7.0.0-1021-azure (buildd@bos03-arm64-003) (aarch64-linux-gnu-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0, GNU ld (GNU Binutils for Ubuntu) 2.46) #22-Ubuntu SMP PREEMPT Wed Nov 11 07:54:27 UTC 2026
-Install completed successfully on  Wed Dec 2 00:41:18 UTC 2026
-VSTS Build NUMBER: 20261202.1_main_194086344
-VSTS Build ID: 194086344
-Commit: 2f2df7997d1cc228e0d447d704e69b63f8148502
+Linux version 7.0.0-1024-azure (buildd@bos03-arm64-069) (aarch64-linux-gnu-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0, GNU ld (GNU Binutils for Ubuntu) 2.46) #25-Ubuntu SMP PREEMPT Wed Dec  2 14:41:02 UTC 2026
+Install completed successfully on  Mon Dec 7 00:44:11 UTC 2026
+VSTS Build NUMBER: 20261207.1_main_194962388
+VSTS Build ID: 194962388
+Commit: 53a51a0ad77351d98e1442406bee6cfb6645a102
 Ubuntu version: 26.04
 Hyperv generation: V2
 Feature flags: minimal

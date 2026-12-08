@@ -1,4 +1,4 @@
-Starting build on  Wed Dec 2 00:29:54 UTC 2026
+Starting build on  Mon Dec 7 00:30:26 UTC 2026
 Components downloaded in this VHD build (some of the below components might get deleted during cluster provisioning if they are not needed):
   - az-oras package version 1.3.6-ubuntu24.04u3 (requested 1.3.6)
   - oras version 1.3.6
@@ -9,45 +9,45 @@ Components downloaded in this VHD build (some of the below components might get 
   - moby-containerd package version 2.3.7-ubuntu24.04u6 (requested 2.3.7)
   - containerd version 2.3.7
   - CNI plugin version 1.6.2
-  - containernetworking-plugins package version 1.9.1-ubuntu24.04u80 (requested 1.9.1)
+  - containernetworking-plugins package version 1.9.1-ubuntu24.04u81 (requested 1.9.1)
   - containernetworking-plugins version 1.9.1
   - Azure CNI version 1.5.38
   - Azure CNI version 1.6.21
   - kubernetes-cri-tools package version 1.34.0-ubuntu24.04u51 (requested 1.34.0)
-  - kubelet package version 1.34.12-ubuntu24.04u22 (requested 1.34.12)
+  - kubelet package version 1.34.12-ubuntu24.04u23 (requested 1.34.12)
   - cached kubelet binary at /opt/bin/kubelet-1.34.12
   - kubelet version 1.34.12
-  - kubelet package version 1.34.11-ubuntu24.04u27 (requested 1.34.11)
+  - kubelet package version 1.34.11-ubuntu24.04u28 (requested 1.34.11)
   - cached kubelet binary at /opt/bin/kubelet-1.34.11
   - kubelet version 1.34.11
-  - kubelet package version 1.35.9-ubuntu24.04u18 (requested 1.35.9)
+  - kubelet package version 1.35.9-ubuntu24.04u19 (requested 1.35.9)
   - cached kubelet binary at /opt/bin/kubelet-1.35.9
   - kubelet version 1.35.9
-  - kubelet package version 1.35.8-ubuntu24.04u26 (requested 1.35.8)
+  - kubelet package version 1.35.8-ubuntu24.04u27 (requested 1.35.8)
   - cached kubelet binary at /opt/bin/kubelet-1.35.8
   - kubelet version 1.35.8
-  - kubelet package version 1.36.5-ubuntu24.04u19 (requested 1.36.5)
+  - kubelet package version 1.36.5-ubuntu24.04u20 (requested 1.36.5)
   - cached kubelet binary at /opt/bin/kubelet-1.36.5
   - kubelet version 1.36.5
-  - kubelet package version 1.36.4-ubuntu24.04u23 (requested 1.36.4)
+  - kubelet package version 1.36.4-ubuntu24.04u24 (requested 1.36.4)
   - cached kubelet binary at /opt/bin/kubelet-1.36.4
   - kubelet version 1.36.4
-  - kubectl package version 1.34.12-ubuntu24.04u22 (requested 1.34.12)
+  - kubectl package version 1.34.12-ubuntu24.04u23 (requested 1.34.12)
   - cached kubectl binary at /opt/bin/kubectl-1.34.12
   - kubectl version 1.34.12
-  - kubectl package version 1.34.11-ubuntu24.04u27 (requested 1.34.11)
+  - kubectl package version 1.34.11-ubuntu24.04u28 (requested 1.34.11)
   - cached kubectl binary at /opt/bin/kubectl-1.34.11
   - kubectl version 1.34.11
-  - kubectl package version 1.35.9-ubuntu24.04u18 (requested 1.35.9)
+  - kubectl package version 1.35.9-ubuntu24.04u19 (requested 1.35.9)
   - cached kubectl binary at /opt/bin/kubectl-1.35.9
   - kubectl version 1.35.9
-  - kubectl package version 1.35.8-ubuntu24.04u26 (requested 1.35.8)
+  - kubectl package version 1.35.8-ubuntu24.04u27 (requested 1.35.8)
   - cached kubectl binary at /opt/bin/kubectl-1.35.8
   - kubectl version 1.35.8
-  - kubectl package version 1.36.5-ubuntu24.04u19 (requested 1.36.5)
+  - kubectl package version 1.36.5-ubuntu24.04u20 (requested 1.36.5)
   - cached kubectl binary at /opt/bin/kubectl-1.36.5
   - kubectl version 1.36.5
-  - kubectl package version 1.36.4-ubuntu24.04u23 (requested 1.36.4)
+  - kubectl package version 1.36.4-ubuntu24.04u24 (requested 1.36.4)
   - cached kubectl binary at /opt/bin/kubectl-1.36.4
   - kubectl version 1.36.4
   - kubernetes-binaries version v1.33.13
@@ -56,7 +56,7 @@ Components downloaded in this VHD build (some of the below components might get 
   - azure-acr-credential-provider version v1.31.12
   - azure-acr-credential-provider version v1.32.11
   - azure-acr-credential-provider version v1.33.7
-  - ig package version 0.57.0-ubuntu24.04u8 (requested 0.57.0)
+  - ig package version 0.57.0-ubuntu24.04u9 (requested 0.57.0)
   - ig-gadgets package version 0.57.0-ubuntu20.04u1 (requested 0.57.0)
   - ig version 0.57.0
   - azure-acr-credential-provider package version 1.33.20-ubuntu24.04u5 (requested 1.33.20)
@@ -69,9 +69,9 @@ Components downloaded in this VHD build (some of the below components might get 
   - azure-acr-credential-provider version 1.36.8
   - azure-acr-credential-provider package version 1.37.1-ubuntu24.04u4 (requested 1.37.1)
   - azure-acr-credential-provider version 1.37.1
-  - nvidia-device-plugin package version 0.19.3-ubuntu24.04u24 (requested 0.19.3)
+  - nvidia-device-plugin package version 0.19.3-ubuntu24.04u25 (requested 0.19.3)
   - nvidia-device-plugin version 0.19.3
-  - dra-driver-nvidia-gpu package version 0.5.0-ubuntu24.04u14 (requested 0.5.0)
+  - dra-driver-nvidia-gpu package version 0.5.0-ubuntu24.04u15 (requested 0.5.0)
   - dra-driver-nvidia-gpu version 0.5.0
   - datacenter-gpu-manager-4-core package version 1:4.5.3-1 (requested 4.5.3)
   - datacenter-gpu-manager-4-core version 4.5.3
@@ -79,9 +79,9 @@ Components downloaded in this VHD build (some of the below components might get 
   - datacenter-gpu-manager-4-proprietary version 4.5.3
   - dcgm-exporter package version 4.8.2-ubuntu24.04u21 (requested 4.8.2)
   - dcgm-exporter version 4.8.2
-  - node-problem-detector-kubernetes package version 0.8.25-ubuntu24.04u31 (requested 0.8.25)
+  - node-problem-detector-kubernetes package version 0.8.25-ubuntu24.04u32 (requested 0.8.25)
   - node-problem-detector-aks-config package version 1.0.0-ubuntu24.04u3 (requested 1.0.0)
-  - node-exporter-kubernetes package version 1.12.1-ubuntu24.04u16 (requested 1.12.1)
+  - node-exporter-kubernetes package version 1.12.1-ubuntu24.04u17 (requested 1.12.1)
   - node-exporter version 1.12.1
   - acr-mirror version 1.0.0
   - blobfuse2 version 2.5.6
@@ -90,69 +90,69 @@ Components installed at node provisioning time (CSE) for supported GPU VM sizes 
   - nvidia-grid-driver=580.178.04-20261006181431
   - bpftrace v0.9.4
 images pre-pulled:
-  - mcr.microsoft.com/containernetworking/azure-ipam:v0.3.0
   - mcr.microsoft.com/containernetworking/azure-ipam:v0.2.1
-  - mcr.microsoft.com/containernetworking/azure-ipam:v0.4.0-0
-  - mcr.microsoft.com/oss/v2/kubernetes/pause:3.10.2
   - mcr.microsoft.com/containernetworking/azure-cni:v1.7.17-0
-  - mcr.microsoft.com/oss/v2/kubernetes/pause:3.6
-  - mcr.microsoft.com/containernetworking/azure-cni:v1.6.44-0
-  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.11.3-41
-  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.7-6
   - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.12.1-36
+  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.7-6
+  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/addon-resizer:v1.8.23-37
+  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.11.3-41
+  - mcr.microsoft.com/containernetworking/azure-ipam:v0.3.0
+  - mcr.microsoft.com/containernetworking/azure-ipam:v0.4.0-0
   - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.13.1-33
-  - mcr.microsoft.com/containernetworking/v2/azure-cni:v1.8.13
+  - mcr.microsoft.com/containernetworking/azure-cni:v1.6.44-0
+  - mcr.microsoft.com/oss/v2/kubernetes/pause:3.10.2
   - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.3-27
+  - mcr.microsoft.com/containernetworking/v2/azure-cns:v1.8.13
+  - mcr.microsoft.com/oss/v2/kubernetes/pause:3.6
+  - mcr.microsoft.com/containernetworking/v2/azure-cni:v1.8.13
+  - mcr.microsoft.com/containernetworking/azure-npm:v1.6.42
+  - mcr.microsoft.com/containernetworking/cilium-log-collector:v0.0.2-0
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.6-260811
   - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.8-261006
   - mcr.microsoft.com/containernetworking/azure-cns:v1.7.17-0
-  - mcr.microsoft.com/containernetworking/v2/azure-cns:v1.8.13
-  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/addon-resizer:v1.8.23-37
-  - mcr.microsoft.com/containernetworking/cilium-log-collector:v0.0.2-0
-  - mcr.microsoft.com/containernetworking/azure-npm:v1.6.42
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.6-260811
   - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.20.2-261006
   - mcr.microsoft.com/containernetworking/azure-cns:v1.6.44-0
-  - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b
   - mcr.microsoft.com/azuremonitor/containerinsights/ciprod:3.8.0-ci-prod-09-03-2026-fd42f68c
+  - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b
   - mcr.microsoft.com/containernetworking/azure-iptables-monitor:v0.0.5-0
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/secrets-store/driver:v1.5.7-9
-  - mcr.microsoft.com/oss/v2/azure/secrets-store/provider-azure:v1.8.2-19
   - mcr.microsoft.com/oss/v2/kubernetes/apiserver-network-proxy/agent:v0.32.1-11
+  - mcr.microsoft.com/oss/v2/azure/secrets-store/provider-azure:v1.8.2-19
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/secrets-store/driver:v1.5.7-9
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.33.20-2
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.34.16-2
   - mcr.microsoft.com/oss/v2/kubernetes/kube-state-metrics:v2.15.0-4
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.37.1-1
-  - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-17
   - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b-targetallocator
   - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.35.11-2
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.34.16-2
-  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.8.11-34
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.33.20-2
-  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.9.0-29
   - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.36.8-2
+  - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-17
   - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-16
+  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.8.11-34
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.37.1-1
+  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.9.0-29
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azuredisk-csi:v1.34.5
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azuredisk-csi:v1.33.11
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.6
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.7
   - mcr.microsoft.com/oss/v2/kubernetes-csi/livenessprobe:v2.20.0-9
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.10
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.9
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.6-260811
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.20.2-261006
   - mcr.microsoft.com/oss/v2/kubernetes-csi/csi-node-driver-registrar:v2.18.0-9
   - mcr.microsoft.com/aks/aks-node-ca-watcher:master.261029.1
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.6-260811
   - mcr.microsoft.com/oss/v2/kubernetes/windows-gmsa-webhook:v0.14.1
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.8
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.20.2-261006
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.8-261006
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.7
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.26.16
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.27.9
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.9
   - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.33.13-11
-  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.11-5
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.6
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.8
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.7
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.10
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.7
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.27.9
   - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.26.15
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.26.16
   - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.27.8
-  - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b-cfg
-  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.35.8-4
+  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.11-5
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.8-261006
   - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.36.4-4
+  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.35.8-4
+  - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b-cfg
   - bcc-tools
   - libbcc-examples
 Successfully copied coredns binary of v1.14.7-6
@@ -161,18 +161,18 @@ kubelet/kubectl downloaded:
 -rwxr-xr-x 1 root root 60395704 May 27  2026 /opt/bin/kubectl-1.33.12
 -rwxr-xr-x 1 root root 82022692 Jun 26 00:26 /opt/bin/kubelet-1.33.13
 -rwxr-xr-x 1 root root 60444856 Jun 26 00:26 /opt/bin/kubectl-1.33.13
--rwxr-xr-x 1 root root 61643488 Dec  2 00:37 /opt/bin/kubelet-1.34.12
--rwxr-xr-x 1 root root 61643488 Dec  2 00:37 /opt/bin/kubelet-1.34.11
--rwxr-xr-x 1 root root 60333152 Dec  2 00:37 /opt/bin/kubelet-1.35.9
--rwxr-xr-x 1 root root 60337184 Dec  2 00:37 /opt/bin/kubelet-1.35.8
--rwxr-xr-x 1 root root 61370592 Dec  2 00:37 /opt/bin/kubelet-1.36.5
--rwxr-xr-x 1 root root 61378720 Dec  2 00:37 /opt/bin/kubelet-1.36.4
--rwxr-xr-x 1 root root 80042120 Dec  2 00:37 /opt/bin/kubectl-1.34.12
--rwxr-xr-x 1 root root 80038024 Dec  2 00:37 /opt/bin/kubectl-1.34.11
--rwxr-xr-x 1 root root 77023176 Dec  2 00:37 /opt/bin/kubectl-1.35.9
--rwxr-xr-x 1 root root 77023176 Dec  2 00:37 /opt/bin/kubectl-1.35.8
--rwxr-xr-x 1 root root 77626088 Dec  2 00:37 /opt/bin/kubectl-1.36.5
--rwxr-xr-x 1 root root 77626088 Dec  2 00:37 /opt/bin/kubectl-1.36.4
+-rwxr-xr-x 1 root root 61643488 Dec  7 00:37 /opt/bin/kubelet-1.34.12
+-rwxr-xr-x 1 root root 61643488 Dec  7 00:37 /opt/bin/kubelet-1.34.11
+-rwxr-xr-x 1 root root 60333152 Dec  7 00:37 /opt/bin/kubelet-1.35.9
+-rwxr-xr-x 1 root root 60337184 Dec  7 00:37 /opt/bin/kubelet-1.35.8
+-rwxr-xr-x 1 root root 61370592 Dec  7 00:37 /opt/bin/kubelet-1.36.5
+-rwxr-xr-x 1 root root 61378720 Dec  7 00:37 /opt/bin/kubelet-1.36.4
+-rwxr-xr-x 1 root root 80042120 Dec  7 00:37 /opt/bin/kubectl-1.34.12
+-rwxr-xr-x 1 root root 80038024 Dec  7 00:37 /opt/bin/kubectl-1.34.11
+-rwxr-xr-x 1 root root 77023176 Dec  7 00:37 /opt/bin/kubectl-1.35.9
+-rwxr-xr-x 1 root root 77023176 Dec  7 00:37 /opt/bin/kubectl-1.35.8
+-rwxr-xr-x 1 root root 77626088 Dec  7 00:37 /opt/bin/kubectl-1.36.5
+-rwxr-xr-x 1 root root 77626088 Dec  7 00:37 /opt/bin/kubectl-1.36.4
 === Installed Packages Begin
 Listing...
 acr-mirror/now 1.0.0-1 amd64 [installed,local]
@@ -198,8 +198,8 @@ binutils-x86-64-linux-gnu/noble-updates,noble-security,now 2.42-4ubuntu2.11 amd6
 binutils/noble-updates,noble-security,now 2.42-4ubuntu2.11 amd64 [installed,automatic]
 blobfuse2/noble,now 2.5.6 amd64 [installed]
 bolt/noble,now 0.9.7-1 amd64 [installed,automatic]
-bsdextrautils/noble-updates,noble-security,now 2.39.3-9ubuntu6.6 amd64 [installed,automatic]
-bsdutils/noble-updates,noble-security,now 1:2.39.3-9ubuntu6.6 amd64 [installed]
+bsdextrautils/noble-updates,noble-security,now 2.39.3-9ubuntu6.7 amd64 [installed,automatic]
+bsdutils/noble-updates,noble-security,now 1:2.39.3-9ubuntu6.7 amd64 [installed]
 btrfs-progs/noble,now 6.6.3-1.1build2 amd64 [installed]
 build-essential/noble,now 12.10ubuntu1 amd64 [installed]
 busybox-initramfs/noble-updates,noble-security,now 1:1.36.1-6ubuntu3.1 amd64 [installed,automatic]
@@ -221,7 +221,7 @@ console-setup-linux/noble-updates,now 1.226ubuntu1.1 all [installed,automatic]
 console-setup/noble-updates,now 1.226ubuntu1.1 all [installed,automatic]
 containerd-accelerated-container-image/noble,now 1.4.5-ubuntu24.04u12 amd64 [installed,automatic]
 containerd-overlaybd/noble,now 1.0.18-ubuntu24.04u3 amd64 [installed,automatic]
-containernetworking-plugins/noble,now 1.9.1-ubuntu24.04u80 amd64 [installed]
+containernetworking-plugins/noble,now 1.9.1-ubuntu24.04u81 amd64 [installed]
 coreutils/noble-updates,noble-security,now 9.4-3ubuntu6.3 amd64 [installed,automatic]
 cpio/noble-updates,noble-security,now 2.15+dfsg-1ubuntu2.1 amd64 [installed]
 cpp-13-x86-64-linux-gnu/noble-updates,noble-security,now 13.3.0-6ubuntu2~24.04.1 amd64 [installed,automatic]
@@ -264,9 +264,9 @@ eatmydata/noble,now 131-1ubuntu1 all [installed]
 ebtables/noble,now 2.0.11-6build1 amd64 [installed]
 ed/noble,now 1.20.1-1 amd64 [installed]
 efibootmgr/noble,now 18-1build2 amd64 [installed]
-eject/noble-updates,noble-security,now 2.39.3-9ubuntu6.6 amd64 [installed,automatic]
+eject/noble-updates,noble-security,now 2.39.3-9ubuntu6.7 amd64 [installed,automatic]
 ethtool/noble,now 1:6.7-1build1 amd64 [installed]
-fdisk/noble-updates,noble-security,now 2.39.3-9ubuntu6.6 amd64 [installed,automatic]
+fdisk/noble-updates,noble-security,now 2.39.3-9ubuntu6.7 amd64 [installed,automatic]
 file/noble,now 1:5.45-3build1 amd64 [installed]
 finalrd/noble,now 9build1 all [installed,automatic]
 findutils/noble,now 4.9.0-5build1 amd64 [installed]
@@ -320,7 +320,7 @@ htop/noble,now 3.3.0-4build1 amd64 [installed]
 hwdata/noble,now 0.379-1 all [installed,automatic]
 ibverbs-providers/noble-updates,now 50.0-2ubuntu0.2 amd64 [installed,automatic]
 ig-gadgets/now 0.57.0-ubuntu20.04u1 amd64 [installed,local]
-ig/noble,now 0.57.0-ubuntu24.04u8 amd64 [installed,upgradable to: 0.58.0-ubuntu24.04u5]
+ig/noble,now 0.57.0-ubuntu24.04u9 amd64 [installed,upgradable to: 0.58.0-ubuntu24.04u6]
 info/noble,now 7.1-3build2 amd64 [installed]
 init-system-helpers/noble,now 1.66ubuntu1 all [installed]
 init/noble,now 1.66ubuntu1 amd64 [installed]
@@ -366,7 +366,7 @@ libaudit-common/noble-updates,now 1:3.1.2-2.1ubuntu0.1 all [installed,automatic]
 libaudit1/noble-updates,now 1:3.1.2-2.1ubuntu0.1 amd64 [installed,automatic]
 libbabeltrace1/noble,now 1.5.11-3build3 amd64 [installed,automatic]
 libbinutils/noble-updates,noble-security,now 2.42-4ubuntu2.11 amd64 [installed,automatic]
-libblkid1/noble-updates,noble-security,now 2.39.3-9ubuntu6.6 amd64 [installed,automatic]
+libblkid1/noble-updates,noble-security,now 2.39.3-9ubuntu6.7 amd64 [installed,automatic]
 libblockdev-crypto3/noble-updates,noble-security,now 3.1.1-1ubuntu0.1 amd64 [installed,automatic]
 libblockdev-fs3/noble-updates,noble-security,now 3.1.1-1ubuntu0.1 amd64 [installed,automatic]
 libblockdev-loop3/noble-updates,noble-security,now 3.1.1-1ubuntu0.1 amd64 [installed,automatic]
@@ -432,7 +432,7 @@ libevent-core-2.1-7t64/noble-updates,noble-security,now 2.1.12-stable-9ubuntu2.3
 libexpat1/noble-updates,noble-security,now 2.6.1-2ubuntu0.8 amd64 [installed,automatic]
 libext2fs2t64/noble-updates,now 1.47.0-2.4~exp1ubuntu4.1 amd64 [installed,automatic]
 libfastjson4/noble,now 1.2304.0-1build1 amd64 [installed,automatic]
-libfdisk1/noble-updates,noble-security,now 2.39.3-9ubuntu6.6 amd64 [installed,automatic]
+libfdisk1/noble-updates,noble-security,now 2.39.3-9ubuntu6.7 amd64 [installed,automatic]
 libffi8/noble,now 3.4.6-1build1 amd64 [installed,automatic]
 libfido2-1/noble,now 1.14.0-1build3 amd64 [installed,automatic]
 libflashrom1/noble,now 1.3.0-2.1ubuntu2 amd64 [installed,automatic]
@@ -460,7 +460,7 @@ libgomp1/noble-updates,noble-security,now 14.2.0-4ubuntu2~24.04.1 amd64 [install
 libgoogle-perftools4t64/noble,now 2.15-3build1 amd64 [installed,automatic]
 libgpg-error-l10n/noble-updates,now 1.47-3build2.1 all [installed,automatic]
 libgpg-error0/noble-updates,now 1.47-3build2.1 amd64 [installed,automatic]
-libgpgme11t64/noble,now 1.18.0-4.1ubuntu4 amd64 [installed,automatic]
+libgpgme11t64/noble-updates,noble-security,now 1.18.0-4.1ubuntu4.1 amd64 [installed,automatic]
 libgpm2/noble,now 1.20.7-11 amd64 [installed,automatic]
 libgprofng0/noble-updates,noble-security,now 2.42-4ubuntu2.11 amd64 [installed,automatic]
 libgssapi-krb5-2/noble-updates,noble-security,now 1.20.1-6ubuntu2.12 amd64 [installed,automatic]
@@ -515,7 +515,7 @@ libmm-glib0/noble,now 1.23.4-0ubuntu2 amd64 [installed,automatic]
 libmnl0/noble,now 1.0.5-2build1 amd64 [installed,automatic]
 libmodule-find-perl/noble,now 0.16-2 all [installed,automatic]
 libmodule-scandeps-perl/noble-updates,noble-security,now 1.35-1ubuntu0.24.04.1 all [installed,automatic]
-libmount1/noble-updates,noble-security,now 2.39.3-9ubuntu6.6 amd64 [installed,automatic]
+libmount1/noble-updates,noble-security,now 2.39.3-9ubuntu6.7 amd64 [installed,automatic]
 libmpc3/noble-updates,now 1.3.1-1build1.1 amd64 [installed,automatic]
 libmpfr6/noble-updates,now 4.2.1-1build1.1 amd64 [installed,automatic]
 libncurses6/noble-updates,noble-security,now 6.4+20240113-1ubuntu2.2 amd64 [installed,automatic]
@@ -527,9 +527,9 @@ libnettle8t64/noble-updates,now 3.9.1-2.2build1.1 amd64 [installed,automatic]
 libnewt0.52/noble,now 0.52.24-2ubuntu2 amd64 [installed,automatic]
 libnfnetlink0/noble,now 1.0.2-2build1 amd64 [installed,automatic]
 libnfsidmap1/noble-updates,now 1:2.6.4-3ubuntu5.1 amd64 [installed,automatic]
-libnftables1/noble-updates,now 1.0.9-1ubuntu0.1 amd64 [installed,automatic]
+libnftables1/noble-updates,now 1.0.9-1ubuntu0.2 amd64 [installed,automatic]
 libnftnl11/noble,now 1.2.6-2build1 amd64 [installed,automatic]
-libnghttp2-14/noble-updates,noble-security,now 1.59.0-1ubuntu0.4 amd64 [installed,automatic]
+libnghttp2-14/noble-updates,noble-security,now 1.59.0-1ubuntu0.5 amd64 [installed,automatic]
 libnl-3-200/noble-updates,now 3.7.0-0.3build1.1 amd64 [installed,automatic]
 libnl-genl-3-200/noble-updates,now 3.7.0-0.3build1.1 amd64 [installed,automatic]
 libnl-route-3-200/noble-updates,now 3.7.0-0.3build1.1 amd64 [installed,automatic]
@@ -602,13 +602,13 @@ libsframe1/noble-updates,noble-security,now 2.42-4ubuntu2.11 amd64 [installed,au
 libsgutils2-1.46-2/noble-updates,noble-security,now 1.46-3ubuntu4.1 amd64 [installed,automatic]
 libsigsegv2/noble,now 2.14-1ubuntu2 amd64 [installed,automatic]
 libslang2/noble-updates,noble-security,now 2.3.3-3ubuntu0.1 amd64 [installed,automatic]
-libsmartcols1/noble-updates,noble-security,now 2.39.3-9ubuntu6.6 amd64 [installed,automatic]
+libsmartcols1/noble-updates,noble-security,now 2.39.3-9ubuntu6.7 amd64 [installed,automatic]
 libsodium23/noble-updates,noble-security,now 1.0.18-1ubuntu0.24.04.1 amd64 [installed,automatic]
 libsort-naturally-perl/noble,now 1.03-4 all [installed,automatic]
-libsqlite3-0/noble-updates,now 3.45.1-1ubuntu2.11 amd64 [installed,automatic]
+libsqlite3-0/noble-updates,noble-security,now 3.45.1-1ubuntu2.12 amd64 [installed,automatic]
 libss2/noble-updates,now 1.47.0-2.4~exp1ubuntu4.1 amd64 [installed,automatic]
 libssh-4/noble-updates,noble-security,now 0.10.6-2ubuntu0.6 amd64 [installed,automatic]
-libssl3t64/noble-updates,now 3.0.13-0ubuntu3.17 amd64 [installed,automatic]
+libssl3t64/noble-updates,noble-security,now 3.0.13-0ubuntu3.18 amd64 [installed,automatic]
 libstdc++-13-dev/noble-updates,noble-security,now 13.3.0-6ubuntu2~24.04.1 amd64 [installed,automatic]
 libstdc++6/noble-updates,noble-security,now 14.2.0-4ubuntu2~24.04.1 amd64 [installed,automatic]
 libsysfs2/noble,now 2.1.1-6build1 amd64 [installed,automatic]
@@ -646,10 +646,10 @@ libunwind8/noble-updates,now 1.6.2-3build1.1 amd64 [installed,automatic]
 liburcu8t64/noble,now 0.14.0-3.1build1 amd64 [installed,automatic]
 libusb-1.0-0/noble,now 2:1.0.27-1 amd64 [installed,automatic]
 libutempter0/noble,now 1.2.1-3build1 amd64 [installed,automatic]
-libuuid1/noble-updates,noble-security,now 2.39.3-9ubuntu6.6 amd64 [installed,automatic]
+libuuid1/noble-updates,noble-security,now 2.39.3-9ubuntu6.7 amd64 [installed,automatic]
 libuv1t64/noble,now 1.48.0-1.1build1 amd64 [installed,automatic]
 libvolume-key1/noble,now 0.3.12-7build2 amd64 [installed,automatic]
-libwbclient0/noble-updates,now 2:4.19.5+dfsg-4ubuntu9.8 amd64 [installed,automatic]
+libwbclient0/noble-updates,noble-security,now 2:4.19.5+dfsg-4ubuntu9.9 amd64 [installed,automatic]
 libwrap0/noble,now 7.6.q-33 amd64 [installed]
 libx11-6/noble-updates,noble-security,now 2:1.8.7-1ubuntu0.1 amd64 [installed,automatic]
 libx11-data/noble-updates,noble-security,now 2:1.8.7-1ubuntu0.1 all [installed,automatic]
@@ -665,24 +665,24 @@ libxtables12/noble,now 1.8.10-3ubuntu2 amd64 [installed,automatic]
 libxxhash0/noble,now 0.8.2-2build1 amd64 [installed,automatic]
 libyaml-0-2/noble,now 0.2.5-1build1 amd64 [installed,automatic]
 libzstd1/noble-updates,now 1.5.5+dfsg2-2build1.1 amd64 [installed,automatic]
-linux-azure-cloud-tools-6.8.0-1074/noble-updates,now 6.8.0-1074.83 amd64 [installed,automatic]
-linux-azure-headers-6.8.0-1074/noble-updates,now 6.8.0-1074.83 all [installed,automatic]
-linux-azure-tools-6.8.0-1074/noble-updates,now 6.8.0-1074.83 amd64 [installed,automatic]
+linux-azure-cloud-tools-6.8.0-1077/noble-updates,now 6.8.0-1077.86 amd64 [installed,automatic]
+linux-azure-headers-6.8.0-1077/noble-updates,now 6.8.0-1077.86 all [installed,automatic]
+linux-azure-tools-6.8.0-1077/noble-updates,now 6.8.0-1077.86 amd64 [installed,automatic]
 linux-base-sgx/noble-updates,now 4.5ubuntu9+24.04.2 all [installed,automatic]
 linux-base/noble-updates,now 4.5ubuntu9+24.04.2 all [installed]
-linux-cloud-tools-6.8.0-1074-azure/noble-updates,now 6.8.0-1074.83 amd64 [installed,automatic]
-linux-cloud-tools-azure-lts-24.04/noble-updates,now 6.8.0-1074.83 amd64 [installed]
-linux-cloud-tools-common/noble-updates,noble-security,now 6.8.0-151.151 all [installed,automatic]
-linux-headers-6.8.0-1074-azure/noble-updates,now 6.8.0-1074.83 amd64 [installed]
-linux-headers-azure-lts-24.04/noble-updates,now 6.8.0-1074.83 amd64 [installed]
-linux-image-6.8.0-1074-azure/noble-updates,now 6.8.0-1074.83 amd64 [installed,automatic]
-linux-image-azure-lts-24.04/noble-updates,now 6.8.0-1074.83 amd64 [installed]
-linux-libc-dev/noble-updates,noble-security,now 6.8.0-151.151 amd64 [installed,automatic]
-linux-modules-6.8.0-1074-azure/noble-updates,now 6.8.0-1074.83 amd64 [installed,automatic]
-linux-modules-extra-6.8.0-1074-azure/noble-updates,now 6.8.0-1074.83 amd64 [installed]
-linux-tools-6.8.0-1074-azure/noble-updates,now 6.8.0-1074.83 amd64 [installed,automatic]
-linux-tools-azure-lts-24.04/noble-updates,now 6.8.0-1074.83 amd64 [installed]
-linux-tools-common/noble-updates,noble-security,now 6.8.0-151.151 all [installed,automatic]
+linux-cloud-tools-6.8.0-1077-azure/noble-updates,now 6.8.0-1077.86 amd64 [installed,automatic]
+linux-cloud-tools-azure-lts-24.04/noble-updates,now 6.8.0-1077.86 amd64 [installed]
+linux-cloud-tools-common/noble-updates,now 6.8.0-155.155 all [installed,automatic]
+linux-headers-6.8.0-1077-azure/noble-updates,now 6.8.0-1077.86 amd64 [installed]
+linux-headers-azure-lts-24.04/noble-updates,now 6.8.0-1077.86 amd64 [installed]
+linux-image-6.8.0-1077-azure/noble-updates,now 6.8.0-1077.86 amd64 [installed,automatic]
+linux-image-azure-lts-24.04/noble-updates,now 6.8.0-1077.86 amd64 [installed]
+linux-libc-dev/noble-updates,now 6.8.0-155.155 amd64 [installed,automatic]
+linux-modules-6.8.0-1077-azure/noble-updates,now 6.8.0-1077.86 amd64 [installed,automatic]
+linux-modules-extra-6.8.0-1077-azure/noble-updates,now 6.8.0-1077.86 amd64 [installed]
+linux-tools-6.8.0-1077-azure/noble-updates,now 6.8.0-1077.86 amd64 [installed,automatic]
+linux-tools-azure-lts-24.04/noble-updates,now 6.8.0-1077.86 amd64 [installed]
+linux-tools-common/noble-updates,now 6.8.0-155.155 all [installed,automatic]
 locales/noble-updates,noble-security,now 2.39-0ubuntu8.12 all [installed,automatic]
 login/noble-updates,now 1:4.13+dfsg1-4ubuntu3.2 amd64 [installed]
 logrotate/noble,now 3.21.0-2build1 amd64 [installed]
@@ -701,12 +701,12 @@ manpages/noble,now 6.7-2 all [installed]
 mawk/noble,now 1.3.4.20240123-1build1 amd64 [installed,automatic]
 mdadm/noble-updates,now 4.3-1ubuntu2.1 amd64 [installed]
 media-types/noble,now 10.1.0 all [installed]
-moby-containerd/noble,now 2.3.7-ubuntu24.04u6 amd64 [installed,upgradable to: 2.4.2-ubuntu24.04u6]
-moby-runc/noble,now 1.4.4-ubuntu24.04u2 amd64 [installed,upgradable to: 1.6.0~rc.2-ubuntu24.04u2]
+moby-containerd/noble,now 2.3.7-ubuntu24.04u6 amd64 [installed,upgradable to: 2.4.3-ubuntu24.04u1]
+moby-runc/noble,now 1.4.4-ubuntu24.04u2 amd64 [installed,upgradable to: 1.6.0-ubuntu24.04u1]
 modemmanager/noble,now 1.23.4-0ubuntu2 amd64 [installed,automatic]
 mokutil/noble,now 0.6.0-2build3 amd64 [installed,automatic]
 motd-news-config/noble-updates,now 13ubuntu10.5 all [installed]
-mount/noble-updates,noble-security,now 2.39.3-9ubuntu6.6 amd64 [installed]
+mount/noble-updates,noble-security,now 2.39.3-9ubuntu6.7 amd64 [installed]
 mtr-tiny/noble-updates,now 0.95-1.1ubuntu0.1 amd64 [installed]
 multipath-tools/noble-updates,now 0.9.4-5ubuntu8.2 amd64 [installed]
 nano/noble-updates,noble-security,now 7.2-2ubuntu0.2 amd64 [installed]
@@ -721,10 +721,10 @@ netplan-generator/noble-updates,now 1.1.2-8ubuntu1~24.04.3 amd64 [installed,auto
 netplan.io/noble-updates,now 1.1.2-8ubuntu1~24.04.3 amd64 [installed,automatic]
 networkd-dispatcher/noble,now 2.2.4-1 all [installed,automatic]
 nfs-common/noble-updates,now 1:2.6.4-3ubuntu5.1 amd64 [installed]
-nftables/noble-updates,now 1.0.9-1ubuntu0.1 amd64 [installed]
-node-exporter-kubernetes/noble,now 1.12.1-ubuntu24.04u16 amd64 [installed,upgradable to: 1.13.1-ubuntu24.04u2]
+nftables/noble-updates,now 1.0.9-1ubuntu0.2 amd64 [installed]
+node-exporter-kubernetes/noble,now 1.12.1-ubuntu24.04u17 amd64 [installed,upgradable to: 1.13.1-ubuntu24.04u3]
 node-problem-detector-aks-config/noble,now 1.0.0-ubuntu24.04u3 amd64 [installed]
-node-problem-detector-kubernetes/noble,now 0.8.25-ubuntu24.04u31 amd64 [installed]
+node-problem-detector-kubernetes/noble,now 0.8.25-ubuntu24.04u32 amd64 [installed]
 ntfs-3g/noble-updates,noble-security,now 1:2022.10.3-1.2ubuntu3.2 amd64 [installed]
 numactl/noble-updates,now 2.0.18-1ubuntu0.24.04.1 amd64 [installed]
 nvme-cli/noble-updates,now 2.8-1ubuntu0.1 amd64 [installed]
@@ -732,7 +732,7 @@ open-iscsi/noble-updates,now 2.1.9-3ubuntu5.5 amd64 [installed]
 openssh-client/noble-updates,noble-security,now 1:9.6p1-3ubuntu13.20 amd64 [installed]
 openssh-server/noble-updates,noble-security,now 1:9.6p1-3ubuntu13.20 amd64 [installed]
 openssh-sftp-server/noble-updates,noble-security,now 1:9.6p1-3ubuntu13.20 amd64 [installed]
-openssl/noble-updates,now 3.0.13-0ubuntu3.17 amd64 [installed,automatic]
+openssl/noble-updates,noble-security,now 3.0.13-0ubuntu3.18 amd64 [installed,automatic]
 os-prober/noble,now 1.81ubuntu4 amd64 [installed,automatic]
 overlayroot/noble-updates,now 0.49~24.04.1 all [installed]
 packages-microsoft-prod/noble,now 1.2-ubuntu24.04 all [installed]
@@ -850,7 +850,7 @@ rng-tools-debian/noble,now 2.4 amd64 [installed]
 rpcbind/noble,now 1.2.6-7ubuntu2 amd64 [installed,automatic]
 rpcsvc-proto/noble,now 1.4.2-0ubuntu7 amd64 [installed,automatic]
 rsync/noble-updates,noble-security,now 3.2.8-0ubuntu0.24.04.1 amd64 [installed]
-rsyslog/noble-updates,noble-security,now 8.2312.0-3ubuntu9.5 amd64 [installed,automatic]
+rsyslog/noble-updates,noble-security,now 8.2312.0-3ubuntu9.6 amd64 [installed,automatic]
 run-one/noble,now 1.17-0ubuntu2 all [installed,automatic]
 sbsigntool/noble,now 0.9.4-3.1ubuntu7 amd64 [installed,automatic]
 screen/noble-updates,noble-security,now 4.9.1-1ubuntu1 amd64 [installed]
@@ -903,8 +903,8 @@ usb-modeswitch-data/noble,now 20191128-6 all [installed,automatic]
 usb-modeswitch/noble,now 2.6.1-3ubuntu3 amd64 [installed,automatic]
 usb.ids/noble,now 2024.03.18-1 all [installed,automatic]
 usbutils/noble,now 1:017-3build1 amd64 [installed]
-util-linux/noble-updates,noble-security,now 2.39.3-9ubuntu6.6 amd64 [installed]
-uuid-runtime/noble-updates,noble-security,now 2.39.3-9ubuntu6.6 amd64 [installed]
+util-linux/noble-updates,noble-security,now 2.39.3-9ubuntu6.7 amd64 [installed]
+uuid-runtime/noble-updates,noble-security,now 2.39.3-9ubuntu6.7 amd64 [installed]
 vim-common/noble-updates,noble-security,now 2:9.1.0016-1ubuntu7.20 all [installed,automatic]
 vim-runtime/noble-updates,noble-security,now 2:9.1.0016-1ubuntu7.20 all [installed,automatic]
 vim-tiny/noble-updates,noble-security,now 2:9.1.0016-1ubuntu7.20 amd64 [installed,automatic]
@@ -953,8 +953,8 @@ LOGO=ubuntu-logo
 PUUID: BootCurrent: 0004
 Timeout: 0 seconds
 BootOrder: 0004,0001,0000
-Boot0000* EFI Network	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c22809ba,635161f83edfc546913ff2d2f965ed0e02bd4560098a4560bd028a096045bd02)/MAC(000000000000,0)/IPv4(0.0.0.00.0.0.0,0,0)
-      dp: 02 02 18 00 00 00 00 00 00 00 00 00 00 00 00 00 56 4d 42 75 73 00 00 00 / 01 04 34 00 a2 e5 17 9b 91 08 dd 42 b6 53 80 b5 c2 28 09 ba 63 51 61 f8 3e df c5 46 91 3f f2 d2 f9 65 ed 0e 02 bd 45 60 09 8a 45 60 bd 02 8a 09 60 45 bd 02 / 03 0b 25 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 / 03 0c 1b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 / 7f ff 04 00
+Boot0000* EFI Network	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c22809ba,635161f83edfc546913ff2d2f965ed0e07bd4560161b4560bd071b166045bd07)/MAC(000000000000,0)/IPv4(0.0.0.00.0.0.0,0,0)
+      dp: 02 02 18 00 00 00 00 00 00 00 00 00 00 00 00 00 56 4d 42 75 73 00 00 00 / 01 04 34 00 a2 e5 17 9b 91 08 dd 42 b6 53 80 b5 c2 28 09 ba 63 51 61 f8 3e df c5 46 91 3f f2 d2 f9 65 ed 0e 07 bd 45 60 16 1b 45 60 bd 07 1b 16 60 45 bd 07 / 03 0b 25 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 / 03 0c 1b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 / 7f ff 04 00
 Boot0001* EFI SCSI Device	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c22809ba,d96361baa104294db60572e2ffb1dc7f1a78b3f8821e1848a1c363d806ec15bb)/SCSI(0,0)
       dp: 02 02 18 00 00 00 00 00 00 00 00 00 00 00 00 00 56 4d 42 75 73 00 00 00 / 01 04 34 00 a2 e5 17 9b 91 08 dd 42 b6 53 80 b5 c2 28 09 ba d9 63 61 ba a1 04 29 4d b6 05 72 e2 ff b1 dc 7f 1a 78 b3 f8 82 1e 18 48 a1 c3 63 d8 06 ec 15 bb / 03 02 08 00 00 00 00 00 / 7f ff 04 00
 Boot0002* EFI SCSI Device	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c22809ba,d96361baa104294db60572e2ffb1dc7f1a78b3f8821e1848a1c363d806ec15bb)/SCSI(0,1)
@@ -964,11 +964,11 @@ Boot0003* EFI SCSI Device	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c228
 Boot0004* Ubuntu	HD(15,GPT,d403963f-6b02-4be2-96ef-428181705f25,0x2800,0x35000)/File(FIuntu\shimx64.efi)
       dp: 04 01 2a 00 0f 00 00 00 00 28 00 00 00 00 00 00 00 50 03 00 00 00 00 00 3f 96 03 d4 02 6b e2 4b 96 ef 42 81 81 70 5f 25 02 02 / 04 04 34 00 5c 00 45 00 46 00 49 00 5c 00 75 00 62 00 75 00 6e 00 74 00 75 00 5c 00 73 00 68 00 69 00 6d 00 78 00 36 00 34 00 2e 00 65 00 66 00 69 00 00 00 / 7f ff 04 00
 Using kernel:
-Linux version 6.8.0-1074-azure (buildd@lcy02-amd64-020) (x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #83-Ubuntu SMP Fri Nov 13 01:21:39 UTC 2026
-Install completed successfully on  Wed Dec 2 00:44:20 UTC 2026
-VSTS Build NUMBER: 20261202.1_main_194086344
-VSTS Build ID: 194086344
-Commit: 2f2df7997d1cc228e0d447d704e69b63f8148502
+Linux version 6.8.0-1077-azure (buildd@lcy02-amd64-120) (x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #86-Ubuntu SMP Fri Dec  4 15:39:50 UTC 2026
+Install completed successfully on  Mon Dec 7 00:45:28 UTC 2026
+VSTS Build NUMBER: 20261207.1_main_194962388
+VSTS Build ID: 194962388
+Commit: 53a51a0ad77351d98e1442406bee6cfb6645a102
 Ubuntu version: 24.04
 Hyperv generation: V2
 Feature flags: None
