@@ -1017,7 +1017,7 @@ checkEgressEndpoints() {
         AZUREUSGOVERNMENT | AZUREUSGOVERNMENTCLOUD)
             urls=(https://mcr.microsoft.com https://login.microsoftonline.us https://management.usgovcloudapi.net https://packages.microsoft.com https://acs-mirror.azureedge.net/acs-mirror/healthz https://packages.aks.azure.com/acs-mirror/healthz) ;;
         AZURECHINACLOUD)
-            urls=(https://mcr.azk8s.cn https://login.chinacloudapi.cn https://management.chinacloudapi.cn https://packages.microsoft.com https://mirror.azk8s.cn) ;;
+            urls=(https://mcr.azure.cn https://mcr.azk8s.cn https://login.chinacloudapi.cn https://management.chinacloudapi.cn https://packages.microsoft.com https://mirror.azk8s.cn) ;;
         AZUREGERMANCLOUD)
             urls=(https://mcr.microsoft.com https://login.microsoftonline.de https://management.microsoftazure.de https://packages.microsoft.com https://acs-mirror.azureedge.net/acs-mirror/healthz https://packages.aks.azure.com/acs-mirror/healthz) ;;
         *)

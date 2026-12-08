@@ -1156,6 +1156,15 @@ EOF
             The output should include '"level":"Error"'
             The output should include '"Blocked":["https://mcr.microsoft.com: curl: (60) SSL certificate problem: unable to get local issuer certificate More details here: https://curl.se/docs/sslcerts.html curl failed to verify the legitimacy of the server."]'
         End
+
+        It 'probes mcr.azure.cn in Azure China cloud'
+            FAIL_HOSTS="mcr.azure.cn"
+            When call run_check AzureChinaCloud
+            The status should be success
+            The output should include '"level":"Error"'
+            The output should include '"https://mcr.azure.cn","https://mcr.azk8s.cn"'
+            The output should include '"Blocked":["https://mcr.azure.cn: curl: (28) Connection timed out"]'
+        End
     End
 End
 
