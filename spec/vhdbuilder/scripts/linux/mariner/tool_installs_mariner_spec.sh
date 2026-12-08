@@ -96,6 +96,28 @@ excludepkgs = kmpp-containers node-problem-detector-aks-config node-problem-dete
         The contents of file "${TEST_DIR}/etc/dnf/automatic.conf" should not include 'excludepkgs'
     End
 
+    It 'leaves dnf-automatic unchanged when locks.d has no lock files'
+        When call excludeTdnfLockedPackagesFromDNFAutomatic
+
+        The status should be success
+        The contents of file "${TEST_DIR}/etc/dnf/automatic.conf" should not include 'excludepkgs'
+    End
+
+    It 'only replaces the exclude in [base]'
+        printf 'kmpp-containers\n' > "${TEST_DIR}/etc/tdnf/locks.d/kmpp.conf"
+        sed -i '/^\[commands\]/a excludepkgs = unrelated' "${TEST_DIR}/etc/dnf/automatic.conf"
+
+        When call excludeTdnfLockedPackagesFromDNFAutomatic
+
+        The status should be success
+        The contents of file "${TEST_DIR}/etc/dnf/automatic.conf" should include '[commands]
+excludepkgs = unrelated
+'
+        The contents of file "${TEST_DIR}/etc/dnf/automatic.conf" should include '[base]
+excludepkgs = kmpp-containers
+'
+    End
+
     It 'fails when dnf-automatic is not installed'
         printf 'kmpp-containers\n' > "${TEST_DIR}/etc/tdnf/locks.d/kmpp.conf"
         rm "${TEST_DIR}/etc/dnf/automatic.conf"

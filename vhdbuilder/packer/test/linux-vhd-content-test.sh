@@ -2786,7 +2786,7 @@ testTdnfLocksExcludedFromDNFAutomatic() {
     *) return 0 ;;
   esac
   echo "$test:Start"
-  excluded="$(sed -n 's/^excludepkgs[[:space:]]*=[[:space:]]*//p' /etc/dnf/automatic.conf)"
+  excluded="$(sed -n '/^\[base\]/,/^\[/s/^excludepkgs[[:space:]]*=[[:space:]]*//p' /etc/dnf/automatic.conf)"
   sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' /etc/tdnf/locks.d/*.conf 2>/dev/null | while IFS= read -r package; do
     case " ${excluded} " in
       *" ${package} "*) ;;
