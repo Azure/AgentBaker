@@ -48,6 +48,9 @@ if ($env:SKIP_EXTENSION_CHECK -ne 'True' -and (Test-Path 'C:\Packages\Plugins'))
 $sshdStartTypePath = "$env:SystemRoot\Temp\packer-sshd-starttype.txt"
 Set-Service -Name sshd -StartupType (Get-Content -Path $sshdStartTypePath -ErrorAction Stop) -ErrorAction Stop
 Remove-Item -Path $sshdStartTypePath -Force -ErrorAction Stop
+$sshdAddedPath = "$env:SystemRoot\Temp\packer-sshd-added.txt"
+$removeSshd = $env:INSTALL_OPEN_SSH_SERVER -eq 'False' -and (Test-Path $sshdAddedPath)
+Remove-Item -Path $sshdAddedPath -Force -ErrorAction Ignore
 
 # Images do not keep a WinRM listener.
 Remove-Item -Path WSMan:\Localhost\listener\listener* -Recurse
@@ -59,3 +62,24 @@ if( Test-Path $Env:SystemRoot\\system32\\Sysprep\\unattend.xml ) {  Remove-Item 
 # when done clean up
 while($true) { $imageState = Get-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Setup\\State | Select ImageState; if($imageState.ImageState -ne 'IMAGE_STATE_GENERALIZE_RESEAL_TO_OOBE') { Write-Host $imageState.ImageState; Start-Sleep -s 10  } else { break } }
 Get-ChildItem c:\\WindowsAzure -Force | Sort-Object -Property FullName -Descending | ForEach-Object { try { Remove-Item -Path $_.FullName -Force -Recurse -ErrorAction SilentlyContinue; } catch { } }
+
+# With INSTALL_OPEN_SSH_SERVER=False, remove the OpenSSH Server that ssh-bootstrap.ps1 added for the build. Packer's
+# session runs through sshd, so a task removes it after this provisioner returns. Packer then uses only Azure APIs.
+# The shell-local provisioner after this one in windows-vhd-builder-sig.json waits for the task before capture.
+if ($removeSshd) {
+    $removeSshdScript = {
+        # Let Packer finish this provisioner and delete its uploaded scripts.
+        Start-Sleep -Seconds 30
+        # Packer's session processes keep sshd.exe in use, which would delay the removal until a reboot.
+        Stop-Service -Name sshd -Force
+        Get-Process -Name sshd -ErrorAction SilentlyContinue | Stop-Process -Force
+        Remove-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null
+        Remove-Item -Path "$env:ProgramData\ssh" -Recurse -Force
+        Get-NetFirewallRule -Name OpenSSH-Server-In-TCP -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+        Unregister-ScheduledTask -TaskName 'aks-remove-sshd' -Confirm:$false
+    }
+    $encodedRemoveSshdScript = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($removeSshdScript.ToString()))
+    $removeSshdAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encodedRemoveSshdScript"
+    Register-ScheduledTask -TaskName 'aks-remove-sshd' -Action $removeSshdAction -User 'NT AUTHORITY\SYSTEM' -RunLevel Highest -Force | Out-Null
+    Start-ScheduledTask -TaskName 'aks-remove-sshd'
+}

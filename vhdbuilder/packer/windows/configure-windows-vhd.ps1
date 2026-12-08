@@ -735,6 +735,12 @@ function Install-ContainerD
 
 function Install-OpenSSH
 {
+    if ($env:INSTALL_OPEN_SSH_SERVER -eq 'False')
+    {
+        Write-Log "Not installing Windows OpenSSH Server as this is disabled in the pipeline"
+        return
+    }
+
     Write-Log "Installing OpenSSH Server"
 
     Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0

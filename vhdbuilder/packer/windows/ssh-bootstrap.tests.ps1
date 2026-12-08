@@ -53,6 +53,17 @@ Describe 'ssh-bootstrap.ps1' {
         Get-Content (Join-Path $env:SystemRoot 'Temp\packer-sshd-starttype.txt') | Should -Be 'Manual'
     }
 
+    It 'marks sshd as added by the build only when the base image does not have it' {
+        & $script:scriptPath
+        Test-Path (Join-Path $env:SystemRoot 'Temp\packer-sshd-added.txt') | Should -BeFalse
+
+        $global:getServiceCalls = 0
+        Mock Get-Service { if ($global:getServiceCalls++ -gt 0) { [pscustomobject]@{ StartType = 'Manual' } } }
+        & $script:scriptPath
+        Remove-Variable -Name getServiceCalls -Scope Global
+        Test-Path (Join-Path $env:SystemRoot 'Temp\packer-sshd-added.txt') | Should -BeTrue
+    }
+
     It 'creates the sshd config directory before sshd starts, as Install-OpenSSH does' {
         & $script:scriptPath
 

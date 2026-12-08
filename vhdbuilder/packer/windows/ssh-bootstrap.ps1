@@ -2,6 +2,10 @@
 # (as user data) before Packer connects, so Packer can use SSH instead of WinRM.
 $ErrorActionPreference = 'Stop'
 
+# sysprep.ps1 removes OpenSSH Server again when the build adds it and INSTALL_OPEN_SSH_SERVER is False.
+if (-not (Get-Service -Name sshd -ErrorAction SilentlyContinue)) {
+    New-Item -ItemType File -Force -Path "$env:SystemRoot\Temp\packer-sshd-added.txt" | Out-Null
+}
 Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null
 # Create the directory as Install-OpenSSH does before sshd starts. If sshd creates it, sshd applies its own
 # protected ACL, so the image would get different ACLs than a WinRM-built image.

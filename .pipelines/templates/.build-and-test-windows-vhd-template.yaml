@@ -40,6 +40,10 @@ parameters:
     displayName: Skip Extension Check
     type: boolean
     default: False
+  - name: installOpenSshServer
+    displayName: Install Open SSH Server
+    type: boolean
+    default: True
   - name: windowsBaseImageUrl
     displayName: Windows Base Image URL Override
     type: string
@@ -88,6 +92,7 @@ stages:
               build: ${{ parameters.build }}
               vhddebug: ${{ parameters.vhddebug }}
               dryrun: ${{ parameters.dryrun }}
+              installOpenSshServer: ${{ parameters.installOpenSshServer }}
               skipExtensionCheck: ${{ parameters.skipExtensionCheck }}
               windowsBaseImageUrl: ${{ parameters.windowsBaseImageUrl }}
               windowsNanoImageUrl: ${{ parameters.windowsNanoImageUrl }}

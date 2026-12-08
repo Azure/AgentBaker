@@ -317,6 +317,9 @@ Describe 'Install-OpenSSH' {
     }
 
     BeforeEach {
+        $script:originalInstall = $env:INSTALL_OPEN_SSH_SERVER
+        $env:INSTALL_OPEN_SSH_SERVER = 'True'
+
         Mock Write-Log {}
         Mock Add-WindowsCapability {}
         Mock New-Item {}
@@ -324,6 +327,10 @@ Describe 'Install-OpenSSH' {
         Mock Out-File {} -RemoveParameterType Encoding
         Mock Stop-Service {}
         Mock Start-Service {}
+    }
+
+    AfterEach {
+        $env:INSTALL_OPEN_SSH_SERVER = $script:originalInstall
     }
 
     It 'writes the hardened config without stopping sshd, which carries the Packer SSH session' {

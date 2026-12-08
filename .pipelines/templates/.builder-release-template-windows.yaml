@@ -45,6 +45,10 @@ parameters:
     displayName: Skip Extension Check
     type: boolean
     default: False
+  - name: installOpenSshServer
+    displayName: Install Open SSH Server
+    type: boolean
+    default: True
   - name: windowsSku
     type: string
     displayName: The windows artifact to build. Might be a duplicate of artifactName
@@ -122,6 +126,7 @@ steps:
       BUILD_NUMBER: $(Build.BuildNumber)
       OS_TYPE: Windows
       SKIP_EXTENSION_CHECK: ${{ parameters.skipExtensionCheck }}
+      INSTALL_OPEN_SSH_SERVER: ${{ parameters.installOpenSshServer }}
       SIG_GALLERY_NAME: $(SIG_GALLERY_NAME)
       SIG_IMAGE_NAME: $(SIG_IMAGE_NAME)
       SIG_IMAGE_VERSION: $(SIG_IMAGE_VERSION)
@@ -175,6 +180,7 @@ steps:
       AZURE_LOCATION: $(AZURE_BUILD_LOCATION)
       WINDOWS_SKU: ${{ parameters.windowsSku }}
       SKIP_EXTENSION_CHECK: ${{ parameters.skipExtensionCheck }}
+      INSTALL_OPEN_SSH_SERVER: ${{ parameters.installOpenSshServer }}
       SKIPVALIDATEREOFFERUPDATE: $(SKIPVALIDATEREOFFERUPDATE)
       OS_TYPE: "Windows"
       ENABLE_TRUSTED_LAUNCH: ${{ parameters.enableTrustedLaunch }}
