@@ -81,7 +81,7 @@ func TestAppRejectsNonPositiveDurations(t *testing.T) {
 		{flag: "--timeout=0s", message: "--timeout must be greater than zero"},
 		{flag: "--suite-timeout=0s", message: "--suite-timeout must be greater than zero"},
 		{flag: "--cluster-timeout=0s", message: "--cluster-timeout must be greater than zero"},
-		{flag: "--vmss-timeout=0s", message: "--vmss-timeout must be greater than zero"},
+		{flag: "--vm-timeout=0s", message: "--vm-timeout must be greater than zero"},
 		{flag: "--poll-interval=0s", message: "--poll-interval must be greater than zero"},
 	} {
 		t.Run(test.flag, func(t *testing.T) {
@@ -664,7 +664,7 @@ func TestExecutorTimeoutReportsLogWriteFailure(t *testing.T) {
 }
 
 func TestJUnitFailureUsesReadableSummary(t *testing.T) {
-	message := "create vmss: GET https://management.azure.com/example\n" +
+	message := "create vm: GET https://management.azure.com/example\n" +
 		"--------------------------------------------------------------------------------\n" +
 		"RESPONSE 200: 200 OK\n" +
 		"ERROR CODE: VMExtensionProvisioningError\n" +
@@ -672,7 +672,7 @@ func TestJUnitFailureUsesReadableSummary(t *testing.T) {
 		` stderr="acr-mirror.service does not exist"`
 	failure := junitFailureSummary(message, true)
 
-	assert.Contains(t, failure.Message, "create vmss: GET")
+	assert.Contains(t, failure.Message, "create vm: GET")
 	assert.Contains(t, failure.Message, "RESPONSE 200")
 	assert.Contains(t, failure.Message, "ERROR CODE: VMExtensionProvisioningError")
 	assert.NotContains(t, failure.Message, "--------------------------------------------------------------------------------", "failure summary included separator noise")

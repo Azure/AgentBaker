@@ -12,8 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/e2e/logging"
@@ -119,131 +117,93 @@ func TestCloudConfigScriptlessMutationRejectsInvalidArchive(t *testing.T) {
 	}
 }
 
-type vmssCreationTestPolicy func(*http.Request) *http.Response
+type azureTestPolicy func(*http.Request) *http.Response
 
-type vmssCreationTestLogger struct {
-	*testing.T
-	messages []string
-}
-
-func (l *vmssCreationTestLogger) Logf(format string, args ...any) {
-	l.messages = append(l.messages, fmt.Sprintf(format, args...))
-	l.T.Logf(format, args...)
-}
-
-func (f vmssCreationTestPolicy) Do(req *policy.Request) (*http.Response, error) {
+func (f azureTestPolicy) Do(req *policy.Request) (*http.Response, error) {
 	return f(req.Raw()), nil
 }
 
-type vmssCreationTestCase struct {
-	name          string
-	provisionCode string
-	running       bool
-	sshFails      bool
-	skipSSH       bool
-	viewFails     bool
-	noVM          bool
-	noNetwork     bool
-	listFails     bool
-	noNIC         bool
-	vmAfterPoll   bool
-	pendingPolls  int
-	pollCount     int
-	wantErr       string
-	wantSSH       bool
-	polled        bool
+type vmCreationTestCase struct {
+	name           string
+	provisionCode  string
+	extensionCode  string
+	running        bool
+	sshFails       bool
+	skipSSH        bool
+	wantErrCode    string
+	wantSSH        bool
+	vmCreated      bool
+	extensionAfter bool
 }
 
-func TestCreateVMSSProvisioningErrorPrecedence(t *testing.T) {
-	for _, tt := range []vmssCreationTestCase{
-		{name: "allocation failed", provisionCode: "AllocationFailed", sshFails: true},
-		{name: "allocation failed with running guest and SSH failure", provisionCode: "AllocationFailed", running: true, sshFails: true, wantSSH: true},
-		{name: "allocation failed without VM", provisionCode: "AllocationFailed", noVM: true},
-		{name: "allocation failed without network profile", provisionCode: "AllocationFailed", noNetwork: true},
-		{name: "allocation failed while instance listing fails", provisionCode: "AllocationFailed", listFails: true},
-		{name: "allocation failed without NIC", provisionCode: "AllocationFailed", noNIC: true},
-		{name: "allocation fails after pending without VM", provisionCode: "AllocationFailed", noVM: true, pendingPolls: 2},
-		{name: "VM appears while creation is pending", running: true, vmAfterPoll: true, pendingPolls: 2, wantSSH: true},
-		{name: "creation completes before VM appears", running: true, vmAfterPoll: true, wantSSH: true},
-		{name: "deadline while creation is pending without VM", noVM: true, pendingPolls: 100, wantErr: "timeout waiting for VMSS VM"},
-		{name: "successful creation without NIC", noNIC: true, wantErr: "no network interfaces found"},
-		{name: "wrapped allocation failed", provisionCode: "ResourceOperationFailure", sshFails: true},
-		{name: "OS provisioning failed without running guest", provisionCode: "OSProvisioningTimedOut", sshFails: true},
-		{name: "CSE failed with running guest and SSH failure", provisionCode: "VMExtensionProvisioningError", running: true, sshFails: true, wantSSH: true},
-		{name: "CSE failed with guest diagnostics available", provisionCode: "VMExtensionProvisioningError", running: true, wantSSH: true},
-		{name: "CSE failed with SSH validation disabled", provisionCode: "VMExtensionProvisioningError", running: true, skipSSH: true},
-		{name: "instance view unavailable", provisionCode: "AllocationFailed", viewFails: true, sshFails: true},
+func TestCreateVMProvisioningErrorPrecedence(t *testing.T) {
+	for _, tt := range []vmCreationTestCase{
+		{name: "allocation failed", provisionCode: "AllocationFailed", wantErrCode: "AllocationFailed"},
+		{name: "OS provisioning failed with running guest and SSH failure", provisionCode: "OSProvisioningTimedOut", running: true, sshFails: true, wantSSH: true, wantErrCode: "OSProvisioningTimedOut"},
+		{name: "CSE failed with guest diagnostics available", extensionCode: "VMExtensionProvisioningError", running: true, wantSSH: true, wantErrCode: "VMExtensionProvisioningError"},
+		{name: "CSE failed with SSH validation disabled", extensionCode: "VMExtensionProvisioningError", running: true, skipSSH: true, wantErrCode: "VMExtensionProvisioningError"},
 		{name: "creation succeeded but SSH failed", running: true, sshFails: true, wantSSH: true},
 		{name: "creation and SSH succeeded", running: true, wantSSH: true},
-		{name: "network available before creation completes", running: true, pendingPolls: 2, wantSSH: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				previousAzure := config.Azure
-				config.Azure = tt.client(t)
-				t.Cleanup(func() { config.Azure = previousAzure })
-				s := &Scenario{
-					Config: Config{SkipSSHConnectivityValidation: tt.skipSSH},
-					Runtime: &ScenarioRuntime{
-						VMSSName: "vmss",
-						Cluster: &Cluster{Model: &armcontainerservice.ManagedCluster{
-							Location: to.Ptr("southeastasia"),
-							Properties: &armcontainerservice.ManagedClusterProperties{
-								NodeResourceGroup: to.Ptr("rg"),
-							},
-						}},
-					},
+			previousAzure := config.Azure
+			config.Azure = tt.client(t)
+			t.Cleanup(func() { config.Azure = previousAzure })
+			s := &Scenario{
+				Config: Config{SkipSSHConnectivityValidation: tt.skipSSH},
+				Runtime: &ScenarioRuntime{
+					VMName: "vm",
+					Cluster: &Cluster{Model: &armcontainerservice.ManagedCluster{
+						Location: to.Ptr("southeastasia"),
+						Properties: &armcontainerservice.ManagedClusterProperties{
+							NodeResourceGroup: to.Ptr("rg"),
+						},
+					}},
+				},
+			}
+			sshErr := errors.New("SSH handshake failed")
+			sshClient := &SSHClient{}
+			sshCalled := false
+			dialSSH := func(_ context.Context, _ *Bastion, ip string, _ []byte) (*SSHClient, error) {
+				require.Equal(t, "10.0.0.4", ip)
+				sshCalled = true
+				if tt.sshFails {
+					return nil, sshErr
 				}
-				sshErr := errors.New("SSH handshake failed")
-				sshClient := &SSHClient{}
-				sshCalled := false
-				logger := &vmssCreationTestLogger{T: t}
-				dialSSH := func(_ context.Context, _ *Bastion, ip string, _ []byte) (*SSHClient, error) {
-					require.True(t, tt.polled)
-					require.Equal(t, "10.0.0.4", ip)
-					if tt.provisionCode != "" {
-						require.Contains(t, strings.Join(logger.messages, "\n"), "VMSS vmss provisioning failed:")
-					}
-					sshCalled = true
-					if tt.sshFails {
-						return nil, sshErr
-					}
-					return sshClient, nil
+				return sshClient, nil
+			}
+			extensions := []*armcompute.VirtualMachineExtension{{Name: to.Ptr(cseExtensionName)}}
+			vm, err := createVM(logging.WithLogger(t.Context(), t), s, "rg", armcompute.VirtualMachine{}, extensions, dialSSH)
+			require.NotNil(t, vm)
+			assert.Equal(t, tt.wantSSH, sshCalled)
+			require.True(t, tt.vmCreated, "must create the VM")
+			if tt.provisionCode == "" {
+				assert.True(t, tt.extensionAfter, "must create extensions after the VM")
+			}
+			if tt.wantErrCode != "" {
+				var responseErr *azcore.ResponseError
+				require.ErrorAs(t, err, &responseErr, "provisioning error must survive diagnostics failures")
+				assert.Equal(t, tt.wantErrCode, responseErr.ErrorCode)
+				assert.Equal(t, tt.wantErrCode == "AllocationFailed", isRetryableVMCreationError(fmt.Errorf("create VM: %w", err)))
+			} else if !tt.sshFails {
+				require.NoError(t, err)
+				require.NotNil(t, vm.VM)
+			}
+			if tt.wantSSH && tt.sshFails {
+				assert.ErrorIs(t, err, sshErr)
+				assert.ErrorContains(t, err, "failed to start bastion tunnel:")
+				if tt.wantErrCode == "" {
+					assert.False(t, isRetryableVMCreationError(err))
 				}
-				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-				defer cancel()
-				vm, err := createVMSS(logging.WithLogger(ctx, logger), s, "rg", armcompute.VirtualMachineScaleSet{}, dialSSH)
-				require.NotNil(t, vm)
-				assert.Equal(t, tt.wantSSH, sshCalled)
-				if tt.provisionCode != "" {
-					var responseErr *azcore.ResponseError
-					require.ErrorAs(t, err, &responseErr, "provisioning error must survive discovery or SSH failure")
-					assert.Equal(t, tt.provisionCode, responseErr.ErrorCode)
-					assert.Equal(t, tt.provisionCode == "AllocationFailed", isRetryableVMSSCreationError(fmt.Errorf("create VMSS: %w", err)))
-					assert.NotContains(t, strings.Join(logger.messages, "\n"), "after creation")
-				} else if tt.wantErr != "" {
-					require.ErrorContains(t, err, tt.wantErr)
-				} else if !tt.sshFails {
-					require.NoError(t, err)
-					require.NotNil(t, vm.VMSS)
-				}
-				require.True(t, tt.polled, "must exercise the actual SDK provisioning result")
-				if tt.wantSSH && tt.sshFails {
-					assert.ErrorIs(t, err, sshErr)
-					assert.ErrorContains(t, err, "failed to start bastion tunnel:")
-					if tt.provisionCode == "" {
-						assert.False(t, isRetryableVMSSCreationError(err))
-					}
-				}
-				if tt.wantSSH && !tt.sshFails {
-					assert.Same(t, sshClient, vm.SSHClient, "retain the connection for guest diagnostics")
-				}
-			})
+			}
+			if tt.wantSSH && !tt.sshFails {
+				assert.Same(t, sshClient, vm.SSHClient, "retain the connection for guest diagnostics")
+			}
 		})
 	}
 }
 
-func TestVMSSProvisioningErrorClassification(t *testing.T) {
+func TestVMProvisioningErrorClassification(t *testing.T) {
 	oldSkip := config.Config.SkipTestsWithSKUCapacityIssue
 	t.Cleanup(func() { config.Config.SkipTestsWithSKUCapacityIssue = oldSkip })
 	for _, tc := range []struct {
@@ -258,6 +218,7 @@ func TestVMSSProvisioningErrorClassification(t *testing.T) {
 	}{
 		{code: "AllocationFailed", status: 200, wantRetry: true, wantSkip: true, capacityScoped: true},
 		{code: "GalleryImageNotFound", status: 404, wantRetry: true},
+		{code: "RetryableError", status: 200, wantRetry: true},
 		{code: "SkuNotAvailable", status: 409, wantSkip: true},
 		{code: "OperationNotAllowed", status: 409, message: "exceeding approved quota", wantSkip: true},
 		{code: "OperationNotAllowed", status: 409, message: "another operation is pending"},
@@ -282,11 +243,11 @@ func TestVMSSProvisioningErrorClassification(t *testing.T) {
 				if sshErr != nil {
 					err = errors.Join(err, fmt.Errorf("failed to start bastion tunnel: %w", sshErr))
 				}
-				err = fmt.Errorf("create VMSS: %w", err)
+				err = fmt.Errorf("create VM: %w", err)
 				var responseErr *azcore.ResponseError
 				require.ErrorAs(t, err, &responseErr)
 				require.Same(t, armErr, responseErr)
-				require.Equal(t, tc.wantRetry, isRetryableVMSSCreationError(err))
+				require.Equal(t, tc.wantRetry, isRetryableVMCreationError(err))
 				for _, skipEnabled := range []bool{false, true} {
 					for _, scenarioSkipsOnCapacity := range []bool{false, true} {
 						config.Config.SkipTestsWithSKUCapacityIssue = skipEnabled
@@ -306,7 +267,7 @@ func TestVMSSProvisioningErrorClassification(t *testing.T) {
 		})
 	}
 	for _, err := range []error{nil, fmt.Errorf("failed to start bastion tunnel: %w", context.DeadlineExceeded)} {
-		require.False(t, isRetryableVMSSCreationError(err))
+		require.False(t, isRetryableVMCreationError(err))
 		for _, enabled := range []bool{false, true} {
 			for _, scenarioSkipsOnCapacity := range []bool{false, true} {
 				config.Config.SkipTestsWithSKUCapacityIssue = enabled
@@ -322,7 +283,7 @@ func TestShouldSurfaceCapacityError(t *testing.T) {
 	oldSkip := config.Config.SkipTestsWithSKUCapacityIssue
 	t.Cleanup(func() { config.Config.SkipTestsWithSKUCapacityIssue = oldSkip })
 
-	allocErr := fmt.Errorf("failed to wait for VMSS VM: %w", &azcore.ResponseError{StatusCode: 200, ErrorCode: "AllocationFailed"})
+	allocErr := fmt.Errorf("create VM: %w", &azcore.ResponseError{StatusCode: 200, ErrorCode: "AllocationFailed"})
 	quotaErr := &azcore.ResponseError{StatusCode: 409, ErrorCode: "SkuNotAvailable"}
 
 	for _, tc := range []struct {
@@ -346,88 +307,68 @@ func TestShouldSurfaceCapacityError(t *testing.T) {
 	}
 }
 
-func (tt *vmssCreationTestCase) client(t *testing.T) *config.AzureClient {
+func (tt *vmCreationTestCase) client(t *testing.T) *config.AzureClient {
 	t.Helper()
-	respond := vmssCreationTestPolicy(func(req *http.Request) *http.Response { return tt.respond(t, req) })
+	respond := azureTestPolicy(func(req *http.Request) *http.Response { return tt.respond(t, req) })
 	options := &arm.ClientOptions{ClientOptions: policy.ClientOptions{
 		PerCallPolicies: []policy.Policy{respond},
 	}}
 	client := &config.AzureClient{}
 	var err error
-	client.VMSS, err = armcompute.NewVirtualMachineScaleSetsClient("test", nil, options)
+	client.VMs, err = armcompute.NewVirtualMachinesClient("test", nil, options)
 	require.NoError(t, err)
-	client.VMSSVM, err = armcompute.NewVirtualMachineScaleSetVMsClient("test", nil, options)
+	client.VMExtensions, err = armcompute.NewVirtualMachineExtensionsClient("test", nil, options)
 	require.NoError(t, err)
 	client.NetworkInterfaces, err = armnetwork.NewInterfacesClient("test", nil, options)
 	require.NoError(t, err)
 	return client
 }
 
-func (tt *vmssCreationTestCase) respond(t *testing.T, req *http.Request) *http.Response {
+func (tt *vmCreationTestCase) respond(t *testing.T, req *http.Request) *http.Response {
 	t.Helper()
-	const vmssPath = "/subscriptions/test/resourceGroups/rg/providers/Microsoft.Compute/virtualMachineScaleSets/vmss"
-	const vmPath = vmssPath + "/virtualMachines/0"
-	vmBody := func(running bool) string {
-		powerState := "deallocated"
-		if running {
-			powerState = "running"
-		}
-		return fmt.Sprintf(`{"id":%q,"instanceId":"0","properties":{"networkProfile":{},
-			"instanceView":{"statuses":[{"code":"PowerState/%s"}]}}}`, vmPath, powerState)
+	const vmPath = "/subscriptions/test/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm"
+	const extensionPath = vmPath + "/extensions/" + cseExtensionName
+	const nicPath = "/subscriptions/test/resourceGroups/rg/providers/Microsoft.Network/networkInterfaces/vm"
+	failedOperation := func(code string) string {
+		return fmt.Sprintf(`{"status":"Failed","error":{"code":%q,"message":"provisioning failed"}}`, code)
 	}
 	status := http.StatusOK
 	header := http.Header{"Content-Type": {"application/json"}}
 	var body string
 	switch {
-	case req.Method == http.MethodPut && req.URL.Path == vmssPath:
+	case req.Method == http.MethodPut && req.URL.Path == vmPath:
+		tt.vmCreated = true
 		status = http.StatusCreated
 		header.Set("Azure-AsyncOperation", "https://management.azure.com/operations/create")
 		body = `{"properties":{"provisioningState":"Creating"}}`
 	case req.Method == http.MethodGet && req.URL.Path == "/operations/create":
-		tt.polled = true
-		tt.pollCount++
 		body = `{"status":"Succeeded"}`
 		if tt.provisionCode != "" {
-			details := ""
-			if tt.provisionCode == "ResourceOperationFailure" {
-				details = `,"details":[{"code":"AllocationFailed","message":"insufficient capacity"}]`
-			}
-			body = fmt.Sprintf(`{"status":"Failed","error":{"code":%q,"message":"provisioning failed",
-				"target":"vmss"%s}}`, tt.provisionCode, details)
+			body = failedOperation(tt.provisionCode)
 		}
-		if tt.pollCount <= tt.pendingPolls {
-			body = `{"status":"InProgress"}`
+	case req.Method == http.MethodPut && req.URL.Path == extensionPath:
+		require.True(t, tt.vmCreated)
+		tt.extensionAfter = true
+		status = http.StatusCreated
+		header.Set("Azure-AsyncOperation", "https://management.azure.com/operations/extension")
+		body = `{"properties":{"provisioningState":"Creating"}}`
+	case req.Method == http.MethodGet && req.URL.Path == "/operations/extension":
+		body = `{"status":"Succeeded"}`
+		if tt.extensionCode != "" {
+			body = failedOperation(tt.extensionCode)
 		}
-	case req.Method == http.MethodGet && req.URL.Path == vmssPath:
-		body = fmt.Sprintf(`{"id":%q,"properties":{"provisioningState":"Succeeded"}}`, vmssPath)
-	case req.Method == http.MethodGet && req.URL.Path == vmssPath+"/virtualMachines":
-		body = `{"value":[` + vmBody(true) + `]}`
-		if tt.noVM || (tt.vmAfterPoll && !tt.polled) {
-			body = `{"value":[]}`
-		}
-		if tt.noNetwork {
-			body = fmt.Sprintf(`{"value":[{"id":%q,"instanceId":"0","properties":{}}]}`, vmPath)
-		}
-		if tt.listFails {
-			status = http.StatusNotFound
-			body = `{"error":{"code":"ResourceNotFound","message":"VMSS not found"}}`
-		}
-	case req.Method == http.MethodGet && strings.EqualFold(req.URL.Path, vmPath+"/networkInterfaces"):
-		if !tt.vmAfterPoll {
-			require.False(t, tt.polled, "discover available networking before waiting for creation")
-		}
-		body = `{"value":[{"properties":{"ipConfigurations":[{"properties":{"privateIPAddress":"10.0.0.4"}}]}}]}`
-		if tt.noNIC {
-			body = `{"value":[]}`
-		}
+	case req.Method == http.MethodGet && req.URL.Path == extensionPath:
+		body = `{"properties":{"provisioningState":"Succeeded"}}`
 	case req.Method == http.MethodGet && req.URL.Path == vmPath:
-		require.True(t, tt.polled)
-		require.Equal(t, "instanceView", req.URL.Query().Get("$expand"))
-		body = vmBody(tt.running)
-		if tt.viewFails {
-			status = http.StatusNotFound
-			body = `{"error":{"code":"ResourceNotFound","message":"VM not found"}}`
+		powerState := "deallocated"
+		if tt.running {
+			powerState = "running"
 		}
+		body = fmt.Sprintf(`{"id":%q,"name":"vm","properties":{"networkProfile":{"networkInterfaces":[{"id":%q}]},
+			"instanceView":{"statuses":[{"code":"PowerState/%s"}]}}}`, vmPath, nicPath, powerState)
+	case req.Method == http.MethodGet && strings.EqualFold(req.URL.Path, nicPath):
+		body = `{"properties":{"ipConfigurations":[{"properties":{"primary":false,"privateIPAddress":"10.0.0.5"}},
+			{"properties":{"primary":true,"privateIPAddress":"10.0.0.4"}}]}}`
 	default:
 		t.Fatalf("unexpected Azure request: %s %s", req.Method, req.URL)
 	}
@@ -525,13 +466,6 @@ func TestWriteScriptHotfixFixtureRejectsInvalidData(t *testing.T) {
 // TestCSEExitCodeOutboundConnFail pins the exit code constant to the value emitted by
 // ERR_OUTBOUND_CONN_FAIL in parts/linux/cloud-init/artifacts/cse_helpers.sh. If the
 // product error code changes, this test forces the harness mitigation to be updated.
-func TestGetBaseVMSSModelUsesScenarioVMSize(t *testing.T) {
-	s := &Scenario{
-		Runtime: &ScenarioRuntime{VMSize: config.DEFAULT_VMSKU},
-	}
-	assert.Equal(t, s.Runtime.VMSize, scenarioVMSize(s))
-}
-
 func TestCSEExitCodeOutboundConnFail(t *testing.T) {
 	require.Equal(t, "50", cseExitCodeOutboundConnFail)
 }

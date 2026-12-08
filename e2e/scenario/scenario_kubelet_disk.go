@@ -10,7 +10,6 @@ import (
 	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/e2e/logging"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v8"
 )
 
@@ -38,8 +37,8 @@ var _ = Register(&Scenario{
 		Cluster:               ClusterKubenet,
 		VHD:                   config.VHDUbuntu2404ArmContainerd,
 		WaitForSSHAfterReboot: 10 * time.Minute,
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			vmss.SKU.Name = to.Ptr(arm64KubeletDiskVMSize)
+		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
+			setVMSize(vm, arm64KubeletDiskVMSize)
 		},
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			setARM64KubeletDiskVMSize(nbc)
@@ -78,8 +77,8 @@ var _ = Register(&Scenario{
 		Cluster:               ClusterKubenet,
 		VHD:                   config.VHDUbuntu2404ArmContainerd,
 		WaitForSSHAfterReboot: 10 * time.Minute,
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			vmss.SKU.Name = to.Ptr(arm64KubeletDiskVMSize)
+		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
+			setVMSize(vm, arm64KubeletDiskVMSize)
 		},
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			setARM64KubeletDiskVMSize(nbc)
@@ -115,8 +114,8 @@ var _ = Register(&Scenario{
 		Cluster:               ClusterKubenet,
 		VHD:                   config.VHDAzureLinuxV3Gen2Arm64,
 		WaitForSSHAfterReboot: 10 * time.Minute,
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			vmss.SKU.Name = to.Ptr(arm64KubeletDiskVMSize)
+		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
+			setVMSize(vm, arm64KubeletDiskVMSize)
 		},
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			setARM64KubeletDiskVMSize(nbc)
@@ -155,8 +154,8 @@ var _ = Register(&Scenario{
 		Cluster:               ClusterKubenet,
 		VHD:                   config.VHDAzureLinuxV3Gen2Arm64,
 		WaitForSSHAfterReboot: 10 * time.Minute,
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			vmss.SKU.Name = to.Ptr(arm64KubeletDiskVMSize)
+		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
+			setVMSize(vm, arm64KubeletDiskVMSize)
 		},
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			setARM64KubeletDiskVMSize(nbc)

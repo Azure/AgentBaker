@@ -31,7 +31,7 @@ func (gcTestCredential) GetToken(context.Context, policy.TokenRequestOptions) (a
 	return azcore.AccessToken{Token: "e30." + payload + ".signature"}, nil
 }
 
-func gcTestAzure(t *testing.T, respond vmssCreationTestPolicy) *config.AzureClient {
+func gcTestAzure(t *testing.T, respond azureTestPolicy) *config.AzureClient {
 	t.Helper()
 	opts := &arm.ClientOptions{ClientOptions: policy.ClientOptions{PerCallPolicies: []policy.Policy{respond}}}
 	client := &config.AzureClient{Credential: gcTestCredential{}}
@@ -40,7 +40,7 @@ func gcTestAzure(t *testing.T, respond vmssCreationTestPolicy) *config.AzureClie
 	require.NoError(t, err)
 	client.Tags, err = armresources.NewTagsClient("test", nil, opts)
 	require.NoError(t, err)
-	rolePolicy := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
+	rolePolicy := azureTestPolicy(func(req *http.Request) *http.Response {
 		return gcResponse(req, http.StatusOK, `{}`)
 	})
 	client.RoleAssignments, err = armauthorization.NewRoleAssignmentsClient("test", nil,
@@ -54,7 +54,7 @@ func gcResponse(req *http.Request, status int, body string) *http.Response {
 		Body: io.NopCloser(strings.NewReader(body)), Request: req}
 }
 
-func gcRoleAssignmentPolicy(t *testing.T, scope string, assignments, names map[string]string) vmssCreationTestPolicy {
+func gcRoleAssignmentPolicy(t *testing.T, scope string, assignments, names map[string]string) azureTestPolicy {
 	t.Helper()
 	return func(req *http.Request) *http.Response {
 		require.Equal(t, http.MethodPut, req.Method)
@@ -323,7 +323,7 @@ func TestEnsureResourceGroupRestoresScopedRoles(t *testing.T) {
 			groupExists := tt.exists
 			assignments := map[string]string{}
 			names := map[string]string{}
-			respond := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
+			respond := azureTestPolicy(func(req *http.Request) *http.Response {
 				require.True(t, strings.EqualFold(scope, req.URL.Path))
 				if req.Method == http.MethodGet && !groupExists {
 					return gcResponse(req, http.StatusNotFound, `{}`)
@@ -374,7 +374,7 @@ func TestEnsureResourceGroupSurfacesRoleAssignmentErrors(t *testing.T) {
 				return gcResponse(req, http.StatusOK,
 					`{"name":"abe2e-westus3","id":"/subscriptions/test/resourceGroups/abe2e-westus3","tags":{"deletion_due_time":"2000-01-01T08:00:00Z"}}`)
 			})
-			rolePolicy := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
+			rolePolicy := azureTestPolicy(func(req *http.Request) *http.Response {
 				return gcResponse(req, tt.status, `{"error":{"code":"`+tt.code+`","message":"cannot assign role"}}`)
 			})
 			var err error

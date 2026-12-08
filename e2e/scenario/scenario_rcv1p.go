@@ -5,8 +5,8 @@
 //
 // RCV1P requires two conditions on a subscription:
 //   - The Microsoft.Compute/PlatformSettingsOverride feature flag must be registered.
-//   - The VMSS must have the tag "platformsettings.host_environment.service.platform_optedin_for_rootcerts=true".
-//     On subscriptions with the feature flag, the platform may auto-inject this tag on all VMSSes.
+//   - The VM must have the tag "platformsettings.host_environment.service.platform_optedin_for_rootcerts=true".
+//     On subscriptions with the feature flag, the platform may auto-inject this tag on all VMs.
 //
 // RCV1P tests run against whichever subscription E2E_SUBSCRIPTION_ID points at; the RCV1P pipeline
 // job overrides this to an RCV1P-registered subscription. Positive tests always run and verify
@@ -242,16 +242,12 @@ func rcv1pWindowsCSEMutator(ctx context.Context) (func(*Cluster, *datamodel.Node
 	}, nil
 }
 
-// rcv1pOptInVMConfigMutator sets the platform opt-in tag on the VMSS resource level.
-// VMSS resource-level tags are automatically inherited by VM instances at creation time,
-// which allows wireserver to recognize the tag and serve root certificates.
+// rcv1pOptInVMConfigMutator sets the platform opt-in tag on the VM, which allows wireserver
+// to recognize the tag and serve root certificates.
 // Positive tests always set the tag explicitly; on RCV1P_TAGS_AUTO_INJECTED subscriptions
 // the platform tag and this tag are the same, so setting it is idempotent.
-func rcv1pOptInVMConfigMutator(vmss *armcompute.VirtualMachineScaleSet) {
-	if vmss.Tags == nil {
-		vmss.Tags = map[string]*string{}
-	}
-	vmss.Tags[rcv1pOptInTag] = to.Ptr("true")
+func rcv1pOptInVMConfigMutator(vm *armcompute.VirtualMachine) {
+	vm.Tags[rcv1pOptInTag] = to.Ptr("true")
 }
 
 // RCV1P_Ubuntu2204 validates RCV1P cert download and trust store installation on Ubuntu 22.04.
@@ -347,9 +343,9 @@ var _ = Register(&Scenario{
 	Config: Config{
 		Cluster: ClusterKubenet,
 		VHD:     config.VHDACLGen2TL,
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			vmss.Properties = aclVMSSSecurityProfile(vmss.Properties, config.Config.ACLBaseImageSigned)
-			rcv1pOptInVMConfigMutator(vmss)
+		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
+			aclVMSecurityProfile(vm, config.Config.ACLBaseImageSigned)
+			rcv1pOptInVMConfigMutator(vm)
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return ValidateRCV1PCertMode(ctx, s)
@@ -359,7 +355,7 @@ var _ = Register(&Scenario{
 
 // RCV1P_NotOptedIn is a negative test that validates the VM opt-in tag is required
 // for cert installation. The VM is created in the RCV1P subscription (which has
-// PlatformSettingsOverride registered) but WITHOUT the opt-in tag on the VMSS.
+// PlatformSettingsOverride registered) but WITHOUT the opt-in tag on the VM.
 // This verifies that wireserver returns IsOptedInForRootCerts=false and the provisioning
 // script correctly skips certificate download and trust store installation.
 // This test requires RCV1P_TAGS_AUTO_INJECTED to not be true because the platform may auto-inject
