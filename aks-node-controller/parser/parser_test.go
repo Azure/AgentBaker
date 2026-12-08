@@ -343,12 +343,14 @@ oom_score = -999
 					EnableLocalDns:                      true,
 					EnableHostsPlugin:                   true,
 					HostsPluginRefreshIntervalInSeconds: new(int32(30)),
+					EnableLivePatching:                  true,
 				}
 			},
 			validator: func(cmd *exec.Cmd) {
 				vars := environToMap(cmd.Env)
 				assert.Equal(t, "true", vars["SHOULD_ENABLE_LOCALDNS"])
 				assert.Equal(t, "true", vars["SHOULD_ENABLE_HOSTS_PLUGIN"])
+				assert.Equal(t, "true", vars["SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING"])
 				assert.Equal(t, "30", vars["LOCALDNS_HOSTS_PLUGIN_REFRESH_INTERVAL_IN_SECONDS"])
 			},
 		},
@@ -366,6 +368,7 @@ oom_score = -999
 				vars := environToMap(cmd.Env)
 				assert.Equal(t, "true", vars["SHOULD_ENABLE_LOCALDNS"])
 				assert.Equal(t, "false", vars["SHOULD_ENABLE_HOSTS_PLUGIN"])
+				assert.Equal(t, "false", vars["SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING"])
 			},
 		},
 	}

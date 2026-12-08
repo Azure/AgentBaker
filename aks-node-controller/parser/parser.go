@@ -201,6 +201,7 @@ func getCSEEnv(ctx context.Context, config *aksnodeconfigv1.Configuration, gpuCo
 		"ENABLE_KMPP":                                          fmt.Sprintf("%v", config.GetEnableKmpp()),
 		"SHOULD_ENABLE_LOCALDNS":                               shouldEnableLocalDns(config),
 		"SHOULD_ENABLE_HOSTS_PLUGIN":                           shouldEnableHostsPlugin(config),
+		"SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING":                 shouldEnableLocalDnsLivePatching(config),
 		"LOCALDNS_CPU_LIMIT":                                   GetLocalDnsCpuLimitInPercentage(config),
 		"LOCALDNS_MEMORY_LIMIT":                                GetLocalDnsMemoryLimitInMb(config),
 		"LOCALDNS_CRITICAL_FQDNS":                              getLocalDnsCriticalFqdns(config),

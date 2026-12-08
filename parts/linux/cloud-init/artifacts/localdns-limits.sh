@@ -40,6 +40,9 @@ LOCALDNS_LIMITS_SAVED_DIR="${LOCALDNS_LIMITS_SAVED_DIR:-/etc/systemd/system.cont
 # CoreDNS's node listener, where its ready plugin answers on port 8181. localdns.sh sets it before
 # sourcing this file.
 LOCALDNS_NODE_LISTENER_IP="${LOCALDNS_NODE_LISTENER_IP:-169.254.10.10}"
+# Written by CSE (cse_config_localdns.sh) from the provisioning LocalDNS profile; localdns.service loads
+# it as its EnvironmentFile.
+LOCALDNS_ENVIRONMENT_FILE="${LOCALDNS_ENVIRONMENT_FILE:-/etc/localdns/environment}"
 
 # Prints a CPUQuota= value (150%, 150.5%) in hundredths of a percent; max when it is empty or infinity.
 localdns_limits_parse_cpu() {
@@ -480,6 +483,23 @@ localdns_limits_failure_message() {
     else
         printf '%.512s' "${failure}; previous corefile restored; reverting to the previous limits also failed; ${detail}"
     fi
+}
+
+# Whether this node takes its LocalDNS config from live patching (LPS at bootstrap, the
+# live-patching-controller at runtime). The RP sets SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING only for pools it
+# live patches, and CSE writes it to the environment file once, when the VM is provisioned, so it holds
+# for the VM's lifetime. Anything else -- false, missing, or a file an older CSE wrote without it -- means
+# the node runs the Corefile and limits provisioning wrote. It reads the file rather than its own
+# environment so that localdns.sh and the runtime handler, which is not started with that environment,
+# decide the same way.
+localdns_live_patching_enabled() {
+    local value
+
+    if [ ! -r "${LOCALDNS_ENVIRONMENT_FILE}" ]; then
+        return 1
+    fi
+    value="$(sed -n 's/^SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=//p' "${LOCALDNS_ENVIRONMENT_FILE}" | tail -n 1)"
+    [ "${value}" = "true" ]
 }
 
 # Writes the .version file that commits a patch: version X's Corefile and limits are applied.

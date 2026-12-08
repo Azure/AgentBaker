@@ -2642,6 +2642,11 @@ type LocalDNSProfile struct {
 
 	// HostsPluginRefreshIntervalInSeconds overrides the default hosts plugin timer cadence.
 	HostsPluginRefreshIntervalInSeconds *int32 `json:"hostsPluginRefreshIntervalInSeconds,omitempty"`
+
+	// EnableLivePatching lets the node take this pool's LocalDNS config from live patching: LPS at
+	// bootstrap and the live-patching-controller at runtime. Set by the RP only for pools it live
+	// patches. When false the node ignores both and runs the Corefile and limits provisioning wrote.
+	EnableLivePatching bool `json:"enableLivePatching,omitempty"`
 }
 
 type LocalDNSCoreFileData struct {
@@ -2725,6 +2730,13 @@ func (a *AgentPoolProfile) ShouldEnableLocalDNS() bool {
 // block that serves cached DNS entries from /etc/localdns/hosts for critical AKS FQDNs.
 func (a *AgentPoolProfile) ShouldEnableHostsPlugin() bool {
 	return a.ShouldEnableLocalDNS() && a.LocalDNSProfile.EnableHostsPlugin
+}
+
+// ShouldEnableLocalDNSLivePatching returns true if LocalDNS is enabled and the RP live patches this
+// pool's LocalDNS config. Only then does the node take LocalDNS config from LPS or the
+// live-patching-controller instead of the one provisioning wrote.
+func (a *AgentPoolProfile) ShouldEnableLocalDNSLivePatching() bool {
+	return a.ShouldEnableLocalDNS() && a.LocalDNSProfile.EnableLivePatching
 }
 
 // GetLocalDNSNodeListenerIP returns APIPA-IP address that will be used in localdns systemd unit.

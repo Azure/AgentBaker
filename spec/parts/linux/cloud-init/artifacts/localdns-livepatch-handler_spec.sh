@@ -19,6 +19,9 @@ Describe 'localdns-livepatch-handler.sh'
         LOCALDNS_LIMITS_SCRIPT=./parts/linux/cloud-init/artifacts/localdns-limits.sh
         Include ./parts/linux/cloud-init/artifacts/localdns-livepatch-handler.sh
         Include ./spec/parts/linux/cloud-init/artifacts/localdns_limits_fakes.sh
+        # CSE opted this node's agent pool into live patching.
+        LOCALDNS_ENVIRONMENT_FILE="${TEST_DIR}/environment"
+        echo "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=true" > "${LOCALDNS_ENVIRONMENT_FILE}"
         # A running localdns.slice on the CSE limits of the e2e node config (2008 millicores, 128 MB).
         setup_fake_localdns_slice "${TEST_DIR}/slice" "200.8%" "128M"
 
@@ -697,6 +700,36 @@ EOF
             The path "${LOCALDNS_LIMITS_SAVED_DIR}/50-CPUQuota.conf" should not be exist
             The output should include 'CPUQuota=200.8%'
             The variable LOCALDNS_FAILURE_MESSAGE should equal 'resetting to the baked limits: the cpu limit failed (systemctl set-property CPUQuota=200.8% failed: Failed to set unit properties on localdns.slice: Access denied); in effect: cpu 400%, memory 128M; saved: removed, baked applies after a reboot; baked: cpu 200.8%, memory 128M'
+        End
+    End
+
+    Describe 'live patching not enabled for the agent pool'
+        It 'leaves the provisioned corefile and limits alone and reports NoAction'
+            echo "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=false" > "${LOCALDNS_ENVIRONMENT_FILE}"
+            When call updateLocalDNS '{}'
+            The status should be success
+            The output should include "localDNS live patching is not enabled for this node's agent pool; leaving the provisioned corefile and limits in place"
+            The path "${TEST_ANC_ARGS_FILE}" should not be exist
+            The path "${LOCALDNS_LIVEPATCHED_COREFILE}" should not be exist
+            The contents of file "${FAKE_SET_PROPERTY_LOG}" should equal ''
+            The contents of file "${TEST_EVENTS_FILE}" should equal "AKS.LivePatching.localDNS.NoAction|path=runtime live patching is not enabled for this node's agent pool|Informational"
+            Assert served_unchanged
+        End
+
+        It 'treats a missing environment file as not enabled'
+            rm -f "${LOCALDNS_ENVIRONMENT_FILE}"
+            When call updateLocalDNS '{}'
+            The status should be success
+            The output should include "localDNS live patching is not enabled for this node's agent pool"
+            The path "${TEST_ANC_ARGS_FILE}" should not be exist
+        End
+
+        It 'reports no current version and no failure message'
+            echo "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=false" > "${LOCALDNS_ENVIRONMENT_FILE}"
+            updateLocalDNS '{}' > /dev/null
+            When call localDNSCurrent
+            The output should equal ''
+            The variable LOCALDNS_FAILURE_MESSAGE should equal ''
         End
     End
 

@@ -178,6 +178,7 @@ Describe 'cse_config_localdns.sh'
             LOCALDNS_COREFILE_WITH_HOSTS=$(echo -n "corefile with hosts plugin" | base64)
             LOCALDNS_COREFILE_BASE=$(echo -n "corefile without hosts plugin" | base64)
             SHOULD_ENABLE_HOSTS_PLUGIN="true"
+            SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING="true"
             LOCALDNS_ENV_FILE="$TMP_DIR/environment"
 
             When call enableLocalDNS
@@ -190,6 +191,7 @@ Describe 'cse_config_localdns.sh'
             The contents of file "$LOCALDNS_ENV_FILE" should include "LOCALDNS_COREFILE_BASE="
             The contents of file "$LOCALDNS_ENV_FILE" should include "LOCALDNS_COREFILE_WITH_HOSTS=${LOCALDNS_COREFILE_WITH_HOSTS}"
             The contents of file "$LOCALDNS_ENV_FILE" should include "SHOULD_ENABLE_HOSTS_PLUGIN=true"
+            The contents of file "$LOCALDNS_ENV_FILE" should include "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=true"
         End
 
         # Old CSE + new VHD backward compatibility.
@@ -209,6 +211,7 @@ Describe 'cse_config_localdns.sh'
             The path "$LOCALDNS_ENV_FILE" should be file
             The contents of file "$LOCALDNS_ENV_FILE" should include "LOCALDNS_BASE64_ENCODED_COREFILE="
             The contents of file "$LOCALDNS_ENV_FILE" should include "LOCALDNS_COREFILE_BASE="
+            The contents of file "$LOCALDNS_ENV_FILE" should include "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=false"
         End
 
         # Environment file permissions.

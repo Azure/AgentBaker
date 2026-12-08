@@ -67,6 +67,7 @@ func init() {
 			ForceScriptlessCompilation: true,
 			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 				nbc.AgentPoolProfile.LocalDNSProfile.EnableLocalDNS = true
+				nbc.AgentPoolProfile.LocalDNSProfile.EnableLivePatching = true
 			},
 			CustomDataWriteFiles: []CustomDataWriteFile{
 				{
@@ -90,6 +91,7 @@ func init() {
 			},
 			AKSNodeConfigMutator: func(_ *Cluster, config *aksnodeconfigv1.Configuration) {
 				config.LocalDnsProfile.EnableLocalDns = true
+				config.LocalDnsProfile.EnableLivePatching = true
 			},
 			Validator: validateLocalDNSLPSBootstrapPatch,
 		},
@@ -120,6 +122,7 @@ func init() {
 			ForceScriptlessCompilation: true,
 			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 				nbc.AgentPoolProfile.LocalDNSProfile.EnableLocalDNS = true
+				nbc.AgentPoolProfile.LocalDNSProfile.EnableLivePatching = true
 			},
 			CustomDataWriteFiles: []CustomDataWriteFile{
 				{
@@ -137,6 +140,7 @@ func init() {
 			},
 			AKSNodeConfigMutator: func(_ *Cluster, config *aksnodeconfigv1.Configuration) {
 				config.LocalDnsProfile.EnableLocalDns = true
+				config.LocalDnsProfile.EnableLivePatching = true
 			},
 			Validator: validateLocalDNSLPSUnavailableFallback,
 		},
@@ -157,6 +161,7 @@ func init() {
 			ForceScriptlessCompilation: true,
 			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 				nbc.AgentPoolProfile.LocalDNSProfile.EnableLocalDNS = true
+				nbc.AgentPoolProfile.LocalDNSProfile.EnableLivePatching = true
 			},
 			CustomDataWriteFiles: []CustomDataWriteFile{
 				{
@@ -180,6 +185,7 @@ func init() {
 			},
 			AKSNodeConfigMutator: func(_ *Cluster, config *aksnodeconfigv1.Configuration) {
 				config.LocalDnsProfile.EnableLocalDns = true
+				config.LocalDnsProfile.EnableLivePatching = true
 			},
 			Validator: validateLocalDNSLPSRejectedCorefileFallback,
 		},

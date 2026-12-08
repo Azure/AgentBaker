@@ -151,6 +151,9 @@ EOF
             LOCALDNS_VNET_DNS_FORWARD_SERVERS_FILE="${TEST_DIR}/run/vnet-dns-forward-servers"
             LOCALDNS_READY_TIMEOUT_SECONDS=1
             mkdir -p "${TEST_DIR}/localdns"
+            # CSE opted this node's agent pool into live patching.
+            LOCALDNS_ENVIRONMENT_FILE="${TEST_DIR}/localdns/environment"
+            echo "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=true" > "${LOCALDNS_ENVIRONMENT_FILE}"
             # A running localdns.slice already on the limits the payloads below leave at the baked values.
             Include ./spec/parts/linux/cloud-init/artifacts/localdns_limits_fakes.sh
             setup_fake_localdns_slice "${TEST_DIR}/slice"
