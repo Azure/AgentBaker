@@ -88,7 +88,7 @@ func (c *cloudInitializer) installCronRefresh(ctx context.Context, command strin
 	for line := range strings.SplitSeq(string(existing), "\n") {
 		if strings.TrimSpace(line) == "" ||
 			strings.Contains(line, "init-aks-cloud.sh") && strings.Contains(line, "ca-refresh") ||
-			strings.Contains(line, "refresh-cloud-certificates") && strings.Contains(line, "aks-node-controller") {
+			isNativeRefreshCron(line) {
 			continue
 		}
 		lines = append(lines, line)
@@ -103,4 +103,36 @@ func (c *cloudInitializer) installCronRefresh(ctx context.Context, command strin
 		slog.Warn("could not install Azure cloud certificate refresh cron job, continuing cloud initialization", "error", err)
 	}
 	return nil
+}
+
+func isNativeRefreshCron(line string) bool {
+	return strings.Contains(line, "refresh-cloud-certificates") && strings.Contains(line, "aks-node-controller")
+}
+
+// removeNativeRefreshCron removes ANC's refresh cron entry before the init-aks-cloud.sh fallback,
+// which replaces only its own cron entry. On Flatcar and ACL, ANC installs systemd units instead,
+// and the fallback overwrites them.
+func (c *cloudInitializer) removeNativeRefreshCron(ctx context.Context) {
+	existing, err := c.command(ctx, nil, "crontab", "-l")
+	if err != nil {
+		// For example, root has no crontab, so there is no native entry.
+		return
+	}
+	var kept strings.Builder
+	removed := false
+	for line := range strings.Lines(string(existing)) {
+		if isNativeRefreshCron(line) {
+			removed = true
+			continue
+		}
+		kept.WriteString(line)
+	}
+	if !removed {
+		return
+	}
+	if _, err := c.command(ctx, []byte(kept.String()), "crontab", "-"); err != nil {
+		slog.Warn("could not remove native Azure cloud certificate refresh cron job before shell fallback", "error", err)
+		return
+	}
+	slog.Info("removed native Azure cloud certificate refresh cron job before shell fallback")
 }
