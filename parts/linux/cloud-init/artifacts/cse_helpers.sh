@@ -1023,6 +1023,50 @@ probeMcrDataEndpoint() {
     fi
 }
 
+# Returns 0 when $1 (a DNS hostname) matches an entry in $no_proxy or $NO_PROXY using libcurl's
+# hostname-bypass semantics (non-empty lowercase no_proxy takes precedence over NO_PROXY, literal
+# "*" matches all hosts, comma or space delimiters, exact host or leading-dot/domain suffix; curl
+# does not parse :port suffixes in NO_PROXY).
+hostMatchesNoProxy() {
+    local host=${1,,} no_proxy_list="${no_proxy:-${NO_PROXY:-}}" entry
+    local -a entries
+    host=${host%.}
+    [ -n "$no_proxy_list" ] || return 1
+    [ "$no_proxy_list" != "*" ] || return 0
+    IFS=$', \t' read -r -a entries <<< "$no_proxy_list"
+    for entry in "${entries[@]}"; do
+        [ -n "$entry" ] || continue
+        entry=${entry,,}
+        entry=${entry#.}
+        entry=${entry%.}
+        [ -n "$entry" ] || continue
+        if [ "$host" = "$entry" ] || [[ "$host" == *".${entry}" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Probes the MCR CDN alias while keeping mcr.microsoft.com for SNI and TLS certificate validation.
+# Curl evaluates NO_PROXY against the request URL hostname (mcr.microsoft.com), not the --connect-to
+# target, so evaluate NO_PROXY against the alias itself and override curl's proxy decision to match.
+probeMcrCdnAlias() {
+    local label=$1 alias_host="mcr-0001.mcr-msedge.net"
+    local -a curl_args=(--connect-to "mcr.microsoft.com:443:${alias_host}:443")
+    if hostMatchesNoProxy "$alias_host"; then
+        curl_args+=(--noproxy "mcr.microsoft.com")
+    elif hostMatchesNoProxy "mcr.microsoft.com"; then
+        # mcr.microsoft.com is bypassed but the alias is not, so clear NO_PROXY/no_proxy for this probe
+        # (safer than --noproxy "" across older libcurl builds).
+        (
+            unset NO_PROXY no_proxy
+            probeEgressEndpoint "$label" https://mcr.microsoft.com "${curl_args[@]}"
+        )
+        return
+    fi
+    probeEgressEndpoint "$label" https://mcr.microsoft.com "${curl_args[@]}"
+}
+
 # Mirrors the endpoints that node-problem-detector's EgressBlocked check probes, so a node that
 # boots behind a firewall leaves a record in its provisioning telemetry. It records the result as
 # an event and always succeeds: the outbound check remains the only egress gate on provisioning.
@@ -1053,7 +1097,7 @@ checkEgressEndpoints() {
         case "${urls[$i]}" in
             # The CDN alias serves the registry certificate, so connect through it as mcr.microsoft.com.
             https://mcr-0001.mcr-msedge.net)
-                probeEgressEndpoint "${urls[$i]}" https://mcr.microsoft.com --connect-to "mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443" ;;
+                probeMcrCdnAlias "${urls[$i]}" ;;
             *)
                 probeEgressEndpoint "${urls[$i]}" "${urls[$i]}" ;;
         esac > "${results_dir}/blocked.${i}" &

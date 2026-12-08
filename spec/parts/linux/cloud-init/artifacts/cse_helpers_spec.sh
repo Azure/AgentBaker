@@ -1096,6 +1096,9 @@ EOF
             for arg in "$@"; do
                 case $arg in *:443:mcr-0001.mcr-msedge.net:443) host=mcr-0001.mcr-msedge.net ;; esac
             done
+            if [ "${RECORD_ALIAS_ARGS:-}" = "1" ] && [ "$host" = "mcr-0001.mcr-msedge.net" ]; then
+                printf 'args=%s|NO_PROXY=%s|no_proxy=%s\n' "$*" "${NO_PROXY-<unset>}" "${no_proxy-<unset>}" > "${ALIAS_ARGS_FILE}"
+            fi
             case " ${FAIL_HOSTS:-} " in *" ${host} "*) printf '%s\n' "${CURL_ERR:-curl: (28) Connection timed out}" >&2; return 28 ;; esac
             case "$*" in *redirect_url*) printf '%s|%s' "${MCR_DISCOVERY_CODE:-307}" "${MCR_DISCOVERY_REDIRECT-https://eastus.data.mcr.microsoft.com/blob?sig=SECRET}" ;; esac
             return 0
@@ -1226,6 +1229,95 @@ EOF
             The output should not include 'sig='
             The stderr should not include 'SECRET'
             The stderr should not include 'sig='
+        End
+
+        # Runs checkEgressEndpoints with explicit NO_PROXY/no_proxy settings and prints the curl arguments
+        # and proxy-bypass environment observed by the MCR CDN alias probe.
+        run_alias_noproxy() {
+            local args_file out
+            args_file=$(mktemp)
+            (
+                unset NO_PROXY no_proxy
+                [ "$1" = "<unset>" ] || export NO_PROXY="$1"
+                [ "$2" = "<unset>" ] || export no_proxy="$2"
+                RECORD_ALIAS_ARGS=1 ALIAS_ARGS_FILE="$args_file" run_check AzurePublicCloud >/dev/null
+            )
+            out=$(cat "$args_file")
+            rm -f "$args_file"
+            printf '%s\n' "$out"
+        }
+
+        It 'bypasses the proxy for the MCR CDN alias when NO_PROXY matches the alias'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "mcr-0001.mcr-msedge.net" "<unset>"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'matches domain-suffix and space-delimited NO_PROXY entries against the MCR CDN alias'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "localhost .mcr-msedge.net" "<unset>"
+            The status should be success
+            The output should include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'matches literal wildcard NO_PROXY="*"'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "*" "<unset>"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'does not treat a comma-combined wildcard in NO_PROXY as matching the MCR CDN alias'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "localhost,*" "<unset>"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should not include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'clears NO_PROXY for the MCR CDN alias probe when only mcr.microsoft.com is in NO_PROXY'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "mcr.microsoft.com" "<unset>"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should include '|NO_PROXY=<unset>|no_proxy=<unset>'
+            The output should not include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'does not bypass the proxy for port-qualified or partial-label NO_PROXY entries'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "mcr-0001.mcr-msedge.net:443,msedge.net" "<unset>"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should not include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'gives non-empty lowercase no_proxy precedence over NO_PROXY'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "mcr-0001.mcr-msedge.net" "localhost"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should not include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'falls back to NO_PROXY when lowercase no_proxy is empty, matching libcurl'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "mcr-0001.mcr-msedge.net" ""
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'clears NO_PROXY when lowercase no_proxy is empty and NO_PROXY matches only mcr.microsoft.com'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "mcr.microsoft.com" ""
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should include '|NO_PROXY=<unset>|no_proxy=<unset>'
+            The output should not include '--noproxy mcr.microsoft.com'
         End
     End
 End
