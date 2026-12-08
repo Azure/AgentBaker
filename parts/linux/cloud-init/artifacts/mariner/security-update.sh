@@ -453,11 +453,17 @@ updateSecurityPatch() {
         knead_emit_security_patch_failure_event NodeNameMissing
         return 1
     }
-    agent_pool=$(printf '%s' "${node_json}" | jq -er '.metadata.labels["kubernetes.azure.com/agentpool"] // empty') || {
-        echo "node agent pool label is not set"
-        knead_emit_security_patch_failure_event AgentPoolLabelMissing
+    agent_pool=$(printf '%s' "${node_json}" | jq -r '.metadata.labels["kubernetes.azure.com/agentpool"] // empty') || {
+        echo "failed to read node agent pool label"
+        knead_emit_security_patch_failure_event AgentPoolLabelReadFailed
         return 1
     }
+    if [ -z "${agent_pool}" ]; then
+        # NAP nodes may have no pool name; NAP can't use the SecurityPatch channel, so no profile applies.
+        echo "securityPatch: node agent pool label is missing or empty; no action needed"
+        knead_emit_security_patch_event NoAction "Agent pool label is missing or empty"
+        return 0
+    fi
     agent_pools_type=$(printf '%s' "${component_payload}" | jq -er 'if has("agentPools") then (.agentPools | type) else "missing" end' 2> /dev/null) || {
         echo "securityPatch configuration is invalid"
         knead_emit_security_patch_failure_event ConfigurationInvalid

@@ -182,6 +182,23 @@ Describe 'security-update.sh'
         The output should not include 'kubectl called'
     End
 
+    Describe 'succeeds without action when the node agent pool label is not usable'
+        Parameters
+            'empty' '{"metadata":{"name":"aks-nap-1","labels":{"kubernetes.azure.com/agentpool":""}}}'
+            'absent' '{"metadata":{"name":"aks-nap-1","labels":{}}}'
+        End
+
+        It "does not fail when the label is $1"
+            When call updateSecurityPatch '{"agentPools":{"ap1":{"goldenTimestamp":"20260710T000000Z"}}}' "$2"
+            The status should be success
+            The output should include 'node agent pool label is missing or empty; no action needed'
+            The contents of file "${TEST_EVENT_LOG}/events" should include 'AKS.LivePatching.securityPatch.NoAction|Agent pool label is missing or empty|Informational'
+            The contents of file "${TEST_EVENT_LOG}/events" should not include 'securityPatch.Failed'
+            The output should not include 'apt_get_update_with_opts called'
+            The output should not include 'kubectl called'
+        End
+    End
+
     It 'fails when the selected profile has no golden timestamp'
         When call updateSecurityPatch '{"agentPools":{"ap1":{}}}' "${TEST_NODE_JSON}"
         The status should be failure
