@@ -959,15 +959,16 @@ logs_to_events() {
 # blob GET with a redirect to the regional data endpoint that serves image layers to this node.
 MCR_DATA_DISCOVERY_URL="https://mcr.microsoft.com/v2/oss/kubernetes/pause/blobs/sha256:7b178dc69474dd40a6471673c620079746e086c341b373fa723c09e043a5b911"
 
-# Requests $2 and prints nothing when it is reachable, or "$1: <curl error>" when it is not. Further
-# arguments go to curl. Any HTTP response counts as reachable: this detects network blocking, not
-# service health.
+# Requests $2 and prints nothing when it is reachable, or "$1: curl exit <rc>" when it is not.
+# Further arguments go to curl. Any HTTP response counts as reachable: this detects network
+# blocking, not service health. Raw curl stderr is discarded so malformed proxy URLs cannot leak
+# credentials and multi-KB TLS errors cannot truncate WALinuxAgent's event message JSON.
 probeEgressEndpoint() {
-    local label=$1 url=$2 output
+    local label=$1 url=$2 rc=0
     shift 2
-    if ! output=$(curl -sS -I -m 5 --proxy-insecure "$@" "$url" 2>&1 >/dev/null); then
-        output=$(printf '%s' "$output" | tr '\r\n' '  ' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')
-        printf '%s: %s\n' "$label" "$output"
+    curl -sS -I -m 5 "$@" "$url" >/dev/null 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        printf '%s: curl exit %d\n' "$label" "$rc"
     fi
 }
 
@@ -982,7 +983,7 @@ probeMcrDataEndpoint() {
     result=$(
         set +x
         local meta="" rc=0 http_code="" redirect_url="" host="" label=""
-        meta=$(curl -sS -m 5 --proxy-insecure -o /dev/null -w '%{http_code}|%{redirect_url}' "$MCR_DATA_DISCOVERY_URL" 2>/dev/null) || rc=$?
+        meta=$(curl -sS -m 5 -o /dev/null -w '%{http_code}|%{redirect_url}' "$MCR_DATA_DISCOVERY_URL" 2>/dev/null) || rc=$?
         if [ "$rc" -ne 0 ]; then
             printf 'incomplete|curl exit %d\n' "$rc"
             exit 0
@@ -1025,16 +1026,18 @@ probeMcrDataEndpoint() {
 
 # Returns 0 when $1 (a DNS hostname) matches an entry in $no_proxy or $NO_PROXY using libcurl's
 # hostname-bypass semantics (non-empty lowercase no_proxy takes precedence over NO_PROXY, literal
-# "*" matches all hosts, comma or space delimiters, exact host or leading-dot/domain suffix; curl
-# does not parse :port suffixes in NO_PROXY).
+# "*" matches all hosts, comma delimiters with surrounding horizontal whitespace trimmed, exact host
+# or leading-dot/domain suffix; curl does not parse :port suffixes in NO_PROXY).
 hostMatchesNoProxy() {
     local host=${1,,} no_proxy_list="${no_proxy:-${NO_PROXY:-}}" entry
     local -a entries
     host=${host%.}
     [ -n "$no_proxy_list" ] || return 1
     [ "$no_proxy_list" != "*" ] || return 0
-    IFS=$', \t' read -r -a entries <<< "$no_proxy_list"
+    IFS=',' read -r -a entries <<< "$no_proxy_list"
     for entry in "${entries[@]}"; do
+        entry=${entry#"${entry%%[![:blank:]]*}"}
+        entry=${entry%"${entry##*[![:blank:]]}"}
         [ -n "$entry" ] || continue
         entry=${entry,,}
         entry=${entry#.}

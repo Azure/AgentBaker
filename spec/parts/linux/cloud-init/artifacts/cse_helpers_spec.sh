@@ -1099,7 +1099,10 @@ EOF
             if [ "${RECORD_ALIAS_ARGS:-}" = "1" ] && [ "$host" = "mcr-0001.mcr-msedge.net" ]; then
                 printf 'args=%s|NO_PROXY=%s|no_proxy=%s\n' "$*" "${NO_PROXY-<unset>}" "${no_proxy-<unset>}" > "${ALIAS_ARGS_FILE}"
             fi
-            case " ${FAIL_HOSTS:-} " in *" ${host} "*) printf '%s\n' "${CURL_ERR:-curl: (28) Connection timed out}" >&2; return 28 ;; esac
+            if [ -n "${ALL_CURL_ARGS_FILE:-}" ]; then
+                printf '%s\n' "$*" >> "${ALL_CURL_ARGS_FILE}"
+            fi
+            case " ${FAIL_HOSTS:-} " in *" ${host} "*) printf '%s\n' "${CURL_ERR:-curl: (28) Connection timed out}" >&2; return "${CURL_EXIT:-28}" ;; esac
             case "$*" in *redirect_url*) printf '%s|%s' "${MCR_DISCOVERY_CODE:-307}" "${MCR_DISCOVERY_REDIRECT-https://eastus.data.mcr.microsoft.com/blob?sig=SECRET}" ;; esac
             return 0
         }
@@ -1127,10 +1130,8 @@ EOF
             FAIL_HOSTS="eastus.data.mcr.microsoft.com"
             # Trace with set -x, but in a subshell so tracing cannot leak into ShellSpec and hang it.
             When call eval '( set -x; run_check AzurePublicCloud )'
-            # Under kcov, its PS4 markers can land in the captured curl error, so match the parts that matter.
             The output should include '"level":"Error"'
-            The output should include '"Blocked":["https://eastus.data.mcr.microsoft.com: '
-            The output should include 'curl: (28) Connection timed out'
+            The output should include '"Blocked":["https://eastus.data.mcr.microsoft.com: curl exit 28"]'
             The output should not include 'SECRET'
             The output should not include 'sig='
             The stderr should not include 'SECRET'
@@ -1149,16 +1150,47 @@ EOF
             When call run_check AzurePublicCloud
             The status should be success
             The output should include '"level":"Error"'
-            The output should include '"Blocked":["https://mcr-0001.mcr-msedge.net: curl: (28) Connection timed out"]'
+            The output should include '"Blocked":["https://mcr-0001.mcr-msedge.net: curl exit 28"]'
         End
 
-        It 'collapses multiline curl diagnostics into one Blocked entry'
+        It 'does not leak proxy credentials from curl stderr on failure'
             FAIL_HOSTS="mcr.microsoft.com"
+            CURL_EXIT=5
+            CURL_ERR="curl: (5) Could not resolve proxy: http://proxyuser:SuperSecretProxyPass@bad-proxy:8080"
+            When call run_check AzurePublicCloud
+            The status should be success
+            The output should include '"level":"Error"'
+            The output should include '"Blocked":["https://mcr.microsoft.com: curl exit 5"]'
+            The output should not include 'SuperSecretProxyPass'
+            The output should not include 'proxyuser'
+            The stderr should not include 'SuperSecretProxyPass'
+        End
+
+        It 'records a single bounded exit code entry for multiline TLS diagnostics'
+            FAIL_HOSTS="mcr.microsoft.com"
+            CURL_EXIT=60
             CURL_ERR=$'curl: (60) SSL certificate problem: unable to get local issuer certificate\nMore details here: https://curl.se/docs/sslcerts.html\n\ncurl failed to verify the legitimacy of the server.'
             When call run_check AzurePublicCloud
             The status should be success
             The output should include '"level":"Error"'
-            The output should include '"Blocked":["https://mcr.microsoft.com: curl: (60) SSL certificate problem: unable to get local issuer certificate More details here: https://curl.se/docs/sslcerts.html curl failed to verify the legitimacy of the server."]'
+            The output should include '"Blocked":["https://mcr.microsoft.com: curl exit 60"]'
+            The output should not include 'unable to get local issuer certificate'
+        End
+
+        It 'does not pass --proxy-insecure to curl'
+            run_check_recording_args() {
+                local args_file args_out
+                args_file=$(mktemp)
+                ALL_CURL_ARGS_FILE="$args_file" run_check AzurePublicCloud >/dev/null
+                args_out=$(cat "$args_file")
+                rm -f "$args_file"
+                printf '%s\n' "$args_out"
+            }
+            FAIL_HOSTS=""
+            When call run_check_recording_args
+            The status should be success
+            The output should include 'https://mcr.microsoft.com'
+            The output should not include '--proxy-insecure'
         End
 
         It 'probes mcr.azure.cn in Azure China cloud'
@@ -1167,7 +1199,7 @@ EOF
             The status should be success
             The output should include '"level":"Error"'
             The output should include '"https://mcr.azure.cn","https://mcr.azk8s.cn"'
-            The output should include '"Blocked":["https://mcr.azure.cn: curl: (28) Connection timed out"]'
+            The output should include '"Blocked":["https://mcr.azure.cn: curl exit 28"]'
         End
 
         It 'records MCR data discovery as incomplete when a proxy rejects the blob request without a redirect'
@@ -1255,11 +1287,20 @@ EOF
             The output should include '--noproxy mcr.microsoft.com'
         End
 
-        It 'matches domain-suffix and space-delimited NO_PROXY entries against the MCR CDN alias'
+        It 'matches comma-delimited domain-suffix NO_PROXY entries with surrounding horizontal whitespace against the MCR CDN alias'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy $'localhost,\t.mcr-msedge.net \t, example.com' "<unset>"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'does not treat space-delimited NO_PROXY entries without commas as matching the MCR CDN alias'
             FAIL_HOSTS=""
             When call run_alias_noproxy "localhost .mcr-msedge.net" "<unset>"
             The status should be success
-            The output should include '--noproxy mcr.microsoft.com'
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should not include '--noproxy mcr.microsoft.com'
         End
 
         It 'matches literal wildcard NO_PROXY="*"'
