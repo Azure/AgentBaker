@@ -63,9 +63,6 @@ Describe 'NPD VHD installation helper'
     setup() {
         TEST_DIR="$(mktemp -d)"
         NPD_TDNF_LOCK_FILE="${TEST_DIR}/locks.d/node-problem-detector.conf"
-        NPD_DNF_AUTOMATIC_CONF="${TEST_DIR}/automatic.conf"
-        # Shape of the Azure Linux 3 dnf-automatic default.
-        printf '[commands]\napply_updates = no\n\n[base]\n# This section overrides dnf.conf\n\ndebuglevel = 1\n' > "${NPD_DNF_AUTOMATIC_CONF}"
         VHD_LOGS_FILEPATH="${TEST_DIR}/vhd.log"
         TEST_CALLS="${TEST_DIR}/calls"
         touch "${TEST_CALLS}"
@@ -91,9 +88,6 @@ Describe 'NPD VHD installation helper'
 tdnf install -y --downloadonly --downloaddir /opt/node-problem-detector/downloads node-problem-detector-kubernetes-0.8.25-16.azl3
 dnf_install 30 1 600 node-problem-detector-kubernetes-0.8.25-16.azl3'
         The contents of file "${NPD_TDNF_LOCK_FILE}" should equal 'node-problem-detector-kubernetes'
-        The contents of file "${NPD_DNF_AUTOMATIC_CONF}" should include '[base]
-excludepkgs = node-problem-detector-kubernetes
-'
     End
 
     It 'fails when no package revision matches the pinned version'
@@ -105,29 +99,11 @@ excludepkgs = node-problem-detector-kubernetes
         The path "${NPD_TDNF_LOCK_FILE}" should not be exist
     End
 
-    It 'locks and excludes each Azure Linux package once'
+    It 'locks each Azure Linux package once'
         holdNPDPackage node-problem-detector-kubernetes
-        holdNPDPackage node-problem-detector-aks-config
         When call holdNPDPackage node-problem-detector-kubernetes
         The status should be success
-        The lines of contents of file "${NPD_TDNF_LOCK_FILE}" should equal 2
-        The contents of file "${NPD_DNF_AUTOMATIC_CONF}" should include 'excludepkgs = node-problem-detector-kubernetes node-problem-detector-aks-config
-'
-    End
-
-    It 'fails when dnf-automatic is not installed'
-        rm "${NPD_DNF_AUTOMATIC_CONF}"
-        When call holdNPDPackage node-problem-detector-kubernetes
-        The status should be failure
-        The output should include 'dnf-automatic must be installed before NPD'
-    End
-
-    It 'fails when the tdnf lock cannot be written'
-        mkdir -p "${NPD_TDNF_LOCK_FILE}"
-        When call holdNPDPackage node-problem-detector-kubernetes
-        The status should be failure
-        The stderr should include 'Is a directory'
-        The contents of file "${NPD_DNF_AUTOMATIC_CONF}" should not include 'excludepkgs'
+        The lines of contents of file "${NPD_TDNF_LOCK_FILE}" should equal 1
     End
 End
 

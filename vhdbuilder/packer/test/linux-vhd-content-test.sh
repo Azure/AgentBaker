@@ -2731,7 +2731,6 @@ testNodeProblemDetector() {
       version="$(rpm -q --qf '%{VERSION}-%{RELEASE}' "${npd_package}")" || err "$test" "Missing ${npd_package} package"
       package="/opt/node-problem-detector/downloads/${npd_package}-${version}.$(uname -m).rpm"
       grep -qsx "${npd_package}" /etc/tdnf/locks.d/node-problem-detector.conf || err "$test" "Missing tdnf lock for ${npd_package}"
-      grep -Eqs "^excludepkgs[[:space:]]*=(.*[[:space:]])?${npd_package}([[:space:]]|\$)" /etc/dnf/automatic.conf || err "$test" "Missing dnf-automatic exclude for ${npd_package}"
     fi
     [ -f "${package}" ] || err "$test" "Missing NPD recovery package ${package}"
   done
@@ -2776,6 +2775,24 @@ testKMPP() {
   fi
   grep -qsx kmpp-containers /etc/tdnf/locks.d/kmpp.conf || err "$test" "Missing tdnf lock for kmpp-containers"
 
+  echo "$test:Finish"
+}
+
+# dnf-automatic ignores tdnf locks, so every tdnf-locked package must also be excluded there.
+testTdnfLocksExcludedFromDNFAutomatic() {
+  local test="testTdnfLocksExcludedFromDNFAutomatic" os_sku="$1" excluded package
+  case "${os_sku}" in
+    CBLMariner|AzureLinux) ;;
+    *) return 0 ;;
+  esac
+  echo "$test:Start"
+  excluded="$(sed -n 's/^excludepkgs[[:space:]]*=[[:space:]]*//p' /etc/dnf/automatic.conf)"
+  sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' /etc/tdnf/locks.d/*.conf 2>/dev/null | while IFS= read -r package; do
+    case " ${excluded} " in
+      *" ${package} "*) ;;
+      *) err "$test" "tdnf-locked package ${package} is not excluded from dnf-automatic" ;;
+    esac
+  done
   echo "$test:Finish"
 }
 
@@ -3125,6 +3142,7 @@ testNetworkdRecoveryArtifacts
 testNodeExporter $OS_SKU
 testNodeProblemDetector $OS_SKU $OS_VERSION
 testKMPP
+testTdnfLocksExcludedFromDNFAutomatic $OS_SKU
 testAKSNodeControllerBinary
 testAKSNodeControllerVersion
 testAKSNodeControllerService

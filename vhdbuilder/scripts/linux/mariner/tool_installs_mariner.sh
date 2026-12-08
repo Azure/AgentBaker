@@ -108,6 +108,21 @@ disableDNFAutomatic() {
     systemctl mask dnf-automatic-install.timer || exit 1
 }
 
+# dnf-automatic, which CSE enables for nodeOSUpgradeChannel=Unmanaged, runs dnf and ignores tdnf locks. Exclude every
+# tdnf-locked package so it only moves what security patching may move; holding a package with a tdnf lock is enough
+# to keep it out of both. [base] overrides dnf.conf for dnf-automatic only, so dnf, tdnf and the LPC rpm transaction
+# are unaffected. Runs once at VHD build after all packages are installed, so a lock added later on the node isn't seen.
+excludeTdnfLockedPackagesFromDNFAutomatic() {
+    local lines locked
+    [ -d /etc/tdnf/locks.d ] || return 0
+    lines="$(sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' /etc/tdnf/locks.d/*.conf)" || return 1
+    [ -n "${lines}" ] || return 0
+    locked="$(printf '%s\n' ${lines} | sort -u | tr '\n' ' ')"
+    sed -i '/^excludepkgs[[:space:]]*=/d' /etc/dnf/automatic.conf || return 1
+    sed -i "/^\[base\]/a excludepkgs = ${locked% }" /etc/dnf/automatic.conf || return 1
+    grep -qx "excludepkgs = ${locked% }" /etc/dnf/automatic.conf
+}
+
 disableTimesyncd() {
     # Disable and Mask timesyncd to prevent it from interfering with chronyd's work
     systemctl stop systemd-timesyncd || exit 1
