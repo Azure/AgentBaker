@@ -1096,7 +1096,7 @@ EOF
             for arg in "$@"; do
                 case $arg in *:443:mcr-0001.mcr-msedge.net:443) host=mcr-0001.mcr-msedge.net ;; esac
             done
-            case " ${FAIL_HOSTS:-} " in *" ${host} "*) echo "curl: (28) Connection timed out" >&2; return 28 ;; esac
+            case " ${FAIL_HOSTS:-} " in *" ${host} "*) printf '%s\n' "${CURL_ERR:-curl: (28) Connection timed out}" >&2; return 28 ;; esac
             case "$*" in *redirect_url*) printf '%s' "https://eastus.data.mcr.microsoft.com/blob?sig=SECRET" ;; esac
             return 0
         }
@@ -1146,6 +1146,15 @@ EOF
             The status should be success
             The output should include '"level":"Error"'
             The output should include '"Blocked":["https://mcr-0001.mcr-msedge.net: curl: (28) Connection timed out"]'
+        End
+
+        It 'collapses multiline curl diagnostics into one Blocked entry'
+            FAIL_HOSTS="mcr.microsoft.com"
+            CURL_ERR=$'curl: (60) SSL certificate problem: unable to get local issuer certificate\nMore details here: https://curl.se/docs/sslcerts.html\n\ncurl failed to verify the legitimacy of the server.'
+            When call run_check AzurePublicCloud
+            The status should be success
+            The output should include '"level":"Error"'
+            The output should include '"Blocked":["https://mcr.microsoft.com: curl: (60) SSL certificate problem: unable to get local issuer certificate More details here: https://curl.se/docs/sslcerts.html curl failed to verify the legitimacy of the server."]'
         End
     End
 End

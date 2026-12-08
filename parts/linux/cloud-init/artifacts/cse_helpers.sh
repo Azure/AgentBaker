@@ -965,7 +965,10 @@ MCR_DATA_DISCOVERY_URL="https://mcr.microsoft.com/v2/oss/kubernetes/pause/blobs/
 probeEgressEndpoint() {
     local label=$1 url=$2 output
     shift 2
-    output=$(curl -sS -I -m 5 --proxy-insecure "$@" "$url" 2>&1 >/dev/null) || echo "${label}: ${output}"
+    if ! output=$(curl -sS -I -m 5 --proxy-insecure "$@" "$url" 2>&1 >/dev/null); then
+        output=$(printf '%s' "$output" | tr '\r\n' '  ' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')
+        printf '%s: %s\n' "$label" "$output"
+    fi
 }
 
 # Probes the regional *.data.mcr.microsoft.com endpoint this node is redirected to. Only the host
