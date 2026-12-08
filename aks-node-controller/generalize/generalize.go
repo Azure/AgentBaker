@@ -86,6 +86,7 @@ func (g *Generalizer) steps() []generalizeStep {
 		{name: "ResetACLFirstBoot", run: g.resetACLFirstBoot},
 		{name: "DeprovisionAgent", imageOnly: true, run: g.deprovisionAgent},
 		{name: "InstallPinnedAgent", imageOnly: true, run: g.installPinnedWALinuxAgent},
+		{name: "SanitizeLogs", imageOnly: true, run: g.sanitizeLogs},
 		{name: "Sync", run: func(context.Context, map[string]string) error { syncFilesystems(); return nil }},
 	}
 }

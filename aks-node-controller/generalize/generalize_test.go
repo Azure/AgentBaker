@@ -76,11 +76,26 @@ func TestGeneralize(t *testing.T) {
 		writeUnderRoot(t, root, "/etc/machine-id", "id\n")
 		artifact := writeUnderRoot(t, root, buildArtifactPaths[0], "key")
 		anchor := writeUnderRoot(t, root, "/boot/loader/credentials/nvpcr-anchor.abc.cred", "cred")
+		logs := []string{
+			"/var/log/secure",
+			"/var/log/secure.1",
+			"/var/log/auth.log.2.gz",
+			"/var/log/wtmp",
+			"/var/log/journal/build-machine/system.journal",
+		}
+		for _, path := range logs {
+			writeUnderRoot(t, root, path, "node logs")
+		}
 
 		require.NoError(t, g.Run(context.Background()))
 		assert.Empty(t, cmds)
 		assert.FileExists(t, artifact)
 		assert.FileExists(t, anchor)
+		for _, path := range logs {
+			content, err := os.ReadFile(filepath.Join(root, path))
+			require.NoError(t, err)
+			assert.Equal(t, "node logs", string(content))
+		}
 	})
 
 	t.Run("does not touch boot state on non-ACL", func(t *testing.T) {
@@ -173,6 +188,8 @@ type imageModeFixture struct {
 	deprovisionOutput string
 	// keepAgentState makes the fake waagent leave /var/lib/waagent unchanged.
 	keepAgentState bool
+	// syslogUnits is the output of systemctl list-unit-files.
+	syslogUnits string
 }
 
 func newImageModeFixture(t *testing.T, osRelease string) *imageModeFixture {
@@ -184,6 +201,10 @@ func newImageModeFixture(t *testing.T, osRelease string) *imageModeFixture {
 		f.cmds = append(f.cmds, joined)
 		if f.failCmd != "" && strings.HasPrefix(joined, f.failCmd) {
 			return errors.New("exit status 1")
+		}
+		if strings.HasPrefix(joined, "systemctl list-unit-files ") {
+			_, err := io.WriteString(cmd.Stdout, f.syslogUnits)
+			return err
 		}
 		if filepath.Base(cmd.Path) == "waagent" {
 			if !f.keepAgentState {
@@ -210,6 +231,7 @@ func newImageModeFixture(t *testing.T, osRelease string) *imageModeFixture {
 func TestGeneralizeImage(t *testing.T) {
 	t.Run("runs all steps in order", func(t *testing.T) {
 		f := newImageModeFixture(t, "ID=ubuntu\n")
+		f.syslogUnits = "rsyslog.service enabled enabled\nsyslog.socket static -\n"
 		for _, p := range buildArtifactPaths {
 			writeUnderRoot(t, f.root, p, "x")
 		}
@@ -217,6 +239,17 @@ func TestGeneralizeImage(t *testing.T) {
 			writeUnderRoot(t, f.root, p, "x")
 		}
 		staleAgent := writeUnderRoot(t, f.root, "/var/lib/waagent/WALinuxAgent-2.9.0/bin", "x")
+		authLog := writeUnderRoot(t, f.root, "/var/log/secure", "build login")
+		journal := writeUnderRoot(t, f.root, "/var/log/journal/build-machine/system.journal", "build login")
+		run := f.g.execCmd
+		f.g.execCmd = func(cmd *exec.Cmd) error {
+			if strings.Join(cmd.Args, " ") == "systemctl stop walinuxagent.service waagent.service" {
+				// Agent installation happens after deprovision; its late writes must also be removed.
+				require.NoError(t, os.WriteFile(authLog, []byte("late login"), 0o600))
+				require.NoError(t, os.WriteFile(journal, []byte("late login"), 0o600))
+			}
+			return run(cmd)
+		}
 
 		require.NoError(t, f.g.Run(context.Background()))
 
@@ -228,7 +261,15 @@ func TestGeneralizeImage(t *testing.T) {
 			"systemctl stop walinuxagent.service waagent.service azure-walinuxagent-logcollector.slice azure-vmextensions.slice",
 			"waagent -force -deprovision+user",
 			"systemctl stop walinuxagent.service waagent.service",
+			"systemctl list-unit-files --no-legend --no-pager rsyslog.service syslog-ng.service syslog.socket",
+			"systemctl mask --runtime --now rsyslog.service syslog.socket",
+			"journalctl --relinquish-var",
+			"mount --bind /dev/null " + authLog,
 		}, f.cmds)
+		content, err := os.ReadFile(authLog)
+		require.NoError(t, err)
+		assert.Empty(t, content)
+		assert.NoDirExists(t, filepath.Dir(journal))
 		for _, p := range append(append([]string{}, buildArtifactPaths...), nodeStatePaths...) {
 			assert.NoFileExists(t, filepath.Join(f.root, p))
 		}
@@ -321,6 +362,177 @@ func TestGeneralizeImage(t *testing.T) {
 		assert.Error(t, f.g.Run(context.Background()))
 		assert.Empty(t, f.cmds, "a failed download must stop the build before any change")
 		assert.NoFileExists(t, filepath.Join(f.root, "/opt/azure/vhd-install.complete"))
+	})
+
+	t.Run("fails image capture when log sanitization fails", func(t *testing.T) {
+		f := newImageModeFixture(t, "ID=ubuntu\n")
+		f.failCmd = "journalctl"
+
+		assert.ErrorContains(t, f.g.Run(context.Background()), "generalize step SanitizeLogs")
+	})
+}
+
+func TestSanitizeLogs(t *testing.T) {
+	t.Run("empties active logs and removes rotations without touching unrelated files", func(t *testing.T) {
+		f := newImageModeFixture(t, "ID=azurelinux\n")
+		f.syslogUnits = "syslog-ng.service enabled enabled\n"
+		logs := make(map[string]os.FileInfo)
+		for _, name := range []string{"secure", "messages", "auth.log", "syslog", "wtmp", "btmp", "lastlog"} {
+			for _, suffix := range []string{"", ".1", ".2.gz", "-20261113"} {
+				path := writeUnderRoot(t, f.root, "/var/log/"+name+suffix, "build login")
+				require.NoError(t, os.Chmod(path, 0o640))
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				logs[path] = info
+			}
+		}
+		kept := []string{
+			writeUnderRoot(t, f.root, "/var/log/waagent.log", "keep"),
+			writeUnderRoot(t, f.root, "/opt/azure/vhd-install.complete", "keep"),
+			writeUnderRoot(t, f.root, "/var/log/messages-dir/child", "keep"),
+			writeUnderRoot(t, f.root, "/run/log/journal/build-machine/system.journal", "keep"),
+			writeUnderRoot(t, f.root, "/outside-log", "keep"),
+		}
+		link := filepath.Join(f.root, "/var/log/secure.link")
+		require.NoError(t, os.Symlink(kept[len(kept)-1], link))
+		for _, name := range []string{"system.journal", "system@old.journal", "user-1000.journal~"} {
+			writeUnderRoot(t, f.root, "/var/log/journal/build-machine/"+name, "build login")
+		}
+		journalDir := filepath.Join(f.root, "/var/log/journal")
+		beforeJournal, statErr := os.Stat(journalDir)
+		require.NoError(t, statErr)
+		run := f.g.execCmd
+		f.g.execCmd = func(cmd *exec.Cmd) error {
+			joined := strings.Join(cmd.Args, " ")
+			switch {
+			case joined == "systemctl mask --runtime --now syslog-ng.service":
+				for path := range logs {
+					content, err := os.ReadFile(path)
+					require.NoError(t, err)
+					assert.Equal(t, "build login", string(content), "stop writers before truncation")
+				}
+			case joined == "journalctl --relinquish-var":
+				assert.FileExists(t, filepath.Join(journalDir, "build-machine/system.journal"))
+			case strings.HasPrefix(joined, "mount --bind /dev/null "):
+				content, err := os.ReadFile(cmd.Args[len(cmd.Args)-1])
+				require.NoError(t, err)
+				assert.Empty(t, content, "empty the disk file before covering it")
+			}
+			return run(cmd)
+		}
+
+		require.NoError(t, f.g.sanitizeLogs(context.Background(), nil))
+
+		assert.Contains(t, f.cmds, "systemctl mask --runtime --now syslog-ng.service")
+		for path, before := range logs {
+			if strings.HasSuffix(path, ".1") || strings.HasSuffix(path, ".2.gz") || strings.HasSuffix(path, "-20261113") {
+				assert.NoFileExists(t, path)
+				continue
+			}
+			after, err := os.Stat(path)
+			require.NoError(t, err)
+			assert.Zero(t, after.Size(), path)
+			assert.True(t, os.SameFile(before, after), path)
+			assert.Equal(t, before.Mode(), after.Mode(), path)
+			assert.Equal(t, fileUID(before), fileUID(after), path)
+			assert.Contains(t, f.cmds, "mount --bind /dev/null "+path)
+		}
+		for _, path := range kept {
+			content, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, "keep", string(content))
+		}
+		target, err := os.Readlink(link)
+		require.NoError(t, err)
+		assert.Equal(t, kept[len(kept)-1], target)
+		entries, err := os.ReadDir(journalDir)
+		require.NoError(t, err)
+		assert.Empty(t, entries)
+		afterJournal, err := os.Stat(journalDir)
+		require.NoError(t, err)
+		assert.True(t, os.SameFile(beforeJournal, afterJournal))
+		assert.Equal(t, beforeJournal.Mode(), afterJournal.Mode())
+		assert.Len(t, f.cmds, 10, "discovery, runtime mask, journal switch, and seven active log mounts")
+	})
+
+	t.Run("tolerates journal-only images and missing log paths", func(t *testing.T) {
+		f := newImageModeFixture(t, "ID=flatcar\n")
+
+		require.NoError(t, f.g.sanitizeLogs(context.Background(), nil))
+
+		assert.Equal(t, []string{
+			"systemctl list-unit-files --no-legend --no-pager rsyslog.service syslog-ng.service syslog.socket",
+			"journalctl --relinquish-var",
+		}, f.cmds)
+		assert.NoDirExists(t, filepath.Join(f.root, "/var/log"))
+	})
+
+	t.Run("does not follow a journal directory symlink", func(t *testing.T) {
+		f := newImageModeFixture(t, "ID=ubuntu\n")
+		kept := writeUnderRoot(t, f.root, "/outside-journal/system.journal", "keep")
+		require.NoError(t, os.MkdirAll(filepath.Join(f.root, "/var/log"), 0o755))
+		require.NoError(t, os.Symlink(filepath.Dir(kept), filepath.Join(f.root, "/var/log/journal")))
+
+		assert.ErrorContains(t, f.g.sanitizeLogs(context.Background(), nil), "is not a directory")
+		content, err := os.ReadFile(kept)
+		require.NoError(t, err)
+		assert.Equal(t, "keep", string(content))
+	})
+
+	for _, command := range []string{"systemctl list-unit-files", "systemctl mask", "journalctl", "mount"} {
+		t.Run("fails closed on "+command+" failure", func(t *testing.T) {
+			f := newImageModeFixture(t, "ID=ubuntu\n")
+			f.syslogUnits = "rsyslog.service enabled enabled\n"
+			f.failCmd = command
+			log := writeUnderRoot(t, f.root, "/var/log/secure", "build login")
+
+			assert.Error(t, f.g.sanitizeLogs(context.Background(), nil))
+			assert.True(t, strings.HasPrefix(f.cmds[len(f.cmds)-1], command))
+			if command != "mount" {
+				content, err := os.ReadFile(log)
+				require.NoError(t, err)
+				assert.Equal(t, "build login", string(content))
+			}
+		})
+	}
+
+	t.Run("fails closed when a log cannot be truncated", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses file permissions")
+		}
+		f := newImageModeFixture(t, "ID=azurelinux\n")
+		log := writeUnderRoot(t, f.root, "/var/log/secure", "build login")
+		require.NoError(t, os.Chmod(log, 0o400))
+
+		assert.ErrorContains(t, f.g.sanitizeLogs(context.Background(), nil), "truncate log")
+		assert.NotContains(t, f.cmds, "mount --bind /dev/null "+log)
+	})
+
+	t.Run("fails closed when the log directory cannot be read", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses directory permissions")
+		}
+		f := newImageModeFixture(t, "ID=azurelinux\n")
+		log := writeUnderRoot(t, f.root, "/var/log/secure", "build login")
+		dir := filepath.Dir(log)
+		require.NoError(t, os.Chmod(dir, 0o300))
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+		assert.ErrorContains(t, f.g.sanitizeLogs(context.Background(), nil), "read log directory")
+	})
+
+	t.Run("fails closed when a rotated log cannot be removed", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses directory permissions")
+		}
+		f := newImageModeFixture(t, "ID=azurelinux\n")
+		log := writeUnderRoot(t, f.root, "/var/log/secure.1", "build login")
+		dir := filepath.Dir(log)
+		require.NoError(t, os.Chmod(dir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+		assert.ErrorContains(t, f.g.sanitizeLogs(context.Background(), nil), "remove rotated log")
+		assert.FileExists(t, log)
 	})
 }
 
