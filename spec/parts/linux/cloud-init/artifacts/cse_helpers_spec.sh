@@ -1097,7 +1097,7 @@ EOF
                 case $arg in *:443:mcr-0001.mcr-msedge.net:443) host=mcr-0001.mcr-msedge.net ;; esac
             done
             case " ${FAIL_HOSTS:-} " in *" ${host} "*) printf '%s\n' "${CURL_ERR:-curl: (28) Connection timed out}" >&2; return 28 ;; esac
-            case "$*" in *redirect_url*) printf '%s' "https://eastus.data.mcr.microsoft.com/blob?sig=SECRET" ;; esac
+            case "$*" in *redirect_url*) printf '%s|%s' "${MCR_DISCOVERY_CODE:-307}" "${MCR_DISCOVERY_REDIRECT-https://eastus.data.mcr.microsoft.com/blob?sig=SECRET}" ;; esac
             return 0
         }
         # Runs the check for the given cloud against a sandboxed events directory, then prints its event.
@@ -1116,7 +1116,8 @@ EOF
             The status should be success
             The output should include '"level":"Informational","task":"AKS.CSE.egressCheck"'
             The output should include '"https://mcr-0001.mcr-msedge.net","https://mcr.microsoft.com"'
-            The output should include '"Blocked":[],"Skipped":false'
+            The output should include '"https://eastus.data.mcr.microsoft.com"'
+            The output should include '"Blocked":[],"Skipped":false,"Incomplete":[]'
         End
 
         It 'records a blocked MCR data endpoint by host only, without tracing the signed query'
@@ -1164,6 +1165,67 @@ EOF
             The output should include '"level":"Error"'
             The output should include '"https://mcr.azure.cn","https://mcr.azk8s.cn"'
             The output should include '"Blocked":["https://mcr.azure.cn: curl: (28) Connection timed out"]'
+        End
+
+        It 'records MCR data discovery as incomplete when a proxy rejects the blob request without a redirect'
+            FAIL_HOSTS=""
+            MCR_DISCOVERY_CODE="403"
+            MCR_DISCOVERY_REDIRECT=""
+            When call run_check AzurePublicCloud
+            The status should be success
+            The output should include '"level":"Informational"'
+            The output should include '"Blocked":[],"Skipped":false'
+            The output should include '"Incomplete":["https://*.data.mcr.microsoft.com: HTTP 403 without https redirect"]'
+            The output should not include 'eastus.data.mcr.microsoft.com'
+        End
+
+        It 'records MCR data discovery as incomplete when curl fails or returns a non-HTTP status'
+            FAIL_HOSTS="mcr.microsoft.com"
+            When call run_check AzurePublicCloud
+            The status should be success
+            The output should include '"level":"Error"'
+            The output should include '"Incomplete":["https://*.data.mcr.microsoft.com: curl exit 28"]'
+        End
+
+        It 'records MCR data discovery as incomplete without leaking query secrets on non-HTTPS, unexpected, or invalid redirects'
+            FAIL_HOSTS=""
+            MCR_DISCOVERY_CODE="invalid"
+            MCR_DISCOVERY_REDIRECT="http://eastus.data.mcr.microsoft.com/blob?sig=SECRET"
+            When call eval '( set -x; run_check AzurePublicCloud )'
+            The status should be success
+            The output should include '"Incomplete":["https://*.data.mcr.microsoft.com: no https redirect"]'
+            The output should not include 'SECRET'
+            The output should not include 'sig='
+            The stderr should not include 'SECRET'
+            The stderr should not include 'sig='
+        End
+
+        It 'records unexpected MCR redirect hosts as incomplete without leaking query secrets'
+            FAIL_HOSTS=""
+            MCR_DISCOVERY_CODE="307"
+            MCR_DISCOVERY_REDIRECT="https://proxy.example.com/login?sig=SECRET"
+            When call eval '( set -x; run_check AzurePublicCloud )'
+            The status should be success
+            The output should include '"Incomplete":["https://*.data.mcr.microsoft.com: unexpected redirect host"]'
+            The output should not include 'proxy.example.com'
+            The output should not include 'SECRET'
+            The output should not include 'sig='
+            The stderr should not include 'SECRET'
+            The stderr should not include 'sig='
+        End
+
+        It 'records invalid MCR regional labels as incomplete without leaking query secrets'
+            FAIL_HOSTS=""
+            MCR_DISCOVERY_CODE="307"
+            MCR_DISCOVERY_REDIRECT="https://bad_host.data.mcr.microsoft.com/blob?sig=SECRET"
+            When call eval '( set -x; run_check AzurePublicCloud )'
+            The status should be success
+            The output should include '"Incomplete":["https://*.data.mcr.microsoft.com: invalid redirect host"]'
+            The output should not include 'bad_host.data.mcr.microsoft.com'
+            The output should not include 'SECRET'
+            The output should not include 'sig='
+            The stderr should not include 'SECRET'
+            The stderr should not include 'sig='
         End
     End
 End

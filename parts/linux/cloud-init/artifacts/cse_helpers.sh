@@ -972,31 +972,55 @@ probeEgressEndpoint() {
 }
 
 # Probes the regional *.data.mcr.microsoft.com endpoint this node is redirected to. Only the host
-# is kept, because the redirect carries a signed URL that must not reach telemetry. Discovery
-# failures, including a blocked mcr.microsoft.com, stay silent: the root probe reports those.
-# Provisioning scripts that source these helpers can run under set -x (cse_main.sh does), and traced
-# assignments would write the signed redirect to stderr. The capture runs in a subshell with xtrace off
-# and returns only the host.
+# is kept, because the redirect carries a signed URL that must not reach telemetry. Writes the
+# discovered URL to $1 when probed, or a discovery-incomplete reason to $2 when no valid regional
+# redirect is returned. Provisioning scripts that source these helpers can run under set -x
+# (cse_main.sh does), and traced assignments would write the signed redirect to stderr. The capture
+# runs in a subshell with xtrace off and returns only the sanitized host or status.
 probeMcrDataEndpoint() {
-    local host
-    host=$(
+    local checked_file=$1 incomplete_file=$2 result status detail
+    result=$(
         set +x
-        local redirect_url
-        redirect_url=$(curl -sS -m 5 --proxy-insecure -o /dev/null -w '%{redirect_url}' "$MCR_DATA_DISCOVERY_URL" 2>/dev/null) || exit 0
+        local meta="" rc=0 http_code="" redirect_url="" host="" label=""
+        meta=$(curl -sS -m 5 --proxy-insecure -o /dev/null -w '%{http_code}|%{redirect_url}' "$MCR_DATA_DISCOVERY_URL" 2>/dev/null) || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            printf 'incomplete|curl exit %d\n' "$rc"
+            exit 0
+        fi
+        http_code=${meta%%|*}
+        redirect_url=${meta#*|}
+        if [ "$redirect_url" = "$meta" ]; then
+            redirect_url=""
+        fi
         host=${redirect_url#https://}
-        [ "$host" != "$redirect_url" ] || exit 0
+        if [ "$host" = "$redirect_url" ]; then
+            case "$http_code" in
+                [0-9][0-9][0-9]) printf 'incomplete|HTTP %s without https redirect\n' "$http_code" ;;
+                *) printf 'incomplete|no https redirect\n' ;;
+            esac
+            exit 0
+        fi
         host=${host%%[/?#]*}
         host=${host,,}
         label=${host%.data.mcr.microsoft.com}
-        [ "$label" != "$host" ] || exit 0
+        if [ "$label" = "$host" ]; then
+            printf 'incomplete|unexpected redirect host\n'
+            exit 0
+        fi
         LC_ALL=C # keeps [a-z] byte-ranged so only ASCII labels match, as the old anchored regex did
         case $label in
-            (''|*[!a-z0-9-]*) exit 0 ;;
+            (''|*[!a-z0-9-]*) printf 'incomplete|invalid redirect host\n'; exit 0 ;;
         esac
-        echo "$host"
+        printf 'host|%s\n' "$host"
     )
-    [ -n "$host" ] || return 0
-    probeEgressEndpoint "https://${host}" "https://${host}"
+    status=${result%%|*}
+    detail=${result#*|}
+    if [ "$status" = "host" ] && [ -n "$detail" ]; then
+        printf 'https://%s\n' "$detail" > "$checked_file"
+        probeEgressEndpoint "https://${detail}" "https://${detail}"
+    else
+        printf 'https://*.data.mcr.microsoft.com: %s\n' "${detail:-discovery failed}" > "$incomplete_file"
+    fi
 }
 
 # Mirrors the endpoints that node-problem-detector's EgressBlocked check probes, so a node that
@@ -1006,7 +1030,7 @@ probeMcrDataEndpoint() {
 # $1 is IMDS compute.azEnvironment. cse_start.sh passes it in because it calls this after deleting
 # the IMDS cache. An unknown or empty cloud records a skipped check.
 checkEgressEndpoints() {
-    local az_environment start_time results_dir i blocked level event_file eventsFileName
+    local az_environment start_time results_dir i blocked checked incomplete level event_file eventsFileName
     local -a urls pids=()
     start_time=$(date +"%F %T.%3N")
     az_environment=${1:-}
@@ -1032,16 +1056,23 @@ checkEgressEndpoints() {
                 probeEgressEndpoint "${urls[$i]}" https://mcr.microsoft.com --connect-to "mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443" ;;
             *)
                 probeEgressEndpoint "${urls[$i]}" "${urls[$i]}" ;;
-        esac > "${results_dir}/${i}" &
+        esac > "${results_dir}/blocked.${i}" &
         pids+=($!)
     done
     case " ${urls[*]} " in
-        *" https://mcr.microsoft.com "*) probeMcrDataEndpoint > "${results_dir}/data" & pids+=($!) ;;
+        *" https://mcr.microsoft.com "*) probeMcrDataEndpoint "${results_dir}/checked.data" "${results_dir}/incomplete.data" > "${results_dir}/blocked.data" & pids+=($!) ;;
     esac
     # Wait only for these probes. A bare wait would also block on unrelated background jobs.
     [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
 
-    blocked=$(cat "${results_dir}"/* 2>/dev/null | jq -R -s -c 'split("\n") | map(select(length > 0))')
+    blocked=$({ cat /dev/null "${results_dir}"/blocked.* 2>/dev/null || true; } | jq -R -s -c 'split("\n") | map(select(length > 0))')
+    checked=$(
+        {
+            [ "${#urls[@]}" -eq 0 ] || printf '%s\n' "${urls[@]}"
+            [ ! -f "${results_dir}/checked.data" ] || cat "${results_dir}/checked.data"
+        } | jq -R -s -c 'split("\n") | map(select(length > 0))'
+    )
+    incomplete=$({ [ ! -f "${results_dir}/incomplete.data" ] || cat "${results_dir}/incomplete.data"; } | jq -R -s -c 'split("\n") | map(select(length > 0))')
     rm -rf "$results_dir"
     level=Informational
     [ "${blocked:-[]}" = "[]" ] || level=Error
@@ -1052,11 +1083,11 @@ checkEgressEndpoints() {
     event_file=$(mktemp "${EVENTS_LOGGING_DIR%/}/../.egress-check.XXXXXX") || return 0
     if ! jq -cn \
             --arg Timestamp "$start_time" --arg OperationId "$(date +"%F %T.%3N")" --arg EventLevel "$level" \
-            --arg AzEnvironment "$az_environment" --argjson Checked "$(printf '%s\n' "${urls[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')" \
-            --argjson Blocked "${blocked:-[]}" \
+            --arg AzEnvironment "$az_environment" --argjson Checked "${checked:-[]}" \
+            --argjson Blocked "${blocked:-[]}" --argjson Incomplete "${incomplete:-[]}" \
             '{Timestamp: $Timestamp, OperationId: $OperationId, TaskName: "AKS.CSE.egressCheck", Version: "1.23", EventPid: 0, EventTid: 0,
               EventLevel: $EventLevel,
-              Message: ({AzEnvironment: $AzEnvironment, Checked: $Checked, Blocked: $Blocked, Skipped: ($Checked | length == 0), SchemaVersion: 1} | tojson)}' > "$event_file" ||
+              Message: ({AzEnvironment: $AzEnvironment, Checked: $Checked, Blocked: $Blocked, Skipped: ($Checked | length == 0), Incomplete: $Incomplete, SchemaVersion: 1} | tojson)}' > "$event_file" ||
         ! mv "$event_file" "${EVENTS_LOGGING_DIR%/}/${eventsFileName}.json"; then
         rm -f "$event_file"
         echo "WARNING: could not record the egress endpoint check result" >&2
