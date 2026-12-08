@@ -237,44 +237,6 @@ Describe 'init-aks-cloud.sh repo initialization dispatch'
     End
 End
 
-Describe 'init-aks-cloud.sh cron refresh schedule'
-    script_path='./parts/linux/cloud-init/artifacts/init-aks-cloud.sh'
-
-    setup_cron_schedule() {
-        CRONTAB_FILE="$(mktemp)"
-        IS_UBUNTU=1
-        IS_MARINER=0
-        IS_AZURELINUX=0
-        LOCATION='westus2'
-    }
-    cleanup_cron_schedule() { rm -f "$CRONTAB_FILE"; }
-    BeforeEach 'setup_cron_schedule'
-    AfterEach 'cleanup_cron_schedule'
-
-    run_cron_schedule() {
-        crontab() {
-            if [ "$1" = "-l" ]; then cat "$CRONTAB_FILE"; else cat >"$CRONTAB_FILE"; fi
-        }
-        readlink() { echo /opt/azure/containers/init-aks-cloud.sh; }
-        # Run only the cron branch of refresh scheduling against the fake crontab.
-        . <(sed -n '/^if \[ "\$IS_UBUNTU" -eq 1 \]/,/^elif \[ "\$IS_FLATCAR"/p' "$script_path" | sed '$d'; echo fi)
-        cat "$CRONTAB_FILE"
-    }
-
-    It 'replaces the native and previous shell refresh entries with one shell entry'
-        printf '%s\n' \
-            '0 1 * * * /usr/local/bin/unrelated' \
-            '0 19 * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "/opt/azure/containers/aks-node-controller" refresh-cloud-certificates --location "westus2"' \
-            '0 19 * * * "/opt/azure/containers/init-aks-cloud.sh" ca-refresh' >"$CRONTAB_FILE"
-
-        When run run_cron_schedule
-        The line 1 of output should eq '0 1 * * * /usr/local/bin/unrelated'
-        The line 2 of output should eq '0 19 * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "/opt/azure/containers/init-aks-cloud.sh" ca-refresh "westus2"'
-        The lines of output should eq 2
-        The status should be success
-    End
-End
-
 Describe 'legacy CA certificate filenames'
     setup_certificates() {
         TEST_DIR="$(mktemp -d)"

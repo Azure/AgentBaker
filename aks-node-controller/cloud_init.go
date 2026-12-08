@@ -87,11 +87,15 @@ func (a *App) initializeCloud(ctx context.Context, flags ProvisionFlags, scriptP
 		if err != nil {
 			return err
 		}
-		if err := a.runNativeCloudInitialization(ctx, config); err != nil {
-			return err
+		err = a.runNativeCloudInitialization(ctx, config)
+		if err == nil && writeCloudInitMarker(markerPath) {
+			return nil
 		}
-		writeCloudInitMarker(markerPath)
-		return nil
+		// Without the marker, provisioning runs init-aks-cloud.sh, which replaces only its own refresh
+		// cron entry. Remove the native entry even if ctx is canceled, because the script still runs.
+		cleanup := &cloudInitializer{run: a.cmdRun}
+		cleanup.removeNativeRefreshCron(context.WithoutCancel(ctx))
+		return err
 	}
 
 	location, endpoint, supported, err := nbcCloudInitializationSettings(flags.NBCCmd)
@@ -124,12 +128,16 @@ func (a *App) runNativeCloudInitialization(ctx context.Context, config cloudInit
 	return initializer.initialize(ctx, config)
 }
 
-func writeCloudInitMarker(path string) {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		slog.Warn("failed to create cloud initialization marker; provisioning will initialize again", "error", err)
-	} else if err := os.WriteFile(path, nil, 0600); err != nil {
+// writeCloudInitMarker reports whether it created the marker.
+func writeCloudInitMarker(path string) bool {
+	err := os.MkdirAll(filepath.Dir(path), 0755)
+	if err == nil {
+		err = os.WriteFile(path, nil, 0600)
+	}
+	if err != nil {
 		slog.Warn("failed to create cloud initialization marker; provisioning will initialize again", "error", err)
 	}
+	return err == nil
 }
 
 func (c *cloudInitializer) initialize(ctx context.Context, config cloudInitConfig) error {

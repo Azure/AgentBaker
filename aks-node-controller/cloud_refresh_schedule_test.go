@@ -30,23 +30,28 @@ func assertCloudSchedule(t *testing.T, c *cloudInitializer, osName string, comma
 	require.NotContains(t, string(service), "init-aks-cloud.sh")
 }
 
+// fakeCrontab serves cron to "crontab -l" and replaces it with the input of "crontab -".
+func fakeCrontab(t *testing.T, cron *string) func(*exec.Cmd) error {
+	return func(cmd *exec.Cmd) error {
+		switch strings.Join(cmd.Args, " ") {
+		case "crontab -l":
+			_, _ = io.WriteString(cmd.Stdout, *cron)
+		case "crontab -":
+			data, err := io.ReadAll(cmd.Stdin)
+			require.NoError(t, err)
+			*cron = string(data)
+		default:
+			t.Fatalf("unexpected crontab command: %s", cmd)
+		}
+		return nil
+	}
+}
+
 func TestCloudRefreshScheduleReplacesLegacyCron(t *testing.T) {
 	c := newTestCloudInitializer(t, cloudTestUbuntu)
 	cron := "5 2 * * * /usr/bin/keep-me\n" +
 		"0 19 * * * \"/opt/azure/containers/init-aks-cloud.sh\" ca-refresh \"usnateast\"\n"
-	c.run = func(cmd *exec.Cmd) error {
-		switch strings.Join(cmd.Args, " ") {
-		case "crontab -l":
-			_, _ = io.WriteString(cmd.Stdout, cron)
-		case "crontab -":
-			data, err := io.ReadAll(cmd.Stdin)
-			require.NoError(t, err)
-			cron = string(data)
-		default:
-			t.Fatalf("unexpected scheduling command: %s", cmd)
-		}
-		return nil
-	}
+	c.run = fakeCrontab(t, &cron)
 	for range 2 {
 		require.NoError(t, c.installRefreshSchedule(t.Context(), cloudPlatform{ID: config.OSReleaseIDUbuntu}, "usnateast"))
 	}
