@@ -2567,11 +2567,21 @@ EOF
                 The contents of file "${LOCALDNS_RESTARTS_STATE_DIR}/exit-code" should equal "1"
             End
 
-            It 'counts an unknown result as other'
+            It 'counts protocol and resources by name'
                 SERVICE_RESULT="protocol"
+                record_localdns_unit_failure
+                SERVICE_RESULT="resources"
+                When call record_localdns_unit_failure
+                The contents of file "${LOCALDNS_RESTARTS_STATE_DIR}/protocol" should equal "1"
+                The contents of file "${LOCALDNS_RESTARTS_STATE_DIR}/resources" should equal "1"
+                The path "${LOCALDNS_RESTARTS_STATE_DIR}/other" should not be exist
+            End
+
+            It 'counts an unknown result as other'
+                SERVICE_RESULT="foo"
                 When call record_localdns_unit_failure
                 The contents of file "${LOCALDNS_RESTARTS_STATE_DIR}/other" should equal "1"
-                The path "${LOCALDNS_RESTARTS_STATE_DIR}/protocol" should not be exist
+                The path "${LOCALDNS_RESTARTS_STATE_DIR}/foo" should not be exist
             End
 
             It 'starts again from 0 when the state file is corrupt'
@@ -2584,25 +2594,33 @@ EOF
         End
 
         Describe 'export_restart_metrics'
-            It 'creates the run dir and writes all reasons at 0 when there is no state'
+            It 'creates the run dir and writes only the zero-init reasons at 0 when there is no state'
                 When call export_restart_metrics
                 The status should be success
+                The contents of file "$RESTARTS_PROM" should include '# HELP localdns_service_restarts_total Unexpected stops'
                 The contents of file "$RESTARTS_PROM" should include '# TYPE localdns_service_restarts_total counter'
-                The lines of contents of file "$RESTARTS_PROM" should equal 9
+                The lines of contents of file "$RESTARTS_PROM" should equal 6
                 The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="exit-code"} 0'
-                The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="other"} 0'
+                The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="watchdog"} 0'
+                The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="timeout"} 0'
+                The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="oom-kill"} 0'
+                The contents of file "$RESTARTS_PROM" should not include 'reason="signal"'
+                The contents of file "$RESTARTS_PROM" should not include 'reason="other"'
                 Assert file_mode_is "$RESTARTS_PROM" "644"
             End
 
-            It 'writes the values from the state files'
+            It 'writes the values from the state files, and other reasons only when they have one'
                 mkdir -p "$LOCALDNS_RESTARTS_STATE_DIR"
                 echo 3 > "${LOCALDNS_RESTARTS_STATE_DIR}/signal"
                 echo 1 > "${LOCALDNS_RESTARTS_STATE_DIR}/oom-kill"
                 echo "abc" > "${LOCALDNS_RESTARTS_STATE_DIR}/watchdog"
                 When call export_restart_metrics
+                The lines of contents of file "$RESTARTS_PROM" should equal 7
                 The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="signal"} 3'
                 The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="oom-kill"} 1'
                 The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="watchdog"} 0'
+                The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="exit-code"} 0'
+                The contents of file "$RESTARTS_PROM" should not include 'reason="core-dump"'
             End
 
             It 'returns 0 with a WARNING when the run dir cannot be created'
