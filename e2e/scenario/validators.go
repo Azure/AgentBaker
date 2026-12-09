@@ -4625,8 +4625,11 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 			"waagent.log should confirm an ExtHandler process is running"),
 	}
 
-	// 3. Check for ExtHandler errors
-	grepCmd := fmt.Sprintf("sudo grep 'ERROR ExtHandler' %s || true", waagentLogFile)
+	// 3. Check for ExtHandler errors.
+	// The CSE extension is added after the VM boots, which starts a new goal state incarnation.
+	// If waagent is still fetching the old one, it gets 410 Gone, logs this error, and retries.
+	// A persistent fetch failure would also fail CSE, so the scenario still catches it.
+	grepCmd := fmt.Sprintf("sudo grep 'ERROR ExtHandler' %s | grep -v 'Error fetching the goal state' || true", waagentLogFile)
 	extHandlerErrors, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
 		strings.Join([]string{
 			"set -e",
