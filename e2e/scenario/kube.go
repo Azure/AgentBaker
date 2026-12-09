@@ -965,54 +965,6 @@ func podHTTPServerLinux(s *Scenario) *corev1.Pod {
 	}
 }
 
-// podConnectLoopLinux returns a pod on the scenario node that opens a TCP connection to ip:port every 20ms and
-// prints "ok" or "FAIL" for each attempt.
-func podConnectLoopLinux(s *Scenario, app string, ip string, port int) *corev1.Pod {
-	image := "mcr.microsoft.com/cbl-mariner/busybox:2.0"
-	if s.Tags.MockAzureChinaCloud {
-		image = "mcr.azk8s.cn/cbl-mariner/busybox:2.0"
-	}
-	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      fmt.Sprintf("%s-%s", s.Runtime.VM.KubeName, app),
-			Namespace: "default",
-			Labels:    map[string]string{"app": app},
-		},
-		Spec: corev1.PodSpec{
-			Containers: []corev1.Container{
-				{
-					Name:    "probe",
-					Image:   image,
-					Command: []string{"sh", "-c"},
-					Args: []string{fmt.Sprintf(
-						"while :; do if nc -w 1 %s %d </dev/null >/dev/null 2>&1; then echo ok; else echo FAIL; fi; usleep 20000; done", ip, port)},
-				},
-			},
-			Tolerations:  getPodTolerations(),
-			NodeSelector: getNodeSelectorForScenario(s),
-		},
-	}
-}
-
-// podLogsOnScenarioNode returns the logs of the pod with label app=<app> on the scenario node.
-func podLogsOnScenarioNode(ctx context.Context, s *Scenario, app string) (string, error) {
-	pods, err := s.Runtime.Kube.Typed.CoreV1().Pods("default").List(ctx, metav1.ListOptions{
-		LabelSelector: "app=" + app,
-		FieldSelector: "spec.nodeName=" + s.Runtime.VM.KubeName,
-	})
-	if err != nil {
-		return "", fmt.Errorf("list %s pods: %w", app, err)
-	}
-	if len(pods.Items) != 1 {
-		return "", fmt.Errorf("expected 1 %s pod on node %s, found %d", app, s.Runtime.VM.KubeName, len(pods.Items))
-	}
-	logs, err := s.Runtime.Kube.Typed.CoreV1().Pods("default").GetLogs(pods.Items[0].Name, &corev1.PodLogOptions{}).DoRaw(ctx)
-	if err != nil {
-		return "", fmt.Errorf("get logs of pod %s: %w", pods.Items[0].Name, err)
-	}
-	return string(logs), nil
-}
-
 func getNodeSelectorForScenario(s *Scenario) map[string]string {
 	return map[string]string{
 		"kubernetes.io/hostname": s.Runtime.VM.KubeName,
