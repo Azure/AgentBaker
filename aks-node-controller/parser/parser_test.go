@@ -84,6 +84,9 @@ echo "containerd containerd.io %s test"
 			cfg := &aksnodeconfigv1.Configuration{ContainerdConfig: &aksnodeconfigv1.ContainerdConfig{
 				ImagePullWithSyncFs:      new(false),
 				ImagePullProgressTimeout: new("0s"),
+				TransferConfig: &aksnodeconfigv1.TransferConfig{
+					MaxConcurrentDownloads: new(int32(1)),
+				},
 			}}
 			cmd, err := BuildCSECmd(context.Background(), cfg, nil)
 			require.NoError(t, err)
@@ -93,6 +96,7 @@ echo "containerd containerd.io %s test"
 				require.NoError(t, err)
 				require.Contains(t, string(content), "image_pull_with_sync_fs = false")
 				require.Contains(t, string(content), `image_pull_progress_timeout = "0s"`)
+				require.Contains(t, string(content), "[plugins.\"io.containerd.transfer.v1.local\"]\n  max_concurrent_downloads = 1\n[metrics]")
 			}
 			require.NotContains(t, env, "ANC_CONFIGURE_CONTAINERD_BINARY")
 			require.NotContains(t, env, "CONTAINERD_IMAGE_PULL_WITH_SYNC_FS")
