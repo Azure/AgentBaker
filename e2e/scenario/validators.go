@@ -4625,23 +4625,9 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 			"waagent.log should confirm an ExtHandler process is running"),
 	}
 
-	// 3. Check for ExtHandler errors.
-	// The CSE extension is added after the VM boots, which starts a new goal state incarnation.
-	// If waagent is still fetching the old one, it gets 410 Gone, logs this error, and retries.
-	// A persistent fetch failure would also fail CSE, so the scenario still catches it.
-	grepCmd := fmt.Sprintf("sudo grep 'ERROR ExtHandler' %s | grep -v 'Error fetching the goal state' || true", waagentLogFile)
-	extHandlerErrors, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
-		strings.Join([]string{
-			"set -e",
-			grepCmd,
-		}, "\n"), 0,
-		"failed to scan waagent log for ExtHandler errors")
-	if err != nil {
-		return errors.Join(append(errs, fmt.Errorf("scan waagent log for ExtHandler errors: %w", err))...)
-	}
-
-	errOutput := strings.TrimSpace(extHandlerErrors.stdout)
-	if errOutput != "" {
+	// 3. Check for ExtHandler errors
+	if extHandlerErrors := waagentExtHandlerErrors(logContents); len(extHandlerErrors) > 0 {
+		errOutput := strings.Join(extHandlerErrors, "\n")
 		logFileName := "waagent-exthandler-errors.log"
 		if err := writeToFile(s.artifactName, logFileName, logContents); err != nil {
 			logging.Logf(ctx, "Warning: failed to write waagent log to file: %v", err)
@@ -4656,6 +4642,25 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 	}
 	logging.Log(ctx, "waagent.log validation passed: WALinuxAgent running correctly with no ExtHandler errors")
 	return nil
+}
+
+// waagentExtHandlerErrors returns the "ERROR ExtHandler" lines of waagent.log, except a goal state
+// fetch that failed with 410 Gone. The CSE extension is added after the VM is created, which replaces
+// the goal state. If waagent is still fetching the old one, it gets 410 Gone and fetches the new one.
+func waagentExtHandlerErrors(log string) []string {
+	lines := strings.Split(log, "\n")
+	var errs []string
+	for i, line := range lines {
+		if !strings.Contains(line, "ERROR ExtHandler") {
+			continue
+		}
+		if strings.Contains(line, "Error fetching the goal state: [ProtocolError]") &&
+			i+1 < len(lines) && strings.HasPrefix(lines[i+1], "Inner error: [ResourceGoneError]") {
+			continue
+		}
+		errs = append(errs, line)
+	}
+	return errs
 }
 
 // ValidateCollectWindowsLogsScript runs c:\k\debug\collect-windows-logs.ps1 on the node

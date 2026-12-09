@@ -373,3 +373,17 @@ func TestParseWindowsContentScanResult(t *testing.T) {
 		})
 	}
 }
+
+func TestWaagentExtHandlerErrors(t *testing.T) {
+	const goalStateGone = "2026-12-09T01:53:29.001531Z ERROR ExtHandler ExtHandler Error fetching the goal state: [ProtocolError] Error fetching goal state\n" +
+		"Inner error: [ResourceGoneError] [HTTP Failed] [410: Gone] b'<Error/>'\n" +
+		"Traceback (most recent call last):\n"
+	const goalStateTimeout = "2026-12-09T01:53:29.001531Z ERROR ExtHandler ExtHandler Error fetching the goal state: [ProtocolError] Error fetching goal state\n" +
+		"Inner error: [HttpError] [HTTP Failed] GET ... timed out\n"
+	const certificates = "2026-12-09T01:53:29.001531Z ERROR ExtHandler ExtHandler Error fetching the goal state certificates: Cannot convert PFX to PEM\n"
+
+	require.Empty(t, waagentExtHandlerErrors("INFO ExtHandler ok\n"+goalStateGone))
+	require.Len(t, waagentExtHandlerErrors(goalStateTimeout), 1)
+	require.Len(t, waagentExtHandlerErrors(certificates), 1)
+	require.Len(t, waagentExtHandlerErrors(goalStateGone+certificates), 1)
+}
