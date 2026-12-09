@@ -1,9 +1,12 @@
 package scenario
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
 	"github.com/stretchr/testify/require"
@@ -143,4 +146,30 @@ func TestKernelPanicPattern(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWaagentLogSinceCommand(t *testing.T) {
+	// Lines from build 193936338: the VHD-caching image kept the bake VM's
+	// waagent.log, and its transient HostGAPlugin error failed the provisioned VM.
+	logFile := filepath.Join(t.TempDir(), "waagent.log")
+	require.NoError(t, os.WriteFile(logFile, []byte(strings.Join([]string{
+		"2026-12-01T08:12:51.591226Z ERROR ExtHandler ExtHandler Error fetching the goal state: [ProtocolError] GET vmSettings [502: Bad Gateway]",
+		"Traceback from the bake VM",
+		"2026-12-01T08:15:00.000000Z INFO ExtHandler ExtHandler WALinuxAgent-2.15.0.1 running as process 1234",
+		"2026-12-01T08:18:06.100000Z ERROR ExtHandler ExtHandler provision VM error",
+		"Traceback from the provision VM",
+	}, "\n")+"\n"), 0o600))
+
+	since := time.Date(2026, 12, 1, 8, 15, 0, 0, time.UTC)
+	output, err := exec.Command("sh", "-c", waagentLogSinceCommand(logFile, since)).CombinedOutput()
+	require.NoError(t, err, string(output))
+	require.Equal(t, strings.Join([]string{
+		"2026-12-01T08:15:00.000000Z INFO ExtHandler ExtHandler WALinuxAgent-2.15.0.1 running as process 1234",
+		"2026-12-01T08:18:06.100000Z ERROR ExtHandler ExtHandler provision VM error",
+		"Traceback from the provision VM",
+	}, "\n")+"\n", string(output))
+
+	output, err = exec.Command("sh", "-c", waagentLogSinceCommand(logFile, time.Time{})).CombinedOutput()
+	require.NoError(t, err, string(output))
+	require.Contains(t, string(output), "Bad Gateway")
 }
