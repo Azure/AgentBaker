@@ -1,5 +1,4 @@
 {
-    "_comment_sysprep_pause_after": "sysprep.ps1 removes the WinRM listener and Packer temp scripts from a scheduled task that waits up to 2m for Packer's WinRM shell to close (removing them inline breaks WinRM, see https://github.com/hashicorp/packer-plugin-azure/issues/560). The sysprep provisioner's pause_after must exceed that wait so cleanup finishes before power-off and capture.",
     "variables": {
         "build_branch": "{{env `GIT_BRANCH`}}",
         "build_commit": "{{env `GIT_VERSION`}}",
@@ -53,11 +52,12 @@
             },
             "use_azure_cli_auth": "true",
             "polling_duration_timeout": "1h",
-            "communicator": "winrm",
-            "winrm_use_ssl": true,
-            "winrm_insecure": true,
-            "winrm_timeout": "10m",
-            "winrm_username": "packer",
+            "communicator": "ssh",
+            "ssh_username": "packer",
+            "ssh_timeout": "10m",
+            "ssh_file_transfer_method": "sftp",
+            "user_data_file": "vhdbuilder/packer/windows/ssh-bootstrap.ps1",
+            "custom_script": "powershell -ExecutionPolicy Unrestricted -NoProfile -NonInteractive -Command \"$userData = (Invoke-RestMethod -Headers @{Metadata=$true} -Method GET -Uri http://169.254.169.254/metadata/instance/compute/userData?api-version=2021-01-01$([char]38)format=text); $contents = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($userData)); & ([scriptblock]::Create($contents))\"",
             "azure_tags": {
                 "os": "Windows",
                 "now": "{{user `create_time`}}",
@@ -79,6 +79,12 @@
         }
     ],
     "provisioners": [
+        {
+            "type": "powershell",
+            "inline": [
+                "New-Item -ItemType Directory -Force -Path c:/k, c:/akse-cache | Out-Null"
+            ]
+        },
         {
             "type": "file",
             "direction": "upload",
@@ -102,7 +108,7 @@
         },
         {
             "elevated_user": "packer",
-            "elevated_password": "{{.WinRMPassword}}",
+            "elevated_password": "{{ build `Password` }}",
             "environment_vars": [
                 "ProvisioningPhase=0",
                 "WindowsSKU={{user `windows_sku`}}",
@@ -115,12 +121,13 @@
             ]
         },
         {
+            "restart_command": "shutdown /r /f /t 5 /c \"packer restart\"",
             "restart_timeout": "10m",
             "type": "windows-restart"
         },
         {
             "elevated_user": "packer",
-            "elevated_password": "{{.WinRMPassword}}",
+            "elevated_password": "{{ build `Password` }}",
             "environment_vars": [
                 "ProvisioningPhase=1",
                 "WindowsSKU={{user `windows_sku`}}",
@@ -133,12 +140,13 @@
             ]
         },
         {
+            "restart_command": "shutdown /r /f /t 5 /c \"packer restart\"",
             "restart_timeout": "10m",
             "type": "windows-restart"
         },
         {
             "elevated_user": "packer",
-            "elevated_password": "{{.WinRMPassword}}",
+            "elevated_password": "{{ build `Password` }}",
             "environment_vars": [
                 "ProvisioningPhase=2",
                 "WindowsSKU={{user `windows_sku`}}",
@@ -155,16 +163,16 @@
             ]
         },
         {
+            "restart_command": "shutdown /r /f /t 5 /c \"packer restart\"",
             "restart_timeout": "10m",
             "type": "windows-restart"
         },
         {
             "elevated_user": "packer",
-            "elevated_password": "{{.WinRMPassword}}",
+            "elevated_password": "{{ build `Password` }}",
             "environment_vars": [
                 "ProvisioningPhase=3",
                 "WindowsSKU={{user `windows_sku`}}",
-                "SKIP_EXTENSION_CHECK={{ user `SKIP_EXTENSION_CHECK` }}",
                 "INSTALL_OPEN_SSH_SERVER={{ user `INSTALL_OPEN_SSH_SERVER` }}"
             ],
             "type": "powershell",
@@ -176,25 +184,26 @@
             "type": "file",
             "direction": "upload",
             "source": "vhdbuilder/notice_windows.txt",
-            "destination": "c:\\NOTICE.txt"
+            "destination": "c:/NOTICE.txt"
         },
         {
             "elevated_user": "packer",
-            "elevated_password": "{{.WinRMPassword}}",
+            "elevated_password": "{{ build `Password` }}",
             "environment_vars": [
                 "WindowsSKU={{user `windows_sku`}}",
                 "BUILD_BRANCH={{user `build_branch`}}",
                 "BUILD_COMMIT={{user `build_commit`}}",
                 "BUILD_ID={{user `build_id`}}",
                 "BUILD_NUMBER={{user `build_number`}}",
-                "BUILD_REPO={{user `build_repo`}}"
+                "BUILD_REPO={{user `build_repo`}}",
+                "INSTALL_OPEN_SSH_SERVER={{ user `INSTALL_OPEN_SSH_SERVER` }}"
             ],
             "type": "powershell",
             "script": "vhdbuilder/packer/windows/write-release-notes-windows.ps1"
         },
         {
             "elevated_user": "packer",
-            "elevated_password": "{{.WinRMPassword}}",
+            "elevated_password": "{{ build `Password` }}",
             "environment_vars": [
                 "WindowsSKU={{user `windows_sku`}}",
                 "BuildDate={{user `build_date`}}"
@@ -205,21 +214,30 @@
         {
             "type": "file",
             "direction": "download",
-            "source": "c:\\release-notes.txt",
+            "source": "c:/release-notes.txt",
             "destination": "release-notes.txt"
         },
         {
             "type": "file",
             "direction": "download",
-            "source": "c:\\image-bom.json",
+            "source": "c:/image-bom.json",
             "destination": "image-bom.json"
         },
         {
             "elevated_user": "packer",
-            "elevated_password": "{{.WinRMPassword}}",
+            "elevated_password": "{{ build `Password` }}",
+            "environment_vars": [
+                "SKIP_EXTENSION_CHECK={{ user `SKIP_EXTENSION_CHECK` }}",
+                "INSTALL_OPEN_SSH_SERVER={{ user `INSTALL_OPEN_SSH_SERVER` }}"
+            ],
             "type": "powershell",
-            "pause_after": "3m",
             "script": "vhdbuilder/packer/windows/sysprep.ps1"
+        },
+        {
+            "type": "shell-local",
+            "inline": [
+                "if [ \"$(echo '{{ user `INSTALL_OPEN_SSH_SERVER` }}' | tr '[:upper:]' '[:lower:]')\" = 'false' ]; then echo 'Waiting for sysprep.ps1 to remove OpenSSH Server'; sleep 300; fi"
+            ]
         }
     ]
 }

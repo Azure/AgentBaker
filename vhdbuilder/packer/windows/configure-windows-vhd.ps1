@@ -743,12 +743,6 @@ function Install-OpenSSH
 
     Write-Log "Installing OpenSSH Server"
 
-    # Somehow openssh client got added to Windows 2019 base image.
-    if ($env:WindowsSKU -Like '2019*')
-    {
-        Remove-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
-    }
-
     Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
 
     # It’s by design that files within the C:\Windows\System32\ folder are not modifiable.
@@ -762,9 +756,8 @@ function Install-OpenSSH
         | %{ $_ -replace "#RekeyLimit default none", "$&`r`n# Disable cipher to mitigate CVE-2023-48795`r`nCiphers -chacha20-poly1305@openssh.com`r`nMacs -*-etm@openssh.com`r`n" }
     Write-Log "Updating $ConfigPath for CVE-2006-5051"
     $ModifiedConfigContents = $ModifiedConfigContents.Replace("#LoginGraceTime 2m", "LoginGraceTime 0")
-    Stop-Service sshd
+    # Packer is connected through sshd (see ssh-bootstrap.ps1), so do not stop it. The next restart applies the new config.
     Out-File -FilePath $ConfigPath -InputObject $ModifiedConfigContents -Encoding UTF8
-    Start-Service sshd
     Write-Log "Updated $ConfigPath for CVEs"
 }
 
@@ -852,10 +845,11 @@ function Install-WindowsCiliumNetworking
     }
 }
 
-function Set-WinRmServiceAutoStart
+function Set-RemoteServicesAutoStart
 {
-    Write-Log "Setting WinRM service start to auto"
+    Write-Log "Setting WinRM and sshd service start to auto"
     sc.exe config winrm start=auto
+    sc.exe config sshd start=auto
 }
 
 function Install-WindowsExporterOnVHD
@@ -928,13 +922,14 @@ function Install-WindowsExporterOnVHD
     Write-Log "windows-exporter staged on VHD; assets marker $exporterAssetsFile created"
 }
 
-function Set-WinRmServiceDelayedStart
+function Set-RemoteServicesDelayedStart
 {
-    # Hyper-V messes with networking components on startup after the feature is enabled
-    # causing issues with communication over winrm and setting winrm to delayed start
-    # gives Hyper-V enough time to finish configuration before having packer continue.
-    Write-Log "Setting WinRM service start to delayed-auto"
+    # Hyper-V messes with networking components on startup after the feature is enabled.
+    # Packer connects through sshd, so delayed start gives Hyper-V enough time to finish
+    # configuration before Packer continues. WinRM keeps its previous image settings.
+    Write-Log "Setting WinRM and sshd service start to delayed-auto"
     sc.exe config winrm start=delayed-auto
+    sc.exe config sshd start=delayed-auto
 }
 
 # Best effort to update defender signatures
@@ -1155,31 +1150,6 @@ function Log-ReofferUpdate
     }
 }
 
-function Test-AzureExtensions
-{
-    if ($env:SKIP_EXTENSION_CHECK -eq "True")
-    {
-        Write-Log "Skipping extension check because SKIP_EXTENSION_CHECK is set to True"
-        return
-    }
-
-    # Expect the Windows VHD without any other extensions
-    if (Test-Path "C:\Packages\Plugins")
-    {
-        $actualExtensions = (Get-ChildItem "C:\Packages\Plugins").Name
-        if ($actualExtensions.Length -gt 0)
-        {
-            Write-Log "Azure extensions are not expected and skip extension checks was $env:SKIP_EXTENSION_CHECK. Details:"
-            foreach ($extension in $actualExtensions)
-            {
-                Write-Log "*  $extension"
-            }
-            exit 1
-        }
-    }
-    Write-Log "Azure extensions are not found"
-}
-
 function Run-BcdEdit
 {
     Write-Host "Running bcdedit /set hypervisorlaunchtype auto"
@@ -1207,7 +1177,7 @@ try
             Exclude-ReservedUDPSourcePort
             Get-LatestWindowsDefenderPlatformUpdate
             Disable-WindowsUpdates
-            Set-WinRmServiceDelayedStart
+            Set-RemoteServicesDelayedStart
             Update-DefenderSignatures
             Log-ReofferUpdate
             Install-OpenSSH
@@ -1218,7 +1188,7 @@ try
         "2" {
             Write-Log "Performing actions for provisioning phase 2"
             Log-ReofferUpdate
-            Set-WinRmServiceAutoStart
+            Set-RemoteServicesAutoStart
             Install-ContainerD
             Update-Registry
             Get-ContainerImages
@@ -1237,7 +1207,6 @@ try
             (New-Guid).Guid | Out-File -FilePath 'c:\vhd-id.txt'
             Clear-TempFolder
             Log-VHDFreeSize
-            Test-AzureExtensions
         }
         default {
             Write-Log "Unable to determine provisiong phase... exiting"

@@ -1345,6 +1345,23 @@ func ValidateWindowsServiceIsNotRunning(ctx context.Context, s *Scenario, servic
 	return err
 }
 
+// ValidateWindowsNoSSHBuildLeftovers checks that the Packer SSH communicator (vhdbuilder/packer/windows/ssh-bootstrap.ps1)
+// leaves no build-only state in the image.
+func ValidateWindowsNoSSHBuildLeftovers(ctx context.Context, s *Scenario) error {
+	// Packer only logs a failed cleanup of its uploaded scripts. Nodes run their own CustomScriptExtension,
+	// so match only settings of the build's one, which reads the bootstrap from IMDS user data.
+	script := `$ErrorActionPreference = 'Stop'
+$leftovers = @(
+    Get-ChildItem -Path "$env:SystemRoot\Temp\packer-*", "$env:SystemRoot\Temp\script-*.ps1" -Force | ForEach-Object FullName
+    Get-ChildItem -Path "$env:SystemDrive\Packages\Plugins\Microsoft.Compute.CustomScriptExtension" -Recurse -Filter *.settings -ErrorAction SilentlyContinue |
+        Select-String -SimpleMatch 'compute/userData' -List | ForEach-Object Path
+)
+if ($leftovers) { $leftovers; exit 1 }
+'No SSH build leftovers found'`
+	_, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, script, 0, "Windows VHD has SSH build leftovers")
+	return err
+}
+
 func ValidateDotnetNotInstalledWindows(ctx context.Context, s *Scenario) error {
 	command := []string{
 		"$ErrorActionPreference = \"Continue\"",
