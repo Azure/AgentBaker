@@ -383,4 +383,24 @@ EOF
             The output should not include "installCredentialProviderFromUrl"
         End
     End
+
+    Describe 'getUbuntuKernelModulesPackage'
+        It 'uses linux-modules (no modules-extra) for the 7.x Azure 64K kernel'
+            When call getUbuntuKernelModulesPackage "7.0.0-1020-azure-64k"
+            The status should be success
+            The output should equal "linux-modules-7.0.0-1020-azure-64k"
+        End
+
+        It 'uses linux-modules-extra for a 6.x -azure-nvidia kernel'
+            When call getUbuntuKernelModulesPackage "6.14.0-1003-azure-nvidia"
+            The status should be success
+            The output should equal "linux-modules-extra-6.14.0-1003-azure-nvidia"
+        End
+
+        It 'uses linux-modules-extra for the LTS -azure kernel'
+            When call getUbuntuKernelModulesPackage "6.8.0-1074-azure"
+            The status should be success
+            The output should equal "linux-modules-extra-6.8.0-1074-azure"
+        End
+    End
 End

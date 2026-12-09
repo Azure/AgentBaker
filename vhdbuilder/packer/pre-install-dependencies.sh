@@ -289,7 +289,10 @@ if [[ ${UBUNTU_RELEASE//./} -ge 2204 && "${ENABLE_FIPS,,}" != "true" ]]; then
   else
     echo "Kernel packages for Ubuntu ${UBUNTU_RELEASE} are not available. Skipping purging and subsequent installation."
   fi
-  # TEST: use the unversioned NVIDIA meta-package to follow the 7.x Azure 64K kernel transition (7.0.0-1020-azure-64k) on 24.04 ARM64.
+  # Ubuntu 24.04 ARM64 ships a dual kernel: the LTS -azure kernel for vanilla ARM64 hardware plus an
+  # NVIDIA GPU kernel. Use the unversioned linux-azure-nvidia meta-package, which on noble resolves to
+  # the 7.0 Azure 64K kernel (7.0.0-1020-azure-64k); 10_azure_nvidia GRUB-selects it on NVIDIA hardware.
+  # The GB image overrides this below with its own validated kernel from gb-mai-bom.json.
   NVIDIA_KERNEL_PACKAGE="linux-azure-nvidia"
   # shellcheck disable=SC3014
   if [[ "${CPU_ARCH}" == "arm64" && "${UBUNTU_RELEASE}" = "24.04" ]]; then
