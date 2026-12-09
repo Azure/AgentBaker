@@ -1,5 +1,7 @@
 #!/bin/bash
 
+# shellcheck disable=SC2329
+
 Describe 'addMarinerNvidiaRepo'
     setup() {
         TEST_DIR=$(mktemp -d)
