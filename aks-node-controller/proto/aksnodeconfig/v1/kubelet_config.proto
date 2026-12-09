@@ -500,6 +500,14 @@ message KubeletConfigFileConfig {
   // This field cannot be set if serializeImagePulls is true.
   // +optional
   optional int32 max_parallel_image_pulls = 60;
+
+  // Workload swap policy; does not provision host swap.
+  MemorySwapConfiguration memory_swap = 61;
+}
+
+message MemorySwapConfiguration {
+  // NoSwap or LimitedSwap. Omission preserves kubelet's default.
+  string swap_behavior = 1;
 }
 
 message KubeletTaint {

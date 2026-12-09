@@ -178,6 +178,7 @@ Describe 'cse_config_localdns.sh'
             LOCALDNS_COREFILE_WITH_HOSTS=$(echo -n "corefile with hosts plugin" | base64)
             LOCALDNS_COREFILE_BASE=$(echo -n "corefile without hosts plugin" | base64)
             SHOULD_ENABLE_HOSTS_PLUGIN="true"
+            SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING="true"
             LOCALDNS_ENV_FILE="$TMP_DIR/environment"
 
             When call enableLocalDNS
@@ -190,6 +191,7 @@ Describe 'cse_config_localdns.sh'
             The contents of file "$LOCALDNS_ENV_FILE" should include "LOCALDNS_COREFILE_BASE="
             The contents of file "$LOCALDNS_ENV_FILE" should include "LOCALDNS_COREFILE_WITH_HOSTS=${LOCALDNS_COREFILE_WITH_HOSTS}"
             The contents of file "$LOCALDNS_ENV_FILE" should include "SHOULD_ENABLE_HOSTS_PLUGIN=true"
+            The contents of file "$LOCALDNS_ENV_FILE" should include "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=true"
         End
 
         # Old CSE + new VHD backward compatibility.
@@ -209,6 +211,7 @@ Describe 'cse_config_localdns.sh'
             The path "$LOCALDNS_ENV_FILE" should be file
             The contents of file "$LOCALDNS_ENV_FILE" should include "LOCALDNS_BASE64_ENCODED_COREFILE="
             The contents of file "$LOCALDNS_ENV_FILE" should include "LOCALDNS_COREFILE_BASE="
+            The contents of file "$LOCALDNS_ENV_FILE" should include "SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING=false"
         End
 
         # Environment file permissions.
@@ -437,6 +440,89 @@ OVERRIDE_EOF
             The status should be success
             The output should include "Enabling aks-localdns-hosts-setup timer..."
             The output should include "aks-localdns-hosts-setup timer enabled successfully."
+        End
+    End
+
+    Describe 'configureLocalDNSExporterSocket'
+        setup() {
+            TEST_TEMP_DIR=$(mktemp -d)
+            LOCALDNS_EXPORTER_SOCKET_DROPIN_DIR="${TEST_TEMP_DIR}/localdns-exporter.socket.d"
+            DROPIN_FILE="${LOCALDNS_EXPORTER_SOCKET_DROPIN_DIR}/10-listen-address.conf"
+            NODE_IP="10.224.0.4"
+            SOCKET_UNIT_EXISTS=true
+            ENABLE_FAILS=false
+
+            get_primary_nic_ip() {
+                echo "${NODE_IP}"
+            }
+            systemctl() {
+                case "$1" in
+                    cat) [ "${SOCKET_UNIT_EXISTS}" = true ] ;;
+                    *) echo "systemctl $*" ;;
+                esac
+            }
+            systemctlEnableAndStartNoBlock() {
+                echo "systemctlEnableAndStartNoBlock $*"
+                [ "${ENABLE_FAILS}" = false ]
+            }
+            export LOCALDNS_EXPORTER_SOCKET_DROPIN_DIR
+        }
+
+        cleanup() {
+            rm -rf "$TEST_TEMP_DIR"
+            unset LOCALDNS_EXPORTER_SOCKET_DROPIN_DIR DROPIN_FILE NODE_IP SOCKET_UNIT_EXISTS ENABLE_FAILS
+        }
+
+        BeforeEach 'setup'
+        AfterEach 'cleanup'
+
+        It 'should bind the exporter socket to the node IP'
+            When call configureLocalDNSExporterSocket
+            The status should be success
+            The output should include "creating socket drop-in to bind to 10.224.0.4:9353"
+            The output should include "systemctl daemon-reload"
+            The output should include "systemctlEnableAndStartNoBlock localdns-exporter.socket 30"
+            The contents of file "$DROPIN_FILE" should include "ListenStream=10.224.0.4:9353"
+        End
+
+        It 'should clear the VHD default listen address before setting the node IP'
+            When call configureLocalDNSExporterSocket
+            The status should be success
+            The output should include "creating socket drop-in"
+            The line 2 of contents of file "$DROPIN_FILE" should equal "ListenStream="
+            The line 3 of contents of file "$DROPIN_FILE" should equal "ListenStream=10.224.0.4:9353"
+        End
+
+        It 'should set FreeBind so the socket survives reboot before DHCP assigns the node IP'
+            When call configureLocalDNSExporterSocket
+            The status should be success
+            The output should include "creating socket drop-in"
+            The contents of file "$DROPIN_FILE" should include "FreeBind=yes"
+        End
+
+        It 'should keep the VHD default binding when the node IP is unavailable'
+            NODE_IP=""
+            When call configureLocalDNSExporterSocket
+            The status should be success
+            The output should include "get_primary_nic_ip returned empty, using VHD default (0.0.0.0:9353)"
+            The output should include "systemctlEnableAndStartNoBlock localdns-exporter.socket 30"
+            The file "$DROPIN_FILE" should not be exist
+        End
+
+        It 'should skip everything when the socket unit is not on the VHD'
+            SOCKET_UNIT_EXISTS=false
+            When call configureLocalDNSExporterSocket
+            The status should be success
+            The output should include "socket unit not found on this VHD, skipping"
+            The output should not include "systemctlEnableAndStartNoBlock"
+            The directory "$LOCALDNS_EXPORTER_SOCKET_DROPIN_DIR" should not be exist
+        End
+
+        It 'should warn but not fail provisioning when the socket cannot be enabled'
+            ENABLE_FAILS=true
+            When call configureLocalDNSExporterSocket
+            The status should be success
+            The output should include "WARNING: Failed to enable localdns-exporter.socket"
         End
     End
 End

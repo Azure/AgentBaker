@@ -13,6 +13,7 @@ source /home/packer/provision_source_benchmarks.sh
 source /home/packer/provision_source_distro.sh
 source /home/packer/tool_installs.sh
 source /home/packer/tool_installs_distro.sh
+enablePackerFailureReporting
 
 CPU_ARCH=$(getCPUArch)  #amd64 or arm64
 VHD_LOGS_FILEPATH=/opt/azure/vhd-install.complete
@@ -28,12 +29,15 @@ else
 fi
 capture_benchmark "${SCRIPT_NAME}_source_packer_files_and_declare_variables"
 
+# Repeat after the reboot, so the check uses the kernel that the image boots.
+configureVulnerableKernelModuleDenyRules || exit 1
+
 if [ $OS = $UBUNTU_OS_NAME ]; then
   # We do not purge extra kernels from the Ubuntu 24.04 ARM images, since those images must dual-boot for NVIDIA GB.
   if [ $CPU_ARCH != "arm64" ] || [ $UBUNTU_RELEASE != "24.04" ]; then
     # shellcheck disable=SC2021
     current_kernel="$(uname -r | cut -d- -f-2)"
-    # shellcheck disable=SC3010
+    # shellcheck disable=SC3010,SC3014
     if [[ "${ENABLE_FIPS,,}" == "true" ]]; then
       dpkg --get-selections | grep -e "linux-\(headers\|modules\|image\)" | grep -v "$current_kernel" | grep -v "fips" | tr -s '[[:space:]]' | tr '\t' ' ' | cut -d' ' -f1 | xargs -I{} apt-get --purge remove -yq {}
     else
@@ -148,7 +152,7 @@ fi
 capture_benchmark "${SCRIPT_NAME}_finish_vhd_build_logs"
 
 if [ $OS = $UBUNTU_OS_NAME ]; then
-  # shellcheck disable=SC3010
+  # shellcheck disable=SC3010,SC3014
   if [[ ${ENABLE_FIPS,,} == "true" || ${CPU_ARCH} == "arm64" ]]; then
     relinkResolvConf
   fi

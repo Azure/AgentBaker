@@ -541,6 +541,31 @@ EOF
     fi
 }
 
+configureContainerdMountGuard() {
+  local dropin="/etc/systemd/system/containerd.service.d/10-mount-guard.conf"
+  if [ "${HAS_KUBELET_DISK_TYPE}" = "true" ]; then
+    if ! retrycmd_if_failure 120 1 5 mountpoint -q /mnt; then
+      echo "Timed out waiting for /mnt before configuring containerd" >&2
+      return 1
+    fi
+    # Persist a live check for reboot/PIS starts that do not rerun basePrep.
+    if ! tee "$dropin" > /dev/null <<'EOF'
+[Service]
+ExecStartPre=/bin/sh -c 'timeout 120 /bin/sh -c "until mountpoint -q /mnt; do sleep 1; done" || { echo "Unable to confirm /mnt mount before starting containerd" >&2; exit 1; }'
+TimeoutStartSec=150
+EOF
+    then
+      echo "Unable to configure the containerd temporary-disk mount guard" >&2
+      return 1
+    fi
+  else
+    if ! rm -f "$dropin"; then
+      echo "Unable to remove the containerd mount guard for an OS disk" >&2
+      return 1
+    fi
+  fi
+}
+
 ensureContainerd() {
   mkdir -p "/etc/systemd/system/containerd.service.d"
   # Explicitly set LimitNOFILE=1048576 (the value that 'infinity' resolves to on Ubuntu 22.04) for both Ubuntu and Mariner/AzureLinux.
@@ -578,6 +603,8 @@ EOF
       echo "${CONTAINERD_CONFIG_CONTENT}" | base64 -d > /etc/containerd/config.toml || exit $ERR_FILE_WATCH_TIMEOUT
     fi
   fi
+
+  configureContainerdMountGuard || exit "$ERR_SYSTEMCTL_START_FAIL"
 
   export -f should_e2e_mock_azure_china_cloud
   E2EMockAzureChinaCloud=$(should_e2e_mock_azure_china_cloud)
@@ -813,18 +840,42 @@ createKubeManifestDir() {
     mkdir -p $KUBEMANIFESTDIR
 }
 
+installSSHDisablePolicy() {
+    local policy_dir="${SSH_POLICY_DIR:-/etc/aks/ssh-policy}"
+    local unit_dir="${SSH_SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
+    local unit dropin content
+    mkdir -p "$policy_dir" && chmod 0700 "$policy_dir" || return 1
+    touch "$policy_dir/disabled" || return 1
+    # Package scripts can undo masks. A separate condition also blocks dependency starts.
+    content="[Unit]
+ConditionPathExists=!$policy_dir/disabled"
+    for unit in ssh.socket sshd.socket ssh.service sshd.service; do
+        dropin="$unit_dir/$unit.d/90-aks-ssh-access.conf"
+        if [ -e "$dropin" ] && [ "$(cat "$dropin")" != "$content" ]; then
+            echo "Refusing to overwrite an existing SSH policy: $dropin" >&2
+            return 1
+        fi
+        mkdir -p "$unit_dir/$unit.d" &&
+            printf '%s\n' "$content" > "$dropin.tmp" &&
+            chmod 0644 "$dropin.tmp" &&
+            mv "$dropin.tmp" "$dropin" || return 1
+    done
+    systemctl daemon-reload
+}
+
 disableSSH() {
     local start_time attempt_id unit result=0
     start_time=$(date -u +"%F %T.%3N")
     attempt_id="$(date +%s%N)-$RANDOM"
     emitSSHDisableEvent "$attempt_id" Started "" "$start_time" null '{}' ||
         echo "WARNING: SSH disable telemetry failed" >&2
+    installSSHDisablePolicy || { echo "Failed to install persistent SSH disable policy" >&2; result=$ERR_DISABLE_SSH; }
     # Ubuntu uses ssh, Azure Linux uses sshd, and ACL also uses sshd.socket.
     # Close the listening socket first so no new connection is accepted mid-teardown.
-    # Keep going after a failure so a later unit still gets disabled, on ACL the
+    # Keep going after a failure so a later unit still gets stopped; on ACL the
     # socket owns port 22 and skipping it would leave SSH reachable.
-    for unit in sshd.socket ssh sshd; do
-        systemctlDisableAndStop "$unit" "$attempt_id" || result=$ERR_DISABLE_SSH
+    for unit in ssh.socket sshd.socket ssh sshd; do
+        systemctlStop "$unit" "$attempt_id" || result=$ERR_DISABLE_SSH
     done
     emitSSHDisableEvent "$attempt_id" Completed "" "$start_time" "$result" '{}' ||
         echo "WARNING: SSH disable telemetry failed" >&2
@@ -894,14 +945,16 @@ enableAndStartCgroupTelemetry() {
 
     # Don't enable cgroup-memory-telemetry on AzureLinux due to incompatibility with cgroup2fs driver and absence of required azure.slice directory
     if ! isMarinerOrAzureLinux "$OS"; then
-        units+=(cgroup-memory-telemetry.timer cgroup-memory-telemetry.service)
+        units+=(cgroup-memory-telemetry.timer)
     fi
 
     if [ "$(stat -fc %T /sys/fs/cgroup)" = "cgroup2fs" ]; then
-        units+=(cgroup-cpu-telemetry.timer cgroup-cpu-telemetry.service
-            cgroup-pressure-telemetry.timer cgroup-pressure-telemetry.service)
+        units+=(cgroup-cpu-telemetry.timer cgroup-pressure-telemetry.timer)
     fi
 
+    # Start only the timers. On first activation, OnBootSec=0 elapses and starts the
+    # service without killing a run in progress. Restarting a running service sends
+    # SIGTERM, which triggers its OnFailure= telemetry collector.
     for unit in "${units[@]}"; do
         if systemctl cat "$unit" &>/dev/null; then
             systemctlEnableAndStartNoBlock "$unit" 30 || exit $ERR_START_CGROUP_TELEMETRY

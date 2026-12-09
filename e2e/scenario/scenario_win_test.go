@@ -1,9 +1,112 @@
 package scenario
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestWaitForWindowsExporter(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		failures int
+		metrics  string
+	}{
+		{name: "immediately ready"},
+		{name: "connection failure then ready", failures: 1},
+		{name: "incomplete metrics then ready", failures: 1, metrics: "windows_cpu_info 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attempts := 0
+			err := waitForWindowsExporter(context.Background(), time.Millisecond, time.Second, func(context.Context) (string, error) {
+				attempts++
+				if attempts <= tc.failures {
+					if tc.metrics != "" {
+						return tc.metrics, nil
+					}
+					return "", errors.New("connection refused")
+				}
+				return validWindowsExporterMetrics(), nil
+			})
+			if err != nil || attempts != tc.failures+1 {
+				t.Fatalf("got attempts=%d, err=%v; want attempts=%d and success", attempts, err, tc.failures+1)
+			}
+		})
+	}
+}
+
+func TestWaitForWindowsExporterTimeout(t *testing.T) {
+	wantErr := errors.New("connection refused")
+	err := waitForWindowsExporter(context.Background(), time.Millisecond, 20*time.Millisecond, func(ctx context.Context) (string, error) {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Fatal("scrape context must have a deadline")
+		}
+		return "", wantErr
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, wantErr) {
+		t.Fatalf("expected timeout and last scrape error, got %v", err)
+	}
+}
+
+func TestWaitForWindowsExporterTimeoutDuringScrapePreservesLastError(t *testing.T) {
+	wantErr := errors.New("connection refused")
+	attempts := 0
+	err := waitForWindowsExporter(context.Background(), time.Millisecond, time.Second, func(ctx context.Context) (string, error) {
+		attempts++
+		if attempts == 1 {
+			return "", wantErr
+		}
+		<-ctx.Done()
+		return "", ctx.Err()
+	})
+	if attempts != 2 || !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, wantErr) {
+		t.Fatalf("expected two attempts, timeout and original scrape error; got attempts=%d, err=%v", attempts, err)
+	}
+}
+
+func TestWaitForWindowsExporterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err := waitForWindowsExporter(ctx, time.Hour, time.Hour, func(context.Context) (string, error) {
+		cancel()
+		return "", errors.New("connection refused")
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation, got %v", err)
+	}
+}
+
+func TestValidateWindowsContainerdRestartPluginDisabled(t *testing.T) {
+	const header = "TYPE ID PLATFORMS STATUS\r\n"
+	const cri = "io.containerd.grpc.v1 cri windows/amd64 ok\r\n"
+	for _, tc := range []struct {
+		name    string
+		output  string
+		wantErr string
+	}{
+		{name: "disabled with healthy CRI", output: header + cri},
+		{name: "unrelated internal plugin", output: header + "io.containerd.internal.v1 opt - ok\r\n" + cri},
+		{name: "legacy restart plugin loaded", output: header + cri + "io.containerd.internal.v1 restart - ok\r\n", wantErr: "restart plugin to be disabled"},
+		{name: "v2 restart plugin loaded", output: header + cri + "io.containerd.monitor.container.v1 restart - ok\r\n", wantErr: "restart plugin to be disabled"},
+		{name: "restart plugin errored rather than disabled", output: header + cri + "io.containerd.monitor.container.v1 restart - error\r\n", wantErr: "restart plugin to be disabled"},
+		{name: "empty output", wantErr: "healthy CRI plugin"},
+		{name: "header only", output: header, wantErr: "healthy CRI plugin"},
+		{name: "unhealthy CRI", output: header + "io.containerd.grpc.v1 cri windows/amd64 error\r\n", wantErr: "healthy CRI plugin"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateWindowsContainerdRestartPluginDisabled(tc.output)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("expected disabled restart plugin: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("got %v, want error containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
 
 func TestValidateWindowsExporterMetrics(t *testing.T) {
 	if err := validateWindowsExporterMetrics(validWindowsExporterMetrics()); err != nil {

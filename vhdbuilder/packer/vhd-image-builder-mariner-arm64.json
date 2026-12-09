@@ -120,21 +120,6 @@
     },
     {
       "type": "file",
-      "source": "vhdbuilder/packer/cleanup-vhd.sh",
-      "destination": "/home/packer/cleanup-vhd.sh"
-    },
-    {
-      "type": "file",
-      "source": "vhdbuilder/packer/post-deprovision-walinuxagent.sh",
-      "destination": "/home/packer/post-deprovision-walinuxagent.sh"
-    },
-    {
-      "type": "file",
-      "source": "vhdbuilder/packer/install_walinuxagent.py",
-      "destination": "/home/packer/install_walinuxagent.py"
-    },
-    {
-      "type": "file",
       "source": "vhdbuilder/packer/packer_source.sh",
       "destination": "/home/packer/packer_source.sh"
     },
@@ -740,6 +725,11 @@
     },
     {
       "type": "file",
+      "source": "parts/linux/cloud-init/artifacts/localdns-livepatch-handler.sh",
+      "destination": "/home/packer/localdns-livepatch-handler.sh"
+    },
+    {
+      "type": "file",
       "source": "parts/linux/cloud-init/artifacts/mariner/mariner-package-update.sh",
       "destination": "/home/packer/mariner-package-update.sh"
     },
@@ -797,6 +787,11 @@
       "type": "file",
       "source": "parts/linux/cloud-init/artifacts/localdns.sh",
       "destination": "/home/packer/localdns.sh"
+    },
+    {
+      "type": "file",
+      "source": "parts/linux/cloud-init/artifacts/localdns-limits.sh",
+      "destination": "/home/packer/localdns-limits.sh"
     },
     {
       "type": "file",
@@ -960,8 +955,7 @@
       "type": "shell",
       "inline": [
         "sudo /bin/bash -eux /home/packer/cis.sh",
-        "sudo /bin/bash -eux /opt/azure/containers/cleanup-vhd.sh",
-        "sudo /bin/bash -c 'waagent -force -deprovision+user && export HISTSIZE=0 && /opt/azure/containers/post-deprovision-walinuxagent.sh' || exit 125"
+        "sudo /opt/azure/containers/aks-node-controller generalize || exit 125"
       ]
     }
   ],

@@ -141,7 +141,18 @@ func ValidateMANAIfPresent(ctx context.Context, s *Scenario) error {
 }
 
 func ValidateCommonSysctlConfig(ctx context.Context, s *Scenario) error {
-	return ValidateSysctlConfig(ctx, s, map[string]string{
+	return ValidateSysctlConfig(ctx, s, commonSysctlConfig(s))
+}
+
+func skipExperimentalSettingsWithoutANC(context.Context) string {
+	if config.Config.DisableScriptless || config.Config.TestPreProvision {
+		return "experimental settings require ANC provisioning"
+	}
+	return ""
+}
+
+func commonSysctlConfig(s *Scenario) map[string]string {
+	expected := map[string]string{
 		"net.ipv4.tcp_retries2":             "8",
 		"net.core.message_burst":            "80",
 		"net.core.message_cost":             "40",
@@ -150,7 +161,26 @@ func ValidateCommonSysctlConfig(ctx context.Context, s *Scenario) error {
 		"net.ipv4.neigh.default.gc_thresh1": "4096",
 		"net.ipv4.neigh.default.gc_thresh2": "8192",
 		"net.ipv4.neigh.default.gc_thresh3": "16384",
-	})
+	}
+	if s.Runtime != nil {
+		sysctls := s.Runtime.AKSNodeConfig.GetCustomLinuxOsConfig().GetSysctlConfig()
+		if sysctls == nil {
+			return expected
+		}
+		for key, value := range map[string]*int32{
+			"net.ipv4.tcp_retries2":             sysctls.NetIpv4TcpRetries2,
+			"net.core.somaxconn":                sysctls.NetCoreSomaxconn,
+			"net.ipv4.tcp_max_syn_backlog":      sysctls.NetIpv4TcpMaxSynBacklog,
+			"net.ipv4.neigh.default.gc_thresh1": sysctls.NetIpv4NeighDefaultGcThresh1,
+			"net.ipv4.neigh.default.gc_thresh2": sysctls.NetIpv4NeighDefaultGcThresh2,
+			"net.ipv4.neigh.default.gc_thresh3": sysctls.NetIpv4NeighDefaultGcThresh3,
+		} {
+			if value != nil {
+				expected[key] = fmt.Sprint(*value)
+			}
+		}
+	}
+	return expected
 }
 
 func ValidateAKSLogDirectory(ctx context.Context, s *Scenario) error {

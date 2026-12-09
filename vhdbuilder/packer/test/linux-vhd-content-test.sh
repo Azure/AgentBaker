@@ -378,7 +378,7 @@ testPackagesInstalled() {
       extractedPackageDir="$downloadLocation/${fileNameWithoutExt}"
 
       # Validate whether package proxy path exists in Azure China cloud.
-      # shellcheck disable=SC3010
+      # shellcheck disable=SC3010,SC3014
       if [[ $downloadURL == https://acs-mirror.azureedge.net/* ]]; then
         testPackageInAzureChinaCloud "$downloadURL"
       fi
@@ -578,16 +578,16 @@ testImagesRetagged() {
   mooncakeMcrImagesNumber=0
   mooncakeLegacyMcrImagesNumber=0
   while IFS= read -r pulledImage; do
-    # shellcheck disable=SC3010
+    # shellcheck disable=SC3010,SC3014
     if [[ $pulledImage == "mcr.microsoft.com"* ]]; then
       mcrImagesNumber=$((${mcrImagesNumber} + 1))
     fi
-    # shellcheck disable=SC3010
+    # shellcheck disable=SC3010,SC3014
     if [[ $pulledImage == "mcr.azure.cn"* ]]; then
       mooncakeMcrImagesNumber=$((${mooncakeMcrImagesNumber} + 1))
     fi
     # TODO(fseldow): remove azk8s when mcr.azk8s.cn is fully deprecated
-    # shellcheck disable=SC3010
+    # shellcheck disable=SC3010,SC3014
     if [[ $pulledImage == "mcr.azk8s.cn"* ]]; then
       mooncakeLegacyMcrImagesNumber=$((${mooncakeLegacyMcrImagesNumber} + 1))
     fi
@@ -802,7 +802,7 @@ testFips() {
           current_provider="${BASH_REMATCH[2]}"
           continue
         fi
-        # shellcheck disable=SC3010
+        # shellcheck disable=SC3010,SC3014
         if [[ "${current_provider}" == fips* || "${current_provider}" == symcrypt* ]] \
           && [[ "${line}" =~ ^([\ $'\t']+)status:[\ $'\t']+active ]]; then
           if [ ${#BASH_REMATCH[1]} -gt ${header_indent} ]; then
@@ -835,7 +835,7 @@ testLtsKernel() {
   os_sku=$2
   enable_fips=$3
 
-  # shellcheck disable=SC3010
+  # shellcheck disable=SC3010,SC3014
   if [[ "$os_sku" == "Ubuntu" && ${enable_fips,,} != "true" ]] ; then
     echo "OS is Ubuntu, FIPS is not enabled, check LTS kernel version"
     # Check the Ubuntu version and set the expected kernel version
@@ -850,7 +850,7 @@ testLtsKernel() {
 
     kernel=$(uname -r)
     echo "Current kernel version: $kernel"
-    # shellcheck disable=SC3010
+    # shellcheck disable=SC3010,SC3014
     if [[ "$kernel" == *"$expected_kernel"* ]]; then
       echo "Kernel version is as expected ($expected_kernel)."
     else
@@ -1068,7 +1068,7 @@ testCloudInit() {
       echo "Cloud-init log exists. Checking its content..."
       grep 'WARNING\|ERROR' $FILE | while read -r msg; do
         for pattern in "${CLOUD_INIT_LOG_MSG_IGNORE_LIST[@]}"; do
-            # shellcheck disable=SC3010
+            # shellcheck disable=SC3010,SC3014
             if [[ "$msg" == *"$pattern"* ]]; then
                 echo "Ignoring WARNING/ERROR message from ignore list; '${msg}'"
             else
@@ -1341,7 +1341,7 @@ testVHDBuildLogsExist() {
     echo "detected vhd logs file"
   else
     err $test "File $VHD_LOGS_FILEPATH not found"
-    exit $ERR_VHD_FILE_NOT_FOUND
+    exit 1
   fi
   echo "$test:Finish"
 }
@@ -2040,10 +2040,10 @@ testBccTools () {
 }
 
 # testWALinuxAgentInstalled verifies that the WALinuxAgent version from
-# components.json was installed post-deprovision via the wireserver manifest
+# components.json was installed after deprovision via the wireserver manifest
 # and that waagent.conf is configured to use it.
-# The test runs on a VM booted from the captured VHD image, so the post-deprovision
-# script has already executed and self-deleted. We verify its *results*:
+# The test runs on a VM booted from the captured VHD image, so
+# "aks-node-controller generalize" has already run. We verify its *results*:
 #   1. WALinuxAgent-<version> directory exists under /var/lib/waagent/ matching components.json
 #   2. The directory contains the expected artifacts (bin/, HandlerManifest.json, manifest.xml)
 #   3. waagent.conf has AutoUpdate.Enabled=y and AutoUpdate.UpdateToLatestVersion=n
@@ -2660,6 +2660,7 @@ checkLocaldnsScriptsAndConfigs() {
 
   declare -A localdnsfiles=(
     ["/opt/azure/containers/localdns/localdns.sh"]=755
+    ["/opt/azure/containers/localdns/localdns-limits.sh"]=644
     ["/etc/systemd/system/localdns.service"]=644
     ["/etc/systemd/system/localdns.service.d/delegate.conf"]=644
     ["/opt/azure/containers/localdns/localdns-fallback.sh"]=755
@@ -2787,6 +2788,7 @@ testKneadSecurityPatchingAssets() {
     ["/etc/systemd/system/snapshot-update.timer"]=644
     ["/opt/azure/containers/security-update.sh"]=544
     ["/opt/azure/containers/npd-update.sh"]=544
+    ["/opt/azure/containers/localdns-livepatch-handler.sh"]=544
     ["/opt/azure/containers/ubuntu-snapshot-update.sh"]=544
   )
 
@@ -3024,6 +3026,7 @@ testMarinerLivePatchingArtifacts() {
   local update_script="/opt/azure/containers/mariner-package-update.sh"
   local security_script="/opt/azure/containers/security-update.sh"
   local npd_script="/opt/azure/containers/npd-update.sh"
+  local localdns_handler="/opt/azure/containers/localdns-livepatch-handler.sh"
   local service="/etc/systemd/system/snapshot-update.service"
   local timer="/etc/systemd/system/snapshot-update.timer"
 
@@ -3041,6 +3044,10 @@ testMarinerLivePatchingArtifacts() {
   fi
   if [ "$(stat -c '%a' "$npd_script" 2>/dev/null)" != "544" ]; then
     err $test "$npd_script must exist with mode 0544"
+  fi
+  # Both reconcilers source the localDNS handler unconditionally, so a missing file breaks every component.
+  if [ "$(stat -c '%a' "$localdns_handler" 2>/dev/null)" != "544" ]; then
+    err $test "$localdns_handler must exist with mode 0544"
   fi
   if [ "$(stat -c '%a' "$service" 2>/dev/null)" != "644" ]; then
     err $test "$service must exist with mode 0644"
@@ -3079,7 +3086,7 @@ if [ "$OS_SKU" = "Ubuntu" ]; then
     testBlobfuse "$(getPackageExpectedVersion "blobfuse")"
   fi
 fi
-# WALinuxAgent is installed post-deprovision (not via components.json),
+# WALinuxAgent is installed by "aks-node-controller generalize" (not via components.json),
 # so test it separately. Skip on Flatcar, ACL, and AzureLinuxOSGuard which use OS-packaged version.
 if [ "$OS_SKU" != "Flatcar" ] && [ "$OS_SKU" != "AzureContainerLinux" ] && [ "$OS_SKU" != "AzureLinuxOSGuard" ]; then
   testWALinuxAgentInstalled

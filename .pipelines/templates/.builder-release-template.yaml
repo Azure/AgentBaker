@@ -48,6 +48,7 @@ steps:
 
   - task: AzureCLI@2
     displayName: Download CIS scanner
+    condition: False # TODO: re-enable once MSI-based package feed pulls are enabled
     inputs:
       azureSubscription: $(VHD_ARM_SERVICE_CONNECTION)
       scriptType: bash
@@ -182,13 +183,36 @@ steps:
       if [[ "${ENABLE_TRUSTED_LAUNCH}" == "True" ]]; then SKU_NAME="${SKU_NAME}TL"; fi && \
       if [[ ${OS_SKU} != "CBLMariner" && ${OS_SKU} != "AzureLinux" && ${OS_SKU} != "AzureLinuxOSGuard" && ${OS_SKU} != "Flatcar" && ${OS_SKU} != "AzureContainerLinux" ]]; then SKU_NAME="${SKU_NAME}containerd"; fi && \
       SKU_NAME=$(echo ${SKU_NAME} | tr -d '.') && \
-      echo "##vso[task.setvariable variable=SKU_NAME]$SKU_NAME"
+      echo "##vso[task.setvariable variable=SKU_NAME]$SKU_NAME" && \
+      echo "##vso[task.setvariable variable=SKU_NAME;isOutput=true]$SKU_NAME"
       echo "Set SKU_NAME to $SKU_NAME"
+    name: setSkuName
     displayName: Set SKU Name
 
   - bash: make -f packer.mk -j4 build-tools
     displayName: Build Go binaries
     retryCountOnTaskFailure: 3
+
+  - bash: |
+      set -euo pipefail
+      prefetch_compatible=True
+      if [ "${BUILDER:-}" = "imagecustomizer" ]; then
+        echo "builder is imagecustomizer - VHD is not compatible with prefetch optimization"
+        prefetch_compatible=False
+      elif [ "${OS_SKU}" = "AzureContainerLinux" ]; then
+        echo "OS SKU is AzureContainerLinux - VHD is not compatible with prefetch optimization"
+        prefetch_compatible=False
+      elif [ "${ARCHITECTURE,,}" = "arm64" ] && grep -q "cvm" <<< "$FEATURE_FLAGS"; then
+        echo "ARM64 with CVM - VHD is incompatible with prefetch optimization"
+        prefetch_compatible=False
+      fi
+      echo "##vso[task.setvariable variable=PREFETCH_COMPATIBLE]${prefetch_compatible}"
+
+      generate_publishing_info="${GENERATE_PUBLISHING_INFO:-False}"
+      if [ "${generate_publishing_info,,}" != "true" ] || [ "${prefetch_compatible}" != "True" ]; then
+        echo "##vso[task.setvariable variable=RUN_PREFETCH_OPTIMIZATION]False"
+      fi
+    displayName: Determine Prefetch Optimization compatibility
 
   - task: AzureCLI@2
     inputs:
@@ -268,6 +292,39 @@ steps:
     condition: always()
     displayName: Set Post-Build Variables
 
+  # Packer tags candidates at creation. If a build path misses the tag, hide the
+  # version before failing the job; repairing it must not mask that failure.
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: $(VHD_ARM_SERVICE_CONNECTION)
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -euo pipefail
+        shopt -s nocasematch
+        version_id_re='^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.Compute/galleries/([^/]+)/images/([^/]+)/versions/([^/]+)$'
+        if [[ ! "${MANAGED_SIG_ID:-}" =~ ${version_id_re} ]]; then
+          echo "##vso[task.logissue type=error]MANAGED_SIG_ID isn't a gallery image version ID, so the candidate image can't be hidden from other E2E runs."
+          exit 1
+        fi
+        version_args=(--subscription "${BASH_REMATCH[1]}" --resource-group "${BASH_REMATCH[2]}" --gallery-name "${BASH_REMATCH[3]}"
+          --gallery-image-definition "${BASH_REMATCH[4]}" --gallery-image-version "${BASH_REMATCH[5]}" --only-show-errors)
+        hidden="$(az sig image-version show "${version_args[@]}" --query 'tags."abe2e-ignore"' --output tsv)"
+        if [ "${hidden}" != "true" ]; then
+          echo "##vso[task.logissue type=error]${MANAGED_SIG_ID} was created without abe2e-ignore=true. Hiding it before failing the job; check the candidate Packer template."
+          az sig image-version update "${version_args[@]}" --set tags.abe2e-ignore=true --force-string --output none
+          hidden="$(az sig image-version show "${version_args[@]}" --query 'tags."abe2e-ignore"' --output tsv)"
+          if [ "${hidden}" != "true" ]; then
+            echo "##vso[task.logissue type=error]${MANAGED_SIG_ID} still has no abe2e-ignore=true tag after repair, so other E2E runs can still pick it."
+            exit 1
+          fi
+          echo "Hidden ${MANAGED_SIG_ID} after a missed creation tag; this job still fails."
+          exit 1
+        fi
+        echo "Verified ${MANAGED_SIG_ID} was created with abe2e-ignore=true"
+    condition: and(succeeded(), eq(variables.ACL_CANDIDATE_IMAGE, 'true'))
+    displayName: Verify candidate image was tagged at creation
+
   - ${{ if parameters.ENABLE_COSI_PUBLISHING }}:
     - bash: |
         echo "##vso[task.setvariable variable=CAPTURED_SIG_VERSION;isOutput=true]${CAPTURED_SIG_VERSION}"
@@ -280,31 +337,6 @@ steps:
       name: exportImageVersion
       displayName: Export Image Version for COSI convert
       condition: and(succeeded(), eq(variables.ENVIRONMENT, 'tme'), eq(variables.GENERATE_PUBLISHING_INFO, 'True'), eq(variables['OS_SKU'], 'AzureContainerLinux'))
-
-  - bash: |
-      set -euo pipefail
-      if [ "${BUILDER:-}" = "imagecustomizer" ]; then
-        echo "builder is imagecustomizer - VHD is not compatible with prefetch optimization"
-        echo "##vso[task.setvariable variable=PREFETCH_COMPATIBLE]False"
-        exit 0
-      fi
-
-      if [ "${OS_SKU}" = "AzureContainerLinux" ]; then
-        echo "OS SKU is AzureContainerLinux - VHD is not compatible with prefetch optimization"
-        echo "##vso[task.setvariable variable=PREFETCH_COMPATIBLE]False"
-        exit 0
-      fi
-
-      if [ "${ARCHITECTURE,,}" = "arm64" ] && grep -q "cvm" <<< "$FEATURE_FLAGS"; then
-        echo "ARM64 with CVM - VHD is incompatible with prefetch optimization"
-        echo "##vso[task.setvariable variable=PREFETCH_COMPATIBLE]False"
-        exit 0
-      fi
-
-      echo "VHD is compatible with prefetch optimization"
-      echo "##vso[task.setvariable variable=PREFETCH_COMPATIBLE]True"
-    displayName: Determine Prefetch Optimization compatibility
-    condition: eq(variables.GENERATE_PUBLISHING_INFO, 'True')
 
   - task: AzureCLI@2
     inputs:
@@ -368,6 +400,7 @@ steps:
       PACKER_VNET_RESOURCE_GROUP_NAME: $(PACKER_VNET_RESOURCE_GROUP_NAME)
       PACKER_VNET_NAME: $(PACKER_VNET_NAME)
       SKIP_SCANNING: $(SKIP_SCANNING)
+      SKIP_CIS: "true" # TODO - re-enable once we can use MSI-based package feed pulls for cisassesor
       DRY_RUN: $(DRY_RUN)
 
   - task: AzureCLI@2
@@ -475,7 +508,7 @@ steps:
       TargetFolder: '$(Build.ArtifactStagingDirectory)'
 
   - task: CopyFiles@2
-    condition: and(eq(variables.OS_SKU, 'Ubuntu'), in(variables.OS_VERSION, '22.04', '24.04'), in(variables.FEATURE_FLAGS, 'None', 'cvm', 'NVIDIA_GB'))
+    condition: and(ne(variables.ENVIRONMENT, 'tme'), eq(variables.OS_SKU, 'Ubuntu'), in(variables.OS_VERSION, '22.04', '24.04'), in(variables.FEATURE_FLAGS, 'None', 'cvm', 'NVIDIA_GB'))
     displayName: Copy CIS Reports
     inputs:
       SourceFolder: '$(System.DefaultWorkingDirectory)'

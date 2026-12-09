@@ -96,6 +96,7 @@ func (s *Scenario) recordADOTestCase(name, className string, duration time.Durat
 }
 
 type ScenarioRuntime struct {
+	ResolvedVHD               config.VHDResourceID
 	NBC                       *datamodel.NodeBootstrappingConfiguration
 	AKSNodeConfig             *aksnodeconfigv1.Configuration
 	Cluster                   *Cluster
@@ -175,6 +176,12 @@ type Config struct {
 	// CustomDataWriteFiles injects additional cloud-init write_files entries into rendered customData.
 	// This is for e2e-only validation scenarios.
 	CustomDataWriteFiles []CustomDataWriteFile
+	// ForceScriptlessCompilation forces compiling and injecting the locally-built aks-node-controller
+	// binary even when CustomDataWriteFiles is set. By default, scenarios that use CustomDataWriteFiles
+	// fall back to the VHD's baked-in aks-node-controller, whose parser may predate local changes and
+	// cause spurious provision-config vs nbc-cmd env diffs (e.g. Corefile template changes). Set this
+	// when the scenario relies on local parser/baker changes being consistent.
+	ForceScriptlessCompilation bool
 
 	// ScriptHotfixFixture builds ANC in an isolated temporary module with this
 	// generated script-hotfix payload. It bypasses the shared ANC binary cache.
@@ -187,6 +194,9 @@ type Config struct {
 
 	// Validator is a function where the scenario can perform any extra validation checks
 	Validator func(ctx context.Context, s *Scenario) error
+
+	// ValidationTimeout, when set, gives validation a separate budget within the scenario deadline.
+	ValidationTimeout time.Duration
 
 	// SkipDefaultValidation is a flag to indicate whether the common validation (like spawning a pod) should be skipped.
 	// It shouldn't be used for the majority of scenarios; VHD caching uses it while preparing the image.
@@ -268,6 +278,10 @@ func (s *Scenario) PrepareVMSSModel(ctx context.Context, vmss *armcompute.Virtua
 		vmss.Properties.VirtualMachineProfile.StorageProfile = &armcompute.VirtualMachineScaleSetStorageProfile{}
 	}
 	vmss.Properties.VirtualMachineProfile.StorageProfile.ImageReference = imageReference
+	if s.Runtime == nil {
+		s.Runtime = &ScenarioRuntime{}
+	}
+	s.Runtime.ResolvedVHD = config.VHDResourceID(stringValue(imageReference.ID))
 
 	// Override OS disk size if the VHD requires a non-default size.
 	if s.VHD.OSDiskSizeGB > 0 {

@@ -11,6 +11,30 @@ import (
 	resourcev1 "k8s.io/api/resource/v1"
 )
 
+func TestValidateKubeletEventBurst(t *testing.T) {
+	for _, test := range []struct {
+		name, content string
+		valid         bool
+	}{
+		{"exact value", `{"eventBurst":25}`, true},
+		{"different formatting", "{\n \"eventBurst\" : 25\n}", true},
+		{"substring match", `{"eventBurst":250}`, false},
+		{"missing", `{}`, false},
+		{"null", `{"eventBurst":null}`, false},
+		{"string", `{"eventBurst":"25"}`, false},
+		{"invalid JSON", `{"eventBurst":`, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateKubeletEventBurst(test.content, 25)
+			if test.valid {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
 func TestIsKnownCVMInitrdFailure(t *testing.T) {
 	const unit = "initrd-core-tmpfiles-setup.service"
 	const missingConfig = "Failed to open 'core-writable.conf': No such file or directory"

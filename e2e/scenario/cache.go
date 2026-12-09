@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Azure/agentbaker/e2e/config"
+	"github.com/Azure/agentbaker/e2e/logging"
 	"github.com/Azure/agentbaker/e2e/toolkit"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
@@ -29,12 +30,15 @@ func createGallery(ctx context.Context, request CreateGalleryRequest) (armcomput
 
 	gallery, err := config.Azure.Galleries.Get(ctx, request.ResourceGroup, galleryName, nil)
 	if err == nil {
-		return gallery.Gallery, nil
-	}
-	if !isNotFoundErr(err) {
+		if gallery.Properties == nil || !isFailedProvisioningState(gallery.Properties.ProvisioningState) {
+			return gallery.Gallery, nil
+		}
+		// Reapply rather than delete: a gallery that still has image definitions cannot be deleted.
+		logging.Logf(ctx, "##vso[task.logissue type=warning;]gallery %s is in Failed state; reapplying it", galleryName)
+	} else if !isNotFoundErr(err) {
 		return armcompute.Gallery{}, fmt.Errorf("failed to get gallery: %w", err)
 	}
-	// If the gallery does not exist, create it.
+	// If the gallery does not exist or failed, create or reapply it.
 	poller, err := config.Azure.Galleries.BeginCreateOrUpdate(ctx, request.ResourceGroup, galleryName, armcompute.Gallery{
 		Location: to.Ptr(request.Location),
 		Properties: &armcompute.GalleryProperties{
@@ -72,9 +76,22 @@ func createGalleryImage(ctx context.Context, request CreateGalleryImageRequest) 
 	}
 	image, err := config.Azure.GalleryImages.Get(ctx, request.ResourceGroup, request.GalleryName, imageName, nil)
 	if err == nil {
-		return image.GalleryImage, nil
-	}
-	if !isNotFoundErr(err) {
+		if image.Properties == nil || image.Properties.ProvisioningState == nil ||
+			*image.Properties.ProvisioningState != armcompute.GalleryProvisioningStateFailed {
+			return image.GalleryImage, nil
+		}
+		// Azure rejects new versions until the failed definition is deleted and recreated.
+		logging.Logf(ctx, "Deleting failed gallery image %s/%s/%s before recreating it", request.ResourceGroup, request.GalleryName, imageName)
+		deletePoller, deleteErr := config.Azure.GalleryImages.BeginDelete(ctx, request.ResourceGroup, request.GalleryName, imageName, nil)
+		if deleteErr != nil && !isNotFoundErr(deleteErr) {
+			return armcompute.GalleryImage{}, fmt.Errorf("failed to delete failed gallery image %s: %w", imageName, deleteErr)
+		}
+		if deleteErr == nil {
+			if _, err := deletePoller.PollUntilDone(ctx, config.PollUntilDoneOptions()); err != nil {
+				return armcompute.GalleryImage{}, fmt.Errorf("failed to poll gallery image deletion %s: %w", imageName, err)
+			}
+		}
+	} else if !isNotFoundErr(err) {
 		return armcompute.GalleryImage{}, fmt.Errorf("failed to get gallery image: %w", err)
 	}
 	poller, err := config.Azure.GalleryImages.BeginCreateOrUpdate(ctx, request.ResourceGroup, request.GalleryName, imageName, armcompute.GalleryImage{

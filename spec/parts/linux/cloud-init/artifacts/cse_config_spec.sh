@@ -18,12 +18,9 @@ Describe 'cse_config.sh'
             MOCK_CGROUP_VERSION="cgroup2fs"
             FAILED_TELEMETRY_COMMAND=""
             MISSING_TELEMETRY_UNITS=""
-            memory_commands="systemctlEnableAndStartNoBlock cgroup-memory-telemetry.timer 30
-systemctlEnableAndStartNoBlock cgroup-memory-telemetry.service 30"
+            memory_commands="systemctlEnableAndStartNoBlock cgroup-memory-telemetry.timer 30"
             cpu_pressure_commands="systemctlEnableAndStartNoBlock cgroup-cpu-telemetry.timer 30
-systemctlEnableAndStartNoBlock cgroup-cpu-telemetry.service 30
-systemctlEnableAndStartNoBlock cgroup-pressure-telemetry.timer 30
-systemctlEnableAndStartNoBlock cgroup-pressure-telemetry.service 30"
+systemctlEnableAndStartNoBlock cgroup-pressure-telemetry.timer 30"
         }
 
         BeforeEach 'setup_cgroup_telemetry'
@@ -52,11 +49,8 @@ systemctlEnableAndStartNoBlock cgroup-pressure-telemetry.service 30"
         Describe 'missing units'
             Parameters
                 cgroup-memory-telemetry.timer
-                cgroup-memory-telemetry.service
                 cgroup-cpu-telemetry.timer
-                cgroup-cpu-telemetry.service
                 cgroup-pressure-telemetry.timer
-                cgroup-pressure-telemetry.service
             End
 
             It "skips absent $1 and starts the remaining eligible units"
@@ -73,17 +67,14 @@ $cpu_pressure_commands"
         End
 
         It 'succeeds without starting telemetry when all units are absent'
-            MISSING_TELEMETRY_UNITS="cgroup-memory-telemetry.timer cgroup-memory-telemetry.service cgroup-cpu-telemetry.timer cgroup-cpu-telemetry.service cgroup-pressure-telemetry.timer cgroup-pressure-telemetry.service"
+            MISSING_TELEMETRY_UNITS="cgroup-memory-telemetry.timer cgroup-cpu-telemetry.timer cgroup-pressure-telemetry.timer"
 
             When run enableAndStartCgroupTelemetry
 
             The status should be success
             The output should equal "cgroup-memory-telemetry.timer not found on this VHD, skipping
-cgroup-memory-telemetry.service not found on this VHD, skipping
 cgroup-cpu-telemetry.timer not found on this VHD, skipping
-cgroup-cpu-telemetry.service not found on this VHD, skipping
-cgroup-pressure-telemetry.timer not found on this VHD, skipping
-cgroup-pressure-telemetry.service not found on this VHD, skipping"
+cgroup-pressure-telemetry.timer not found on this VHD, skipping"
         End
 
         Describe 'OS and cgroup eligibility'
@@ -132,11 +123,8 @@ $cpu_pressure_commands"
         Describe 'startup failures'
             Parameters
                 "systemctlEnableAndStartNoBlock cgroup-memory-telemetry.timer 30" 1
-                "systemctlEnableAndStartNoBlock cgroup-memory-telemetry.service 30" 2
-                "systemctlEnableAndStartNoBlock cgroup-cpu-telemetry.timer 30" 3
-                "systemctlEnableAndStartNoBlock cgroup-cpu-telemetry.service 30" 4
-                "systemctlEnableAndStartNoBlock cgroup-pressure-telemetry.timer 30" 5
-                "systemctlEnableAndStartNoBlock cgroup-pressure-telemetry.service 30" 6
+                "systemctlEnableAndStartNoBlock cgroup-cpu-telemetry.timer 30" 2
+                "systemctlEnableAndStartNoBlock cgroup-pressure-telemetry.timer 30" 3
             End
 
             It "exits with the telemetry error and stops setup when '$1' fails"
@@ -150,9 +138,9 @@ $cpu_pressure_commands"
             End
         End
 
-        It 'exits with the telemetry error when memory service startup fails on cgroup v1'
+        It 'exits with the telemetry error when memory timer startup fails on cgroup v1'
             MOCK_CGROUP_VERSION="tmpfs"
-            FAILED_TELEMETRY_COMMAND="systemctlEnableAndStartNoBlock cgroup-memory-telemetry.service 30"
+            FAILED_TELEMETRY_COMMAND="systemctlEnableAndStartNoBlock cgroup-memory-telemetry.timer 30"
 
             When run enableAndStartCgroupTelemetry
 
@@ -380,6 +368,8 @@ $cpu_pressure_commands"
             TEST_EVENTS_DIR="$TEST_EVENTS_ROOT/events"
             mkdir "$TEST_EVENTS_DIR"
             EVENTS_LOGGING_DIR=$TEST_EVENTS_DIR
+            SSH_POLICY_DIR="$TEST_EVENTS_ROOT/policy"
+            SSH_SYSTEMD_UNIT_DIR="$TEST_EVENTS_ROOT/systemd"
         }
 
         cleanup_ssh_telemetry() {
@@ -395,7 +385,7 @@ $cpu_pressure_commands"
 
         systemctl() {
             case "$1" in
-                daemon-reload) return 0 ;;
+                daemon-reload) [ "$*" != "${FAIL_COMMAND:-}" ] ;;
                 cat)
                     # MISSING_UNITS simulates a distro where the unit isn't installed.
                     case " ${MISSING_UNITS:-} " in
@@ -420,17 +410,15 @@ $cpu_pressure_commands"
             :
         }
 
-        It 'stops and disables every SSH unit that is present'
+        It 'stops every SSH unit without changing its boot activation'
             When call disableSSH
-            The output should equal "stop sshd.socket
-disable sshd.socket
+            The output should equal "stop ssh.socket
+stop sshd.socket
 stop ssh
-disable ssh
-stop sshd
-disable sshd"
+stop sshd"
             The status should be success
             SSH_EVENT_FILTER='
-                length == 8 and
+                length == 10 and
                 ([.[].Message | fromjson | .AttemptId] | unique | length == 1) and
                 all(.[]; (.Message | type) == "string" and .EventLevel == "Informational") and
                 ([.[] | select(.TaskName == "AKS.CSE.disableSSH") | .Message | fromjson |
@@ -438,47 +426,45 @@ disable sshd"
                                         length == 1 and .[0].ExitCode == 0) and
                 ([.[] | select(.TaskName == "AKS.CSE.disableSSH.unit") | .Message | fromjson |
                   select(.Phase == "Completed")] |
-                    length == 3 and all(.[];
-                        .CatExitCode == 0 and .StopExitCode == 0 and .DisableExitCode == 0 and
+                    length == 4 and all(.[];
+                        .CatExitCode == 0 and .StopExitCode == 0 and .DisableExitCode == null and
                         .Skipped == false and .SchemaVersion == 1)) and
                     all(.[]; (.Timestamp | length) > 0 and (.OperationId | length) > 0) and
                 ([.[].Message | fromjson | select(.Phase == "Started")] |
-                    length == 4 and all(.[]; .ExitCode == null))
+                    length == 5 and all(.[]; .ExitCode == null))
             '
             The result of function ssh_events_match should equal true
         End
 
         It 'skips units that are not installed'
-            MISSING_UNITS="ssh sshd"
+            MISSING_UNITS="ssh.socket ssh sshd"
             When call disableSSH
-            The output should equal "stop sshd.socket
-disable sshd.socket"
+            The output should equal "stop sshd.socket"
             The status should be success
             SSH_EVENT_FILTER='
                 [.[].Message | fromjson | select(.Phase == "Completed" and .Skipped == true)] |
-                length == 2 and all(.[]; .CatExitCode == 1 and .StopExitCode == null and
+                length == 3 and all(.[]; .CatExitCode == 1 and .StopExitCode == null and
                     .DisableExitCode == null and .ExitCode == 0)
             '
             The result of function ssh_events_match should equal true
         End
 
         It 'skips sshd.socket on distros without socket activation'
-            MISSING_UNITS="ssh sshd.socket"
+            MISSING_UNITS="ssh.socket ssh sshd.socket"
             When call disableSSH
-            The output should equal "stop sshd
-disable sshd"
+            The output should equal "stop sshd"
             The status should be success
         End
 
-        It 'exits with the CSE SSH error code when a unit cannot be disabled'
-            FAIL_COMMAND="disable sshd.socket"
+        It 'stops listeners and fails provisioning when the persistent policy cannot be loaded'
+            FAIL_COMMAND="daemon-reload"
             When run disableSSH
-            The output should include "sshd.socket could not be disabled"
+            The stderr should include "Failed to install persistent SSH disable policy"
+            The output should include "stop sshd.socket"
             The status should equal 172
             SSH_EVENT_FILTER='
                 [.[] | select(.EventLevel == "Error") | .Message | fromjson] |
-                length == 2 and
-                any(.[]; .Unit == "sshd.socket" and .StopExitCode == 0 and .DisableExitCode == 1) and
+                length == 1 and
                 any(.[]; .Unit == "" and .ExitCode == 172 and .Phase == "Completed")
             '
             The result of function ssh_events_match should equal true
@@ -488,14 +474,14 @@ disable sshd"
             FAIL_COMMAND="stop sshd"
             When run disableSSH
             The output should include "sshd could not be stopped"
-            The output should include "disable sshd"
-            The output should include "disable sshd.socket"
+            The output should include "stop sshd"
+            The output should include "stop sshd.socket"
             The status should equal 172
             SSH_EVENT_FILTER='
                 [.[].Message | fromjson] |
-                any(.[]; .Unit == "sshd" and .StopExitCode == 1 and .DisableExitCode == 0) and
+                any(.[]; .Unit == "sshd" and .StopExitCode == 1 and .DisableExitCode == null) and
                 any(.[]; .Unit == "" and .ExitCode == 172 and .Phase == "Completed") and
-                any(.[]; .Unit == "sshd.socket" and .StopExitCode == 0 and .DisableExitCode == 0)
+                any(.[]; .Unit == "sshd.socket" and .StopExitCode == 0 and .DisableExitCode == null)
             '
             The result of function ssh_events_match should equal true
         End
@@ -503,10 +489,10 @@ disable sshd"
         It 'emits only the compact outcome schema'
             When call disableSSH
             The status should be success
-            The output should include "disable sshd.socket"
+            The output should include "stop sshd.socket"
             SSH_EVENT_FILTER='
                 [.[].Message | fromjson | select(.Phase == "Completed" and .Unit != "") | keys] |
-                length == 3 and all(.[]; . ==
+                length == 4 and all(.[]; . ==
                     ["AttemptId", "CatExitCode", "DisableExitCode", "ExitCode", "Phase",
                      "SchemaVersion", "Skipped", "StopExitCode", "Unit"])
             '
@@ -520,9 +506,9 @@ disable sshd"
             }
             When call disable_ssh_twice
             The status should be success
-            The output should include "disable sshd.socket"
+            The output should include "stop sshd.socket"
             SSH_EVENT_FILTER='
-                length == 16 and ([.[].Message | fromjson | .AttemptId] | unique | length == 2)
+                length == 20 and ([.[].Message | fromjson | .AttemptId] | unique | length == 2)
             '
             The result of function ssh_events_match should equal true
         End
@@ -542,10 +528,10 @@ disable sshd"
 
             When call disableSSH
             The status should be success
-            The output should include "disable sshd.socket"
+            The output should include "stop sshd.socket"
             The stderr should equal ""
             The file "$TEST_EVENTS_ROOT/cleaned" should be exist
-            SSH_EVENT_FILTER='length == 8 and all(.[]; (.Message | fromjson | .SchemaVersion) == 1)'
+            SSH_EVENT_FILTER='length == 10 and all(.[]; (.Message | fromjson | .SchemaVersion) == 1)'
             The result of function ssh_events_match should equal true
             The result of function remaining_staging_files should equal ""
         End
@@ -567,7 +553,7 @@ disable sshd"
             EVENTS_LOGGING_DIR="$TEST_EVENTS_DIR/not-a-directory"
             When call disableSSH
             The status should be success
-            The output should include "disable sshd.socket"
+            The output should include "stop sshd.socket"
             The stderr should include "WARNING: could not emit SSH disable"
         End
 
@@ -575,7 +561,7 @@ disable sshd"
             jq() { return 1; }
             When call disableSSH
             The status should be success
-            The output should include "disable sshd.socket"
+            The output should include "stop sshd.socket"
             The stderr should include "WARNING: could not emit SSH disable"
             The stderr should include "WARNING: could not serialize SSH disable result"
         End
@@ -586,7 +572,7 @@ disable sshd"
             When run disableSSH
             The status should equal 172
             The output should include "sshd could not be stopped"
-            The output should include "disable sshd"
+            The output should include "stop sshd"
             The stderr should include "WARNING: could not emit SSH disable"
             The stderr should include "WARNING: could not serialize SSH disable result"
         End
@@ -855,6 +841,12 @@ PubkeyAuthentication no"
 
             systemctlEnableAndStartNoBlock() {
                 echo "systemctlEnableAndStartNoBlock $@"
+                [ "${GUARD_CONFIGURED:-false}" = true ]
+            }
+
+            configureContainerdMountGuard() {
+                GUARD_CONFIGURED=true
+                echo 'configureContainerdMountGuard'
                 return 0
             }
 
@@ -877,6 +869,7 @@ PubkeyAuthentication no"
             The output should not include "Generating GPU containerd config"
             The output should not include "Generating non-GPU containerd config"
             The output should include "systemctlEnableAndStartNoBlock containerd 30"
+            The output should include 'configureContainerdMountGuard'
             The status should be success
         End
     End

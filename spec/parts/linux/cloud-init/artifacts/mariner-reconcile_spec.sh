@@ -114,6 +114,23 @@ Describe 'Azure Linux reconciliation failure isolation and events'
         The result of function read_events should include '"EventLevel":"Error"'
     End
 
+    Describe 'succeeds without action when the node agent pool label is not usable'
+        Parameters
+            'empty' '{"metadata":{"name":"aks-nap-1","labels":{"kubernetes.azure.com/agentpool":""}}}'
+            'absent' '{"metadata":{"name":"aks-nap-1","labels":{}}}'
+        End
+
+        It "does not fail when the label is $1"
+            When call updateSecurityPatch '{"agentPools":{"ap1":{"goldenTimestamp":"20261007T000000Z"}}}' "$2"
+            The status should be success
+            The output should include 'node agent pool label is missing or empty; no action needed'
+            The result of function read_events should include '"TaskName":"AKS.LivePatching.securityPatch.NoAction"'
+            The result of function read_events should include '"Message":"Agent pool label is missing or empty"'
+            The result of function read_events should not include 'securityPatch.Failed'
+            The output should not include 'kubectl called'
+        End
+    End
+
     It 'does not turn an event write failure into a component failure'
         KNEAD_EVENTS_LOGGING_DIR=/dev/null/events
         When call updateSecurityPatch '{}' "${TEST_NODE}"

@@ -165,6 +165,9 @@ func assignKubernetesParametersfromKubernetesConfig(properties *datamodel.Proper
 	if properties.HasWindows() {
 		addValue(parametersMap, "kubeBinariesSASURL", k8sComponents.WindowsPackageURL)
 		addValue(parametersMap, "windowsContainerdURL", kubernetesConfig.WindowsContainerdURL)
+		addValue(parametersMap, "windowsHcsshimURL", kubernetesConfig.WindowsHcsshimURL)
+		addValue(parametersMap, "windowsMobyContainerdURL", kubernetesConfig.WindowsMobyContainerdURL)
+		addValue(parametersMap, "windowsCrictlURL", kubernetesConfig.WindowsCrictlURL)
 		addValue(parametersMap, "kubeServiceCidr", kubernetesConfig.ServiceCIDR)
 		addValue(parametersMap, "kubeBinariesVersion", k8sVersion)
 		addValue(parametersMap, "windowsTelemetryGUID", cloudSpecConfig.KubernetesSpecConfig.WindowsTelemetryGUID)
@@ -228,10 +231,10 @@ func assignKubernetesParameters(properties *datamodel.Properties, parametersMap 
 
 		certificateProfile := properties.CertificateProfile
 		if certificateProfile != nil {
-			addSecret(parametersMap, "apiServerCertificate", certificateProfile.APIServerCertificate, true)
-			addSecret(parametersMap, "caCertificate", certificateProfile.CaCertificate, true)
-			addSecret(parametersMap, "clientCertificate", certificateProfile.ClientCertificate, true)
-			addSecret(parametersMap, "clientPrivateKey", certificateProfile.ClientPrivateKey, true)
+			addSecret(parametersMap, "apiServerCertificate", certificateProfile.APIServerCertificate)
+			addSecret(parametersMap, "caCertificate", certificateProfile.CaCertificate)
+			addSecret(parametersMap, "clientCertificate", certificateProfile.ClientCertificate)
+			addSecret(parametersMap, "clientPrivateKey", certificateProfile.ClientPrivateKey)
 		}
 	}
 }
