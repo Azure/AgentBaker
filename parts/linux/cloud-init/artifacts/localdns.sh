@@ -642,6 +642,33 @@ wait_for_localdns_removed_from_resolv_conf() {
     return 1
 }
 
+# Wait for a default route and upstream DNS servers, extending the systemd start timeout meanwhile.
+# Arguments:
+#   $1: max_wait_seconds - Maximum time to wait for the network.
+wait_for_upstream_network() {
+    local max_wait_seconds="$1"
+    local deadline=$((SECONDS + max_wait_seconds))
+
+    if initialize_network_variables && wait_for_localdns_removed_from_resolv_conf 5; then
+        return 0
+    fi
+
+    echo "Waiting up to ${max_wait_seconds} seconds for a default route and upstream DNS servers."
+    while [ "${SECONDS}" -lt "${deadline}" ]; do
+        if [ -n "${NOTIFY_SOCKET:-}" ]; then
+            systemd-notify "${SYSTEMD_NOTIFY_FLAGS[@]}" EXTEND_TIMEOUT_USEC=90000000
+        fi
+        sleep 2
+        if { initialize_network_variables && wait_for_localdns_removed_from_resolv_conf 1; } >/dev/null 2>&1; then
+            echo "Network is available. Default route interface: ${DEFAULT_ROUTE_INTERFACE}."
+            return 0
+        fi
+    done
+
+    echo "Timed out after ${max_wait_seconds} seconds waiting for the network."
+    initialize_network_variables && wait_for_localdns_removed_from_resolv_conf 1
+}
+
 # Disable DNS provided by DHCP and point the system at localdns.
 disable_dhcp_use_clusterlistener() {
     mkdir -p "${NETWORK_DROPIN_DIR}"
@@ -1185,15 +1212,19 @@ verify_localdns_slicefile || exit $ERR_LOCALDNS_SLICEFILE_NOTFOUND
 # /opt/azure/containers/localdns/binary/coredns.
 verify_localdns_binary || exit $ERR_LOCALDNS_BINARY_ERR
 
-# Set required network environment variables.
+# Systemd notify: pass --no-block where systemd-notify supports it.
 # ---------------------------------------------------------------------------------------------------------------------
-initialize_network_variables || exit $ERR_LOCALDNS_FAIL
+SYSTEMD_NOTIFY_FLAGS=()
+case "$(systemd-notify --help 2>&1)" in
+    *--no-block*) SYSTEMD_NOTIFY_FLAGS=(--no-block) ;;
+esac
 
 # Clean up any existing iptables rules and DNS configuration before starting.
 # ---------------------------------------------------------------------------------------------------------------------
 cleanup_iptables_and_dns || exit $ERR_LOCALDNS_FAIL
 
-# During startup, wait for the DNS configuration to be fully refreshed.
+# Set required network environment variables, and wait for the DNS configuration to be fully refreshed.
+# ---------------------------------------------------------------------------------------------------------------------
 # This ensures systemd-resolved has removed localdns from resolv.conf before we read upstream DNS servers.
 # The wait is necessary because networkctl reload is async - there's a delay before systemd-resolved
 # updates /run/systemd/resolve/resolv.conf. The next step (replace_azurednsip_in_corefile) reads
@@ -1201,8 +1232,9 @@ cleanup_iptables_and_dns || exit $ERR_LOCALDNS_FAIL
 # (localdns IP) as a nameserver, which would create a circular dependency in the corefile.
 # Note: the shutdown path does not need this wait because it doesn't read from resolv.conf afterward -
 # it just cleans up and exits, so systemd-resolved can complete the update asynchronously.
-if ! wait_for_localdns_removed_from_resolv_conf 5; then
-    echo "Error: DNS configuration was not refreshed within timeout."
+# The wait is bounded below the restart budget threshold in localdns.service.
+if ! wait_for_upstream_network 120; then
+    echo "Error: default route or upstream DNS servers not available within timeout."
     exit $ERR_LOCALDNS_FAIL
 fi
 
@@ -1299,12 +1331,6 @@ fi
 
 # Systemd notify: send ready if service is Type=notify.
 # --------------------------------------------------------------------------------------------------------------------
-# Pass --no-block where systemd-notify supports it.
-SYSTEMD_NOTIFY_FLAGS=()
-case "$(systemd-notify --help 2>&1)" in
-    *--no-block*) SYSTEMD_NOTIFY_FLAGS=(--no-block) ;;
-esac
-
 if [ -n "${NOTIFY_SOCKET:-}" ]; then
    systemd-notify "${SYSTEMD_NOTIFY_FLAGS[@]}" --ready
 fi
