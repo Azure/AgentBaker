@@ -341,15 +341,17 @@ if [[ ${UBUNTU_RELEASE//./} -ge 2204 && "${ENABLE_FIPS,,}" != "true" ]]; then
       add-apt-repository --remove ppa:canonical-kernel-team/ppa
     else
       apt-get update
-      if apt-cache show "${NVIDIA_KERNEL_PACKAGE}" &> /dev/null; then
-        echo "ARM64 image. Installing NVIDIA kernel and its packages alongside LTS kernel"
-        wait_for_apt_locks
-        apt install --no-install-recommends -y "${NVIDIA_KERNEL_PACKAGE}"
-        echo "after installation:"
-        dpkg -l | grep "linux-.*-azure-nvidia" || true
-      else
-        echo "ARM64 image. NVIDIA kernel not available, skipping installation."
+      # Fail loudly if the NVIDIA kernel cannot be resolved: this image is dual-kernel and must ship
+      # the GPU kernel, so a missing package has to fail the build here rather than surface later as a
+      # generic missing-kernel error in the post-install dual-kernel assertion.
+      if ! apt-get install -s "${NVIDIA_KERNEL_PACKAGE}" &> /dev/null; then
+        echo "ERROR: ARM64 image. NVIDIA kernel package ${NVIDIA_KERNEL_PACKAGE} is not available, cannot continue!" && exit 1
       fi
+      echo "ARM64 image. Installing NVIDIA kernel and its packages alongside LTS kernel"
+      wait_for_apt_locks
+      apt install --no-install-recommends -y "${NVIDIA_KERNEL_PACKAGE}"
+      echo "after installation:"
+      dpkg -l | grep -E "linux-.*-azure-(nvidia|64k)" || true
     fi
   fi
   wait_for_apt_locks
