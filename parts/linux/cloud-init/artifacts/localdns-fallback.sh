@@ -60,11 +60,13 @@ CILIUM_SOCK="${CILIUM_SOCK:-/var/run/cilium/cilium.sock}"
 # bigger problem than DNS fallback.
 RESOLV_WAIT_SECONDS="${RESOLV_WAIT_SECONDS:-10}"
 
+# Exit codes. EXIT_NO_RETRY must match RestartPreventExitStatus= in localdns-fallback.service.
+EXIT_RETRY=1
+EXIT_NO_RETRY=2
+
 log() { echo "localdns-fallback: $*" >&2; }
-# Transient: localdns-fallback.service retries.
-die() { log "$*"; exit 1; }
-# Permanent: localdns-fallback.service does not retry (RestartPreventExitStatus=2).
-refuse() { log "$*"; exit 2; }
+die() { log "$*"; exit "${EXIT_RETRY}"; }
+refuse() { log "$*"; exit "${EXIT_NO_RETRY}"; }
 
 clear_rules() {
     local hook
