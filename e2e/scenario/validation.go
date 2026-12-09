@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -90,6 +91,15 @@ func ValidateCommonLinux(ctx context.Context, s *Scenario) error {
 	)
 }
 
+var ancHotfixCandidatePattern = regexp.MustCompile(`^[0-9]{6}\.[0-9]{2}\.[0-9]+$`)
+
+func ancHotfixValidationCommand(script, candidate string) (string, error) {
+	if candidate != "" && !ancHotfixCandidatePattern.MatchString(candidate) {
+		return "", fmt.Errorf("invalid ANC pre-publication target %q", candidate)
+	}
+	return "sudo /bin/bash -s -- '" + candidate + "' <<'ANC_HOTFIX_VALIDATION'\n" + script + "\nANC_HOTFIX_VALIDATION\n", nil
+}
+
 func ValidateANCHotfix(ctx context.Context, s *Scenario) error {
 	if enableScriptlessCompilation(s) {
 		logging.Logf(ctx, "SKIP: ANC hotfix validation cannot inspect a downloaded hotfix because this scenario injects a test ANC binary")
@@ -105,7 +115,10 @@ func ValidateANCHotfix(ctx context.Context, s *Scenario) error {
 	if err != nil {
 		return fmt.Errorf("read ANC hotfix validation script: %w", err)
 	}
-	command := "sudo /bin/bash <<'ANC_HOTFIX_VALIDATION'\n" + string(script) + "\nANC_HOTFIX_VALIDATION\n"
+	command, err := ancHotfixValidationCommand(string(script), config.Config.ANCPrePublicationTarget)
+	if err != nil {
+		return err
+	}
 	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, command, 0, "ANC hotfix validation failed")
 	if err != nil {
 		return err

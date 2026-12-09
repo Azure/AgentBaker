@@ -106,6 +106,14 @@ attributes fail validation. Non-MIG DRA scenarios retain their existing scheduli
 
 ### Scriptless provisioning
 
+Common ANC hotfix validation is strict by default: a requested patch upgrade
+must be installed at the exact version. For a PR validating an unpublished
+candidate, `E2E_ANC_PREPUBLICATION_TARGET` (or `--anc-pre-publication-target`)
+may name that exact version. Only for that candidate, validation also accepts
+successful provisioning with the baked ANC after a verified download failure.
+Other candidates and pipeline runs outside the configured PR remain strict.
+This mode does not prove that the package can be published or installed.
+
 Linux scenarios use kubelet configuration-file mode by default, for both NBC/CSE
 and AKSNodeConfig/scriptless provisioning. NBC conversion preserves the effective
 kubelet settings, including scenario overrides and custom kubelet configuration.
