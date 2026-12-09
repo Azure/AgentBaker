@@ -48,7 +48,7 @@ steps:
 
   - task: AzureCLI@2
     displayName: Download CIS scanner
-    condition: ne(variables.ENVIRONMENT, 'tme')
+    condition: and(eq(variables.SKIP_SCANNING, 'false'), eq(variables.SKIP_CIS, 'false'))
     inputs:
       azureSubscription: $(MSFT_ADO_SERVICE_CONNECTION)
       scriptType: bash
