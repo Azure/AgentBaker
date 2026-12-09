@@ -54,26 +54,98 @@ parameters:
   - name: csePublishDir
     type: string
     default: $(Build.ArtifactStagingDirectory)/packages
+  - name: allowProductionSigning
+    type: boolean
+    default: false
+  - name: sigForProduction
+    type: boolean
+    default: false
 stages:
   - stage: Package
-    displayName: "Package Windows CSE"
+    displayName: "Sign and package Windows CSE"
     jobs:
     - job: PackageWindowsCSE
+      timeoutInMinutes: 120
       steps:
-      - bash: bash ./.pipelines/scripts/windows_package_cse.sh
-        displayName: Package Windows CSE Scripts
+      - checkout: none
+      - task: PowerShell@2
+        name: signCSE
+        displayName: Run and wait for PowerShell script signing
+        inputs:
+          targetType: inline
+          pwsh: true
+          script: |
+            $ErrorActionPreference = 'Stop'
+            function Get-WindowsSigningPipelineId {
+              param (
+                [bool]$AllowProductionSigning,
+                [bool]$SigForProduction,
+                [bool]$DryRun,
+                [string]$SourceBranch,
+                [string]$BuildReason,
+                [string]$Environment,
+                [bool]$GeneratePublishingInfo
+              )
+              $isReleaseBranch = $SourceBranch -match '^refs/heads/windows/v[0-9]{8}$'
+              $isReleaseCandidate = $SourceBranch -like 'refs/heads/*' -and $Environment -eq 'tme' -and $GeneratePublishingInfo
+              if ($AllowProductionSigning -and $SigForProduction -and -not $DryRun -and $BuildReason -ne 'PullRequest' -and ($isReleaseBranch -or $isReleaseCandidate)) {
+                return 491013
+              }
+              return 491023
+            }
+            if ([string]::IsNullOrWhiteSpace($env:SYSTEM_ACCESSTOKEN)) {
+              throw 'System.AccessToken is required to queue the signing pipeline.'
+            }
+            if ([string]::IsNullOrWhiteSpace($env:BUILD_SOURCEBRANCH) -or [string]::IsNullOrWhiteSpace($env:BUILD_SOURCEVERSION)) {
+              throw 'AgentBaker source branch and commit are required to queue signing.'
+            }
+            $headers = @{ Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN" }
+            $signingPipelineId = Get-WindowsSigningPipelineId -AllowProductionSigning ($env:ALLOW_PRODUCTION_SIGNING -eq 'True') -SigForProduction ($env:SIG_FOR_PRODUCTION -eq 'True') -DryRun ($env:DRY_RUN -eq 'True') -SourceBranch $env:BUILD_SOURCEBRANCH -BuildReason $env:BUILD_REASON -Environment $env:ENVIRONMENT -GeneratePublishingInfo ($env:GENERATE_PUBLISHING_INFO -eq 'True')
+            Write-Host "Selected signing pipeline $signingPipelineId for $($env:BUILD_SOURCEBRANCH)."
+            $runsUri = "$($env:SYSTEM_COLLECTIONURI)$($env:SYSTEM_TEAMPROJECTID)/_apis/pipelines/$signingPipelineId/runs"
+            $body = @{
+              resources = @{
+                repositories = @{
+                  agentbaker = @{
+                    refName = $env:BUILD_SOURCEBRANCH
+                    version = $env:BUILD_SOURCEVERSION
+                  }
+                }
+              }
+              templateParameters = @{ cseFileName = $env:CSE_FILE_NAME }
+            } | ConvertTo-Json -Depth 5
+            $build = Invoke-RestMethod -Method Post -Uri "${runsUri}?api-version=7.1" -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 60
+            if (-not $build.id) {
+              throw 'Queueing the signing pipeline did not return a build ID.'
+            }
+            $buildId = $build.id
+            Write-Host "Signing pipeline run: $($build._links.web.href) (ID: $buildId)"
+            $signingRunUrl = "$($env:SYSTEM_COLLECTIONURI)$($env:SYSTEM_TEAMPROJECTID)/_build/results?buildId=$buildId"
+            $summaryPath = Join-Path $env:AGENT_TEMPDIRECTORY 'windows-powershell-signing.md'
+            "[PowerShell signing run $buildId (pipeline $signingPipelineId)]($signingRunUrl)" | Set-Content -LiteralPath $summaryPath -Encoding utf8 -ErrorAction Stop
+            Write-Host "##vso[task.addattachment type=Distributedtask.Core.Summary;name=Windows PowerShell signing;]$summaryPath"
+            while ($build.state -ne 'completed') {
+              Write-Host "Signing pipeline run $buildId state: $($build.state)"
+              Start-Sleep -Seconds 15
+              $build = Invoke-RestMethod -Method Get -Uri "${runsUri}/${buildId}?api-version=7.1" -Headers $headers -TimeoutSec 60
+            }
+            if ($build.result -ne 'succeeded') {
+              throw "Signing pipeline run $buildId finished with result: $($build.result)"
+            }
+            if ($build.resources.repositories.agentbaker.version -ne $env:BUILD_SOURCEVERSION) {
+              throw "Signing pipeline run $buildId did not use AgentBaker commit $($env:BUILD_SOURCEVERSION)."
+            }
+            Write-Host "Signing pipeline run $buildId succeeded."
+            Write-Host "##vso[task.setvariable variable=SIGNING_PIPELINE_ID;isOutput=true]$signingPipelineId"
+            Write-Host "##vso[task.setvariable variable=SIGNING_BUILD_ID;isOutput=true]$buildId"
         env:
-          CSE_RELEASE_DIR: $(Build.ArtifactStagingDirectory)/windows
-          CSE_PUBLISH_DIR: ${{ parameters.csePublishDir }}
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken)
           CSE_FILE_NAME: ${{ parameters.cseFileName }}
-      - task: ManifestGeneratorTask@0
-        inputs:
-          BuildDropPath: ${{ parameters.csePublishDir }}
-      - task: PublishPipelineArtifact@1
-        displayName: Publish Windows CSE Package
-        inputs:
-          artifactName: windows-cse-package
-          targetPath: ${{ parameters.csePublishDir }}
+          ALLOW_PRODUCTION_SIGNING: ${{ parameters.allowProductionSigning }}
+          SIG_FOR_PRODUCTION: ${{ parameters.sigForProduction }}
+          DRY_RUN: ${{ parameters.dryrun }}
+          ENVIRONMENT: $(ENVIRONMENT)
+          GENERATE_PUBLISHING_INFO: $(GENERATE_PUBLISHING_INFO)
   - template: ./.build-and-test-windows-vhd-template.yaml
     parameters:
       stageName: win_2022_v1
