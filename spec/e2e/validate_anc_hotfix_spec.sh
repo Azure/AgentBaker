@@ -100,9 +100,22 @@ EOF
     The stderr should include 'Cannot read hotfix ANC version'
   End
 
-  It 'rejects invalid mode values'
+  It 'treats other mode values as strict when the hotfix is missing'
     When call validate yes
     The status should be failure
-    The stderr should include 'Invalid pre-publication validation mode'
+    The stderr should include 'missing or not executable'
+  End
+
+  It 'treats uppercase True as strict'
+    When call validate True
+    The status should be failure
+    The stderr should include 'missing or not executable'
+  End
+
+  It 'accepts a correct installed hotfix with another mode value'
+    install_hotfix '202612.08.1'
+    When call validate yes
+    The status should be success
+    The output should include 'hotfix ANC=202612.08.1'
   End
 End

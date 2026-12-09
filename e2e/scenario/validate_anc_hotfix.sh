@@ -10,9 +10,6 @@ pre_publication_validation="${1:-false}"
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 skip() { printf 'SKIP: %s\n' "$*"; exit 0; }
 
-[[ "$pre_publication_validation" == true || "$pre_publication_validation" == false ]] ||
-    fail "Invalid pre-publication validation mode: $pre_publication_validation"
-
 [[ -e "$config" || -L "$config" ]] || skip "No hotfix config"
 [[ -f "$config" ]] || fail "Hotfix config is not a regular file: $config"
 json=$(cat "$config") || fail "Cannot read $config"
