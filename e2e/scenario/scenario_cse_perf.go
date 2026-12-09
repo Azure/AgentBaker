@@ -248,31 +248,27 @@ var fullInstallCSEThresholdsAzureLinuxV3 = CSETimingThresholds{
 	},
 }
 
-// cachedPMCKubeletNBCMutator sets a Kubernetes version whose kubelet and kubectl debs the VHD caches and
-// clears CustomKubeBinaryURL, so CSE extracts the cached debs. A hardcoded version leaves the VHD cache
-// after Renovate bumps it, and then CSE downloads from PMC and exceeds the cached-path thresholds.
-func cachedPMCKubeletNBCMutator(ubuntuRelease, k8sMinor, kubeProxyImage string) func(context.Context, *Cluster, *datamodel.NodeBootstrappingConfiguration) error {
+// cachedKubeletNBCMutator sets a kubelet version that the VHD caches, so CSE installs the cached debs instead
+// of downloading them from PMC. A hardcoded version leaves the VHD cache after Renovate bumps it.
+func cachedKubeletNBCMutator(ubuntuRelease string) func(context.Context, *Cluster, *datamodel.NodeBootstrappingConfiguration) error {
 	return func(_ context.Context, _ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
-		version, err := components.GetCachedUbuntuKubeletVersion(ubuntuRelease, k8sMinor)
+		version, err := components.GetCachedUbuntuKubeletVersion(ubuntuRelease)
 		if err != nil {
 			return err
 		}
 		nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion = version
-		nbc.AgentPoolProfile.KubernetesConfig.CustomKubeProxyImage = kubeProxyImage
 		nbc.AgentPoolProfile.KubernetesConfig.CustomKubeBinaryURL = ""
 		return nil
 	}
 }
 
-// cachedPMCKubeletAKSNodeConfigMutator is the AKSNodeConfig equivalent of cachedPMCKubeletNBCMutator.
-func cachedPMCKubeletAKSNodeConfigMutator(ubuntuRelease, k8sMinor, kubeProxyImage string) func(context.Context, *Cluster, *aksnodeconfigv1.Configuration) error {
+func cachedKubeletAKSNodeConfigMutator(ubuntuRelease string) func(context.Context, *Cluster, *aksnodeconfigv1.Configuration) error {
 	return func(_ context.Context, _ *Cluster, cfg *aksnodeconfigv1.Configuration) error {
-		version, err := components.GetCachedUbuntuKubeletVersion(ubuntuRelease, k8sMinor)
+		version, err := components.GetCachedUbuntuKubeletVersion(ubuntuRelease)
 		if err != nil {
 			return err
 		}
 		cfg.KubernetesVersion = version
-		cfg.KubeProxyUrl = kubeProxyImage
 		cfg.KubeBinaryConfig.KubeBinaryUrl = ""
 		return nil
 	}
@@ -282,17 +278,15 @@ var _ = Register(&Scenario{
 	Name: "Ubuntu2204_PreinstalledBinaries_PMCInstall",
 	Description: "Validates CSE timing on the golden image (cached) path where binaries are pre-installed on VHD. " +
 		"Forces the PMC deb package install path (installKubeletKubectlFromPkg → installDebPackageFromFile) " +
-		"by clearing CustomKubeBinaryURL and setting ShouldEnforceKubePMCInstall with k8s 1.34. " +
+		"by clearing CustomKubeBinaryURL and setting ShouldEnforceKubePMCInstall with a VHD-cached kubelet version. " +
 		"This catches regressions like apt lock contention when task ordering changes.",
 	Config: Config{
-		Cluster:                  ClusterKubenet,
-		VHD:                      config.VHDUbuntu2204Gen2Containerd,
-		EagerCSETimingExtraction: true,
-		SkipDefaultValidation:    true,
-		// The default 1.30 only has tarballs, not .deb files, so it would never
-		// exercise the installDebPackageFromFile code path.
-		BootstrapConfigMutatorWithError: cachedPMCKubeletNBCMutator("r2204", "1.34", "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.7-2"),
-		AKSNodeConfigMutatorWithError:   cachedPMCKubeletAKSNodeConfigMutator("r2204", "1.34", "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.7-2"),
+		Cluster:                         ClusterKubenet,
+		VHD:                             config.VHDUbuntu2204Gen2Containerd,
+		EagerCSETimingExtraction:        true,
+		SkipDefaultValidation:           true,
+		BootstrapConfigMutatorWithError: cachedKubeletNBCMutator("r2204"),
+		AKSNodeConfigMutatorWithError:   cachedKubeletAKSNodeConfigMutator("r2204"),
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			if vmss.Tags == nil {
 				vmss.Tags = map[string]*string{}
@@ -342,8 +336,8 @@ var _ = Register(&Scenario{
 		VHD:                             config.VHDUbuntu2404Gen2Containerd,
 		EagerCSETimingExtraction:        true,
 		SkipDefaultValidation:           true,
-		BootstrapConfigMutatorWithError: cachedPMCKubeletNBCMutator("r2404", "1.34", "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.7-2"),
-		AKSNodeConfigMutatorWithError:   cachedPMCKubeletAKSNodeConfigMutator("r2404", "1.34", "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.7-2"),
+		BootstrapConfigMutatorWithError: cachedKubeletNBCMutator("r2404"),
+		AKSNodeConfigMutatorWithError:   cachedKubeletAKSNodeConfigMutator("r2404"),
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			if vmss.Tags == nil {
 				vmss.Tags = map[string]*string{}
@@ -390,8 +384,8 @@ var _ = Register(&Scenario{
 		VHD:                             config.VHDUbuntu2604MinimalGen2Containerd,
 		EagerCSETimingExtraction:        true,
 		SkipDefaultValidation:           true,
-		BootstrapConfigMutatorWithError: cachedPMCKubeletNBCMutator("r2604", "1.36", "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.36.1-4"),
-		AKSNodeConfigMutatorWithError:   cachedPMCKubeletAKSNodeConfigMutator("r2604", "1.36", "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.36.1-4"),
+		BootstrapConfigMutatorWithError: cachedKubeletNBCMutator("r2604"),
+		AKSNodeConfigMutatorWithError:   cachedKubeletAKSNodeConfigMutator("r2604"),
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			if vmss.Tags == nil {
 				vmss.Tags = map[string]*string{}
