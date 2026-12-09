@@ -61,7 +61,10 @@ CILIUM_SOCK="${CILIUM_SOCK:-/var/run/cilium/cilium.sock}"
 RESOLV_WAIT_SECONDS="${RESOLV_WAIT_SECONDS:-10}"
 
 log() { echo "localdns-fallback: $*" >&2; }
+# Transient: localdns-fallback.service retries.
 die() { log "$*"; exit 1; }
+# Permanent: localdns-fallback.service does not retry (RestartPreventExitStatus=2).
+refuse() { log "$*"; exit 2; }
 
 clear_rules() {
     local hook
@@ -116,11 +119,9 @@ cilium_agent_present() {
     [ -S "${CILIUM_SOCK}" ]
 }
 
-# With eBPF host routing, pod egress is redirected past netfilter entirely, so a
-# nat rule would never see the packet. AKS defaults to legacy host routing.
-cilium_legacy_host_routing() {
-    curl -sf --max-time 5 --unix-socket "${CILIUM_SOCK}" http://localhost/v1/config 2>/dev/null \
-        | jq -e '.status.daemonConfigurationMap.EnableHostLegacyRouting == true' >/dev/null
+# The local Cilium agent's runtime config; fails if the agent does not answer.
+cilium_config() {
+    curl -sf --max-time 5 --unix-socket "${CILIUM_SOCK}" http://localhost/v1/config 2>/dev/null
 }
 
 # Even probability across backends, the same 1/(n-i) ladder kube-proxy uses: the
@@ -143,13 +144,13 @@ add_spread() {
 }
 
 apply_rules() {
-    local state vnet_dns udp_chain tcp_chain mode udp_backends tcp_backends proto
+    local state vnet_dns udp_chain tcp_chain mode config udp_backends tcp_backends proto
 
     # Terminal 'failed' only. While localdns is active -- or starting, or between
     # restart attempts -- redirecting would silently take traffic away from a
     # listener that is about to work.
     state=$(systemctl show localdns.service -p ActiveState --value 2>/dev/null || true)
-    [ "${state}" = "failed" ] || die "localdns.service is '${state}', not failed; not redirecting"
+    [ "${state}" = "failed" ] || refuse "localdns.service is '${state}', not failed; not redirecting"
 
     vnet_dns=$(wait_for_vnet_dns) \
         || die "no upstream nameserver other than ${NODE_IP} in ${RESOLV} after ${RESOLV_WAIT_SECONDS}s"
@@ -159,8 +160,11 @@ apply_rules() {
     if [ -n "${udp_chain}" ] && [ -n "${tcp_chain}" ]; then
         mode=kube-proxy
     elif cilium_agent_present; then
-        cilium_legacy_host_routing \
-            || die "Cilium eBPF host routing: pod traffic bypasses netfilter, cannot redirect ${CLUSTER_IP}"
+        config=$(cilium_config) || die "Cilium agent did not answer on ${CILIUM_SOCK}"
+        # With eBPF host routing, pod egress is redirected past netfilter entirely, so a
+        # nat rule would never see the packet. AKS defaults to legacy host routing.
+        jq -e '.status.daemonConfigurationMap.EnableHostLegacyRouting == true' >/dev/null <<< "${config}" \
+            || refuse "Cilium eBPF host routing: pod traffic bypasses netfilter, cannot redirect ${CLUSTER_IP}"
         udp_backends=$(cilium_kube_dns_backends UDP)
         tcp_backends=$(cilium_kube_dns_backends TCP)
         [ -n "${udp_backends}" ] && [ -n "${tcp_backends}" ] \
