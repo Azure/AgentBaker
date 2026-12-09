@@ -75,7 +75,7 @@ jobs:
         fetchDepth: 1
 
       - ${{ if eq(parameters.detectOfficialPR, true) }}:
-        - bash: .pipelines/scripts/detect-official-pr.sh
+        - bash: sh .pipelines/scripts/detect-official-pr.sh
           displayName: Detect official branch PR
 
       - ${{ if gt(length(parameters.COSI_ARTIFACT_NAMES), 0) }}:
