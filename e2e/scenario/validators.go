@@ -2802,7 +2802,7 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 sleep 1
-if ! kill -0 "$monitor_pid" 2>/dev/null; then
+if ! sudo kill -0 "$monitor_pid" 2>/dev/null; then
   echo "ERROR: ip monitor exited before the restart was judged; cannot tell whether the address was kept"
   cat "$monitor_log"
   exit 1
