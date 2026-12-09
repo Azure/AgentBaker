@@ -17,6 +17,7 @@ EOF
     export CAPTURED_TEMPLATE
     PATH="${TEST_ROOT}/bin:${PATH}"
     export PATH
+    unset ACL40_SOURCE_ENABLED
   }
   BeforeEach 'setup'
 
@@ -58,6 +59,32 @@ EOF
     When run bash vhdbuilder/packer/build-acl.sh vhdbuilder/packer/vhd-image-builder-acl.json
     The status should equal 17
     The output should include 'Building ACL candidate with abe2e-ignore=true at creation'
+  End
+
+  python3() {
+    [ "$1" = .pipelines/scripts/resolve-acl40-source.py ] && [ "$2" = check ] || return 99
+    echo 'checked frozen ACL 4.0 source'
+    return "${SOURCE_CHECK_STATUS:-0}"
+  }
+
+  It 'revalidates an opted-in frozen source before invoking Packer'
+    export ACL40_SOURCE_ENABLED=true SOURCE_CHECK_STATUS=0
+    export -f python3
+    unset ACL_CANDIDATE_IMAGE
+    When run bash vhdbuilder/packer/build-acl.sh vhdbuilder/packer/vhd-image-builder-acl.json
+    The status should be success
+    The output should equal 'checked frozen ACL 4.0 source'
+    The file "$CAPTURED_TEMPLATE" should be exist
+  End
+
+  It 'does not invoke Packer when the opted-in frozen source is withdrawn'
+    export ACL40_SOURCE_ENABLED=true SOURCE_CHECK_STATUS=8
+    export -f python3
+    rm -f "$CAPTURED_TEMPLATE"
+    When run bash vhdbuilder/packer/build-acl.sh vhdbuilder/packer/vhd-image-builder-acl.json
+    The status should equal 8
+    The output should equal 'checked frozen ACL 4.0 source'
+    The file "$CAPTURED_TEMPLATE" should not be exist
   End
 
   verify_gallery_tag() (
