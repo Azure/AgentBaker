@@ -129,24 +129,28 @@ func TestInitializeCloudHandoff(t *testing.T) {
 	t.Run("native initialization without a marker removes only its refresh job", func(t *testing.T) {
 		blocker := filepath.Join(dir, "native-marker-blocker")
 		require.NoError(t, os.WriteFile(blocker, nil, 0600))
-		canceled, cancel := context.WithCancel(t.Context())
-		cancel()
 		for _, tc := range []struct {
 			name, marker string
-			ctx          context.Context
+			canceled     bool
 			err          error
 		}{
 			// Removal must not depend on the initialization context.
-			{"canceled native initialization", markerPath, canceled, context.Canceled},
-			{"marker failure", filepath.Join(blocker, "done"), t.Context(), nil},
+			{"canceled native initialization", markerPath, true, context.Canceled},
+			{"marker failure", filepath.Join(blocker, "done"), false, nil},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				ctx := t.Context()
+				if tc.canceled {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithCancel(ctx)
+					cancel()
+				}
 				cron := "5 2 * * * /usr/bin/keep-me\n" +
 					"0 19 * * * PATH=/usr/bin \"" + vhdBinaryPath + "\" refresh-cloud-certificates --location \"usnat\"\n"
 				app := &App{cmdRun: fakeCrontab(t, &cron), initializeNativeCloud: func(ctx context.Context, _ cloudInitConfig) error {
 					return ctx.Err()
 				}}
-				require.Equal(t, tc.err, app.initializeCloud(tc.ctx, ProvisionFlags{ProvisionConfig: configPath}, "/initializer", tc.marker))
+				require.Equal(t, tc.err, app.initializeCloud(ctx, ProvisionFlags{ProvisionConfig: configPath}, "/initializer", tc.marker))
 				require.NoFileExists(t, tc.marker)
 				require.Equal(t, "5 2 * * * /usr/bin/keep-me\n", cron)
 			})
