@@ -34,6 +34,42 @@ End
 Describe 'cse_start.sh egress endpoint check'
     CSE_START=./parts/linux/cloud-init/artifacts/cse_start.sh
 
+    # Runs the PROVISION_ALREADY_COMPLETE detection block from cse_start.sh against an optional marker file.
+    provision_already_complete_with() {
+        local has_marker=$1
+        root="$(mktemp -d)"
+        mkdir -p "${root}/opt/azure/containers"
+        if [ "${has_marker}" = "true" ]; then
+            touch "${root}/opt/azure/containers/provision.complete"
+        fi
+        block=$(
+            awk '/^PROVISION_ALREADY_COMPLETE=false$/{p=1} p{print} p && /^fi$/{exit}' "${CSE_START}" |
+                sed "s|/opt/azure/containers|${root}/opt/azure/containers|g"
+        )
+        bash -c "${block}"'
+printf "already_complete=%s\n" "${PROVISION_ALREADY_COMPLETE}"'
+        rm -rf "${root}"
+    }
+
+    # Runs the cloud-name resolution block from cse_start.sh against an optional IMDS cache file.
+    egress_cloud_with() {
+        local imds_json=$1
+        shift
+        root="$(mktemp -d)"
+        mkdir -p "${root}/opt/azure/containers"
+        if [ -n "${imds_json}" ]; then
+            printf '%s\n' "${imds_json}" > "${root}/opt/azure/containers/imds_instance_metadata_cache.json"
+        fi
+        block=$(
+            awk '/^# The egress check below runs after this cache is deleted/{p=1} p{print} p && /^fi$/{exit}' "${CSE_START}" |
+                sed "s|/opt/azure/containers|${root}/opt/azure/containers|g"
+        )
+        env -u IS_CUSTOM_CLOUD -u TARGET_ENVIRONMENT "$@" \
+            bash -c "${block}"'
+printf "cloud=%s\n" "${EGRESS_AZ_ENVIRONMENT}"'
+        rm -rf "${root}"
+    }
+
     # Runs the egress block from cse_start.sh with a stub helpers file. Prints the block's own exit status,
     # then waits for the background check and prints its log. The stub waits STUB_DELAY seconds, then
     # reports the cloud it received and the proxy variables curl would see. With REPORT_RETURN set, it also
@@ -53,7 +89,7 @@ EOF
                 sed "s|/var/log/azure|${root}/var/log/azure|g"
         )
         env -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy -u NO_PROXY -u no_proxy \
-            CSE_HELPERS_FILEPATH="${root}/helpers.sh" EGRESS_AZ_ENVIRONMENT=AzurePublicCloud OUTBOUND_COMMAND="curl x" "$@" \
+            CSE_HELPERS_FILEPATH="${root}/helpers.sh" EGRESS_AZ_ENVIRONMENT=AzurePublicCloud PROVISION_ALREADY_COMPLETE=false OUTBOUND_COMMAND="curl x" "$@" \
             bash -c "${block}"'
 echo "exit=$?"
 if [ -n "${REPORT_RETURN:-}" ] && [ ! -s "$1" ]; then echo "returned before the check finished"; fi
@@ -62,14 +98,16 @@ wait' _ "${root}/var/log/azure/cluster-provision.log"
         rm -rf "${root}"
     }
 
-    # Prints "ordered" when the cloud name is saved before the IMDS cache is deleted and the check
-    # runs after provision.complete.
+    # Prints "ordered" when provision.complete is checked before provision.sh runs, the cloud name is
+    # saved before the IMDS cache is deleted, and the check runs after provision.complete is written.
     egress_check_order() {
-        save=$(grep -n '^EGRESS_AZ_ENVIRONMENT=' "${CSE_START}" | cut -d: -f1)
+        rerun_check=$(grep -n '^PROVISION_ALREADY_COMPLETE=false$' "${CSE_START}" | cut -d: -f1)
+        provision_run=$(grep -n '/opt/azure/containers/provision\.sh' "${CSE_START}" | cut -d: -f1)
+        save=$(grep -n 'imds_instance_metadata_cache\.json 2>/dev/null' "${CSE_START}" | cut -d: -f1)
         cleanup=$(grep -n '^rm -f /opt/azure/containers/imds_instance_metadata_cache.json' "${CSE_START}" | cut -d: -f1)
         marker=$(grep -n '^touch /opt/azure/containers/provision.complete$' "${CSE_START}" | cut -d: -f1)
         check=$(grep -n 'checkEgressEndpoints "' "${CSE_START}" | cut -d: -f1)
-        [ "${save}" -lt "${cleanup}" ] && [ "${marker}" -lt "${check}" ] && echo ordered
+        [ "${rerun_check}" -lt "${provision_run}" ] && [ "${save}" -lt "${cleanup}" ] && [ "${marker}" -lt "${check}" ] && echo ordered
     }
 
     It 'checks egress with the saved cloud name on a normal provisioning run'
@@ -85,9 +123,39 @@ wait' _ "${root}/var/log/azure/cluster-provision.log"
         The line 3 of output should equal "proxy=http://proxy.example:3128|http://proxy.example:3128|http://proxy.example:3128|http://proxy.example:3128|localhost,169.254.169.254|localhost,169.254.169.254"
     End
 
-    It 'skips the check on a rerun, when provision.sh exited before IMDS was cached'
+    It 'detects a rerun when provision.complete already exists before provision.sh runs'
+        When call provision_already_complete_with "true"
+        The output should equal "already_complete=true"
+    End
+
+    It 'treats a missing provision.complete marker as a fresh provisioning run'
+        When call provision_already_complete_with "false"
+        The output should equal "already_complete=false"
+    End
+
+    It 'skips the check on a rerun when provision.complete already existed'
+        When call egress_check_with PRE_PROVISION_ONLY=false PROVISION_ALREADY_COMPLETE=true
+        The output should equal "exit=0"
+    End
+
+    It 'skips the check when no cloud name is available'
         When call egress_check_with PRE_PROVISION_ONLY=false EGRESS_AZ_ENVIRONMENT=
         The output should equal "exit=0"
+    End
+
+    It 'falls back to TARGET_ENVIRONMENT when a fresh run exits before IMDS is cached'
+        When call egress_cloud_with "" IS_CUSTOM_CLOUD=false TARGET_ENVIRONMENT=AzurePublicCloud
+        The output should equal "cloud=AzurePublicCloud"
+    End
+
+    It 'uses TARGET_ENVIRONMENT instead of IMDS for custom-cloud nodes'
+        When call egress_cloud_with '{"compute":{"azEnvironment":"AzurePublicCloud"}}' IS_CUSTOM_CLOUD=true TARGET_ENVIRONMENT=akscustom
+        The output should equal "cloud=akscustom"
+    End
+
+    It 'prefers the IMDS cloud name over TARGET_ENVIRONMENT for non-custom clouds'
+        When call egress_cloud_with '{"compute":{"azEnvironment":"AzureUSGovernmentCloud"}}' IS_CUSTOM_CLOUD=false TARGET_ENVIRONMENT=AzurePublicCloud
+        The output should equal "cloud=AzureUSGovernmentCloud"
     End
 
     It 'returns before the check finishes, so CSE does not wait for it'

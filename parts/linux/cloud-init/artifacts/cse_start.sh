@@ -6,6 +6,10 @@ export CSE_STARTTIME_SECONDS=$(date -d "$CSE_STARTTIME_FORMATTED" +%s) # Export 
 
 EVENTS_LOGGING_DIR=/var/log/azure/Microsoft.Azure.Extensions.CustomScript/events/
 mkdir -p $EVENTS_LOGGING_DIR
+PROVISION_ALREADY_COMPLETE=false
+if [ -f /opt/azure/containers/provision.complete ]; then
+    PROVISION_ALREADY_COMPLETE=true
+fi
 # this is the "global" CSE execution timeout - we allow CSE to run for some time (default 15 minutes) before timeout will attempt to kill the script. We exit early from some of the retry loops using `check_cse_timeout` in `cse_helpers.sh`.`
 timeout -k5s "${CSE_TIMEOUT:-15m}" /bin/bash /opt/azure/containers/provision.sh >> /var/log/azure/cluster-provision.log 2>&1
 EXIT_CODE=$?
@@ -62,7 +66,16 @@ mkdir -p /var/log/azure/aks
 echo $JSON_STRING | tee /var/log/azure/aks/provision.json
 
 # The egress check below runs after this cache is deleted, so keep the cloud name it needs.
-EGRESS_AZ_ENVIRONMENT=$(jq -r '.compute.azEnvironment // empty' /opt/azure/containers/imds_instance_metadata_cache.json 2>/dev/null)
+# Custom clouds (such as akscustom running on public-cloud VMs) must use the configured cloud name
+# rather than IMDS, and a fresh run that exits before IMDS is cached falls back to TARGET_ENVIRONMENT.
+if [ "${IS_CUSTOM_CLOUD}" = "true" ]; then
+    EGRESS_AZ_ENVIRONMENT="${TARGET_ENVIRONMENT}"
+else
+    EGRESS_AZ_ENVIRONMENT=$(jq -r '.compute.azEnvironment // empty' /opt/azure/containers/imds_instance_metadata_cache.json 2>/dev/null)
+    if [ -z "${EGRESS_AZ_ENVIRONMENT}" ]; then
+        EGRESS_AZ_ENVIRONMENT="${TARGET_ENVIRONMENT}"
+    fi
+fi
 
 # Cleanup cache file
 rm -f /opt/azure/containers/imds_instance_metadata_cache.json || true
@@ -136,9 +149,9 @@ touch /opt/azure/containers/provision.complete
 # the background, so it never delays kubelet, the aks-node-controller result, or the classic CSE exit, and it
 # cannot change EXIT_CODE. It writes to the log rather than this script's stdout and stderr, so a caller that
 # reads those pipes does not wait for it either.
-# A bake has no node to report on, and bootstrap-profile clusters have no outbound path by design.
-# A rerun on a provisioned node exits provision.sh before IMDS is cached, so the empty cloud name skips it.
-if [ "${PRE_PROVISION_ONLY}" != "true" ] && [ -n "${OUTBOUND_COMMAND}" ] && [ -z "${BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER}" ] && [ -n "${EGRESS_AZ_ENVIRONMENT}" ]; then
+# A bake has no node to report on, bootstrap-profile clusters have no outbound path by design,
+# and a rerun on an already-provisioned node skips re-emitting boot telemetry.
+if [ "${PRE_PROVISION_ONLY}" != "true" ] && [ "${PROVISION_ALREADY_COMPLETE}" != "true" ] && [ -n "${OUTBOUND_COMMAND}" ] && [ -z "${BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER}" ] && [ -n "${EGRESS_AZ_ENVIRONMENT}" ]; then
     (
         # provision.sh exports curl's proxy variables only for itself, so set them here too. Otherwise a
         # cluster that reaches the internet only through its HTTP proxy records every endpoint as blocked.
