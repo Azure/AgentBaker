@@ -371,7 +371,7 @@ Describe 'Windows exporter CSE functions' {
         It 'bakes the extension skip marker after staging assets' {
             $builderPath = Join-Path $PSScriptRoot '..\..\..\vhdbuilder\packer\windows\configure-windows-vhd.ps1'
             $builder = Get-Content -Path $builderPath -Raw
-            $stage = (($builder -split 'function Install-WindowsExporterOnVHD', 2)[1] -split 'function Set-WinRmServiceDelayedStart', 2)[0]
+            $stage = (($builder -split 'function Install-WindowsExporterOnVHD', 2)[1] -split 'function Set-RemoteServicesDelayedStart', 2)[0]
 
             $stage | Should -Match 'New-Item -ItemType File -Path "C:\\k\\skip_vhd_windows_exporter" -Force -ErrorAction Stop'
             $stage.IndexOf('New-Item -ItemType File -Path "C:\k\skip_vhd_windows_exporter"') |

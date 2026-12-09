@@ -300,7 +300,7 @@ Describe 'Get-ContainerImages test isolation' {
 
 Describe 'Install-OpenSSH' {
     BeforeAll {
-        $script:stubs = @('Add-WindowsCapability', 'Stop-Service', 'Start-Service')
+        $script:stubs = @('Add-WindowsCapability', 'Stop-Service')
         foreach ($stub in $script:stubs) {
             if (-not (Get-Command $stub -ErrorAction SilentlyContinue)) {
                 New-Item -Path "Function:\global:$stub" -Value {} | Out-Null
@@ -326,7 +326,6 @@ Describe 'Install-OpenSSH' {
         Mock Get-Content { @('#RekeyLimit default none', '#LoginGraceTime 2m') }
         Mock Out-File {} -RemoveParameterType Encoding
         Mock Stop-Service {}
-        Mock Start-Service {}
     }
 
     AfterEach {

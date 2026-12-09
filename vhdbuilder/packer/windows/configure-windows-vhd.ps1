@@ -758,7 +758,6 @@ function Install-OpenSSH
     $ModifiedConfigContents = $ModifiedConfigContents.Replace("#LoginGraceTime 2m", "LoginGraceTime 0")
     # Packer is connected through sshd (see ssh-bootstrap.ps1), so do not stop it. The next restart applies the new config.
     Out-File -FilePath $ConfigPath -InputObject $ModifiedConfigContents -Encoding UTF8
-    Start-Service sshd
     Write-Log "Updated $ConfigPath for CVEs"
 }
 
@@ -846,10 +845,11 @@ function Install-WindowsCiliumNetworking
     }
 }
 
-function Set-WinRmServiceAutoStart
+function Set-RemoteServicesAutoStart
 {
-    Write-Log "Setting WinRM service start to auto"
+    Write-Log "Setting WinRM and sshd service start to auto"
     sc.exe config winrm start=auto
+    sc.exe config sshd start=auto
 }
 
 function Install-WindowsExporterOnVHD
@@ -922,13 +922,14 @@ function Install-WindowsExporterOnVHD
     Write-Log "windows-exporter staged on VHD; assets marker $exporterAssetsFile created"
 }
 
-function Set-WinRmServiceDelayedStart
+function Set-RemoteServicesDelayedStart
 {
-    # Hyper-V messes with networking components on startup after the feature is enabled
-    # causing issues with communication over winrm and setting winrm to delayed start
-    # gives Hyper-V enough time to finish configuration before having packer continue.
-    Write-Log "Setting WinRM service start to delayed-auto"
+    # Hyper-V messes with networking components on startup after the feature is enabled.
+    # Packer connects through sshd, so delayed start gives Hyper-V enough time to finish
+    # configuration before Packer continues. WinRM keeps its previous image settings.
+    Write-Log "Setting WinRM and sshd service start to delayed-auto"
     sc.exe config winrm start=delayed-auto
+    sc.exe config sshd start=delayed-auto
 }
 
 # Best effort to update defender signatures
@@ -1176,7 +1177,7 @@ try
             Exclude-ReservedUDPSourcePort
             Get-LatestWindowsDefenderPlatformUpdate
             Disable-WindowsUpdates
-            Set-WinRmServiceDelayedStart
+            Set-RemoteServicesDelayedStart
             Update-DefenderSignatures
             Log-ReofferUpdate
             Install-OpenSSH
@@ -1187,7 +1188,7 @@ try
         "2" {
             Write-Log "Performing actions for provisioning phase 2"
             Log-ReofferUpdate
-            Set-WinRmServiceAutoStart
+            Set-RemoteServicesAutoStart
             Install-ContainerD
             Update-Registry
             Get-ContainerImages

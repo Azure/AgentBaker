@@ -51,6 +51,11 @@ Log ""
 
 Log "Installed Packages"
 $packages = Get-WindowsCapability -Online | Where-Object { $_.State -eq 'Installed' }
+# sysprep.ps1 removes the OpenSSH Server that ssh-bootstrap.ps1 added for the build, so the image does not have it.
+if ($env:INSTALL_OPEN_SSH_SERVER -eq 'False' -and (Test-Path "$env:SystemRoot\Temp\packer-sshd-added.txt"))
+{
+    $packages = $packages | Where-Object { $_.Name -ne 'OpenSSH.Server~~~~0.0.1.0' }
+}
 foreach ($package in $packages)
 {
     Log ("`t{0}" -f $package.Name)

@@ -195,7 +195,8 @@
                 "BUILD_COMMIT={{user `build_commit`}}",
                 "BUILD_ID={{user `build_id`}}",
                 "BUILD_NUMBER={{user `build_number`}}",
-                "BUILD_REPO={{user `build_repo`}}"
+                "BUILD_REPO={{user `build_repo`}}",
+                "INSTALL_OPEN_SSH_SERVER={{ user `INSTALL_OPEN_SSH_SERVER` }}"
             ],
             "type": "powershell",
             "script": "vhdbuilder/packer/windows/write-release-notes-windows.ps1"
@@ -235,7 +236,7 @@
         {
             "type": "shell-local",
             "inline": [
-                "if [ '{{ user `INSTALL_OPEN_SSH_SERVER` }}' = 'False' ]; then echo 'Waiting for sysprep.ps1 to remove OpenSSH Server'; sleep 300; fi"
+                "if [ \"$(echo '{{ user `INSTALL_OPEN_SSH_SERVER` }}' | tr '[:upper:]' '[:lower:]')\" = 'false' ]; then echo 'Waiting for sysprep.ps1 to remove OpenSSH Server'; sleep 300; fi"
             ]
         }
     ]
