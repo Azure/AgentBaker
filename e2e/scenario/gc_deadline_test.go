@@ -391,20 +391,20 @@ func TestSaturdayDeadline(t *testing.T) {
 	for _, tt := range []struct {
 		name, earliest, want string
 	}{
-		{"Sunday", "2026-10-18T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Monday", "2026-10-19T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Tuesday", "2026-10-20T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Wednesday", "2026-10-21T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Thursday", "2026-10-22T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Friday", "2026-10-23T23:59:59.999999999Z", "2026-10-24T08:00:00Z"},
-		{"Saturday midnight", "2026-10-24T00:00:00Z", "2026-10-24T08:00:00Z"},
-		{"before cutoff", "2026-10-24T07:59:59.999999999Z", "2026-10-24T08:00:00Z"},
-		{"at cutoff", "2026-10-24T08:00:00Z", "2026-10-24T08:00:00Z"},
-		{"after cutoff", "2026-10-24T08:00:00.000000001Z", "2026-10-31T08:00:00Z"},
-		{"Saturday end", "2026-10-24T23:59:59.999999999Z", "2026-10-31T08:00:00Z"},
-		{"local Saturday UTC Friday", "2026-10-24T01:00:00+13:00", "2026-10-24T08:00:00Z"},
-		{"local Sunday UTC Saturday", "2026-10-25T01:00:00+13:00", "2026-10-31T08:00:00Z"},
-		{"year boundary", "2026-12-31T12:00:00Z", "2027-01-02T08:00:00Z"},
+		{"Sunday", "2026-10-18T12:00:00Z", "2026-10-24T14:00:00Z"},
+		{"Monday", "2026-10-19T12:00:00Z", "2026-10-24T14:00:00Z"},
+		{"Tuesday", "2026-10-20T12:00:00Z", "2026-10-24T14:00:00Z"},
+		{"Wednesday", "2026-10-21T12:00:00Z", "2026-10-24T14:00:00Z"},
+		{"Thursday", "2026-10-22T12:00:00Z", "2026-10-24T14:00:00Z"},
+		{"Friday", "2026-10-23T23:59:59.999999999Z", "2026-10-24T14:00:00Z"},
+		{"Saturday midnight", "2026-10-24T00:00:00Z", "2026-10-24T14:00:00Z"},
+		{"before cutoff", "2026-10-24T13:59:59.999999999Z", "2026-10-24T14:00:00Z"},
+		{"at cutoff", "2026-10-24T14:00:00Z", "2026-10-24T14:00:00Z"},
+		{"after cutoff", "2026-10-24T14:00:00.000000001Z", "2026-10-31T14:00:00Z"},
+		{"Saturday end", "2026-10-24T23:59:59.999999999Z", "2026-10-31T14:00:00Z"},
+		{"local Saturday UTC Friday", "2026-10-24T01:00:00+13:00", "2026-10-24T14:00:00Z"},
+		{"local Sunday UTC Saturday", "2026-10-25T05:00:00+13:00", "2026-10-31T14:00:00Z"},
+		{"year boundary", "2026-12-31T12:00:00Z", "2027-01-02T14:00:00Z"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -429,23 +429,23 @@ func TestADOResourceGroupDeadline(t *testing.T) {
 			create               bool
 			elapsed              time.Duration
 		}{
-			{name: "missing", want: "2000-01-08T08:00:00Z"},
-			{name: "expired", existing: "1999-12-31T00:00:00Z", want: "2000-01-08T08:00:00Z"},
-			{name: "later weekday", existing: "2000-01-09T12:00:00Z", want: "2000-01-15T08:00:00Z"},
-			{name: "equal", existing: "2000-01-08T08:00:00Z", want: "2000-01-08T08:00:00Z"},
+			{name: "missing", want: "2000-01-08T14:00:00Z"},
+			{name: "expired", existing: "1999-12-31T00:00:00Z", want: "2000-01-08T14:00:00Z"},
+			{name: "later weekday", existing: "2000-01-09T12:00:00Z", want: "2000-01-15T14:00:00Z"},
+			{name: "equal", existing: "2000-01-08T14:00:00Z", want: "2000-01-08T14:00:00Z"},
 			{name: "Saturday before cutoff", existing: "2000-01-08T00:00:00Z", want: "2000-01-08T00:00:00Z"},
-			{name: "Saturday after cutoff", existing: "2000-01-08T12:00:00Z", want: "2000-01-08T12:00:00Z"},
-			{name: "expired Saturday", existing: "2000-01-01T08:00:00Z", want: "2000-01-01T08:00:00Z"},
-			{name: "Saturday expires during suite", elapsed: 7*24*time.Hour + 7*time.Hour, existing: "2000-01-08T08:00:00Z", want: "2000-01-08T08:00:00Z"},
+			{name: "Saturday after cutoff", existing: "2000-01-08T20:00:00Z", want: "2000-01-08T20:00:00Z"},
+			{name: "expired Saturday", existing: "2000-01-01T14:00:00Z", want: "2000-01-01T14:00:00Z"},
+			{name: "Saturday expires during suite", elapsed: 7*24*time.Hour + 13*time.Hour, existing: "2000-01-08T14:00:00Z", want: "2000-01-08T14:00:00Z"},
 			{name: "local Friday UTC Saturday", existing: "2000-01-07T23:00:00-02:00", want: "2000-01-07T23:00:00-02:00"},
 			{name: "local Sunday UTC Saturday", existing: "2000-01-09T01:00:00+13:00", want: "2000-01-09T01:00:00+13:00"},
-			{name: "local Saturday UTC Friday", existing: "2000-01-08T01:00:00+13:00", want: "2000-01-08T08:00:00Z"},
-			{name: "later Saturday", existing: "2000-01-15T08:00:00Z", want: "2000-01-15T08:00:00Z"},
-			{name: "new shared RG", create: true, want: "2000-01-08T08:00:00Z"},
-			{name: "suite crosses into Saturday", elapsed: 6*24*time.Hour + 23*time.Hour, want: "2000-01-08T08:00:00Z"},
-			{name: "suite ends at cutoff", elapsed: 7*24*time.Hour + 6*time.Hour, want: "2000-01-08T08:00:00Z"},
-			{name: "suite crosses cutoff", elapsed: 7*24*time.Hour + 6*time.Hour + time.Nanosecond, want: "2000-01-15T08:00:00Z"},
-			{name: "suite crosses into Sunday", elapsed: 7*24*time.Hour + 23*time.Hour, want: "2000-01-15T08:00:00Z"},
+			{name: "local Saturday UTC Friday", existing: "2000-01-08T01:00:00+13:00", want: "2000-01-08T14:00:00Z"},
+			{name: "later Saturday", existing: "2000-01-15T14:00:00Z", want: "2000-01-15T14:00:00Z"},
+			{name: "new shared RG", create: true, want: "2000-01-08T14:00:00Z"},
+			{name: "suite crosses into Saturday", elapsed: 6*24*time.Hour + 23*time.Hour, want: "2000-01-08T14:00:00Z"},
+			{name: "suite ends at cutoff", elapsed: 7*24*time.Hour + 12*time.Hour, want: "2000-01-08T14:00:00Z"},
+			{name: "suite crosses cutoff", elapsed: 7*24*time.Hour + 12*time.Hour + time.Nanosecond, want: "2000-01-15T14:00:00Z"},
+			{name: "suite crosses into Sunday", elapsed: 7*24*time.Hour + 23*time.Hour, want: "2000-01-15T14:00:00Z"},
 		} {
 			if tt.create && !shared {
 				continue
