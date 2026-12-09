@@ -914,9 +914,13 @@ wait_for_localdns_removed_from_resolv_conf() {
 # the UseDNS change still takes effect. Measured with 'ip monitor' on Ubuntu 24.04 and Azure Linux 3:
 # 0 address and route deletions per localdns restart, against 2 and 14 without it.
 #
-# systemd 249 (Ubuntu 22.04) is skipped: its reconfigure deletes every managed address and route
-# unconditionally, so KeepConfiguration=dhcp there only hides the "DHCP lease lost" log line while the
-# gap remains. Start-path tolerance of the gap is what covers those nodes.
+# Only written on systemd 255 and 256:
+#   - systemd 249 (Ubuntu 22.04): its reconfigure deletes every managed address and route
+#     unconditionally, so KeepConfiguration=dhcp there only hides the "DHCP lease lost" log line while
+#     the gap remains. Start-path tolerance of the gap is what covers those nodes.
+#   - systemd 257 and later: a reload keeps the DHCPv4 lease without any KeepConfiguration setting
+#     (link_drop_dhcp4_config keeps the lease on reconfigure), so the drop-in would add only its side
+#     effects. The E2E check still measures the outcome on those versions.
 #
 # networkd checks the setting in the config it is reconfiguring *from*, so the drop-in is never removed.
 # It lives under /etc rather than /run so it is already in effect from early boot after a reboot. Only
@@ -944,7 +948,14 @@ write_keep_dhcp_dropin() {
         echo "systemd-networkd ${systemd_version:-of unknown version} deletes DHCP addresses on a reconfigure regardless of KeepConfiguration; not writing ${keep_dhcp_dropin_file}."
         return 0
     fi
+    if [ "${systemd_version}" -ge 257 ]; then
+        echo "systemd-networkd ${systemd_version} keeps the DHCP lease on a reconfigure by default; not writing ${keep_dhcp_dropin_file}."
+        return 0
+    fi
 
+    # Checked before the merged config on purpose: once localdns has written it, a KeepConfiguration=yes
+    # added later in a drop-in that sorts earlier does not displace it. That is the intended result,
+    # because =yes does not keep the DHCP address on a reconfigure.
     if [ -f "${keep_dhcp_dropin_file}" ]; then
         return 0
     fi

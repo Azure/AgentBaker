@@ -2751,7 +2751,9 @@ fi
 // "DHCP lease lost" log line, which KeepConfiguration suppresses even on systemd versions where the address is
 // still deleted. It waits on the journal for both reconfigures (stop and start) before judging, because
 // 'systemctl restart' can return before networkd has acted on the start-side reload.
-// Skipped on systemd older than 255, where localdns does not write the drop-in because it cannot help there.
+// Skipped on systemd older than 255, where no KeepConfiguration value prevents the deletion. On 255 and 256
+// localdns writes the keep-DHCP drop-in; on 257 and later networkd keeps the lease by default, so only the
+// outcome is checked.
 func ValidateLocalDNSRestartKeepsDHCPLease(ctx context.Context, s *Scenario) error {
 	script := `set -euo pipefail
 localdns_script="/opt/azure/containers/localdns/localdns.sh"
@@ -2769,17 +2771,19 @@ iface=$(ip -j route get 168.63.129.16 | jq -r '.[0].dev')
 network_file_name=$(networkctl --json=short status "$iface" | jq -r '.NetworkFile')
 network_file_name="${network_file_name##*/}"
 keep_dropin="/etc/systemd/network/${network_file_name}.d/60-localdns-keep-dhcp.conf"
-if ! sudo networkctl cat "$network_file_name" | grep -qiE '^[[:space:]]*KeepConfiguration[[:space:]]*='; then
-  echo "ERROR: no KeepConfiguration in the network config for $network_file_name; expected localdns to have written $keep_dropin"
-  exit 1
-fi
-if [ ! -f "$keep_dropin" ]; then
-  echo "WARNING: $network_file_name sets its own KeepConfiguration; localdns did not write $keep_dropin"
+if [ "$systemd_version" -lt 257 ]; then
+  if ! sudo networkctl cat "$network_file_name" | grep -qiE '^[[:space:]]*KeepConfiguration[[:space:]]*='; then
+    echo "ERROR: no KeepConfiguration in the network config for $network_file_name; expected localdns to have written $keep_dropin"
+    exit 1
+  fi
+  if [ ! -f "$keep_dropin" ]; then
+    echo "WARNING: $network_file_name sets its own KeepConfiguration; localdns did not write $keep_dropin"
+  fi
 fi
 
 cursor=$(sudo journalctl -u systemd-networkd -n 0 --show-cursor | sed -n 's/^-- cursor: //p')
 monitor_log=$(mktemp)
-sudo ip monitor address dev "$iface" > "$monitor_log" 2>&1 &
+sudo ip monitor address route > "$monitor_log" 2>&1 &
 monitor_pid=$!
 sleep 1
 
@@ -2798,6 +2802,11 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 sleep 1
+if ! kill -0 "$monitor_pid" 2>/dev/null; then
+  echo "ERROR: ip monitor exited before the restart was judged; cannot tell whether the address was kept"
+  cat "$monitor_log"
+  exit 1
+fi
 sudo kill "$monitor_pid"
 monitor_status=0
 wait "$monitor_pid" 2>/dev/null || monitor_status=$?
@@ -2814,9 +2823,11 @@ if [ "$reconfigures" -lt 2 ]; then
   exit 1
 fi
 
-deleted=$(awk '/^Deleted/ && / inet / {n++} END {print n + 0}' "$monitor_log")
-if [ "$deleted" -ne 0 ]; then
-  echo "ERROR: restarting localdns deleted the ${iface} IPv4 address ${deleted} time(s)"
+deleted=$(awk -v dev="$iface" '/^Deleted/ && / inet / && index($0, " " dev " ") {n++} END {print n + 0}' "$monitor_log")
+deleted_routes=$(awk -v dev="$iface" '/^Deleted/ && !/ inet6? / && $2 !~ /:/ && index($0, " dev " dev " ") && !/ table local / {n++} END {print n + 0}' "$monitor_log")
+echo "kernel deletions on ${iface} during the restart: ${deleted} IPv4 address, ${deleted_routes} route"
+if [ "$deleted" -ne 0 ] || [ "$deleted_routes" -ne 0 ]; then
+  echo "ERROR: restarting localdns deleted the ${iface} IPv4 address ${deleted} time(s) and ${deleted_routes} route(s)"
   cat "$monitor_log"
   sudo journalctl -u systemd-networkd --after-cursor "$cursor" --no-pager -o short-precise
   exit 1
