@@ -1706,6 +1706,7 @@ EXPECTED
             isMarinerOrAzureLinux() { return 0; }
             isAzureLinuxOSGuard() { return 1; }
             isACL() { return 1; }
+            isConfidentialVM() { return 1; }
 
             When call configGPUDrivers
 
@@ -1714,6 +1715,22 @@ EXPECTED
             The output should include "logs_to_events AKS.CSE.configGPUDrivers.installNvidiaContainerToolkit"
             The output should include "logs_to_events AKS.CSE.configGPUDrivers.waitForNvidiaModprobe"
             The output should include "logs_to_events AKS.CSE.configGPUDrivers.waitForNvidiaSmi"
+        End
+
+        It 'starts nvidia-persistenced before toolkit install on Confidential Mariner/AzureLinux VMs'
+            OS="AZURELINUX"
+            isMarinerOrAzureLinux() { return 0; }
+            isAzureLinuxOSGuard() { return 1; }
+            isACL() { return 1; }
+            isConfidentialVM() { return 0; }
+            enableNvidiaPersistenceMode() { echo "PERSISTENCED_STARTED"; return 0; }
+
+            When call configGPUDrivers
+
+            The status should be success
+            The line 1 of output should equal "logs_to_events AKS.CSE.configGPUDrivers.downloadGPUDrivers"
+            The line 2 of output should equal "PERSISTENCED_STARTED"
+            The line 3 of output should equal "logs_to_events AKS.CSE.configGPUDrivers.installNvidiaContainerToolkit"
         End
 
         It 'times the sysext pulls on Azure Container Linux (ACL)'
