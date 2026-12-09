@@ -144,3 +144,18 @@ func TestKernelPanicPattern(t *testing.T) {
 		})
 	}
 }
+
+func TestDropRecoveredGoalStateErrors(t *testing.T) {
+	// Lines from build 195393679: a short WireServer outage, then recovery.
+	goalStateErr := "2026-12-08T23:01:33.325551Z ERROR ExtHandler ExtHandler Error fetching the goal state: [ProtocolError] [Wireserver Exception] [HttpError] [HTTP Failed] GET http://168.63.129.16/machine/ -- IOError [Errno 104] Connection reset by peer -- 6 attempts made"
+	otherErr := "2026-12-08T23:01:35.000000Z ERROR ExtHandler ExtHandler Error fetching the goal state: [ProtocolError] [Wireserver Exception] [HttpError] [HTTP Failed] GET http://168.63.129.16/machine/ -- IOError timed out -- 6 attempts made"
+	recovered := "2026-12-08T23:01:41.351874Z INFO ExtHandler ExtHandler Fetching the goal state recovered from previous errors. Fetched incarnation_1"
+	errOutput := goalStateErr + "\n" + otherErr
+
+	require.Equal(t, otherErr, dropRecoveredGoalStateErrors(errOutput, goalStateErr+"\nTraceback\n"+recovered))
+	require.Empty(t, dropRecoveredGoalStateErrors(goalStateErr, goalStateErr+"\n"+recovered))
+	require.Equal(t, errOutput, dropRecoveredGoalStateErrors(errOutput, goalStateErr), "no recovery")
+
+	laterErr := strings.Replace(goalStateErr, "23:01:33", "23:05:00", 1)
+	require.Equal(t, laterErr, dropRecoveredGoalStateErrors(laterErr, recovered+"\n"+laterErr), "error after recovery")
+}

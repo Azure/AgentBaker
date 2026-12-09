@@ -4647,7 +4647,7 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 		return errors.Join(append(errs, fmt.Errorf("scan waagent log for ExtHandler errors: %w", err))...)
 	}
 
-	errOutput := strings.TrimSpace(extHandlerErrors.stdout)
+	errOutput := dropRecoveredGoalStateErrors(strings.TrimSpace(extHandlerErrors.stdout), logContents)
 	if errOutput != "" {
 		logFileName := "waagent-exthandler-errors.log"
 		if err := writeToFile(s.artifactName, logFileName, logContents); err != nil {
@@ -4663,6 +4663,35 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 	}
 	logging.Log(ctx, "waagent.log validation passed: WALinuxAgent running correctly with no ExtHandler errors")
 	return nil
+}
+
+// dropRecoveredGoalStateErrors removes WireServer connection-reset goal state
+// errors that waagent later reports as recovered. A short platform outage
+// causes them (build 195393679), and waagent retries on its own. Other goal
+// state errors stay fatal because a guest firewall regression can cause them.
+func dropRecoveredGoalStateErrors(errOutput, logContents string) string {
+	const recoveredMarker = "Fetching the goal state recovered from previous errors"
+	var recoveredAt string
+	for _, line := range strings.Split(logContents, "\n") {
+		if strings.Contains(line, recoveredMarker) {
+			if fields := strings.Fields(line); len(fields) > 0 && fields[0] > recoveredAt {
+				recoveredAt = fields[0]
+			}
+		}
+	}
+	if recoveredAt == "" {
+		return errOutput
+	}
+	var kept []string
+	for _, line := range strings.Split(errOutput, "\n") {
+		fields := strings.Fields(line)
+		if strings.Contains(line, "Error fetching the goal state") && strings.Contains(line, "[Wireserver Exception]") &&
+			strings.Contains(line, "Connection reset by peer") && len(fields) > 0 && fields[0] < recoveredAt {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n"))
 }
 
 // ValidateCollectWindowsLogsScript runs c:\k\debug\collect-windows-logs.ps1 on the node
