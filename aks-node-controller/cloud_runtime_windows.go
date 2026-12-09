@@ -2,7 +2,9 @@ package main
 
 import "os/exec"
 
-// configureCloudCommandCancellation keeps exec's default cancellation on Windows, which kills
-// only the command process. Azure cloud initialization runs Linux-only tools (package managers,
-// CA trust updates, systemd, and cron), so it never runs these commands on Windows nodes.
+// configureCloudCommandCancellation is a no-op that keeps aks-node-controller building for
+// Windows: cloud_runtime_unix.go kills the command's process group with Setpgid and
+// syscall.Kill, which Windows does not have. Exec's default cancellation, which kills only the
+// command process, is enough because Azure cloud initialization runs Linux-only tools (package
+// managers, CA trust updates, systemd, and cron), so these commands never run on Windows nodes.
 func configureCloudCommandCancellation(*exec.Cmd) {}
