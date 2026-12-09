@@ -899,94 +899,25 @@ wait_for_localdns_removed_from_resolv_conf() {
     return 1
 }
 
-# Keep the default route interface's DHCPv4 lease when localdns adds or removes its drop-in.
+# Keep the node's DHCP lease when localdns reloads systemd-networkd.
 #
-# Adding or removing 70-localdns.conf changes the interface's .network config, so the
-# 'networkctl reload' that follows makes systemd-networkd reconfigure the link. With the default
-# KeepConfiguration=no, that reconfigure drops the DHCPv4 lease: the node's address and every route on
-# the interface are deleted until a new lease arrives. This happens on every localdns start and stop.
-# The gap is usually under 100ms but has been seen at 10s in CI. During it the whole node has no IPv4
-# egress, not only DNS, and a localdns start that lands in it fails with no route and no upstream
-# nameserver.
-#
-# On systemd 255 and later, KeepConfiguration=dhcp makes the reconfigure keep the DHCPv4 address and
-# routes (networkd logs "DHCPv4 connection considered critical") and only re-apply the DHCP options, so
-# the UseDNS change still takes effect. Measured with 'ip monitor' on Ubuntu 24.04 and Azure Linux 3:
-# 0 address and route deletions per localdns restart, against 2 and 14 without it.
-#
-# Only written on systemd 255 and 256:
-#   - systemd 249 (Ubuntu 22.04): its reconfigure deletes every managed address and route
-#     unconditionally, so KeepConfiguration=dhcp there only hides the "DHCP lease lost" log line while
-#     the gap remains. Start-path tolerance of the gap is what covers those nodes.
-#   - systemd 257 and later: a reload keeps the DHCPv4 lease without any KeepConfiguration setting
-#     (link_drop_dhcp4_config keeps the lease on reconfigure), so the drop-in would add only its side
-#     effects. The E2E check still measures the outcome on those versions.
-#
-# networkd checks the setting in the config it is reconfiguring *from*, so the drop-in is never removed.
-# It lives under /etc rather than /run so it is already in effect from early boot after a reboot. Only
-# the first start on a freshly provisioned node reconfigures from the base config and drops the lease once.
-#
-# Trade-offs. With KeepConfiguration=dhcp, networkd also ignores DHCPv4 lease expiry and IP change events,
-# and installs the DHCP address with an infinite lifetime. An AKS node's private IP does not change while
-# the node is running, and reimaging replaces /etc. DHCPv6 is not covered: networkd still restarts DHCPv6
-# on a reconfigure.
-#
-# Best effort: localdns works without it, as it did before, so failures are logged, not fatal.
+# Adding or removing 70-localdns.conf makes networkd reconfigure the interface, which by default drops the
+# DHCP lease: the node's IP and routes are deleted until a new lease arrives, so for that moment the whole node
+# has no network and a localdns start finds no route. KeepConfiguration=dhcp makes networkd keep the lease.
+# Only systemd 255 and 256 need it and honour it: 249 drops the lease regardless, 257+ keeps it by default.
+# networkd reads the setting from the config it is switching away from, so the drop-in is never removed, and
+# it lives in /etc so it already applies after a reboot.
 write_keep_dhcp_dropin() {
-    local network_file_name="${NETWORK_FILE##*/}"
-    local keep_dhcp_dropin_dir="${LOCALDNS_KEEP_DHCP_DROPIN_ROOT}/${network_file_name}.d"
-    local keep_dhcp_dropin_file="${keep_dhcp_dropin_dir}/${LOCALDNS_KEEP_DHCP_DROPIN_NAME}"
-    local systemd_version merged_network_config
-
-    if [ -z "${network_file_name}" ]; then
-        echo "WARNING: NETWORK_FILE is not set; not writing ${LOCALDNS_KEEP_DHCP_DROPIN_NAME}."
-        return 1
-    fi
-
-    systemd_version="$(networkctl --version 2>/dev/null | awk 'NR == 1 {print $2}')"
-    if ! [[ "${systemd_version}" =~ ^[0-9]+$ ]] || [ "${systemd_version}" -lt 255 ]; then
-        echo "systemd-networkd ${systemd_version:-of unknown version} deletes DHCP addresses on a reconfigure regardless of KeepConfiguration; not writing ${keep_dhcp_dropin_file}."
+    local systemd_version dropin_dir
+    systemd_version="$(networkctl --version | awk 'NR == 1 {print $2}')"
+    if [ "${systemd_version}" != "255" ] && [ "${systemd_version}" != "256" ]; then
         return 0
     fi
-    if [ "${systemd_version}" -ge 257 ]; then
-        echo "systemd-networkd ${systemd_version} keeps the DHCP lease on a reconfigure by default; not writing ${keep_dhcp_dropin_file}."
-        return 0
+    dropin_dir="${LOCALDNS_KEEP_DHCP_DROPIN_ROOT}/${NETWORK_FILE##*/}.d"
+    if ! mkdir -p "${dropin_dir}" ||
+        ! printf '[Network]\nKeepConfiguration=dhcp\n' > "${dropin_dir}/${LOCALDNS_KEEP_DHCP_DROPIN_NAME}"; then
+        echo "WARNING: Failed to write ${dropin_dir}/${LOCALDNS_KEEP_DHCP_DROPIN_NAME}; a networkd reload may briefly drop the DHCP lease."
     fi
-
-    # Checked before the merged config on purpose: once localdns has written it, a KeepConfiguration=yes
-    # added later in a drop-in that sorts earlier does not displace it. That is the intended result,
-    # because =yes does not keep the DHCP address on a reconfigure.
-    if [ -f "${keep_dhcp_dropin_file}" ]; then
-        return 0
-    fi
-
-    # Do not override a KeepConfiguration that any part of the node's own config for this link already
-    # sets, in the .network file or in a drop-in under /etc, /run or /usr/lib. 'networkctl cat' prints
-    # the merged result.
-    if ! merged_network_config="$(networkctl cat "${network_file_name}" 2>/dev/null)"; then
-        echo "WARNING: Failed to read the merged network config for ${network_file_name}; not writing ${keep_dhcp_dropin_file}."
-        return 1
-    fi
-    if grep -qiE '^[[:space:]]*KeepConfiguration[[:space:]]*=' <<< "${merged_network_config}"; then
-        echo "The network config for ${network_file_name} already sets KeepConfiguration; not writing ${keep_dhcp_dropin_file}."
-        return 0
-    fi
-
-    if ! mkdir -p "${keep_dhcp_dropin_dir}" || ! cat > "${keep_dhcp_dropin_file}" <<EOF
-# Written by localdns. Keeps the DHCPv4 address and routes in place when localdns adds or removes
-# 70-localdns.conf and reloads systemd-networkd. Intentionally never removed: networkd applies it from
-# the config it is reconfiguring from. See write_keep_dhcp_dropin in localdns.sh.
-[Network]
-KeepConfiguration=dhcp
-EOF
-    then
-        echo "WARNING: Failed to write ${keep_dhcp_dropin_file}; reloading networkd may briefly drop the DHCP lease."
-        return 1
-    fi
-    chmod -R ugo+rX "${keep_dhcp_dropin_dir}" ||
-        echo "WARNING: Failed to set permissions on ${keep_dhcp_dropin_dir}."
-    echo "Wrote ${keep_dhcp_dropin_file}."
-    return 0
 }
 
 # Wait for a default route and upstream DNS servers, extending the systemd start timeout meanwhile.
@@ -1023,10 +954,7 @@ disable_dhcp_use_clusterlistener() {
     verify_network_dropin_dir || return 1
 
     # Written in the same reload as the DNS drop-in, so it costs no extra reconfigure.
-    # Failure is already logged as a WARNING, and localdns works without it.
-    if ! write_keep_dhcp_dropin; then
-        echo "Continuing without ${LOCALDNS_KEEP_DHCP_DROPIN_NAME}."
-    fi
+    write_keep_dhcp_dropin
 
 cat > "${NETWORK_DROPIN_FILE}" <<EOF
 # Set DNS server to localdns cluster listernerIP.

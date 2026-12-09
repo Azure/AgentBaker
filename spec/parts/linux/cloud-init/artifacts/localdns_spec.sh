@@ -1362,13 +1362,10 @@ EOF
             LOCALDNS_KEEP_DHCP_DROPIN_ROOT="/tmp/test-etc-systemd-network"
             KEEP_DHCP_DROPIN="${LOCALDNS_KEEP_DHCP_DROPIN_ROOT}/10-netplan-eth0.network.d/60-localdns-keep-dhcp.conf"
             MOCK_SYSTEMD_VERSION="255"
-            MOCK_NETWORKCTL_CAT=$'# /run/systemd/network/10-netplan-eth0.network\n[Network]\nDHCP=yes'
-            MOCK_NETWORKCTL_CAT_FAILS="false"
             networkctl() {
-                case "$1" in
-                    --version) [ -n "${MOCK_SYSTEMD_VERSION}" ] && echo "systemd ${MOCK_SYSTEMD_VERSION} (${MOCK_SYSTEMD_VERSION}-1)"; return 0 ;;
-                    cat) [ "${MOCK_NETWORKCTL_CAT_FAILS}" = "true" ] && return 1; echo "${MOCK_NETWORKCTL_CAT}"; return 0 ;;
-                esac
+                if [ "$1" = "--version" ] && [ -n "${MOCK_SYSTEMD_VERSION}" ]; then
+                    echo "systemd ${MOCK_SYSTEMD_VERSION} (${MOCK_SYSTEMD_VERSION}-1)"
+                fi
                 return 0
             }
         }
@@ -1382,7 +1379,6 @@ EOF
                 NETWORKCTL_RELOAD_CMD="true"
                 When call disable_dhcp_use_clusterlistener
                 The status should be success
-                The output should include "Wrote ${KEEP_DHCP_DROPIN}"
                 The file "${NETWORK_DROPIN_FILE}" should be exist
                 The contents of file "${NETWORK_DROPIN_FILE}" should include "UseDNS=false"
                 The contents of file "${NETWORK_DROPIN_FILE}" should include "DNS=169.254.10.10"
@@ -1399,40 +1395,9 @@ EOF
                 NETWORKCTL_RELOAD_CMD="true"
                 When call disable_dhcp_use_clusterlistener
                 The status should be success
-                The output should include "Wrote ${KEEP_DHCP_DROPIN}"
-                The file "${KEEP_DHCP_DROPIN}" should be exist
-                The contents of file "${KEEP_DHCP_DROPIN}" should include "KeepConfiguration=dhcp"
+                The contents of file "${KEEP_DHCP_DROPIN}" should equal "[Network]
+KeepConfiguration=dhcp"
                 The file "${NETWORK_DROPIN_FILE}" should be exist
-            End
-
-            It 'should leave an existing keep-DHCP drop-in alone'
-                NETWORKCTL_RELOAD_CMD="true"
-                mkdir -p "${KEEP_DHCP_DROPIN%/*}"
-                echo "existing" > "${KEEP_DHCP_DROPIN}"
-                When call disable_dhcp_use_clusterlistener
-                The status should be success
-                The output should not include "Wrote"
-                The contents of file "${KEEP_DHCP_DROPIN}" should equal "existing"
-            End
-
-            It 'should skip the keep-DHCP drop-in on systemd older than 255'
-                NETWORKCTL_RELOAD_CMD="true"
-                MOCK_SYSTEMD_VERSION="249"
-                When call disable_dhcp_use_clusterlistener
-                The status should be success
-                The output should include "systemd-networkd 249 deletes DHCP addresses on a reconfigure"
-                The file "${KEEP_DHCP_DROPIN}" should not be exist
-                The contents of file "${NETWORK_DROPIN_FILE}" should include "UseDNS=false"
-            End
-
-            It 'should skip the keep-DHCP drop-in on systemd 257 and later, which keep the lease by default'
-                NETWORKCTL_RELOAD_CMD="true"
-                MOCK_SYSTEMD_VERSION="257"
-                When call disable_dhcp_use_clusterlistener
-                The status should be success
-                The output should include "systemd-networkd 257 keeps the DHCP lease on a reconfigure by default"
-                The file "${KEEP_DHCP_DROPIN}" should not be exist
-                The contents of file "${NETWORK_DROPIN_FILE}" should include "UseDNS=false"
             End
 
             It 'should write the keep-DHCP drop-in on systemd 256'
@@ -1440,36 +1405,19 @@ EOF
                 MOCK_SYSTEMD_VERSION="256"
                 When call disable_dhcp_use_clusterlistener
                 The status should be success
-                The output should include "Wrote ${KEEP_DHCP_DROPIN}"
                 The file "${KEEP_DHCP_DROPIN}" should be exist
             End
 
-            It 'should skip the keep-DHCP drop-in when the systemd version cannot be read'
-                NETWORKCTL_RELOAD_CMD="true"
-                MOCK_SYSTEMD_VERSION=""
-                When call disable_dhcp_use_clusterlistener
-                The status should be success
-                The output should include "of unknown version"
-                The file "${KEEP_DHCP_DROPIN}" should not be exist
+            Parameters
+                "249" "drops the lease regardless"
+                "257" "keeps the lease by default"
+                "" "is of unknown version"
             End
-
-            It 'should not override a KeepConfiguration already set anywhere in the merged network config'
+            It "should skip the keep-DHCP drop-in when systemd $2 (version '$1')"
                 NETWORKCTL_RELOAD_CMD="true"
-                MOCK_NETWORKCTL_CAT=$'# /run/systemd/network/10-netplan-eth0.network\n[Network]\nDHCP=yes\n\n# /etc/systemd/network/10-netplan-eth0.network.d/50-custom.conf\n[Network]\nKeepConfiguration=yes'
+                MOCK_SYSTEMD_VERSION="$1"
                 When call disable_dhcp_use_clusterlistener
                 The status should be success
-                The output should include "already sets KeepConfiguration"
-                The file "${KEEP_DHCP_DROPIN}" should not be exist
-                The file "${NETWORK_DROPIN_FILE}" should be exist
-            End
-
-            It 'should not write the keep-DHCP drop-in when the merged network config cannot be read'
-                NETWORKCTL_RELOAD_CMD="true"
-                MOCK_NETWORKCTL_CAT_FAILS="true"
-                When call disable_dhcp_use_clusterlistener
-                The status should be success
-                The output should include "WARNING: Failed to read the merged network config"
-                The output should include "Continuing without"
                 The file "${KEEP_DHCP_DROPIN}" should not be exist
                 The contents of file "${NETWORK_DROPIN_FILE}" should include "UseDNS=false"
             End
@@ -1482,7 +1430,6 @@ EOF
                 When call disable_dhcp_use_clusterlistener
                 The status should be success
                 The output should include "WARNING: Failed to write"
-                The output should include "Continuing without"
                 The error should be present
                 The contents of file "${NETWORK_DROPIN_FILE}" should include "UseDNS=false"
             End
