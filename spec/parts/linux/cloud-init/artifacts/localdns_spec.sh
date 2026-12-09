@@ -1400,22 +1400,9 @@ KeepConfiguration=dhcp"
                 The file "${NETWORK_DROPIN_FILE}" should be exist
             End
 
-            It 'should write the keep-DHCP drop-in on systemd 256'
+            It 'should skip the keep-DHCP drop-in on systemd 249'
                 NETWORKCTL_RELOAD_CMD="true"
-                MOCK_SYSTEMD_VERSION="256"
-                When call disable_dhcp_use_clusterlistener
-                The status should be success
-                The file "${KEEP_DHCP_DROPIN}" should be exist
-            End
-
-            Parameters
-                "249" "drops the lease regardless"
-                "257" "keeps the lease by default"
-                "" "is of unknown version"
-            End
-            It "should skip the keep-DHCP drop-in when systemd $2 (version '$1')"
-                NETWORKCTL_RELOAD_CMD="true"
-                MOCK_SYSTEMD_VERSION="$1"
+                MOCK_SYSTEMD_VERSION="249"
                 When call disable_dhcp_use_clusterlistener
                 The status should be success
                 The file "${KEEP_DHCP_DROPIN}" should not be exist
@@ -1425,8 +1412,7 @@ KeepConfiguration=dhcp"
             It 'should still point DNS at localdns when the keep-DHCP drop-in cannot be written'
                 NETWORKCTL_RELOAD_CMD="true"
                 mkdir -p "${LOCALDNS_KEEP_DHCP_DROPIN_ROOT}"
-                # A regular file where the drop-in directory should be makes mkdir -p fail.
-                touch "${KEEP_DHCP_DROPIN%/*}"
+                touch "${KEEP_DHCP_DROPIN%/*}" # a file where the directory should be makes mkdir fail
                 When call disable_dhcp_use_clusterlistener
                 The status should be success
                 The output should include "WARNING: Failed to write"

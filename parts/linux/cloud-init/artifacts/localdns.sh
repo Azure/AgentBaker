@@ -73,8 +73,6 @@ NETWORKCTL_RELOAD_CMD="networkctl reload"
 # reload on the cleanup path.
 NETWORK_RELOAD_SETTLE_TIMEOUT=5
 
-# Name and root directory of the network drop-in that keeps the default route interface's DHCPv4
-# lease across the networkd reconfigures localdns causes. See write_keep_dhcp_dropin.
 LOCALDNS_KEEP_DHCP_DROPIN_NAME="60-localdns-keep-dhcp.conf"
 LOCALDNS_KEEP_DHCP_DROPIN_ROOT="${LOCALDNS_KEEP_DHCP_DROPIN_ROOT:-/etc/systemd/network}"
 
@@ -899,14 +897,9 @@ wait_for_localdns_removed_from_resolv_conf() {
     return 1
 }
 
-# Keep the node's DHCP lease when localdns reloads systemd-networkd.
-#
-# Adding or removing 70-localdns.conf makes networkd reconfigure the interface, which by default drops the
-# DHCP lease: the node's IP and routes are deleted until a new lease arrives, so for that moment the whole node
-# has no network and a localdns start finds no route. KeepConfiguration=dhcp makes networkd keep the lease.
-# Only systemd 255 and 256 need it and honour it: 249 drops the lease regardless, 257+ keeps it by default.
-# networkd reads the setting from the config it is switching away from, so the drop-in is never removed, and
-# it lives in /etc so it already applies after a reboot.
+# Adding or removing 70-localdns.conf makes networkd drop the DHCP lease, deleting the node's IP and routes for a
+# moment. KeepConfiguration=dhcp prevents that on systemd 255-256 (249 drops it anyway, 257+ keeps it by default).
+# Never removed: networkd reads it from the config it is switching away from.
 write_keep_dhcp_dropin() {
     local systemd_version dropin_dir
     systemd_version="$(networkctl --version | awk 'NR == 1 {print $2}')"
@@ -953,7 +946,6 @@ disable_dhcp_use_clusterlistener() {
     # verify that the network drop-in directory was created successfully.
     verify_network_dropin_dir || return 1
 
-    # Written in the same reload as the DNS drop-in, so it costs no extra reconfigure.
     write_keep_dhcp_dropin
 
 cat > "${NETWORK_DROPIN_FILE}" <<EOF
@@ -1100,8 +1092,7 @@ cleanup_iptables_and_dns() {
     # failed cgroup teardown, removing the interface would break a listener
     # that may still be serving pods. The service-recovery path handles the
     # next-start interface lifecycle separately.
-    # Only 70-localdns.conf is removed. The keep-DHCP drop-in under /etc stays, because it must already
-    # be in effect when this reload reconfigures the link (see write_keep_dhcp_dropin).
+    # The keep-DHCP drop-in under /etc stays (see write_keep_dhcp_dropin).
     local network_dropin_file
     for network_dropin_file in "${NETWORK_DROPIN_FILE:-}" /run/systemd/network/*.d/70-localdns.conf; do
         [ -e "$network_dropin_file" ] || continue

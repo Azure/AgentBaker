@@ -2741,13 +2741,9 @@ fi
 	return nil
 }
 
-// ValidateLocalDNSRestartKeepsPodNetwork checks that restarting localdns does not interrupt pod traffic leaving
-// the node. localdns adds and removes a systemd-networkd drop-in on every start and stop; without the keep-DHCP
-// drop-in the reload that follows drops the node's DHCP lease, and pods briefly cannot reach anything off the
-// node. A pod on the node connects to the kube-dns service (CoreDNS runs on other nodes) every 20ms while
-// localdns restarts, and must not see a single failed connection.
+// ValidateLocalDNSRestartKeepsPodNetwork checks that a pod on the node keeps reaching kube-dns (on other nodes)
+// while localdns restarts, i.e. the restart does not drop the node's DHCP lease.
 func ValidateLocalDNSRestartKeepsPodNetwork(ctx context.Context, s *Scenario) error {
-	// localdns writes the drop-in only on systemd 255-256, where it prevents the gap, and only on VHDs with the fix.
 	result, err := execScriptOnVm(ctx, s, s.Runtime.VM, "ls /etc/systemd/network/*.d/60-localdns-keep-dhcp.conf")
 	if err != nil {
 		return fmt.Errorf("check for the localdns keep-DHCP drop-in: %w", err)
@@ -2761,7 +2757,14 @@ func ValidateLocalDNSRestartKeepsPodNetwork(ctx context.Context, s *Scenario) er
 	if err != nil {
 		return fmt.Errorf("get kube-dns service: %w", err)
 	}
-	pod := podConnectLoopLinux(s, "localdns-restart-probe", kubeDNS.Spec.ClusterIP, 53)
+	// Reuse the busybox test pod, but have it connect to kube-dns every 20ms and print ok/FAIL.
+	const app = "localdns-restart-probe"
+	pod := podHTTPServerLinux(s)
+	pod.Name = s.Runtime.VM.KubeName + "-" + app
+	pod.Labels = map[string]string{"app": app}
+	pod.Spec.Containers[0].Ports = nil
+	pod.Spec.Containers[0].Args = []string{fmt.Sprintf(
+		"while :; do nc -w 1 %s 53 </dev/null >/dev/null 2>&1 && echo ok || echo FAIL; usleep 20000; done", kubeDNS.Spec.ClusterIP)}
 
 	return startPodAndCheckItRunsWithValidation(ctx, s, pod, func() error {
 		time.Sleep(5 * time.Second)
@@ -2771,14 +2774,20 @@ func ValidateLocalDNSRestartKeepsPodNetwork(ctx context.Context, s *Scenario) er
 		}
 		time.Sleep(5 * time.Second)
 
-		logs, err := podLogsOnScenarioNode(ctx, s, pod.Labels["app"])
-		if err != nil {
-			return err
+		pods, err := s.Runtime.Kube.Typed.CoreV1().Pods(pod.Namespace).List(ctx, metav1.ListOptions{
+			LabelSelector: "app=" + app, FieldSelector: "spec.nodeName=" + s.Runtime.VM.KubeName})
+		if err != nil || len(pods.Items) != 1 {
+			return fmt.Errorf("find %s pod: %d found, err: %v", app, len(pods.Items), err)
 		}
-		attempts, failures := strings.Count(logs, "ok\n")+strings.Count(logs, "FAIL"), strings.Count(logs, "FAIL")
-		logging.Logf(ctx, "pod connections to kube-dns %s:53 across a localdns restart: %d attempts, %d failed", kubeDNS.Spec.ClusterIP, attempts, failures)
+		raw, err := s.Runtime.Kube.Typed.CoreV1().Pods(pod.Namespace).GetLogs(pods.Items[0].Name, &corev1.PodLogOptions{}).DoRaw(ctx)
+		if err != nil {
+			return fmt.Errorf("get %s logs: %w", app, err)
+		}
+		logs := string(raw)
+		attempts, failures := strings.Count(logs, "\n"), strings.Count(logs, "FAIL")
+		logging.Logf(ctx, "pod connections to kube-dns across a localdns restart: %d attempts, %d failed", attempts, failures)
 		if attempts == 0 || failures != 0 {
-			return fmt.Errorf("restarting localdns interrupted pod traffic: %d of %d connections to kube-dns failed\n%s", failures, attempts, logs)
+			return fmt.Errorf("restarting localdns interrupted pod traffic: %d of %d connections to kube-dns failed", failures, attempts)
 		}
 		return nil
 	})
