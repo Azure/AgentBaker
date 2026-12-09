@@ -2741,6 +2741,52 @@ fi
 	return nil
 }
 
+// ValidateLocalDNSRestartKeepsDHCPLease checks that restarting localdns does not make systemd-networkd drop
+// the default route interface's DHCPv4 lease. localdns adds and removes a network drop-in on every start and
+// stop, and without KeepConfiguration=dhcp the reconfigure that follows drops the node's address and routes
+// until a new lease arrives. A start that lands in that gap fails with no route and no upstream nameserver.
+// Provisioning has already started localdns once, so the keep-DHCP drop-in exists and this restart must not
+// lose the lease at all.
+func ValidateLocalDNSRestartKeepsDHCPLease(ctx context.Context, s *Scenario) error {
+	script := `set -euo pipefail
+localdns_script="/opt/azure/containers/localdns/localdns.sh"
+if ! sudo grep -q 'write_keep_dhcp_dropin' "$localdns_script"; then
+  echo "WARNING: VHD localdns.sh does not keep the DHCP lease across reloads; skipping validation for this image."
+  exit 0
+fi
+
+iface=$(ip -j route get 168.63.129.16 | jq -r '.[0].dev')
+network_file=$(networkctl --json=short status "$iface" | jq -r '.NetworkFile')
+keep_dropin="/run/systemd/network/${network_file##*/}.d/60-localdns-keep-dhcp.conf"
+if [ -f "$keep_dropin" ]; then
+  echo "found $keep_dropin"
+elif sudo grep -qiE '^[[:space:]]*KeepConfiguration[[:space:]]*=' "$network_file"; then
+  echo "$network_file sets its own KeepConfiguration; localdns does not write $keep_dropin"
+else
+  echo "ERROR: $keep_dropin is missing after provisioning started localdns"
+  exit 1
+fi
+
+since=$(date '+%Y-%m-%d %H:%M:%S')
+# Clear the start-limit counter so this restart cannot trip StartLimitBurst after earlier restarts.
+sudo systemctl reset-failed localdns
+sudo systemctl restart localdns
+echo "localdns: $(systemctl is-active localdns)"
+
+lost=$(sudo journalctl -u systemd-networkd --since "$since" --no-pager -o cat | awk -v pat="${iface}: DHCP lease lost" 'index($0, pat)' | wc -l)
+if [ "$lost" -ne 0 ]; then
+  echo "ERROR: restarting localdns made systemd-networkd drop the ${iface} DHCP lease ${lost} time(s)"
+  sudo journalctl -u systemd-networkd --since "$since" --no-pager -o short-precise
+  exit 1
+fi
+echo "restarting localdns kept the ${iface} DHCP lease"
+`
+	if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, script, 0, "restarting localdns should keep the DHCP lease"); err != nil {
+		return fmt.Errorf("validate localdns restart keeps DHCP lease: %w", err)
+	}
+	return nil
+}
+
 // ValidateLocalDNSHostsFile checks that /etc/localdns/hosts contains at least one IPv4 entry for each critical FQDN.
 // This validation approach avoids flakiness with CDN/frontdoor-backed FQDNs (like mcr.microsoft.com) whose A records
 // can rotate between queries. We verify presence, not exact IP matching.

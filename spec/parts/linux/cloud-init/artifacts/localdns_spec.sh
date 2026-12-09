@@ -1380,6 +1380,37 @@ EOF
                 The output should include "Failed to reload networkctl."
             End
 
+            It 'should write the keep-DHCP drop-in in the same reload as the DNS drop-in'
+                NETWORKCTL_RELOAD_CMD="true"
+                When call disable_dhcp_use_clusterlistener
+                The status should be success
+                The file "${NETWORK_DROPIN_DIR}/60-localdns-keep-dhcp.conf" should be exist
+                The contents of file "${NETWORK_DROPIN_DIR}/60-localdns-keep-dhcp.conf" should include "KeepConfiguration=dhcp"
+            End
+
+            It 'should not override a KeepConfiguration already set by the network file'
+                NETWORKCTL_RELOAD_CMD="true"
+                NETWORK_FILE="${NETWORK_DROPIN_DIR}/../test-netplan-eth0.network"
+                mkdir -p "${NETWORK_DROPIN_DIR}"
+                printf '[Network]\nDHCP=yes\nKeepConfiguration=yes\n' > "${NETWORK_FILE}"
+                When call disable_dhcp_use_clusterlistener
+                The status should be success
+                The output should include "already sets KeepConfiguration"
+                The file "${NETWORK_DROPIN_DIR}/60-localdns-keep-dhcp.conf" should not be exist
+                The file "${NETWORK_DROPIN_FILE}" should be exist
+            End
+
+            It 'should still point DNS at localdns when the keep-DHCP drop-in cannot be written'
+                NETWORKCTL_RELOAD_CMD="true"
+                LOCALDNS_KEEP_DHCP_DROPIN_NAME="missing-subdir/60-localdns-keep-dhcp.conf"
+                When call disable_dhcp_use_clusterlistener
+                The status should be success
+                The output should include "WARNING: Failed to write"
+                The output should include "Continuing without"
+                The error should be present
+                The contents of file "${NETWORK_DROPIN_FILE}" should include "UseDNS=false"
+            End
+
     End
 
 
@@ -2969,6 +3000,16 @@ EOF
             The stdout should include "Successfully removed network drop-in file."
             The stdout should include "Reloading network configuration succeeded."
             The path "$NETWORK_DROPIN_FILE" should not be exist
+        End
+
+        It 'leaves the keep-DHCP drop-in in place so the reload keeps the lease'
+            keep_dhcp_dropin="${NETWORK_DROPIN_DIR}/60-localdns-keep-dhcp.conf"
+            printf '[Network]\nKeepConfiguration=dhcp\n' > "${keep_dhcp_dropin}"
+            When call cleanup_iptables_and_dns
+            The status should be success
+            The stdout should include "Successfully removed network drop-in file."
+            The path "$NETWORK_DROPIN_FILE" should not be exist
+            The path "${keep_dhcp_dropin}" should be exist
         End
 
         It 'removes existing localdns iptables rules and reports success'
