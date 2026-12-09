@@ -38,7 +38,7 @@ RemainAfterExit=yes
 ExecCondition=/usr/bin/systemctl is-failed localdns.service
 ExecStart=/opt/azure/containers/localdns/localdns-fallback.sh apply
 ExecStop=/opt/azure/containers/localdns/localdns-fallback.sh clear
-# Exit 2 means a permanent refusal (refuse() in localdns-fallback.sh); other failures are retried.
+# 2 is EXIT_NO_RETRY in localdns-fallback.sh (a permanent refusal); other failures are retried.
 Restart=on-failure
 RestartSec=10
 RestartPreventExitStatus=2
