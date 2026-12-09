@@ -37,10 +37,10 @@
         "aclgen2arm64fipsTL": true,
         "aclgen2fipsCVM": true,
         "aclgen2fipsTL": true,
-        "windows-2022-containerd": false,
-        "windows-2022-containerd-gen2": false,
-        "windows-2025": false,
-        "windows-2025-gen2": false,
-        "windows-2025-gen2-tl": false
+        "windows-2022-containerd": true,
+        "windows-2022-containerd-gen2": true,
+        "windows-2025": true,
+        "windows-2025-gen2": true,
+        "windows-2025-gen2-tl": true
     }
 }
