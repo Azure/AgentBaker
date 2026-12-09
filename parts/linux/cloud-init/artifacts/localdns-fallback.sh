@@ -60,6 +60,10 @@ CILIUM_SOCK="${CILIUM_SOCK:-/var/run/cilium/cilium.sock}"
 # bigger problem than DNS fallback.
 RESOLV_WAIT_SECONDS="${RESOLV_WAIT_SECONDS:-10}"
 
+# Exit codes. EXIT_NO_RETRY must match RestartPreventExitStatus= in localdns-fallback.service.
+EXIT_RETRY=1
+EXIT_NO_RETRY=2
+
 # The image installs the shared LocalDNS helpers next to this script. Fallback
 # must still work when the telemetry helper is unavailable.
 LOCALDNS_LIMITS_SCRIPT="${LOCALDNS_LIMITS_SCRIPT:-/opt/azure/containers/localdns/localdns-limits.sh}"
@@ -75,10 +79,8 @@ report_failure() {
         localdns_emit_runtime_failure fallback "$*"
     fi
 }
-# Transient: localdns-fallback.service retries.
-die() { report_failure "$*"; exit 1; }
-# Permanent: localdns-fallback.service does not retry (RestartPreventExitStatus=2).
-refuse() { report_failure "$*"; exit 2; }
+die() { report_failure "$*"; exit "${EXIT_RETRY}"; }
+refuse() { report_failure "$*"; exit "${EXIT_NO_RETRY}"; }
 
 clear_rules() {
     local hook
