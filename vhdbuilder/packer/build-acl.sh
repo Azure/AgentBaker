@@ -2,6 +2,10 @@
 set -euo pipefail
 
 template=$1
+if [ "${ACL40_SOURCE_ENABLED:-false}" = true ]; then
+  python3 .pipelines/scripts/resolve-acl40-source.py check
+fi
+
 if [ "${ACL_CANDIDATE_IMAGE:-false}" = "true" ]; then
   workdir=$(mktemp -d)
   trap 'rm -rf "$workdir"' EXIT
