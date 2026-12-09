@@ -219,7 +219,7 @@ func TestCreateVMSSProvisioningErrorPrecedence(t *testing.T) {
 					var responseErr *azcore.ResponseError
 					require.ErrorAs(t, err, &responseErr, "provisioning error must survive discovery or SSH failure")
 					assert.Equal(t, tt.provisionCode, responseErr.ErrorCode)
-					assert.Equal(t, tt.provisionCode == "AllocationFailed", isRetryableVMSSCreationError(fmt.Errorf("create VMSS: %w", err)))
+					assert.False(t, isRetryableVMSSCreationError(fmt.Errorf("create VMSS: %w", err)), "provisioning failures must not retry the same VMSS")
 					assert.NotContains(t, strings.Join(logger.messages, "\n"), "after creation")
 				} else if tt.wantErr != "" {
 					require.ErrorContains(t, err, tt.wantErr)
@@ -256,7 +256,7 @@ func TestVMSSProvisioningErrorClassification(t *testing.T) {
 		// (AllocationFailed). SkuNotAvailable/quota skip for any scenario.
 		capacityScoped bool
 	}{
-		{code: "AllocationFailed", status: 200, wantRetry: true, wantSkip: true, capacityScoped: true},
+		{code: "AllocationFailed", status: 200, wantSkip: true, capacityScoped: true},
 		{code: "GalleryImageNotFound", status: 404, wantRetry: true},
 		{code: "SkuNotAvailable", status: 409, wantSkip: true},
 		{code: "OperationNotAllowed", status: 409, message: "exceeding approved quota", wantSkip: true},
@@ -313,36 +313,6 @@ func TestVMSSProvisioningErrorClassification(t *testing.T) {
 				require.NoError(t, skipIfSKUNotAvailableErr(err, scenarioSkipsOnCapacity))
 			}
 		}
-	}
-}
-
-// TestShouldSurfaceCapacityError: the retry-loop guard fires only when the scenario opts in,
-// the global flag is on, and the error is AllocationFailed.
-func TestShouldSurfaceCapacityError(t *testing.T) {
-	oldSkip := config.Config.SkipTestsWithSKUCapacityIssue
-	t.Cleanup(func() { config.Config.SkipTestsWithSKUCapacityIssue = oldSkip })
-
-	allocErr := fmt.Errorf("failed to wait for VMSS VM: %w", &azcore.ResponseError{StatusCode: 200, ErrorCode: "AllocationFailed"})
-	quotaErr := &azcore.ResponseError{StatusCode: 409, ErrorCode: "SkuNotAvailable"}
-
-	for _, tc := range []struct {
-		name       string
-		optIn      bool
-		globalFlag bool
-		err        error
-		want       bool
-	}{
-		{name: "opted-in, flag on, AllocationFailed", optIn: true, globalFlag: true, err: allocErr, want: true},
-		{name: "opted-in, flag on, non-allocation error", optIn: true, globalFlag: true, err: quotaErr, want: false},
-		{name: "opted-in, flag off, AllocationFailed", optIn: true, globalFlag: false, err: allocErr, want: false},
-		{name: "not opted-in, flag on, AllocationFailed", optIn: false, globalFlag: true, err: allocErr, want: false},
-		{name: "opted-in, flag on, nil error", optIn: true, globalFlag: true, err: nil, want: false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			config.Config.SkipTestsWithSKUCapacityIssue = tc.globalFlag
-			s := &Scenario{Config: Config{SkipOnCapacityError: tc.optIn}}
-			require.Equal(t, tc.want, shouldSurfaceCapacityError(s, tc.err))
-		})
 	}
 }
 

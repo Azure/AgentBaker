@@ -730,12 +730,6 @@ func CreateVMSSWithRetry(ctx context.Context, s *Scenario) (*ScenarioVM, error) 
 			return vm, err
 		}
 
-		// Opted-in scenarios surface AllocationFailed immediately so ConfigureAndCreateVMSS can
-		// skip on it; retrying would half-provision a VMSS that never boots and mask it as an SSH timeout.
-		if shouldSurfaceCapacityError(s, err) {
-			return vm, err
-		}
-
 		if attempt >= maxAttempts {
 			return vm, fmt.Errorf("failed to create VMSS after %d retries: %w", maxAttempts, err)
 		}
@@ -755,11 +749,9 @@ func isRetryableVMSSCreationError(err error) bool {
 	if !errors.As(err, &respErr) {
 		return false
 	}
-	// AllocationFailed on exotic SKUs (new GPUs) is often transient, so retry by default. It's not
-	// a quota issue. SkipOnCapacityError scenarios opt out of the retry via shouldSurfaceCapacityError.
-	if isAllocationFailure(err) {
-		return true
-	}
+	// AllocationFailed is not retried here: a PUT to the same VMSS name completes without
+	// allocating the failed instance, so the VM never boots and the error becomes an SSH timeout.
+	// The scenario runner's next attempt creates a new VMSS.
 	// GalleryImageNotFound can happen transiently after image replication completes
 	// due to Azure eventual consistency - the gallery API reports success but the
 	// compute fabric in the target region hasn't fully propagated the image yet
@@ -1067,12 +1059,6 @@ func getPrivateIPFromVMSSVM(ctx context.Context, resourceGroup, vmssName, instan
 func isAllocationFailure(err error) bool {
 	var respErr *azcore.ResponseError
 	return errors.As(err, &respErr) && respErr.StatusCode == 200 && respErr.ErrorCode == "AllocationFailed"
-}
-
-// shouldSurfaceCapacityError reports whether an opted-in scenario should surface AllocationFailed
-// immediately (no retry) so it can be classified as a skip rather than masked by a later SSH timeout.
-func shouldSurfaceCapacityError(s *Scenario, err error) bool {
-	return s.Config.SkipOnCapacityError && config.Config.SkipTestsWithSKUCapacityIssue && isAllocationFailure(err)
 }
 
 // skipIfSKUNotAvailableErr classifies capacity/availability errors into a skip when

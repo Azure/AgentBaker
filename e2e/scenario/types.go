@@ -239,7 +239,7 @@ type Config struct {
 	EagerCSETimingExtraction bool
 
 	// SkipOnCapacityError, when set (and SKIP_TESTS_WITH_SKU_CAPACITY_ISSUE is enabled), makes the
-	// scenario skip instead of fail (and not retry) on AllocationFailed — no allocatable capacity for
+	// scenario skip instead of fail on AllocationFailed — no allocatable capacity for
 	// the SKU in the region. Reserve for scarce brand-new GPU SKUs (e.g. RTX PRO 6000 BSE v6); mainstream
 	// SKUs should leave it unset so a genuine capacity regression still fails the gate.
 	SkipOnCapacityError bool
