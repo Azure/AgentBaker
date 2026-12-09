@@ -16,6 +16,7 @@ Describe 'Official branch PR detection'
     When call detect
     The status should be success
     The output should include '##vso[task.setvariable variable=PREPUBLICATION_VALIDATION]true'
+    The output should include '##vso[task.logissue type=warning]Pre-publication mode permits a missing hotfix binary. After PMC publication, AgentBaker E2E runs; verify delivery of the intended version separately.'
   End
 
   It 'accepts an official target without the refs prefix'
@@ -23,6 +24,7 @@ Describe 'Official branch PR detection'
     When call detect
     The status should be success
     The output should include '##vso[task.setvariable variable=PREPUBLICATION_VALIDATION]true'
+    The output should include '##vso[task.logissue type=warning]Pre-publication mode permits a missing hotfix binary. After PMC publication, AgentBaker E2E runs; verify delivery of the intended version separately.'
   End
 
   It 'leaves non-PR builds strict even on an official branch'

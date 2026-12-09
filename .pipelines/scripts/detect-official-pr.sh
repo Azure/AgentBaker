@@ -13,6 +13,7 @@ case "${SYSTEM_PULLREQUEST_TARGETBRANCH:-}" in
         ;;
     official/?* | refs/heads/official/?*)
         echo "Pre-publication validation enabled for official branch PR"
+        echo "##vso[task.logissue type=warning]Pre-publication mode permits a missing hotfix binary. After PMC publication, AgentBaker E2E runs; verify delivery of the intended version separately."
         echo "##vso[task.setvariable variable=PREPUBLICATION_VALIDATION]true"
         ;;
     *)
