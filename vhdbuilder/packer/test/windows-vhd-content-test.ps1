@@ -719,6 +719,19 @@ function Test-AksNodeControllerOnVHD {
         exit 1
     }
     Write-OutputWithTimestamp "aks-node-controller version '$ancVersion' is valid"
+
+    # ANC will run as SYSTEM, so non-admin users must not be able to replace it.
+    $writeRights = [System.Security.AccessControl.FileSystemRights]'Write, Delete, ChangePermissions, TakeOwnership'
+    $nonAdminSids = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545') # Everyone, Authenticated Users, BUILTIN\Users
+    $writableBy = (Get-Acl -Path $ancBinary).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object {
+        $_.AccessControlType -eq 'Allow' -and
+        ($_.FileSystemRights -band $writeRights) -and
+        $nonAdminSids -contains $_.IdentityReference.Value
+    }
+    if ($writableBy) {
+        Write-ErrorWithTimestamp "aks-node-controller binary is writable by non-admin users: $(($writableBy | ForEach-Object { "$($_.IdentityReference)=$($_.FileSystemRights)" }) -join ', ')"
+        exit 1
+    }
 }
 
 function Test-ExpandVolumeTask {

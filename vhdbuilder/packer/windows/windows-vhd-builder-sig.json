@@ -82,7 +82,9 @@
         {
             "type": "powershell",
             "inline": [
-                "New-Item -ItemType Directory -Force -Path c:/k, c:/akse-cache, c:/aks-tools | Out-Null"
+                "New-Item -ItemType Directory -Force -Path c:/k, c:/akse-cache, c:/aks-tools | Out-Null",
+                "icacls.exe c:\\aks-tools /inheritance:r /grant:r 'SYSTEM:(OI)(CI)(F)' 'BUILTIN\\Administrators:(OI)(CI)(F)' 'BUILTIN\\Users:(OI)(CI)(RX)'",
+                "if ($LASTEXITCODE -ne 0) { throw \"icacls.exe failed on c:\\aks-tools (exit code $LASTEXITCODE)\" }"
             ]
         },
         {
