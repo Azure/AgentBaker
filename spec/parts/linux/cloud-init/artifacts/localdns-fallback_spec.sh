@@ -165,18 +165,17 @@ EOF
 
         # Redirecting while localdns is serving would silently take its traffic
         # away. Only terminal 'failed' is a safe moment.
-        # Exit 2 is permanent (RestartPreventExitStatus=2); exit 1 is retried.
         It 'refuses while localdns is active, without a retry'
             LOCALDNS_STATE=active
             When run apply_rules
-            The status should equal 2
+            The status should equal "$EXIT_NO_RETRY"
             The stderr should include "not failed; not redirecting"
         End
 
         It 'refuses while localdns is still activating, without a retry'
             LOCALDNS_STATE=activating
             When run apply_rules
-            The status should equal 2
+            The status should equal "$EXIT_NO_RETRY"
             The stderr should include "not failed; not redirecting"
         End
 
@@ -184,7 +183,7 @@ EOF
         It 'fails transiently when no usable upstream is present'
             printf 'nameserver 169.254.10.10\n' > "$RESOLV"
             When run apply_rules
-            The status should equal 1
+            The status should equal "$EXIT_RETRY"
             The stderr should include "no upstream nameserver"
         End
 
@@ -213,7 +212,7 @@ EOF
 
         It 'fails transiently when neither kube-proxy chains nor a cilium socket are found'
             When run apply_rules
-            The status should equal 1
+            The status should equal "$EXIT_RETRY"
             The stderr should include "neither kube-proxy kube-dns chains nor a Cilium agent socket"
         End
     End
@@ -315,7 +314,7 @@ EOF
         It 'refuses when cilium uses eBPF host routing, without a retry'
             HOST_ROUTING=false
             When run apply_rules
-            The status should equal 2
+            The status should equal "$EXIT_NO_RETRY"
             The stderr should include "bypasses netfilter"
         End
 
@@ -323,14 +322,14 @@ EOF
         It 'fails transiently when the agent does not answer'
             AGENT_ANSWERS=false
             When run apply_rules
-            The status should equal 1
+            The status should equal "$EXIT_RETRY"
             The stderr should include "Cilium agent did not answer"
         End
 
         It 'fails transiently when the agent reports no active backends'
             BACKENDS=""
             When run apply_rules
-            The status should equal 1
+            The status should equal "$EXIT_RETRY"
             The stderr should include "no active kube-dns backends"
         End
 
@@ -413,8 +412,9 @@ Describe 'localdns-fallback.service unit wiring'
         The status should be success
     End
 
-    It 'does not retry a permanent refusal'
-        When run grep -q "^RestartPreventExitStatus=2$" "$UNIT"
+    It 'does not retry a permanent refusal (EXIT_NO_RETRY in localdns-fallback.sh)'
+        exit_no_retry=$(sed -n 's/^EXIT_NO_RETRY=//p' ./parts/linux/cloud-init/artifacts/localdns-fallback.sh)
+        When run grep -q "^RestartPreventExitStatus=${exit_no_retry}$" "$UNIT"
         The status should be success
     End
 
