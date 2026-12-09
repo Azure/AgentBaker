@@ -111,8 +111,9 @@ must be installed at the exact version. `E2E_PREPUBLICATION_VALIDATION=true`
 (or `--pre-publication-validation`) skips only the missing or non-executable
 hotfix assertion; malformed pointers and incorrect installed versions still
 fail. It does not verify hotfix delivery, installation, or fallback. The VHD
-builder PR pipeline opts in on this branch; non-PR runs remain strict. Delivery
-verification belongs to the standalone hotfix orchestration E2E.
+builder PR pipeline enables it only for PRs targeting `official/*` with the
+existing `hotfix` label; other pipelines remain strict. Delivery verification
+belongs to the standalone hotfix orchestration E2E.
 
 Linux scenarios use kubelet configuration-file mode by default, for both NBC/CSE
 and AKSNodeConfig/scriptless provisioning. NBC conversion preserves the effective

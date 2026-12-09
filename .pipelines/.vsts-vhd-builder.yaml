@@ -370,5 +370,5 @@ stages:
         parameters:
           IgnoreScenariosWithMissingVhd: true
           useVhdMetadataArtifacts: true
-          prePublicationValidation: true
+          detectOfficialHotfixPR: true
           ACL_BASE_IMAGE_SOURCE: ${{ parameters.ACL_BASE_IMAGE_SOURCE }}

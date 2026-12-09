@@ -30,7 +30,7 @@ parameters:
     type: boolean
     displayName: Resolve VHDs from metadata artifacts produced by this pipeline
     default: false
-  - name: prePublicationValidation
+  - name: detectOfficialHotfixPR
     type: boolean
     default: false
   - name: rcv1pTagsAutoInjected
@@ -61,7 +61,7 @@ jobs:
       - name: COSI_ARTIFACTS_DIR
         value: ""
       - name: PREPUBLICATION_VALIDATION
-        value: $[ iif(eq(variables['Build.Reason'], 'PullRequest'), '${{ parameters.prePublicationValidation }}', 'false') ]
+        value: "false"
     pool:
       name: $(E2E_POOL_NAME)
     timeoutInMinutes: ${{ parameters.jobTimeoutInMinutes }}
@@ -73,6 +73,10 @@ jobs:
         path: s
         fetchTags: false
         fetchDepth: 1
+
+      - ${{ if eq(parameters.detectOfficialHotfixPR, true) }}:
+        - bash: .pipelines/scripts/detect-official-hotfix-pr.sh
+          displayName: Detect official hotfix PR
 
       - ${{ if gt(length(parameters.COSI_ARTIFACT_NAMES), 0) }}:
         - bash: |
