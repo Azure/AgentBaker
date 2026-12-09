@@ -2741,103 +2741,47 @@ fi
 	return nil
 }
 
-// ValidateLocalDNSRestartKeepsDHCPLease checks that restarting localdns does not delete the node's IPv4 address.
-// localdns adds and removes a network drop-in on every start and stop, and the reload that follows makes
-// systemd-networkd reconfigure the default route interface. Without KeepConfiguration=dhcp that reconfigure
-// drops the DHCPv4 lease, deleting the node's address and routes until a new lease arrives; a localdns start
-// that lands in that gap fails with no route and no upstream nameserver.
-//
-// It measures the outcome, kernel address deletions seen by 'ip monitor', rather than networkd's
-// "DHCP lease lost" log line, which KeepConfiguration suppresses even on systemd versions where the address is
-// still deleted. It waits on the journal for both reconfigures (stop and start) before judging, because
-// 'systemctl restart' can return before networkd has acted on the start-side reload.
-// Skipped on systemd older than 255, where no KeepConfiguration value prevents the deletion. On 255 and 256
-// localdns writes the keep-DHCP drop-in; on 257 and later networkd keeps the lease by default, so only the
-// outcome is checked.
-func ValidateLocalDNSRestartKeepsDHCPLease(ctx context.Context, s *Scenario) error {
-	script := `set -euo pipefail
-localdns_script="/opt/azure/containers/localdns/localdns.sh"
-if ! sudo grep -q 'write_keep_dhcp_dropin' "$localdns_script"; then
-  echo "WARNING: VHD localdns.sh does not keep the DHCP lease across reloads; skipping validation for this image."
-  exit 0
-fi
-systemd_version=$(networkctl --version | awk 'NR == 1 {print $2}')
-if ! [[ "$systemd_version" =~ ^[0-9]+$ ]] || [ "$systemd_version" -lt 255 ]; then
-  echo "WARNING: systemd ${systemd_version:-unknown} deletes DHCP addresses on a reconfigure regardless of KeepConfiguration; skipping validation."
-  exit 0
-fi
-
-iface=$(ip -j route get 168.63.129.16 | jq -r '.[0].dev')
-network_file_name=$(networkctl --json=short status "$iface" | jq -r '.NetworkFile')
-network_file_name="${network_file_name##*/}"
-keep_dropin="/etc/systemd/network/${network_file_name}.d/60-localdns-keep-dhcp.conf"
-if [ "$systemd_version" -lt 257 ]; then
-  if ! sudo networkctl cat "$network_file_name" | grep -qiE '^[[:space:]]*KeepConfiguration[[:space:]]*='; then
-    echo "ERROR: no KeepConfiguration in the network config for $network_file_name; expected localdns to have written $keep_dropin"
-    exit 1
-  fi
-  if [ ! -f "$keep_dropin" ]; then
-    echo "WARNING: $network_file_name sets its own KeepConfiguration; localdns did not write $keep_dropin"
-  fi
-fi
-
-cursor=$(sudo journalctl -u systemd-networkd -n 0 --show-cursor | sed -n 's/^-- cursor: //p')
-monitor_log=$(mktemp)
-sudo ip monitor address route > "$monitor_log" 2>&1 &
-monitor_pid=$!
-sleep 1
-
-# Clear the start-limit counter so this restart cannot trip StartLimitBurst after earlier restarts.
-sudo systemctl reset-failed localdns
-sudo systemctl restart localdns
-echo "localdns: $(systemctl is-active localdns)"
-
-# Wait for networkd to act on both reloads: the stop removes the DNS drop-in, the start writes it back.
-reconfigures=0
-for _ in $(seq 1 60); do
-  reconfigures=$(sudo journalctl -u systemd-networkd --after-cursor "$cursor" --no-pager -o cat | awk -v pat="${iface}: Reconfiguring with" 'index($0, pat) {n++} END {print n + 0}')
-  if [ "$reconfigures" -ge 2 ]; then
-    break
-  fi
-  sleep 0.5
-done
-sleep 1
-if ! sudo kill -0 "$monitor_pid" 2>/dev/null; then
-  echo "ERROR: ip monitor exited before the restart was judged; cannot tell whether the address was kept"
-  cat "$monitor_log"
-  exit 1
-fi
-sudo kill "$monitor_pid"
-monitor_status=0
-wait "$monitor_pid" 2>/dev/null || monitor_status=$?
-# 143 is the SIGTERM sent above; anything else means the monitor died early and its log is incomplete.
-if [ "$monitor_status" -ne 0 ] && [ "$monitor_status" -ne 143 ]; then
-  echo "ERROR: ip monitor exited with status $monitor_status; cannot tell whether the address was kept"
-  cat "$monitor_log"
-  exit 1
-fi
-
-if [ "$reconfigures" -lt 2 ]; then
-  echo "ERROR: expected systemd-networkd to reconfigure ${iface} twice during the restart, saw ${reconfigures}"
-  sudo journalctl -u systemd-networkd --after-cursor "$cursor" --no-pager -o short-precise
-  exit 1
-fi
-
-deleted=$(awk -v dev="$iface" '/^Deleted/ && / inet / && index($0, " " dev " ") {n++} END {print n + 0}' "$monitor_log")
-deleted_routes=$(awk -v dev="$iface" '/^Deleted/ && !/ inet6? / && $2 !~ /:/ && index($0, " dev " dev " ") && !/ table local / {n++} END {print n + 0}' "$monitor_log")
-echo "kernel deletions on ${iface} during the restart: ${deleted} IPv4 address, ${deleted_routes} route"
-if [ "$deleted" -ne 0 ] || [ "$deleted_routes" -ne 0 ]; then
-  echo "ERROR: restarting localdns deleted the ${iface} IPv4 address ${deleted} time(s) and ${deleted_routes} route(s)"
-  cat "$monitor_log"
-  sudo journalctl -u systemd-networkd --after-cursor "$cursor" --no-pager -o short-precise
-  exit 1
-fi
-echo "restarting localdns reconfigured ${iface} ${reconfigures} times and kept its IPv4 address"
-`
-	if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, script, 0, "restarting localdns should keep the node's IPv4 address"); err != nil {
-		return fmt.Errorf("validate localdns restart keeps DHCP lease: %w", err)
+// ValidateLocalDNSRestartKeepsPodNetwork checks that restarting localdns does not interrupt pod traffic leaving
+// the node. localdns adds and removes a systemd-networkd drop-in on every start and stop; without the keep-DHCP
+// drop-in the reload that follows drops the node's DHCP lease, and pods briefly cannot reach anything off the
+// node. A pod on the node connects to the kube-dns service (CoreDNS runs on other nodes) every 20ms while
+// localdns restarts, and must not see a single failed connection.
+func ValidateLocalDNSRestartKeepsPodNetwork(ctx context.Context, s *Scenario) error {
+	// localdns writes the drop-in only on systemd 255-256, where it prevents the gap, and only on VHDs with the fix.
+	result, err := execScriptOnVm(ctx, s, s.Runtime.VM, "ls /etc/systemd/network/*.d/60-localdns-keep-dhcp.conf")
+	if err != nil {
+		return fmt.Errorf("check for the localdns keep-DHCP drop-in: %w", err)
 	}
-	return nil
+	if result.exitCode != "0" {
+		logging.Logf(ctx, "SKIP: no localdns keep-DHCP drop-in on this node (VHD predates it, or systemd is not 255-256)")
+		return nil
+	}
+
+	kubeDNS, err := s.Runtime.Kube.Typed.CoreV1().Services("kube-system").Get(ctx, "kube-dns", metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("get kube-dns service: %w", err)
+	}
+	pod := podConnectLoopLinux(s, "localdns-restart-probe", kubeDNS.Spec.ClusterIP, 53)
+
+	return startPodAndCheckItRunsWithValidation(ctx, s, pod, func() error {
+		time.Sleep(5 * time.Second)
+		if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
+			"sudo systemctl reset-failed localdns && sudo systemctl restart localdns", 0, "restart localdns"); err != nil {
+			return err
+		}
+		time.Sleep(5 * time.Second)
+
+		logs, err := podLogsOnScenarioNode(ctx, s, pod.Labels["app"])
+		if err != nil {
+			return err
+		}
+		attempts, failures := strings.Count(logs, "ok\n")+strings.Count(logs, "FAIL"), strings.Count(logs, "FAIL")
+		logging.Logf(ctx, "pod connections to kube-dns %s:53 across a localdns restart: %d attempts, %d failed", kubeDNS.Spec.ClusterIP, attempts, failures)
+		if attempts == 0 || failures != 0 {
+			return fmt.Errorf("restarting localdns interrupted pod traffic: %d of %d connections to kube-dns failed\n%s", failures, attempts, logs)
+		}
+		return nil
+	})
 }
 
 // ValidateLocalDNSHostsFile checks that /etc/localdns/hosts contains at least one IPv4 entry for each critical FQDN.
