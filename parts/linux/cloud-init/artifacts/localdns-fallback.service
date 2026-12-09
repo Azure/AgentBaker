@@ -38,8 +38,7 @@ RemainAfterExit=yes
 ExecCondition=/usr/bin/systemctl is-failed localdns.service
 ExecStart=/opt/azure/containers/localdns/localdns-fallback.sh apply
 ExecStop=/opt/azure/containers/localdns/localdns-fallback.sh clear
-# Retry transient refusals, e.g. no upstream nameserver or Cilium agent yet after a network outage.
-# Exit 2 is a permanent refusal. localdns.service's ExecStartPre stop cancels a pending retry.
+# Exit 2 means a permanent refusal (refuse() in localdns-fallback.sh); other failures are retried.
 Restart=on-failure
 RestartSec=10
 RestartPreventExitStatus=2
