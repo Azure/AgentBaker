@@ -39,13 +39,10 @@ if [ $OS = $UBUNTU_OS_NAME ]; then
     else
       dpkg --get-selections | grep -e "linux-\(headers\|modules\|image\)" | grep -v "linux-\(headers\|modules\|image\)-azure" | grep -v "$current_kernel" | tr -s '[[:space:]]' | tr '\t' ' ' | cut -d' ' -f1 | xargs -I{} apt-get --purge remove -yq {}
     fi
-  elif [ "${ENABLE_FIPS,,}" != "true" ]; then
-    # The 24.04 ARM images are dual-kernel: the LTS -azure kernel for vanilla ARM64 hardware plus an
-    # NVIDIA GPU kernel (-azure-nvidia on the GB image, the 7.0 -azure-64k kernel on the general image).
-    # Both must be present, so fail loudly if the GPU kernel did not install. FIPS ARM images are
-    # single-kernel (the NVIDIA kernel is not installed), so they are excluded.
-    if [ "$(dpkg --get-selections | grep -c "linux-image")" -lt 2 ]; then
-      echo "ERROR: Ubuntu 24.04 ARM image is missing either the LTS -azure or the NVIDIA GPU kernel, cannot continue!" && exit 1
+  elif grep -q "NVIDIA_GB" <<< "$FEATURE_FLAGS"; then
+    # However, for the 24.04 ARM images, we MUST have both -azure and -azure-nvidia kernels, so that we can run on either vanilla ARM64 hardware or NVIDIA GB.
+    if [ $(dpkg --get-selections | grep -c "linux-image") -lt 2 ]; then
+      echo "ERROR: Ubuntu 24.04 ARM image is missing either the -azure or -azure-nvidia kernel, cannot continue!" && exit 1
     fi
   fi
 
