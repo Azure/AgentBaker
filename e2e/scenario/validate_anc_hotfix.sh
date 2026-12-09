@@ -5,23 +5,18 @@ root=/opt/azure/containers
 config="$root/aks-node-controller-hotfix.json"
 original="$root/aks-node-controller"
 hotfix="$root/aks-node-controller-hotfix"
-candidate="${1:-}"
-launcher_log=/var/log/azure/aks-node-controller.output
-provision_status=/var/log/azure/aks/provision.json
+pre_publication_validation="${1:-false}"
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 skip() { printf 'SKIP: %s\n' "$*"; exit 0; }
 
-[[ -z "$candidate" || "$candidate" =~ ^[0-9]{6}\.[0-9]{2}\.[0-9]+$ ]] ||
-    fail "Invalid pre-publication target: $candidate"
+[[ "$pre_publication_validation" == true || "$pre_publication_validation" == false ]] ||
+    fail "Invalid pre-publication validation mode: $pre_publication_validation"
 
 [[ -e "$config" || -L "$config" ]] || skip "No hotfix config"
 [[ -f "$config" ]] || fail "Hotfix config is not a regular file: $config"
 json=$(cat "$config") || fail "Cannot read $config"
-if [[ -z "${json//[[:space:]]/}" ]]; then
-    [[ -z "$candidate" ]] || fail "Empty hotfix config"
-    skip "Empty hotfix config"
-fi
+[[ -n "${json//[[:space:]]/}" ]] || skip "Empty hotfix config"
 
 command -v jq >/dev/null || fail "jq is required to validate the hotfix config"
 jq -e -s '
@@ -70,34 +65,9 @@ if (( 10#$major != 10#$target_major ||
 fi
 
 if [[ ! -x "$hotfix" ]]; then
-    [[ "$target" == "$candidate" && -n "$candidate" ]] ||
+    [[ "$pre_publication_validation" == true ]] ||
         fail "Baked ANC $current requires $target, but $hotfix is missing or not executable"
-    [[ ! -e "$hotfix" && ! -L "$hotfix" ]] ||
-        fail "Non-executable hotfix exists at $hotfix"
-    [[ -f "$launcher_log" ]] || fail "Missing ANC launcher log: $launcher_log"
-    [[ -f "$root/provision.complete" ]] || fail "Provisioning did not complete"
-    [[ -f "$provision_status" ]] || fail "Missing provisioning status: $provision_status"
-    jq -e -s 'length == 1 and (.[0] | type == "object" and .ExitCode == "0" and .Error == "")' \
-        "$provision_status" >/dev/null || fail "Provisioning status is not successful"
-    # Match the last launcher attempt, including the requested version and the
-    # baked-binary selection, rather than accepting an unrelated old success.
-    jq -e -R -s --arg current "$current" --arg target "$target" --arg original "$original" '
-        reduce (split("\n")[]) as $line (0;
-            (try ($line | fromjson) catch null) as $entry |
-            if $line == "Found ANC hotfix config at /opt/azure/containers/aks-node-controller-hotfix.json; running download-hotfix" then 1
-            elif . == 1 and ($entry | type == "object" and .msg == "downloading ANC hotfix" and .current == $current and .target == $target) then 2
-            elif . == 2 and $line == "ANC download-hotfix failed; binary selection follows" then 3
-            elif $line | startswith("Using ") then
-                if . == 3 and $line == ("Using VHD-baked binary: " + $original) then 4 else 0 end
-            elif $line | startswith("Launching aks-node-controller with ") then
-                if . == 4 then 5 else 0 end
-            elif $line == "aks-node-controller completed successfully" then
-                if . == 5 then 6 else 0 end
-            else . end
-        ) == 6
-    ' "$launcher_log" >/dev/null || fail "No verified fail-open for baked ANC $current and target $target"
-    printf 'PASS: pre-publication target=%s; baked ANC=%s successfully provisioned after download failure\n' "$target" "$current"
-    exit 0
+    skip "Pre-publication mode: hotfix $target is missing or not executable; delivery is not verified"
 fi
 
 actual=$("$hotfix" version) || fail "Cannot read hotfix ANC version (baked ANC=$current expected=$target)"

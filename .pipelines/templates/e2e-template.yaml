@@ -30,12 +30,9 @@ parameters:
     type: boolean
     displayName: Resolve VHDs from metadata artifacts produced by this pipeline
     default: false
-  - name: prePublicationHotfixVersion
-    type: string
-    default: ""
-  - name: prePublicationHotfixPR
-    type: string
-    default: ""
+  - name: prePublicationValidation
+    type: boolean
+    default: false
   - name: rcv1pTagsAutoInjected
     type: boolean
     displayName: |
@@ -63,8 +60,8 @@ jobs:
       - group: ${{parameters.variableGroup}} # all variables prefixed with E2E_* come from this variable group
       - name: COSI_ARTIFACTS_DIR
         value: ""
-      - name: ANC_PREPUBLICATION_TARGET
-        value: $[ iif(and(eq(variables['Build.Reason'], 'PullRequest'), ne('${{ parameters.prePublicationHotfixPR }}', ''), eq(variables['System.PullRequest.PullRequestNumber'], '${{ parameters.prePublicationHotfixPR }}')), '${{ parameters.prePublicationHotfixVersion }}', '') ]
+      - name: PREPUBLICATION_VALIDATION
+        value: $[ iif(eq(variables['Build.Reason'], 'PullRequest'), '${{ parameters.prePublicationValidation }}', 'false') ]
     pool:
       name: $(E2E_POOL_NAME)
     timeoutInMinutes: ${{ parameters.jobTimeoutInMinutes }}
@@ -146,7 +143,7 @@ jobs:
             E2E_VHD_METADATA_FILE: $(E2E_VHD_METADATA_FILE)
           COSI_ARTIFACTS_DIR: $(COSI_ARTIFACTS_DIR)
           ACL_BASE_IMAGE_SIGNED: $(ACL_BASE_IMAGE_SIGNED)
-          E2E_ANC_PREPUBLICATION_TARGET: $(ANC_PREPUBLICATION_TARGET)
+          E2E_PREPUBLICATION_VALIDATION: $(PREPUBLICATION_VALIDATION)
 
       - task: PublishTestResults@2
         displayName: Upload test results

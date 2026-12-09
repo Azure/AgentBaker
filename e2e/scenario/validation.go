@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
@@ -91,13 +90,8 @@ func ValidateCommonLinux(ctx context.Context, s *Scenario) error {
 	)
 }
 
-var ancHotfixCandidatePattern = regexp.MustCompile(`^[0-9]{6}\.[0-9]{2}\.[0-9]+$`)
-
-func ancHotfixValidationCommand(script, candidate string) (string, error) {
-	if candidate != "" && !ancHotfixCandidatePattern.MatchString(candidate) {
-		return "", fmt.Errorf("invalid ANC pre-publication target %q", candidate)
-	}
-	return "sudo /bin/bash -s -- '" + candidate + "' <<'ANC_HOTFIX_VALIDATION'\n" + script + "\nANC_HOTFIX_VALIDATION\n", nil
+func ancHotfixValidationCommand(script string, prePublicationValidation bool) string {
+	return fmt.Sprintf("sudo /bin/bash -s -- %t <<'ANC_HOTFIX_VALIDATION'\n%s\nANC_HOTFIX_VALIDATION\n", prePublicationValidation, script)
 }
 
 func ValidateANCHotfix(ctx context.Context, s *Scenario) error {
@@ -115,10 +109,7 @@ func ValidateANCHotfix(ctx context.Context, s *Scenario) error {
 	if err != nil {
 		return fmt.Errorf("read ANC hotfix validation script: %w", err)
 	}
-	command, err := ancHotfixValidationCommand(string(script), config.Config.ANCPrePublicationTarget)
-	if err != nil {
-		return err
-	}
+	command := ancHotfixValidationCommand(string(script), config.Config.PrePublicationValidation)
 	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, command, 0, "ANC hotfix validation failed")
 	if err != nil {
 		return err
