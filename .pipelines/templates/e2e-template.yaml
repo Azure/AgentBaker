@@ -61,7 +61,7 @@ jobs:
       - name: COSI_ARTIFACTS_DIR
         value: ""
       - name: PREPUBLICATION_VALIDATION
-        value: "false"
+        value: $[and(eq('${{ parameters.detectOfficialPR }}', 'true'), eq(variables['Build.Reason'], 'PullRequest'), or(and(startsWith(variables['System.PullRequest.TargetBranch'], 'official/'), ne(variables['System.PullRequest.TargetBranch'], 'official/')), and(startsWith(variables['System.PullRequest.TargetBranch'], 'refs/heads/official/'), ne(variables['System.PullRequest.TargetBranch'], 'refs/heads/official/'))))]
     pool:
       name: $(E2E_POOL_NAME)
     timeoutInMinutes: ${{ parameters.jobTimeoutInMinutes }}
@@ -75,8 +75,11 @@ jobs:
         fetchDepth: 1
 
       - ${{ if eq(parameters.detectOfficialPR, true) }}:
-        - bash: sh .pipelines/scripts/detect-official-pr.sh
-          displayName: Detect official branch PR
+        - bash: |
+            echo "##vso[task.logissue type=error]Cannot determine PR target branch; pre-publication validation remains disabled" >&2
+            exit 1
+          displayName: Check PR target branch
+          condition: and(succeeded(), eq(variables['Build.Reason'], 'PullRequest'), eq(variables['System.PullRequest.TargetBranch'], ''))
 
       - ${{ if gt(length(parameters.COSI_ARTIFACT_NAMES), 0) }}:
         - bash: |
