@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 
 	"github.com/Azure/agentbaker/e2e/config"
@@ -29,28 +28,21 @@ func GetKubeletVersionByMinorVersion(minorVersion string) string {
 	return rightVersion
 }
 
-// GetCachedUbuntuKubeletVersion returns a Kubernetes version whose kubelet and kubectl debs Ubuntu VHDs cache
-// for k8sMinor (for example "1.34") and ubuntuRelease (for example "r2204").
-// It prefers previousLatestVersion because both the current VHD and the VHD built before the last
-// Renovate bump cache it, so scenarios that run on an older VHD still take the cached path.
-func GetCachedUbuntuKubeletVersion(ubuntuRelease, k8sMinor string) (string, error) {
+// GetCachedUbuntuKubeletVersion returns a kubelet version that Ubuntu VHDs of ubuntuRelease (for example "r2204") cache.
+// It uses the oldest listed Kubernetes minor, so kubelet is not newer than the E2E cluster, and its
+// previousLatestVersion, which both the current VHD and the VHD built before the last Renovate bump cache.
+func GetCachedUbuntuKubeletVersion(ubuntuRelease string) (string, error) {
 	_, filename, _, _ := runtime.Caller(0)
 	componentsPath := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(filename))), "parts", "common", "components.json")
 	jsonBytes, err := os.ReadFile(componentsPath)
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", componentsPath, err)
 	}
-	cachedVersions := func(pkg string) []string {
-		entry := gjson.GetBytes(jsonBytes, fmt.Sprintf(`Packages.#(name==%q).downloadURIs.ubuntu.%s.versionsV2.#(k8sVersion==%q)`, pkg, ubuntuRelease, k8sMinor))
-		return []string{entry.Get("previousLatestVersion").String(), entry.Get("latestVersion").String()}
+	version := gjson.GetBytes(jsonBytes, fmt.Sprintf(`Packages.#(name=="kubelet").downloadURIs.ubuntu.%s.versionsV2.0.previousLatestVersion`, ubuntuRelease)).String()
+	if version == "" {
+		return "", fmt.Errorf("%s: no cached kubelet version for ubuntu %s", componentsPath, ubuntuRelease)
 	}
-	kubectlVersions := cachedVersions("kubectl")
-	for _, v := range cachedVersions("kubelet") {
-		if v != "" && slices.Contains(kubectlVersions, v) {
-			return v, nil
-		}
-	}
-	return "", fmt.Errorf("%s: no kubelet and kubectl version cached for Kubernetes %s on ubuntu %s", componentsPath, k8sMinor, ubuntuRelease)
+	return version, nil
 }
 
 func GetExpectedPackageVersions(packageName, distro, release string) []string {

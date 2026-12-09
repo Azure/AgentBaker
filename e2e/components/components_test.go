@@ -157,3 +157,12 @@ func TestRemoveLeadingV(t *testing.T) {
 		})
 	}
 }
+
+func TestGetCachedUbuntuKubeletVersion(t *testing.T) {
+	for _, release := range []string{"r2204", "r2404", "r2604"} {
+		version, err := GetCachedUbuntuKubeletVersion(release)
+		require.NoError(t, err)
+		require.Contains(t, GetExpectedPackageVersions("kubelet", "ubuntu", release), version)
+		require.Contains(t, GetExpectedPackageVersions("kubectl", "ubuntu", release), version)
+	}
+}
