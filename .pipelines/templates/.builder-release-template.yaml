@@ -48,9 +48,9 @@ steps:
 
   - task: AzureCLI@2
     displayName: Download CIS scanner
-    condition: False # TODO: re-enable once MSI-based package feed pulls are enabled
+    condition: ne(variables.ENVIRONMENT, 'tme')
     inputs:
-      azureSubscription: $(VHD_ARM_SERVICE_CONNECTION)
+      azureSubscription: $(MSFT_ADO_SERVICE_CONNECTION)
       scriptType: bash
       scriptLocation: inlineScript
       inlineScript: |
@@ -60,12 +60,13 @@ steps:
           --query accessToken --output tsv)
 
         AZURE_DEVOPS_EXT_PAT="$token" az artifacts universal download \
-          --organization https://dev.azure.com/msazure \
-          --scope organization \
+          --organization "$ADO_ORGANIZATION" \
           --feed AzCoreLinux-Compliance \
           --name cisassessor \
           --version 0.0.249 \
           --path "$(Build.SourcesDirectory)/vhdbuilder"
+    env:
+      ADO_ORGANIZATION: $(ADO_ORGANIZATION)
 
   - task: DownloadPipelineArtifact@2
     condition: and(or(eq(variables.OS_SKU, 'CBLMariner'), eq(variables.OS_SKU, 'AzureLinux')), eq(variables.IMG_OFFER, 'cbl-mariner'))
@@ -400,7 +401,7 @@ steps:
       PACKER_VNET_RESOURCE_GROUP_NAME: $(PACKER_VNET_RESOURCE_GROUP_NAME)
       PACKER_VNET_NAME: $(PACKER_VNET_NAME)
       SKIP_SCANNING: $(SKIP_SCANNING)
-      SKIP_CIS: "true" # TODO - re-enable once we can use MSI-based package feed pulls for cisassesor
+      SKIP_CIS: $(SKIP_CIS)
       DRY_RUN: $(DRY_RUN)
 
   - task: AzureCLI@2
