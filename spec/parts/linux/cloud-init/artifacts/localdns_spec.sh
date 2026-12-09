@@ -2008,7 +2008,8 @@ EOF
                 echo 'NOTIFY_SOCKET=/run/systemd/notify'
                 echo 'WATCHDOG_USEC=60000000'
                 # The shipped startup sequence: probe --no-block support once, then send READY=1.
-                sed -n '/^SYSTEMD_NOTIFY_FLAGS=()$/,/^fi$/p' "$LOCALDNS_SRC"
+                sed -n '/^SYSTEMD_NOTIFY_FLAGS=()$/,/^esac$/p' "$LOCALDNS_SRC"
+                sed -n '/^if \[ -n "\${NOTIFY_SOCKET:-}" \]; then$/,/^fi$/p' "$LOCALDNS_SRC"
                 echo 'start_localdns_watchdog'
             } > "$harness"
         }
@@ -2045,11 +2046,11 @@ EOF
         It 'passes the flags on every systemd-notify call'
             # A call without "${SYSTEMD_NOTIFY_FLAGS[@]}" would wait for the acknowledgement again.
             check_notify_calls() {
-                echo "flagged=$(grep -cE '^[^#]*systemd-notify "\$\{SYSTEMD_NOTIFY_FLAGS\[@\]\}" (WATCHDOG=1|WATCHDOG=trigger|--ready)$' "$LOCALDNS_SRC")"
+                echo "flagged=$(grep -cE '^[^#]*systemd-notify "\$\{SYSTEMD_NOTIFY_FLAGS\[@\]\}" (WATCHDOG=1|WATCHDOG=trigger|--ready|EXTEND_TIMEOUT_USEC=[0-9]+)$' "$LOCALDNS_SRC")"
                 grep -nE '^[^#]*systemd-notify ' "$LOCALDNS_SRC" | grep -vF -e '"${SYSTEMD_NOTIFY_FLAGS[@]}"' -e 'systemd-notify --help' || true
             }
             When call check_notify_calls
-            The output should equal "flagged=3"
+            The output should equal "flagged=4"
         End
     End
 
@@ -2287,6 +2288,97 @@ EOF
             When run wait_for_localdns_removed_from_resolv_conf 2
             The status should be success
             The stdout should include "DNS configuration refreshed successfully"
+        End
+    End
+
+#------------------------------------------------------------------------------------------------------------------------------------
+# This section tests - wait_for_upstream_network
+# This function is defined in parts/linux/cloud-init/artifacts/localdns.sh file.
+#------------------------------------------------------------------------------------------------------------------------------------
+    Describe 'wait_for_upstream_network'
+        setup() {
+            Include "./parts/linux/cloud-init/artifacts/localdns.sh"
+            TEST_DIR="/tmp/localdnstest-$$"
+            RESOLV_CONF="${TEST_DIR}/resolv.conf"
+            ROUTE_MARKER="${TEST_DIR}/route-up"
+            NOTIFY_LOG="${TEST_DIR}/notify.log"
+            mkdir -p "${TEST_DIR}"
+            echo "nameserver 168.63.129.16" > "$RESOLV_CONF"
+            NOTIFY_SOCKET=/run/systemd/notify
+            SYSTEMD_NOTIFY_FLAGS=(--no-block)
+            systemd-notify() { echo "$*" >> "$NOTIFY_LOG"; }
+            # The default route is present once the marker file exists.
+            initialize_network_variables() {
+                [ -f "$ROUTE_MARKER" ] || { echo "Unable to determine the default route interface for ${AZURE_DNS_IP}."; return 1; }
+                DEFAULT_ROUTE_INTERFACE=eth0
+            }
+        }
+        cleanup() {
+            rm -rf "$TEST_DIR"
+        }
+        BeforeEach 'setup'
+        AfterEach 'cleanup'
+
+        It 'returns at once when the network is available, without extending the start timeout'
+            touch "$ROUTE_MARKER"
+            When call wait_for_upstream_network 10
+            The status should be success
+            The stdout should include "DNS configuration refreshed successfully"
+            The stdout should not include "Waiting up to"
+            The file "$NOTIFY_LOG" should not be exist
+        End
+
+        It 'waits for a default route that comes back, extending the start timeout meanwhile'
+            (sleep 3 && touch "$ROUTE_MARKER") &
+            When call wait_for_upstream_network 20
+            The status should be success
+            The stdout should include "Waiting up to 20 seconds"
+            The stdout should include "Network is available. Default route interface: eth0."
+            The contents of file "$NOTIFY_LOG" should include "--no-block EXTEND_TIMEOUT_USEC=90000000"
+        End
+
+        It 'waits for upstream nameservers that come back with the route already up'
+            touch "$ROUTE_MARKER"
+            : > "$RESOLV_CONF"
+            # Past the first attempt's 5s resolv.conf wait.
+            (sleep 7 && echo "nameserver 168.63.129.16" > "$RESOLV_CONF") &
+            When call wait_for_upstream_network 20
+            The status should be success
+            The stdout should include "Waiting up to 20 seconds"
+            The stdout should include "Network is available."
+        End
+
+        It 'fails after max_wait_seconds when the network does not come back'
+            When call wait_for_upstream_network 3
+            The status should be failure
+            The stdout should include "Timed out after 3 seconds waiting for the network."
+            The stdout should include "Unable to determine the default route interface"
+        End
+
+        It 'does not notify systemd outside a Type=notify unit'
+            NOTIFY_SOCKET=""
+            When call wait_for_upstream_network 3
+            The status should be failure
+            The stdout should include "Timed out after 3 seconds"
+            The file "$NOTIFY_LOG" should not be exist
+        End
+
+        # A waiting start that times out must still fit StartLimitBurst starts inside
+        # StartLimitIntervalSec, or a lasting outage would never reach 'failed'.
+        It 'is bounded below the restart budget threshold of localdns.service'
+            check_bound() {
+                local unit="./parts/linux/cloud-init/artifacts/localdns.service"
+                local bound interval burst restart_sec
+                bound=$(sed -n 's/^if ! wait_for_upstream_network \([0-9]*\); then$/\1/p' ./parts/linux/cloud-init/artifacts/localdns.sh)
+                interval=$(sed -n 's/^StartLimitIntervalSec=//p' "$unit")
+                burst=$(sed -n 's/^StartLimitBurst=//p' "$unit")
+                restart_sec=$(sed -n 's/^RestartSec=//p' "$unit")
+                echo "bound=${bound} threshold=$((interval / burst))"
+                [ -n "$bound" ] && [ $((bound + restart_sec)) -lt $((interval / burst)) ]
+            }
+            When call check_bound
+            The status should be success
+            The stdout should equal "bound=120 threshold=144"
         End
     End
 
