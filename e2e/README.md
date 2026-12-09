@@ -106,6 +106,16 @@ attributes fail validation. Non-MIG DRA scenarios retain their existing scheduli
 
 ### Scriptless provisioning
 
+Common ANC hotfix validation is strict by default: a requested patch upgrade
+must be installed at the exact version. `E2E_PREPUBLICATION_VALIDATION=true`
+(or `--pre-publication-validation`) skips only the missing or non-executable
+hotfix assertion; malformed pointers and incorrect installed versions still
+fail. It does not verify hotfix delivery, installation, or fallback. The VHD
+builder PR pipeline enables it for every PR targeting `official/*`; no label
+is required. Other runs remain strict, and a PR with missing target metadata
+fails detection. Delivery verification belongs to the standalone hotfix
+orchestration E2E.
+
 Linux scenarios use kubelet configuration-file mode by default, for both NBC/CSE
 and AKSNodeConfig/scriptless provisioning. NBC conversion preserves the effective
 kubelet settings, including scenario overrides and custom kubelet configuration.

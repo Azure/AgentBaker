@@ -30,6 +30,9 @@ parameters:
     type: boolean
     displayName: Resolve VHDs from metadata artifacts produced by this pipeline
     default: false
+  - name: detectOfficialPR
+    type: boolean
+    default: false
   - name: rcv1pTagsAutoInjected
     type: boolean
     displayName: |
@@ -57,6 +60,8 @@ jobs:
       - group: ${{parameters.variableGroup}} # all variables prefixed with E2E_* come from this variable group
       - name: COSI_ARTIFACTS_DIR
         value: ""
+      - name: PREPUBLICATION_VALIDATION
+        value: $[and(eq('${{ parameters.detectOfficialPR }}', 'true'), eq(variables['Build.Reason'], 'PullRequest'), or(and(startsWith(variables['System.PullRequest.TargetBranch'], 'official/'), ne(variables['System.PullRequest.TargetBranch'], 'official/')), and(startsWith(variables['System.PullRequest.TargetBranch'], 'refs/heads/official/'), ne(variables['System.PullRequest.TargetBranch'], 'refs/heads/official/'))))]
     pool:
       name: $(E2E_POOL_NAME)
     timeoutInMinutes: ${{ parameters.jobTimeoutInMinutes }}
@@ -68,6 +73,13 @@ jobs:
         path: s
         fetchTags: false
         fetchDepth: 1
+
+      - ${{ if eq(parameters.detectOfficialPR, true) }}:
+        - bash: |
+            echo "##vso[task.logissue type=error]Cannot determine PR target branch; pre-publication validation remains disabled" >&2
+            exit 1
+          displayName: Check PR target branch
+          condition: and(succeeded(), eq(variables['Build.Reason'], 'PullRequest'), eq(variables['System.PullRequest.TargetBranch'], ''))
 
       - ${{ if gt(length(parameters.COSI_ARTIFACT_NAMES), 0) }}:
         - bash: |
@@ -138,6 +150,7 @@ jobs:
             E2E_VHD_METADATA_FILE: $(E2E_VHD_METADATA_FILE)
           COSI_ARTIFACTS_DIR: $(COSI_ARTIFACTS_DIR)
           ACL_BASE_IMAGE_SIGNED: $(ACL_BASE_IMAGE_SIGNED)
+          E2E_PREPUBLICATION_VALIDATION: $(PREPUBLICATION_VALIDATION)
 
       - task: PublishTestResults@2
         displayName: Upload test results
