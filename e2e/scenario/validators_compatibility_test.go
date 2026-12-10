@@ -1,7 +1,6 @@
 package scenario
 
 import (
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -113,34 +112,42 @@ func TestParseFailedSystemdUnitsJSON(t *testing.T) {
 	}
 }
 
-func TestKernelPanicPattern(t *testing.T) {
+func TestFindKernelLogIssuesPanic(t *testing.T) {
+	vblankWarning := `[   23.490776] ------------[ cut here ]------------
+[   23.490784] [CRTC:36:crtc-0] vblank wait timed out
+[   23.490787] WARNING: drivers/gpu/drm/drm_atomic_helper.c:1921 at drm_atomic_helper_wait_for_vblanks.part.0+0x232/0x250, CPU#1: kworker/1:1/45
+[   23.493596] RIP: 0010:drm_atomic_helper_wait_for_vblanks.part.0+0x23a/0x250
+[   23.494055] Call Trace:
+[   23.496290]  drm_fb_helper_damage_work+0x2c/0x40
+[   23.497210] ---[ end trace 0000000000000000 ]---`
+	otherWarning := `[   30.000000] ------------[ cut here ]------------
+[   30.000001] WARNING: fs/ext4/inode.c:100 at ext4_foo+0x1/0x2
+[   30.000002] RIP: 0010:ext4_foo+0x1/0x2
+[   30.000003] Call Trace:
+[   30.000004] ---[ end trace 0000000000000000 ]---`
 	tests := []struct {
 		name    string
 		message string
-		want    bool
+		want    string
 	}{
-		{"ramoops module load", "systemd[1]: Starting Load Kernel Module ramoops...", false},
-		{"ramoops initialization", "ramoops: using 0x100000 at 0x40000000", false},
-		{"kernel oops", "kernel: Oops: 0000 [#1] SMP", true},
-		{"kernel oops mentioning ramoops", "kernel: Oops: fatal exception in ramoops", true},
-		{"kernel panic", "kernel: Kernel panic - not syncing: Fatal exception", true},
-		{"kernel bug", "kernel: BUG: unable to handle page fault", true},
-		{"call trace", "kernel: Call Trace:", true},
+		{"ramoops module load", "systemd[1]: Starting Load Kernel Module ramoops...", ""},
+		{"ramoops initialization", "ramoops: using 0x100000 at 0x40000000", ""},
+		{"kernel oops", "kernel: Oops: 0000 [#1] SMP", "kernel: Oops: 0000 [#1] SMP"},
+		{"kernel oops mentioning ramoops", "kernel: Oops: fatal exception in ramoops", "kernel: Oops: fatal exception in ramoops"},
+		{"kernel panic", "kernel: Kernel panic - not syncing: Fatal exception", "kernel: Kernel panic - not syncing: Fatal exception"},
+		{"kernel bug", "kernel: BUG: unable to handle page fault", "kernel: BUG: unable to handle page fault"},
+		{"call trace", "kernel: Call Trace:", "kernel: Call Trace:"},
+		{"hyperv_drm vblank timeout warning", vblankWarning, ""},
+		{"other warning after vblank timeout warning", vblankWarning + "\n" + otherWarning,
+			"[   30.000002] RIP: 0010:ext4_foo+0x1/0x2\n[   30.000003] Call Trace:"},
+		{"second call trace inside vblank timeout warning", strings.Replace(vblankWarning, "Call Trace:", "Call Trace:\n[   23.495000] Call Trace:", 1),
+			"[   23.493596] RIP: 0010:drm_atomic_helper_wait_for_vblanks.part.0+0x23a/0x250\n[   23.494055] Call Trace:\n[   23.495000] Call Trace:"},
+		{"panic logged inside vblank timeout warning", strings.Replace(vblankWarning, "Call Trace:", "Call Trace:\n[   23.495000] Kernel panic - not syncing: Fatal exception", 1),
+			"[   23.495000] Kernel panic - not syncing: Fatal exception"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd := exec.Command("grep", "-iE", kernelPanicPattern)
-			cmd.Stdin = strings.NewReader(tt.message + "\n")
-			output, err := cmd.CombinedOutput()
-			if tt.want {
-				require.NoError(t, err, string(output))
-				require.Contains(t, string(output), tt.message)
-			} else {
-				var exitErr *exec.ExitError
-				require.ErrorAs(t, err, &exitErr, string(output))
-				require.Equal(t, 1, exitErr.ExitCode(), string(output))
-				require.Empty(t, output)
-			}
+			require.Equal(t, tt.want, findKernelLogIssues(tt.message+"\n", nil)["PANIC/CRASH"])
 		})
 	}
 }
