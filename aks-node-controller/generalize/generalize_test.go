@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Azure/agentbaker/aks-node-controller/config"
+	"github.com/Azure/agentbaker/aks-node-controller/pkg/nodeconfigutils"
 )
 
 func TestGeneralize(t *testing.T) {
@@ -38,6 +39,7 @@ func TestGeneralize(t *testing.T) {
 		for _, p := range nodeStatePaths {
 			writeUnderRoot(t, root, p, "x")
 		}
+		features := writeUnderRoot(t, root, nodeconfigutils.EnabledFeaturesFilePath, "ENABLE_NATIVE_CLOUD_INIT=true\n")
 		kept := []string{
 			writeUnderRoot(t, root, "/opt/azure/containers/base_prep.complete", "x"),
 			writeUnderRoot(t, root, "/var/lib/waagent/provisioned", "x"),
@@ -53,6 +55,7 @@ func TestGeneralize(t *testing.T) {
 		for _, p := range nodeStatePaths {
 			assert.NoFileExists(t, filepath.Join(root, p))
 		}
+		assert.NoFileExists(t, features, "clones without enabled features must not inherit the captured file")
 		for _, p := range kept {
 			assert.FileExists(t, p)
 		}
