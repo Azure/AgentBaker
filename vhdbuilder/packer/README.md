@@ -42,6 +42,20 @@ script, and build the target-architecture binaries. The following VHD step runs
 in the same job and reuses those files. For local builds, run `build-tools` before
 `run-packer` or `run-imagecustomizer`.
 
+# ACL base image versions
+
+ACL pipelines default both architecture versions to `latest` in
+[acl-image-versions.yaml](../../.pipelines/templates/acl-image-versions.yaml).
+Before building, each job resolves its highest numeric production ACG version
+in the build region, using the CVM region when configured. The concrete version
+is reused for build retries and publishing metadata. Lookup failures or no
+available version fail the job without falling back to an old pin.
+
+This follows publishing as-is, without filtering tags or `excludeFromLatest`.
+Explicit versions bypass resolution. Restore a numeric architecture pin or
+revert this change to roll back; deleting or hiding a version is not a rollback
+mechanism here.
+
 # Ubuntu BCC build
 
 Ubuntu BCC remains pinned to v0.29.0, fetched with a shallow tag clone, and built
