@@ -112,6 +112,7 @@ steps:
         bash ./.pipelines/scripts/windows_build_vhd.sh
     displayName: Build and save VHD
     env:
+      ARCHITECTURE: ${{ parameters.architecture }}
       WINDOWS_SKU: ${{ parameters.windowsSku }}
       BRANCH: $(Build.SourceBranch)
       SUBSCRIPTION_ID: $(SUBSCRIPTION_ID)

@@ -706,6 +706,46 @@ function Test-WindowsExporterOnVHD {
     }
 }
 
+function Test-AksNodeControllerOnVHD {
+    $ancBinary = Join-Path $global:aksToolsDir "aks-node-controller.exe"
+    if (-not (Test-Path -Path $ancBinary)) {
+        Write-ErrorWithTimestamp "aks-node-controller binary does not exist at $ancBinary"
+        exit 1
+    }
+
+    $ancVersion = ((& $ancBinary version 2>&1) -join "").Trim()
+    # The pipeline stamps the Windows release date in the Linux VHD format, YYYYMM.DD.PATCH.
+    if ($LASTEXITCODE -ne 0 -or $ancVersion -notmatch '^[0-9]{6}\.[0-9]{2}\.[0-9]+$') {
+        Write-ErrorWithTimestamp "aks-node-controller version check failed (exit code $LASTEXITCODE): '$ancVersion'"
+        exit 1
+    }
+    Write-OutputWithTimestamp "aks-node-controller version '$ancVersion' is valid"
+
+    $signature = Get-AuthenticodeSignature -FilePath $ancBinary
+    if ($signature.Status -ne "Valid") {
+        if ($signature.Status -eq "NotSigned" -and $SkipSignatureCheckForBinaries["$global:aksToolsDir\"] -contains "aks-node-controller.exe") {
+            Write-OutputWithTimestamp "aks-node-controller.exe is in the ignore list. Ignoring signature validation failure"
+        }
+        else {
+            Write-ErrorWithTimestamp "aks-node-controller binary $ancBinary is not signed (status: $($signature.Status))"
+            exit 1
+        }
+    }
+
+    # ANC will run as SYSTEM, so non-admin users must not be able to replace it.
+    $writeRights = [System.Security.AccessControl.FileSystemRights]'Write, Delete, ChangePermissions, TakeOwnership'
+    $nonAdminSids = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545') # Everyone, Authenticated Users, BUILTIN\Users
+    $writableBy = (Get-Acl -Path $ancBinary).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object {
+        $_.AccessControlType -eq 'Allow' -and
+        ($_.FileSystemRights -band $writeRights) -and
+        $nonAdminSids -contains $_.IdentityReference.Value
+    }
+    if ($writableBy) {
+        Write-ErrorWithTimestamp "aks-node-controller binary is writable by non-admin users: $(($writableBy | ForEach-Object { "$($_.IdentityReference)=$($_.FileSystemRights)" }) -join ', ')"
+        exit 1
+    }
+}
+
 function Test-ExpandVolumeTask {
     $osDrive = ((Get-WmiObject Win32_OperatingSystem -ErrorAction Stop).SystemDrive).TrimEnd(":")
     $osDisk = Get-Partition -DriveLetter $osDrive | Get-Disk
@@ -857,6 +897,9 @@ Test-WindowsDefenderPlatformUpdate
 
 Write-OutputWithTimestamp "Test: WindowsExporterOnVHD"
 Test-WindowsExporterOnVHD
+
+Write-OutputWithTimestamp "Test: AksNodeControllerOnVHD"
+Test-AksNodeControllerOnVHD
 
 Write-OutputWithTimestamp "Test: ExpandVolumeTask"
 Test-ExpandVolumeTask

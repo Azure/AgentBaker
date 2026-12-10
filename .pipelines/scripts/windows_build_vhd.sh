@@ -135,6 +135,9 @@ echo "Modified SIG_GALLERY_NAME: ${SIG_GALLERY_NAME}"
 echo "Set build date to $BUILD_DATE"
 echo "Use CSE pacakge at URI: ${WINDOWS_CSE_PACKAGE_URI}"
 
+# Stamp aks-node-controller with the release date in the Linux format (YYYYMM.DD.0).
+IMAGE_VERSION="20${BUILD_DATE:0:4}.${BUILD_DATE:4:2}.0" make -f packer.mk build-aks-node-controller-windows
+
 # Finally, we invoke packer to build the VHD.
 packer init ./vhdbuilder/packer/packer-plugin.pkr.hcl
 packer version
