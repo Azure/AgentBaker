@@ -18,6 +18,8 @@ import (
 const (
 	initCloudScriptPath = "/opt/azure/containers/init-aks-cloud.sh"
 	initCloudMarkerPath = "/run/aks/init-aks-cloud.done"
+	// nativeCloudInitFeature in enabled_features.sh opts AKSNodeConfig nodes into the native initializer.
+	nativeCloudInitFeature = "ENABLE_NATIVE_CLOUD_INIT"
 	// Older NBC commands run the initializer unconditionally and cannot consume the handoff.
 	nbcCloudInitGuard = `if [ -f "${INIT_AKS_CLOUD_FILEPATH}" ] && [ ! -f "/run/aks/init-aks-cloud.done" ]; then`
 )
@@ -78,14 +80,20 @@ func nbcCloudInitializationSettings(path string) (string, string, bool, error) {
 }
 
 // initializeCloud runs before hotfix acquisition so that custom clouds can reach RepoDepot.
-// AKSNodeConfig provisioning initializes natively; NBC provisioning keeps the shell initializer.
+// NBC provisioning runs the shell initializer. AKSNodeConfig provisioning runs it too unless
+// enabled_features.sh sets ENABLE_NATIVE_CLOUD_INIT=true: the native initializer runs from the VHD
+// before hotfix acquisition, so the feature lets it be turned off without a new VHD.
 // The marker makes the provisioning CSE command skip init-aks-cloud.sh. Without it, for example
 // after a failure, provisioning runs the VHD's init-aks-cloud.sh as it did before this handoff.
-func (a *App) initializeCloud(ctx context.Context, flags ProvisionFlags, scriptPath, markerPath string) error {
+func (a *App) initializeCloud(ctx context.Context, flags ProvisionFlags, scriptPath, markerPath, featuresPath string) error {
 	if flags.NBCCmd == "" {
 		config, err := nativeCloudInitConfig(flags.ProvisionConfig)
 		if err != nil {
 			return err
+		}
+		if !nativeCloudInitEnabled(featuresPath) {
+			slog.Info("native cloud initialization is not enabled; running init-aks-cloud.sh", "feature", nativeCloudInitFeature)
+			return a.runCloudInitScript(ctx, scriptPath, markerPath, config.Location, config.RepoDepotEndpoint)
 		}
 		err = a.runNativeCloudInitialization(ctx, config)
 		if err == nil && writeCloudInitMarker(markerPath) {
@@ -106,7 +114,11 @@ func (a *App) initializeCloud(ctx context.Context, flags ProvisionFlags, scriptP
 		slog.Info("NBC command does not support the cloud initialization handoff; retaining existing hotfix ordering")
 		return nil
 	}
+	return a.runCloudInitScript(ctx, scriptPath, markerPath, location, endpoint)
+}
 
+// runCloudInitScript runs init-aks-cloud.sh and creates the marker after it succeeds.
+func (a *App) runCloudInitScript(ctx context.Context, scriptPath, markerPath, location, endpoint string) error {
 	// The path is fixed by the caller and the cloud settings are passed as environment values.
 	cmd := exec.CommandContext(ctx, scriptPath) // #nosec G204
 	cmd.Env = append(os.Environ(), "LOCATION="+location, "REPO_DEPOT_ENDPOINT="+endpoint)
@@ -117,6 +129,26 @@ func (a *App) initializeCloud(ctx context.Context, flags ProvisionFlags, scriptP
 	}
 	writeCloudInitMarker(markerPath)
 	return nil
+}
+
+// nativeCloudInitEnabled reports whether the enabled-features file sets nativeCloudInitFeature to the
+// literal "true". Like the launcher, it lets the last entry win. A missing or unreadable file leaves
+// the feature disabled.
+func nativeCloudInitEnabled(path string) bool {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("failed to read enabled features; treating them as disabled", "path", path, "error", err)
+		}
+		return false
+	}
+	enabled := false
+	for line := range strings.SplitSeq(string(content), "\n") {
+		if name, value, _ := strings.Cut(line, "="); name == nativeCloudInitFeature {
+			enabled = value == "true"
+		}
+	}
+	return enabled
 }
 
 func (a *App) runNativeCloudInitialization(ctx context.Context, config cloudInitConfig) error {
