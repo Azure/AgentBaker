@@ -4516,6 +4516,34 @@ func ValidateKernelLogs(ctx context.Context, s *Scenario) error {
 		return nil
 	}
 
+	dmesgResult, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, "sudo dmesg", 0, "failed to retrieve kernel logs")
+	if err != nil {
+		return fmt.Errorf("retrieve kernel logs: %w", err)
+	}
+
+	issuesFound := findKernelLogIssues(dmesgResult.stdout, s.VHD)
+	if len(issuesFound) > 0 {
+		logFileName := "kernel-log.txt"
+		if err := writeToFile(s.artifactName, logFileName, dmesgResult.stdout); err != nil {
+			logging.Logf(ctx, "Warning: failed to write kernel log to file: %v", err)
+		} else {
+			logging.Logf(ctx, "Full kernel log written to: %s/%s", artifactDir(s.artifactName), logFileName)
+		}
+
+		var summary strings.Builder
+		summary.WriteString("Critical kernel issues detected:\n")
+		for category, issues := range issuesFound {
+			summary.WriteString(fmt.Sprintf("\n[%s]:\n%s\n", category, issues))
+		}
+		return errors.New(summary.String())
+	}
+
+	logging.Logf(ctx, "No critical kernel issues found")
+	return nil
+}
+
+// findKernelLogIssues returns the matching dmesg lines for each kernel issue category that has matches.
+func findKernelLogIssues(dmesg string, vhd *config.Image) map[string]string {
 	type categoryPattern struct {
 		pattern string
 		exclude string // optional pattern to exclude false positives
@@ -4523,7 +4551,7 @@ func ValidateKernelLogs(ctx context.Context, s *Scenario) error {
 	// sr[0-9] is the virtual CD-ROM drive on Azure VMs. This error occurs when the VM tries to read from an empty virtual optical drive, which is normal and expected.
 	// "Shutdown timeout set to" is an informational message from the NVMe driver during initialization, not an error.
 	ioFSExclude := `sr[0-9]|Shutdown timeout set to`
-	if s.VHD != nil && s.VHD.OS == config.OSACL {
+	if vhd != nil && vhd.OS == config.OSACL {
 		// ACL-only: exclude benign BTRFS udev race warnings ("duplicate device") and loop device I/O errors
 		// from sysext squashfs read-ahead overshooting the backing file boundary.
 		ioFSExclude += `|duplicate device|loop[0-9]`
@@ -4546,59 +4574,76 @@ func ValidateKernelLogs(ctx context.Context, s *Scenario) error {
 		},
 	}
 
-	// Collect all issues first before potentially failing
+	rawLines := strings.Split(dmesg, "\n")
+	panicLines := strings.Split(dropBenignKernelWarningTraces(dmesg), "\n")
 	issuesFound := make(map[string]string)
 	for category, cp := range patterns {
-		var command []string
+		lines := rawLines
+		if category == "PANIC/CRASH" {
+			lines = panicLines
+		}
+		match := regexp.MustCompile("(?i)" + cp.pattern)
+		var exclude *regexp.Regexp
 		if cp.exclude != "" {
-			command = []string{
-				"set -e",
-				"output=$(sudo dmesg)",
-				fmt.Sprintf("echo \"$output\" | grep -iE '%s' | grep -ivE '%s' || true", cp.pattern, cp.exclude),
-			}
-		} else {
-			command = []string{
-				"set -e",
-				"output=$(sudo dmesg)",
-				fmt.Sprintf("echo \"$output\" | grep -iE '%s' || true", cp.pattern),
+			exclude = regexp.MustCompile("(?i)" + cp.exclude)
+		}
+		var found []string
+		for _, line := range lines {
+			if match.MatchString(line) && (exclude == nil || !exclude.MatchString(line)) {
+				found = append(found, line)
 			}
 		}
-		execResult, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, strings.Join(command, "\n"), 0, "failed to retrieve kernel logs")
-		if err != nil {
-			return fmt.Errorf("retrieve kernel logs for category %s: %w", category, err)
-		}
-
-		stdout := strings.TrimSpace(execResult.stdout)
-		if stdout != "" {
-			issuesFound[category] = stdout
+		if len(found) > 0 {
+			issuesFound[category] = strings.Join(found, "\n")
 		}
 	}
+	return issuesFound
+}
 
-	// If issues found, write the full kernel dump to a file for debugging
-	if len(issuesFound) > 0 {
-		// Get full kernel log dump and write to file
-		fullDmesgResult, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, "sudo dmesg", 0, "failed to retrieve full kernel logs")
-		if err != nil {
-			return fmt.Errorf("retrieve full kernel logs: %w", err)
+// dropBenignKernelWarningTraces removes the RIP and Call Trace lines of known benign WARN blocks
+// ("cut here" to "end trace"), so that they are not reported as crashes.
+//
+// Newer kernels drive hyperv_drm vblank events from a software timer (upstream 52e6b1988334). On Ubuntu 26.04
+// (linux-azure 7.0) the fbdev console damage worker sometimes logs "vblank wait timed out" WARNs, often while
+// the node is busy at boot or loading the NVIDIA driver. They only delay console framebuffer updates and are
+// not caused by AgentBaker. Remove this filter when the Ubuntu kernel no longer logs these warnings.
+func dropBenignKernelWarningTraces(dmesg string) string {
+	isTrace := func(l string) bool { return strings.Contains(l, "RIP: ") || strings.Contains(l, "Call Trace:") }
+	count := func(block []string, substr string) int {
+		n := 0
+		for _, l := range block {
+			if strings.Contains(l, substr) {
+				n++
+			}
 		}
-		logFileName := "kernel-log.txt"
-		if err := writeToFile(s.artifactName, logFileName, fullDmesgResult.stdout); err != nil {
-			logging.Logf(ctx, "Warning: failed to write kernel log to file: %v", err)
-		} else {
-			logging.Logf(ctx, "Full kernel log written to: %s/%s", artifactDir(s.artifactName), logFileName)
-		}
-
-		// Log each category of issues found
-		var summary strings.Builder
-		summary.WriteString("Critical kernel issues detected:\n")
-		for category, issues := range issuesFound {
-			summary.WriteString(fmt.Sprintf("\n[%s]:\n%s\n", category, issues))
-		}
-		return errors.New(summary.String())
+		return n
 	}
-
-	logging.Logf(ctx, "No critical kernel issues found")
-	return nil
+	var kept, block []string
+	flush := func() {
+		// More than one RIP or Call Trace means another CPU logged inside the block; keep it all.
+		if len(block) > 1 && strings.Contains(block[1], "vblank wait timed out") &&
+			count(block, "drm_fb_helper_damage_work") > 0 && count(block, "RIP: ") == 1 && count(block, "Call Trace:") == 1 {
+			block = slices.DeleteFunc(block, isTrace)
+		}
+		kept = append(kept, block...)
+		block = nil
+	}
+	for _, line := range strings.Split(dmesg, "\n") {
+		switch {
+		case strings.Contains(line, "------------[ cut here ]------------"):
+			flush()
+			block = []string{line}
+		case block != nil:
+			block = append(block, line)
+			if strings.Contains(line, "---[ end trace ") {
+				flush()
+			}
+		default:
+			kept = append(kept, line)
+		}
+	}
+	flush()
+	return strings.Join(kept, "\n")
 }
 
 // ValidateWaagentLog checks /var/log/waagent.log for expected agent behavior:
