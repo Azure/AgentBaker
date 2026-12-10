@@ -1,6 +1,169 @@
 #!/bin/bash
 # shellcheck disable=SC2329
 
+Describe 'configureUbuntuBuildSnapshot'
+  BeforeAll "eval \"\$(sed -n '/^configureUbuntuBuildSnapshot()/,/^}/p' './vhdbuilder/packer/pre-install-dependencies.sh')\""
+
+  setup_snapshot() {
+    TEST_DIR=$(mktemp -d)
+    APT_DIR="${TEST_DIR}/apt"
+    SNAPSHOT_TIMESTAMP=20261201T000000Z
+    mkdir -p "${APT_DIR}/sources.list.d"
+  }
+
+  cleanup_snapshot() {
+    rm -rf "$TEST_DIR"
+  }
+
+  BeforeEach 'setup_snapshot'
+  AfterEach 'cleanup_snapshot'
+
+  Describe 'legacy sources'
+    Parameters
+      '22.04' 'jammy' 'http://azure.archive.ubuntu.com/ubuntu/'
+      '22.04' 'jammy' 'http://ports.ubuntu.com/ubuntu-ports'
+      '24.04' 'noble' 'https://archive.ubuntu.com/ubuntu'
+      '26.04' 'resolute' 'http://us.archive.ubuntu.com/ubuntu/'
+    End
+
+    It "pins legacy sources for $1 using $3"
+      printf 'deb [arch=amd64,arm64] %s %s main restricted\ndeb-src https://security.ubuntu.com/ubuntu/ %s-security main\n' \
+        "$3" "$2" "$2" > "${APT_DIR}/sources.list"
+      printf 'deb https://snapshot.ubuntu.com/ubuntu/%s %s-updates universe\n' \
+        "$SNAPSHOT_TIMESTAMP" "$2" > "${APT_DIR}/sources.list.d/updates.list"
+
+      When call configureUbuntuBuildSnapshot "$1" "$SNAPSHOT_TIMESTAMP" "$APT_DIR"
+
+      The status should be success
+      The contents of file "${APT_DIR}/sources.list" should equal "deb [arch=amd64,arm64] https://snapshot.ubuntu.com/ubuntu/${SNAPSHOT_TIMESTAMP} $2 main restricted
+deb-src https://snapshot.ubuntu.com/ubuntu/${SNAPSHOT_TIMESTAMP} $2-security main"
+      The contents of file "${APT_DIR}/sources.list.d/updates.list" should equal "deb https://snapshot.ubuntu.com/ubuntu/${SNAPSHOT_TIMESTAMP} $2-updates universe"
+    End
+  End
+
+  Describe 'deb822 sources'
+    Parameters
+      '24.04' 'noble' 'amd64' 'http://azure.archive.ubuntu.com/ubuntu/'
+      '24.04' 'noble' 'arm64' 'http://ports.ubuntu.com/ubuntu-ports/'
+      '26.04' 'resolute' 'amd64' 'https://archive.ubuntu.com/ubuntu'
+      '26.04' 'resolute' 'arm64' 'https://ports.ubuntu.com/ubuntu-ports'
+    End
+
+    It "pins deb822 sources for $1 $3 without changing other fields"
+      cat > "${APT_DIR}/sources.list.d/ubuntu.sources" <<EOF
+Types: deb deb-src
+URIs: $4 https://security.ubuntu.com/ubuntu/
+Suites: $2 $2-updates $2-security $2-backports
+Components: main restricted universe multiverse
+Architectures: $3
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+EOF
+
+      When call configureUbuntuBuildSnapshot "$1" "$SNAPSHOT_TIMESTAMP" "$APT_DIR"
+
+      The status should be success
+      The contents of file "${APT_DIR}/sources.list.d/ubuntu.sources" should equal "Types: deb deb-src
+URIs: https://snapshot.ubuntu.com/ubuntu/${SNAPSHOT_TIMESTAMP} https://snapshot.ubuntu.com/ubuntu/${SNAPSHOT_TIMESTAMP}
+Suites: $2 $2-updates $2-security $2-backports
+Components: main restricted universe multiverse
+Architectures: $3
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg"
+    End
+  End
+
+  It 'repins existing snapshots and handles deb822 continuation lines'
+    printf 'Types: deb\nURIs:\n https://snapshot.ubuntu.com/ubuntu/20261101T000000Z/\nSuites: noble\n' \
+      > "${APT_DIR}/sources.list.d/ubuntu.sources"
+
+    When call configureUbuntuBuildSnapshot '24.04' "$SNAPSHOT_TIMESTAMP" "$APT_DIR"
+
+    The status should be success
+    The contents of file "${APT_DIR}/sources.list.d/ubuntu.sources" should equal "Types: deb
+URIs:
+ https://snapshot.ubuntu.com/ubuntu/${SNAPSHOT_TIMESTAMP}
+Suites: noble"
+  End
+
+  It 'preserves comments, third-party repositories, and Ubuntu Pro repositories'
+    cat > "${APT_DIR}/sources.list" <<'EOF'
+# deb http://archive.ubuntu.com/ubuntu/ noble main
+deb https://packages.microsoft.com/ubuntu/24.04/prod noble main
+deb https://esm.ubuntu.com/apps/ubuntu noble-apps-security main
+deb https://esm.ubuntu.com/fips/ubuntu noble main
+deb https://archive.ubuntu.com/ubuntu-extra noble main
+EOF
+    cp "${APT_DIR}/sources.list" "${TEST_DIR}/original"
+    echo 'URIs: http://archive.ubuntu.com/ubuntu/' > "${APT_DIR}/sources.list.d/ubuntu.sources"
+
+    When call configureUbuntuBuildSnapshot '24.04' "$SNAPSHOT_TIMESTAMP" "$APT_DIR"
+
+    The status should be success
+    The contents of file "${APT_DIR}/sources.list" should equal "$(cat "${TEST_DIR}/original")"
+  End
+
+  Describe 'builds without snapshot pinning'
+    Parameters
+      '22.04' ''
+      '24.04' ''
+      '26.04' ''
+      '20.04' '20261201T000000Z'
+    End
+
+    It "leaves sources unchanged for release '$1' and timestamp '$2'"
+      echo 'deb http://archive.ubuntu.com/ubuntu/ jammy main' > "${APT_DIR}/sources.list"
+
+      When call configureUbuntuBuildSnapshot "$1" "$2" "$APT_DIR"
+
+      The status should be success
+      The contents of file "${APT_DIR}/sources.list" should equal 'deb http://archive.ubuntu.com/ubuntu/ jammy main'
+    End
+  End
+
+  It 'rejects malformed timestamps without modifying sources'
+    echo 'URIs: http://archive.ubuntu.com/ubuntu/' > "${APT_DIR}/sources.list.d/ubuntu.sources"
+
+    When call configureUbuntuBuildSnapshot '26.04' '2026/12/01' "$APT_DIR"
+
+    The status should be failure
+    The stderr should include 'Invalid Ubuntu build snapshot timestamp'
+    The contents of file "${APT_DIR}/sources.list.d/ubuntu.sources" should equal 'URIs: http://archive.ubuntu.com/ubuntu/'
+  End
+
+  Describe 'missing archive sources'
+    Parameters
+      ''
+      '# deb http://archive.ubuntu.com/ubuntu/ noble main'
+      'deb https://packages.microsoft.com/ubuntu/24.04/prod noble main'
+    End
+
+    It 'fails when no Ubuntu archive sources can be pinned'
+      echo "$1" > "${APT_DIR}/sources.list"
+
+      When call configureUbuntuBuildSnapshot '24.04' "$SNAPSHOT_TIMESTAMP" "$APT_DIR"
+
+      The status should be failure
+      The stderr should include 'No Ubuntu archive sources found'
+    End
+  End
+
+  It 'fails when the source directory is absent'
+    When call configureUbuntuBuildSnapshot '26.04' "$SNAPSHOT_TIMESTAMP" "${TEST_DIR}/missing"
+
+    The status should be failure
+    The stderr should include 'No Ubuntu archive sources found'
+  End
+
+  It 'propagates failures to rewrite sources'
+    echo 'deb http://archive.ubuntu.com/ubuntu/ jammy main' > "${APT_DIR}/sources.list"
+    sed() { return 1; }
+
+    When call configureUbuntuBuildSnapshot '22.04' "$SNAPSHOT_TIMESTAMP" "$APT_DIR"
+
+    The status should be failure
+    The stderr should include 'Failed to pin Ubuntu APT sources'
+  End
+End
+
 Describe 'installAzureLinuxArm64DualKernel'
   BeforeAll "eval \"\$(sed -n '/^installAzureLinuxArm64DualKernel()/,/^}/p' './vhdbuilder/packer/pre-install-dependencies.sh')\""
 
