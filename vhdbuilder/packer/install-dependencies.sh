@@ -1005,6 +1005,41 @@ cacheGPUContainerImageComponents() {
   # Download/install GPU container image components
   GPUContainerImages=$(jq  -c '.GPUContainerImages[]' $COMPONENTS_FILEPATH)
 
+  # Record the Ubuntu x86_64 GPU driver images used by node provisioning so the
+  # VHD vulnerability scan can match their upstream versions against NVIDIA advisories.
+  if [ "$OS" = "$UBUNTU_OS_NAME" ] && [ "$(isARM64)" -ne 1 ]; then
+    NVIDIA_DRIVER_INVENTORY_PATH=/opt/azure/containers/nvidia-driver-inventory.cdx.json
+    mkdir -p "$(dirname "$NVIDIA_DRIVER_INVENTORY_PATH")"
+    jq -n --slurpfile config "$COMPONENTS_FILEPATH" '
+      {
+        bomFormat: "CycloneDX",
+        specVersion: "1.6",
+        version: 1,
+        components: [
+          $config[0].GPUContainerImages[]
+          | select(.downloadURL | test("^mcr\\.microsoft\\.com/aks/aks-gpu-(cuda-lts|cuda|grid-v20|grid):"))
+          | (.downloadURL | capture("^mcr\\.microsoft\\.com/aks/aks-gpu-(?<driver_type>[^:]+):")) as $image
+          | (.downloadURL | sub(":.*$"; "")) as $image_name
+          | (.gpuVersion.latestVersion | capture("^(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)")) as $driver_version
+          | {
+              type: "library",
+              "bom-ref": ($image_name + "@" + $driver_version.version),
+              name: "nvidia-driver",
+              version: $driver_version.version,
+              properties: [
+                {name: "aks:gpu-driver-type", value: $image.driver_type},
+                {name: "aks:gpu-driver-image", value: $image_name},
+                {name: "aks:gpu-driver-image-tag", value: .gpuVersion.latestVersion}
+              ]
+            }
+        ]
+      }' > "$NVIDIA_DRIVER_INVENTORY_PATH" || exit 1
+    jq -e '.components | length > 0' "$NVIDIA_DRIVER_INVENTORY_PATH" >/dev/null || {
+      echo "Error: no supported NVIDIA driver images found in ${COMPONENTS_FILEPATH}"
+      exit 1
+    }
+  fi
+
   NVIDIA_DRIVER_IMAGE=""
   NVIDIA_DRIVER_IMAGE_TAG=""
   NVIDIA_GRID_DRIVER_VERSION=""
