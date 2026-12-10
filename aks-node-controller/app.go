@@ -283,7 +283,7 @@ func (a *App) initCloudCommand() *cli.Command {
 			err := a.initializeCloud(ctx, ProvisionFlags{
 				ProvisionConfig: cmd.String("provision-config"),
 				NBCCmd:          cmd.String("nbc-cmd"),
-			}, initCloudScriptPath, initCloudMarkerPath)
+			}, initCloudScriptPath, initCloudMarkerPath, nodeconfigutils.EnabledFeaturesFilePath)
 			if err != nil {
 				slog.Error("early cloud initialization failed", "error", err)
 			}

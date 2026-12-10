@@ -109,21 +109,35 @@ func TestInitializeCloudHandoff(t *testing.T) {
 		"custom_cloud_config":{"custom_cloud_env_name":"AKSCustom","repo_depot_endpoint":"https://repo"}
 	}`), 0600))
 	require.NoError(t, os.WriteFile(nbcPath, []byte(nbcCloudInitGuard+` REPO_DEPOT_ENDPOINT='https://nbc' LOCATION='usgov' "${INIT_AKS_CLOUD_FILEPATH}"; fi;`), 0600))
+	featuresPath := filepath.Join(dir, "enabled_features.sh")
+	require.NoError(t, os.WriteFile(featuresPath, []byte("ENABLE_PROVISIONING_HOTFIX=true\n"+nativeCloudInitFeature+"=true\n"), 0600))
 	noShell := func(*exec.Cmd) error { t.Fatal("unexpected shell initialization"); return nil }
 	noNative := func(context.Context, cloudInitConfig) error { t.Fatal("unexpected native initialization"); return nil }
 
-	t.Run("config initializes natively without the shell and creates marker", func(t *testing.T) {
+	t.Run("enabled config initializes natively without the shell and creates marker", func(t *testing.T) {
 		var got cloudInitConfig
 		app := &App{cmdRun: noShell, initializeNativeCloud: func(_ context.Context, config cloudInitConfig) error {
 			require.NoFileExists(t, markerPath)
 			got = config
 			return nil
 		}}
-		require.NoError(t, app.initializeCloud(t.Context(), ProvisionFlags{ProvisionConfig: configPath}, "/initializer", markerPath))
+		require.NoError(t, app.initializeCloud(t.Context(), ProvisionFlags{ProvisionConfig: configPath}, "/initializer", markerPath, featuresPath))
 		require.Equal(t, cloudInitConfig{Location: "usnat", RepoDepotEndpoint: "https://repo", Timeout: 15 * time.Minute}, got)
 		content, err := os.ReadFile(markerPath)
 		require.NoError(t, err)
 		require.Empty(t, content)
+		require.NoError(t, os.Remove(markerPath))
+	})
+	t.Run("config runs the shell and creates marker unless native initialization is enabled", func(t *testing.T) {
+		app := &App{initializeNativeCloud: noNative, cmdRun: func(cmd *exec.Cmd) error {
+			env := envSliceToMap(cmd.Env)
+			require.Equal(t, "usnat", env["LOCATION"])
+			require.Equal(t, "https://repo", env["REPO_DEPOT_ENDPOINT"])
+			require.NoFileExists(t, markerPath)
+			return nil
+		}}
+		require.NoError(t, app.initializeCloud(t.Context(), ProvisionFlags{ProvisionConfig: configPath}, "/initializer", markerPath, filepath.Join(dir, "missing_features.sh")))
+		require.FileExists(t, markerPath)
 		require.NoError(t, os.Remove(markerPath))
 	})
 	t.Run("native initialization without a marker removes only its refresh job", func(t *testing.T) {
@@ -150,7 +164,7 @@ func TestInitializeCloudHandoff(t *testing.T) {
 				app := &App{cmdRun: fakeCrontab(t, &cron), initializeNativeCloud: func(ctx context.Context, _ cloudInitConfig) error {
 					return ctx.Err()
 				}}
-				require.Equal(t, tc.err, app.initializeCloud(ctx, ProvisionFlags{ProvisionConfig: configPath}, "/initializer", tc.marker))
+				require.Equal(t, tc.err, app.initializeCloud(ctx, ProvisionFlags{ProvisionConfig: configPath}, "/initializer", tc.marker, featuresPath))
 				require.NoFileExists(t, tc.marker)
 				require.Equal(t, "5 2 * * * /usr/bin/keep-me\n", cron)
 			})
@@ -164,7 +178,7 @@ func TestInitializeCloudHandoff(t *testing.T) {
 			require.NoFileExists(t, markerPath)
 			return nil
 		}}
-		require.NoError(t, app.initializeCloud(t.Context(), ProvisionFlags{ProvisionConfig: configPath, NBCCmd: nbcPath}, "/initializer", markerPath))
+		require.NoError(t, app.initializeCloud(t.Context(), ProvisionFlags{ProvisionConfig: configPath, NBCCmd: nbcPath}, "/initializer", markerPath, featuresPath))
 		content, err := os.ReadFile(markerPath)
 		require.NoError(t, err)
 		require.Empty(t, content)
@@ -172,25 +186,25 @@ func TestInitializeCloudHandoff(t *testing.T) {
 	})
 	t.Run("NBC failure does not create marker", func(t *testing.T) {
 		app := &App{cmdRun: func(*exec.Cmd) error { return errors.New("initializer failed") }}
-		require.ErrorContains(t, app.initializeCloud(t.Context(), ProvisionFlags{NBCCmd: nbcPath}, "/initializer", markerPath), "initializer failed")
+		require.ErrorContains(t, app.initializeCloud(t.Context(), ProvisionFlags{NBCCmd: nbcPath}, "/initializer", markerPath, featuresPath), "initializer failed")
 		require.NoFileExists(t, markerPath)
 	})
 	t.Run("missing NBC initializer fails without a marker", func(t *testing.T) {
 		app := &App{cmdRun: cmdRunner}
-		require.ErrorContains(t, app.initializeCloud(t.Context(), ProvisionFlags{NBCCmd: nbcPath}, filepath.Join(dir, "missing"), markerPath), "initialize cloud")
+		require.ErrorContains(t, app.initializeCloud(t.Context(), ProvisionFlags{NBCCmd: nbcPath}, filepath.Join(dir, "missing"), markerPath, featuresPath), "initialize cloud")
 		require.NoFileExists(t, markerPath)
 	})
 	t.Run("marker failure does not invalidate successful NBC initialization", func(t *testing.T) {
 		blocker := filepath.Join(dir, "not-a-directory")
 		require.NoError(t, os.WriteFile(blocker, nil, 0600))
 		app := &App{cmdRun: func(*exec.Cmd) error { return nil }}
-		require.NoError(t, app.initializeCloud(t.Context(), ProvisionFlags{NBCCmd: nbcPath}, "/initializer", filepath.Join(blocker, "done")))
+		require.NoError(t, app.initializeCloud(t.Context(), ProvisionFlags{NBCCmd: nbcPath}, "/initializer", filepath.Join(blocker, "done"), featuresPath))
 	})
 	t.Run("old NBC does not run initializer or create marker", func(t *testing.T) {
 		path := filepath.Join(dir, "old.sh")
 		require.NoError(t, os.WriteFile(path, []byte("LOCATION=usnat"), 0600))
 		app := &App{cmdRun: noShell, initializeNativeCloud: noNative}
-		require.NoError(t, app.initializeCloud(t.Context(), ProvisionFlags{ProvisionConfig: configPath, NBCCmd: path}, "/initializer", markerPath))
+		require.NoError(t, app.initializeCloud(t.Context(), ProvisionFlags{ProvisionConfig: configPath, NBCCmd: path}, "/initializer", markerPath, featuresPath))
 		require.NoFileExists(t, markerPath)
 	})
 }
@@ -209,12 +223,35 @@ func TestInitializeCloudExecutesWithLiteralNBCSettings(t *testing.T) {
 	require.NoError(t, os.WriteFile(scriptPath, []byte("#!/bin/sh\nprintf '%s\\n%s\\n' \"$LOCATION\" \"$REPO_DEPOT_ENDPOINT\" > \"$RESULT\"\n"), 0700))
 	t.Setenv("RESULT", resultPath)
 	app := &App{cmdRun: cmdRunner}
-	require.NoError(t, app.initializeCloud(context.Background(), ProvisionFlags{NBCCmd: nbcPath}, scriptPath, markerPath))
+	require.NoError(t, app.initializeCloud(context.Background(), ProvisionFlags{NBCCmd: nbcPath}, scriptPath, markerPath, ""))
 	result, err := os.ReadFile(resultPath)
 	require.NoError(t, err)
 	require.Equal(t, "usnat\nhttps://repo/'$(touch nope)\n", string(result))
 	_, err = os.Stat(markerPath)
 	require.NoError(t, err)
+}
+
+func TestNativeCloudInitEnabled(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name, content string
+		enabled       bool
+	}{
+		{"enabled among other features", "ENABLE_PROVISIONING_HOTFIX=true\n" + nativeCloudInitFeature + "=true", true},
+		{"only the literal true enables", nativeCloudInitFeature + "=TRUE\n", false},
+		{"comment", "#" + nativeCloudInitFeature + "=true\n", false},
+		{"last entry wins", nativeCloudInitFeature + "=true\n" + nativeCloudInitFeature + "=false\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, "enabled_features.sh")
+			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0600))
+			require.Equal(t, tc.enabled, nativeCloudInitEnabled(path))
+		})
+	}
+	t.Run("missing or unreadable file disables", func(t *testing.T) {
+		require.False(t, nativeCloudInitEnabled(filepath.Join(dir, "missing.sh")))
+		require.False(t, nativeCloudInitEnabled(dir))
+	})
 }
 
 func TestCloudInitializationCertificateModes(t *testing.T) {

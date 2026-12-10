@@ -94,46 +94,27 @@ the provisioning config in CustomData; the automatic size fallback uses the same
 config-only payload. Leaving the new flag false preserves legacy, Phase 2, and
 Phase 2.5 behavior.
 
-### Azure cloud initialization
+The VHD launcher calls `init-cloud` before acquiring a hotfix. ANC uses the NBC
+command when present, otherwise AKSNodeConfig, and records successful initialization
+in `/run/aks/init-aks-cloud.done` so provisioning does not repeat it. Older NBC
+commands that do not support this marker retain the previous hotfix ordering. On
+failure, the launcher skips acquisition and provisioning retries initialization
+with `init-aks-cloud.sh`.
 
-The VHD launcher calls `init-cloud` before acquiring a hotfix, so custom and
-sovereign clouds can reach RepoDepot. ANC uses the NBC command when present,
-otherwise AKSNodeConfig, and records successful initialization with an empty
-`/run/aks/init-aks-cloud.done` marker so provisioning does not run
-`init-aks-cloud.sh` again. Older NBC commands that do not support this marker
-retain the previous hotfix ordering. On failure, no marker is written, the
-launcher skips acquisition, and provisioning runs `init-aks-cloud.sh` as before.
+With NBC, `init-cloud` runs `init-aks-cloud.sh` as before. With AKSNodeConfig alone,
+it also runs the script unless `/opt/azure/containers/enabled_features.sh` sets
+`ENABLE_NATIVE_CLOUD_INIT=true`, so the Go path can be turned off without a new
+VHD. When enabled, ANC performs the same steps in Go: it installs certificates,
+configures repositories, and schedules the daily certificate refresh, which runs
+`aks-node-controller refresh-cloud-certificates` instead of the script. Legacy
+Mariner is not supported by the Go path.
 
-With NBC, `init-cloud` runs `init-aks-cloud.sh`. With AKSNodeConfig alone, it runs
-the native initialization below instead. Either way, early initialization runs the
-VHD binary before hotfix acquisition, so it is not hotfixable: fixes require
-rebuilding the VHD, and a hotfix does not rerun initialization after it succeeded.
-Detecting hotfixes that change initialization, and safely rerunning it after
-acquisition, are left to follow-up changes.
-
-#### Native Azure cloud initialization
-
-`init-cloud` uses two paths based on input:
-- **AKSNodeConfig only** (`--provision-config`): initializes Azure cloud (certificates + RepoDepot) **in Go**
-- **NBC present** (`--nbc-cmd`): runs shell `init-aks-cloud.sh` (preserves existing behavior)
-
-Like the shell version, initialization: (1) installs certificates, (2) configures repositories, (3) schedules refresh. Legacy Mariner is not supported by the Go path.
-
-Regions starting with `ussec` or `usnat` use legacy certificate endpoints. Other regions check WireServer opt-in before downloading RCV1P certificates. Behavior mirrors the shell: only `true` enables opt-in, and individual certificate download failures are logged and skipped (but are non-fatal). Downloaded certificates are passed to system trust-store tools without additional validation.
-
-Eligible nodes schedule daily 19:00 certificate refresh via cron (Ubuntu/Azure Linux) or systemd (Flatcar/ACL). Refresh uses the running ANC binary (which is the VHD binary during init-cloud, since it runs before hotfix acquisition). Existing shell refresh entries are replaced. When native initialization fails or cannot write its marker, ANC removes its own cron entry, because the `init-aks-cloud.sh` fallback replaces only the shell entry (on Flatcar/ACL, the fallback overwrites the same systemd units). Either way, only one refresh job remains.
-
-Repository configuration is independent of certificate opt-in. Ubuntu sources, Microsoft keyrings, and Azure Linux repositories are configured when a repository endpoint is present. Cache refresh retries up to 10 times and reports failures in guest-agent events, matching the shell's best-effort approach. Like the shell, package-cache refreshes (`apt-get update`, `dnf makecache`) are bounded only by the initialization deadline (the configured CSE timeout), so a slow refresh is not killed and restarted on every attempt.
-
-Cloud commands run in their own process groups with a two-minute timeout
-(except package-cache refreshes, as above), or the caller's earlier
-cancellation. Cancellation kills the entire group. A
-five-second `WaitDelay` bounds output draining after cancellation or command
-exit, including when a descendant leaves the group but retains an output pipe.
-
-Native initialization and periodic refresh emit guest-agent events through
-`EventLogger` using `CloudInitialization`, `CloudRepositoryInitialization`, and
-`CloudCertificateRefresh` task suffixes, alongside the existing ANC logs.
+For scriptless nodes using early initialization, neither `init-aks-cloud.sh` nor
+the Go path is hotfixable for that initial run: both run from the VHD before hotfix
+acquisition, and the marker is not version-aware. Fixes to early initialization
+require rebuilding the VHD and provisioning from the rebuilt image; a hotfix does
+not rerun initialization after a successful early initialization. Rerunning it
+with the hotfixed ANC after acquisition is left to a follow-up change.
 
 ### Validating and normalizing AKSNodeConfig
 
