@@ -85,10 +85,39 @@ removeVulnerableKernelModuleDenyRulesFromModprobeDirectory() {
   fi
 }
 
+# cloud-init's mounts module adds the build VM's resource disk (/mnt) to fstab,
+# tagged comment=cloudconfig. On a node without a resource disk the module keeps
+# that line, and systemd waits 90 s for the missing device on every boot. Where
+# a resource disk exists, cloud-init adds /mnt again before network-online.target.
+removeCloudInitMountEntries() {
+  local fstab_file="${1:-/etc/fstab}"
+  local tmp_fstab
+
+  [ -f "$fstab_file" ] || return 0
+  grep -q 'comment=cloudconfig' "$fstab_file" || return 0
+  echo "cleanup-vhd: removing cloud-init mount entries of the build VM from ${fstab_file}"
+  grep 'comment=cloudconfig' "$fstab_file"
+  tmp_fstab="${fstab_file}.tmp.$$"
+  sed '/comment=cloudconfig/d' "$fstab_file" > "$tmp_fstab" || {
+    rm -f "$tmp_fstab"
+    return 1
+  }
+  # Rewrite in place to keep the file's mode, owner and SELinux label.
+  cat "$tmp_fstab" > "$fstab_file" || {
+    rm -f "$tmp_fstab"
+    return 1
+  }
+  rm -f "$tmp_fstab"
+}
+
 os_id="$(awk -F= '$1 == "ID" { gsub(/"/, "", $2); print $2; exit }' /etc/os-release 2>/dev/null || true)"
+os_version_id="$(awk -F= '$1 == "VERSION_ID" { gsub(/"/, "", $2); print $2; exit }' /etc/os-release 2>/dev/null || true)"
 if [ "$os_id" = "ubuntu" ] && ubuntuKernelIncludesVulnerableModuleFixes; then
   echo "cleanup-vhd: removing vulnerable kernel module deny rules on fixed or future Ubuntu kernel"
   removeVulnerableKernelModuleDenyRulesFromModprobeDirectory
+fi
+if [ "$os_id" = "azurelinux" ] && [ "$os_version_id" = "4.0" ]; then
+  removeCloudInitMountEntries /etc/fstab
 fi
 
 # Cleanup packer SSH key and machine ID generated for this boot
