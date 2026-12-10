@@ -316,7 +316,7 @@ the steps below in order, and stops at the first failed step.
 | Remove VHD build leftovers (`buildArtifactPaths`, and boot-loader copies of the systemd NvPCR anchor) | yes | no |
 | Empty `/etc/machine-id` in place | yes | yes |
 | Remove per-node outputs (`provision.complete`, `provision.json`, AKSNodeConfig, `nbc-cmd.sh`, boothook scripts, `enabled_features.sh`) | yes | yes |
-| Remove the `aks-node-controller refresh-cloud-certificates` cron entry, which has this VM's location | yes | yes |
+| Remove the certificate refresh schedule, which has this VM's location: the `aks-node-controller refresh-cloud-certificates` cron entry, and the `azure-ca-refresh` systemd units on Flatcar and ACL | yes | yes |
 | ACL only: restore the UKI `firstboot.addon.efi` and create `/boot/flatcar/first_boot`, so clones run Ignition | yes | yes |
 | `waagent -force -deprovision+user` | yes | no |
 | Install the downloaded WALinuxAgent | yes | no |

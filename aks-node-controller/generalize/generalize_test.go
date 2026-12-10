@@ -215,13 +215,35 @@ func TestGeneralizeRemovesCertificateRefreshCron(t *testing.T) {
 
 			err := g.Run(context.Background())
 			if tc.wantErr {
-				require.ErrorContains(t, err, "RemoveCertificateRefreshCron")
+				require.ErrorContains(t, err, "RemoveCertificateRefreshSchedule")
 			} else {
 				require.NoError(t, err)
 			}
 			assert.Equal(t, tc.want, cron)
 		})
 	}
+}
+
+func TestGeneralizeRemovesCertificateRefreshUnits(t *testing.T) {
+	root := t.TempDir()
+	writeUnderRoot(t, root, config.OSReleasePath, "ID=flatcar\n")
+	writeUnderRoot(t, root, "/etc/machine-id", "id\n")
+	other := writeUnderRoot(t, root, "/etc/systemd/system/timers.target.wants/logrotate.timer", "x")
+	link := filepath.Join(filepath.Dir(other), "azure-ca-refresh.timer")
+	require.NoError(t, os.Symlink("/etc/systemd/system/azure-ca-refresh.timer", link))
+	units := []string{
+		link,
+		writeUnderRoot(t, root, "/etc/systemd/system/azure-ca-refresh.timer", "[Timer]\n"),
+		writeUnderRoot(t, root, "/etc/systemd/system/azure-ca-refresh.service", "[Service]\n"),
+	}
+	g := &Generalizer{KeepAgent: true, rootDir: root, execCmd: func(*exec.Cmd) error { return nil }}
+
+	require.NoError(t, g.Run(context.Background()))
+
+	for _, p := range units {
+		assert.NoFileExists(t, p)
+	}
+	assert.FileExists(t, other)
 }
 
 // imageModeFixture is a root with the files that image mode reads, and a fake wireserver.
