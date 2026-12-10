@@ -3,6 +3,7 @@ set -euxo pipefail
 
 TRIVY_REPORT_DIRNAME=/opt/azure/containers
 TRIVY_REPORT_ROOTFS_JSON_PATH=${TRIVY_REPORT_DIRNAME}/trivy-report-rootfs.json
+NVIDIA_DRIVER_INVENTORY_PATH=${TRIVY_REPORT_DIRNAME}/nvidia-driver-inventory.spdx.json
 TRIVY_REPORT_IMAGE_TABLE_PATH=${TRIVY_REPORT_DIRNAME}/trivy-report-images-table.txt
 CVE_DIFF_QUERY_OUTPUT_PATH=${TRIVY_REPORT_DIRNAME}/cve-diff.txt
 CVE_LIST_QUERY_OUTPUT_PATH=${TRIVY_REPORT_DIRNAME}/cve-list.txt
@@ -252,6 +253,13 @@ export PATH="$(pwd):$PATH"
 retrycmd_if_failure 10 30 600 trivy --scanners vuln rootfs -f json --db-repository ${TRIVY_DB_REPOSITORIES} --skip-dirs /var/lib/containerd --ignore-unfixed --severity ${SEVERITY} -o "${TRIVY_REPORT_ROOTFS_JSON_PATH}" /
 
 if [ -f ${TRIVY_REPORT_ROOTFS_JSON_PATH} ]; then
+    NVIDIA_DRIVER_SCAN_ARGS=()
+    if [ -s "${NVIDIA_DRIVER_INVENTORY_PATH}" ]; then
+        NVIDIA_DRIVER_SCAN_ARGS+=(
+            --nvidia-driver-inventory-path="${NVIDIA_DRIVER_INVENTORY_PATH}"
+            --nvidia-driver-severity="${SEVERITY}"
+        )
+    fi
     ./vuln-to-kusto-vhd scan-report \
         --vhd-buildrunnumber=${BUILD_RUN_NUMBER} \
         --vhd-vhdname="${VHD_ARTIFACT_NAME}" \
@@ -262,6 +270,7 @@ if [ -f ${TRIVY_REPORT_ROOTFS_JSON_PATH} ]; then
         --kusto-database=${KUSTO_DATABASE} \
         --kusto-table=${KUSTO_TABLE} \
         --kusto-managed-identity-client-id=${UMSI_CLIENT_ID} \
+        "${NVIDIA_DRIVER_SCAN_ARGS[@]}" \
         ${TRIVY_REPORT_ROOTFS_JSON_PATH}
 fi
 
