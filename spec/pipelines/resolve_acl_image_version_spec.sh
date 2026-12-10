@@ -5,13 +5,14 @@ Describe 'Resolve the ACL base image version'
   setup() {
     SCRIPT_PATH="${PWD}/.pipelines/scripts/resolve-acl-image-version.sh"
     TEST_DIR="${SHELLSPEC_WORKDIR}/acl-image-version.${SHELLSPEC_EXAMPLE_NO}"
-    mkdir -p "$TEST_DIR"
+    mkdir -p "${TEST_DIR}/vhdbuilder"
     export AZ_CALLS="${TEST_DIR}/az-calls" AZ_STATUS=0 AZ_REQUIRE_TENANT=false
     : > "$AZ_CALLS"
     export AZ_VERSIONS=$'20261202.9.9\n20261130.999999.0\n20261202.10.10\n20261202.10.2'
     export SIG_SOURCE_GALLERY_UNIQUE_NAME=shared-acl-gallery
     export SIG_SOURCE_IMAGE_NAME=acl-3.0-amd64 SIG_SOURCE_IMAGE_VERSION=latest
     export PACKER_BUILD_LOCATION=westus3 CVM_PACKER_BUILD_LOCATION=westeurope FEATURE_FLAGS=None ENVIRONMENT=tme
+    unset PUBLISHER_BASE_IMAGE_VERSION_JSON
   }
   BeforeEach 'setup'
 
@@ -34,6 +35,7 @@ Describe 'Resolve the ACL base image version'
   }
 
   resolve_version() (
+    cd "$TEST_DIR" || exit 1
     export -f az
     bash "$SCRIPT_PATH"
   )
@@ -79,6 +81,89 @@ Describe 'Resolve the ACL base image version'
     The status should be success
     The output should equal ''
     The contents of file "$AZ_CALLS" should equal ''
+  End
+
+  Describe 'recorded official builds'
+    setup_official() {
+      export BUILD_SOURCEBRANCH=refs/heads/official/20261116
+      AZ_STATUS=3
+      printf '%s\n' '{"acl-3.0-amd64":"20261116.1258825.0","acl-3.0-arm64":"20261116.1258830.0"}' \
+        > "${TEST_DIR}/vhdbuilder/publisher_base_image_version.json"
+    }
+    BeforeEach 'setup_official'
+
+    Describe 'architecture records'
+      Parameters
+        amd64 None 20261116.1258825.0 0
+        arm64 None 20261116.1258830.0 0
+        amd64 cvm 20261116.1258825.0 3
+      End
+
+      It "restores $1/$2 to $3 without querying Azure"
+        SIG_SOURCE_IMAGE_NAME="acl-3.0-$1" FEATURE_FLAGS="$2" AZ_STATUS="$4"
+
+        When call resolve_version
+        The status should be success
+        The output should include "##vso[task.setvariable variable=SIG_SOURCE_IMAGE_VERSION]$3"
+        The contents of file "$AZ_CALLS" should equal ''
+      End
+    End
+
+    It 'preserves an explicit numeric override over the recorded version'
+      SIG_SOURCE_IMAGE_VERSION=20261013.1223148.0
+
+      When call resolve_version
+      The status should be success
+      The output should equal ''
+      The contents of file "$AZ_CALLS" should equal ''
+    End
+
+    It 'honors the configured release metadata path'
+      export PUBLISHER_BASE_IMAGE_VERSION_JSON="${TEST_DIR}/recorded.json"
+      mv "${TEST_DIR}/vhdbuilder/publisher_base_image_version.json" "$PUBLISHER_BASE_IMAGE_VERSION_JSON"
+
+      When call resolve_version
+      The status should be success
+      The output should include '##vso[task.setvariable variable=SIG_SOURCE_IMAGE_VERSION]20261116.1258825.0'
+      The contents of file "$AZ_CALLS" should equal ''
+    End
+
+    It 'rejects a nonnumeric record without publishing a version or querying Azure'
+      printf '%s\n' '{"acl-3.0-amd64":"latest"}' > "${TEST_DIR}/vhdbuilder/publisher_base_image_version.json"
+
+      When call resolve_version
+      The status should be failure
+      The output should include '##vso[task.logissue type=error]No numeric ACL image version'
+      The output should not include 'task.setvariable'
+      The contents of file "$AZ_CALLS" should equal ''
+    End
+
+    It 'fails on malformed release metadata without querying Azure'
+      printf '%s\n' '{' > "${TEST_DIR}/vhdbuilder/publisher_base_image_version.json"
+
+      When call resolve_version
+      The status should be failure
+      The error should include 'parse error'
+      The output should not include 'task.setvariable'
+      The contents of file "$AZ_CALLS" should equal ''
+    End
+  End
+
+  Describe 'release metadata without a version for this image'
+    Parameters
+      missing '{}'
+      null '{"acl-3.0-amd64":null}'
+      empty '{"acl-3.0-amd64":""}'
+    End
+
+    It "resolves latest for a $1 entry"
+      printf '%s\n' "$2" > "${TEST_DIR}/vhdbuilder/publisher_base_image_version.json"
+
+      When call resolve_version
+      The status should be success
+      The output should include '##vso[task.setvariable variable=SIG_SOURCE_IMAGE_VERSION]20261202.10.10'
+      The contents of file "$AZ_CALLS" should include '<list-shared>'
+    End
   End
 
   Describe 'unusable gallery results'
