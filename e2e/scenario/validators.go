@@ -442,12 +442,18 @@ func ValidateSwapFileConfig(ctx context.Context, s *Scenario, swapFileSizeMB int
 }
 
 func RebootVMAndWaitForSSH(ctx context.Context, s *Scenario) error {
-	bootIDResult, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, "cat /proc/sys/kernel/random/boot_id", 0, "could not read boot ID before reboot")
+	bootIDCommand := "cat /proc/sys/kernel/random/boot_id"
+	rebootCommand := "sudo nohup sh -c 'sleep 1; systemctl reboot' >/dev/null 2>&1 &"
+	if s.IsWindows() {
+		bootIDCommand = `$ErrorActionPreference = 'Stop'; (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('o')`
+		rebootCommand = `shutdown.exe /r /t 10 /f /d p:4:1 /c "AgentBaker E2E scenario reboot"`
+	}
+	bootIDResult, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, bootIDCommand, 0, "could not read boot ID before reboot")
 	if err != nil {
 		return fmt.Errorf("read boot ID before reboot: %w", err)
 	}
 	beforeRebootBootID := strings.TrimSpace(bootIDResult.stdout)
-	if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, "sudo nohup sh -c 'sleep 1; systemctl reboot' >/dev/null 2>&1 &", 0, "failed to trigger VM reboot"); err != nil {
+	if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, rebootCommand, 0, "failed to trigger VM reboot"); err != nil {
 		return fmt.Errorf("trigger VM reboot: %w", err)
 	}
 	cleanupBastionTunnel(s.Runtime.VM.SSHClient)
@@ -466,7 +472,7 @@ func RebootVMAndWaitForSSH(ctx context.Context, s *Scenario) error {
 		}
 
 		bootIDCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		execResult, err := runSSHCommand(bootIDCtx, sshClient, "cat /proc/sys/kernel/random/boot_id", s.IsWindows())
+		execResult, err := runSSHCommand(bootIDCtx, sshClient, bootIDCommand, s.IsWindows())
 		cancel()
 		if err != nil {
 			cleanupBastionTunnel(sshClient)
