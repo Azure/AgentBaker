@@ -182,6 +182,8 @@ parameters:
     default: true
 
 variables:
+  - name: GENERATE_PUBLISHING_INFO
+    value: 'False'
   - template: ./templates/acl-image-versions.yaml
   - name: MODE
     value: "linuxVhdMode"

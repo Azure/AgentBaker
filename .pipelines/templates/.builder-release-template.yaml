@@ -46,15 +46,31 @@ steps:
         artifactName: agentbaker-sources-${{ parameters.artifactName }}
         targetPath: $(Build.ArtifactStagingDirectory)/agentbaker-sources.tar.gz
 
-  - task: UniversalPackages@0
+  - task: AzureCLI@2
     displayName: Download CIS scanner
-    condition: False # TODO: re-enable once MSI-based package feed pulls are enabled
     inputs:
-      command: download
-      vstsFeed: AzCoreLinux-Compliance
-      vstsFeedPackage: cisassessor
-      vstsPackageVersion: '0.0.249'
-      downloadDirectory: vhdbuilder/
+      azureSubscription: $(MSFT_ADO_SERVICE_CONNECTION)
+      addSpnToEnvironment: true
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -euo pipefail
+        test "$servicePrincipalId" = "ab5b42ef-6647-4bf0-b22a-351dd2f1aeff"
+        test "$tenantId" = "72f988bf-86f1-41af-91ab-2d7cd011db47"
+        ado_token=$(az account get-access-token \
+          --resource 499b84ac-1321-427f-aa17-267ca6975798 \
+          --query accessToken --output tsv)
+        test -n "$ado_token"
+        export AZURE_DEVOPS_EXT_PAT="$ado_token"
+        az artifacts universal download \
+          --organization https://dev.azure.com/msazure \
+          --scope organization \
+          --feed AzCoreLinux-Compliance \
+          --name cisassessor \
+          --version 0.0.249 \
+          --path "$(Build.SourcesDirectory)/vhdbuilder"
+        tar -tzf "$(Build.SourcesDirectory)/vhdbuilder/cisassessor-amd64.tar.gz" >/dev/null
+        echo "CIS scanner downloaded using the aks-node-assistant federated identity."
 
   - task: DownloadPipelineArtifact@2
     condition: and(or(eq(variables.OS_SKU, 'CBLMariner'), eq(variables.OS_SKU, 'AzureLinux')), eq(variables.IMG_OFFER, 'cbl-mariner'))
@@ -388,8 +404,8 @@ steps:
       SUBSCRIPTION_ID: $(SUBSCRIPTION_ID)
       PACKER_VNET_RESOURCE_GROUP_NAME: $(PACKER_VNET_RESOURCE_GROUP_NAME)
       PACKER_VNET_NAME: $(PACKER_VNET_NAME)
-      SKIP_SCANNING: $(SKIP_SCANNING)
-      SKIP_CIS: "true" # TODO - re-enable once we can use MSI-based package feed pulls for cisassesor
+      SKIP_SCANNING: "false"
+      SKIP_CIS: "false"
       DRY_RUN: $(DRY_RUN)
 
   - task: AzureCLI@2
