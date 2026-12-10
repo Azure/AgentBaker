@@ -182,6 +182,10 @@ parameters:
     default: true
 
 variables:
+  - name: SKIP_CIS
+    value: 'false'
+  - name: SKIP_SCANNING
+    value: 'false'
   - name: GENERATE_PUBLISHING_INFO
     value: 'False'
   - template: ./templates/acl-image-versions.yaml

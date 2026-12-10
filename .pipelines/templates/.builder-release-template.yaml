@@ -390,7 +390,14 @@ steps:
       scriptType: bash
       scriptLocation: inlineScript
       inlineScript: |
+        set -euo pipefail
+        export SKIP_CIS=false SKIP_SCANNING=false
+        echo "CIS validation runtime: SKIP_CIS=${SKIP_CIS}, SKIP_SCANNING=${SKIP_SCANNING}"
         make -f packer.mk test-scan-and-cleanup
+        test -s cis-report-l1.txt
+        test -s cis-report-l2.txt
+        test -s cis-report.html
+        echo "CIS validation completed with non-empty L1, L2, and HTML reports."
     condition: always()
     displayName: Test, Scan, and Cleanup
     env:
