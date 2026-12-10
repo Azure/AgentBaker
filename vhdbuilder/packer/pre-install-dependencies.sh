@@ -4,6 +4,48 @@ OS_VERSION=$(sort -r /etc/*-release | sed -n 's/^VERSION_ID=//p' | head -n1 | tr
 OS_VARIANT=$(sort -r /etc/*-release | sed -n 's/^VARIANT_ID=//p' | head -n1 | tr -d '"' | tr '[:lower:]' '[:upper:]')
 THIS_DIR="$(cd "$(dirname ${BASH_SOURCE[0]})" && pwd)"
 
+configureUbuntuBuildSnapshot() {
+  local os_version="$1"
+  local timestamp="$2"
+  local apt_dir="${3:-/etc/apt}"
+  local source_file status
+  local found=false
+  local uri='https?://(([a-z0-9-]+\.)?archive\.ubuntu\.com/ubuntu|security\.ubuntu\.com/ubuntu|ports\.ubuntu\.com/ubuntu-ports|snapshot\.ubuntu\.com/ubuntu/[0-9]{8}T[0-9]{6}Z)/?([[:space:]]|$)'
+
+  [ -n "$timestamp" ] || return 0
+  case "$os_version" in
+    22.04|24.04|26.04) ;;
+    *) return 0 ;;
+  esac
+  # shellcheck disable=SC3010
+  if [[ ! "$timestamp" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
+    echo "Invalid Ubuntu build snapshot timestamp: $timestamp" >&2
+    return 1
+  fi
+
+  # Match URI tokens in both legacy lists and deb822 sources, including arm64 mirrors.
+  for source_file in "$apt_dir/sources.list" "$apt_dir"/sources.list.d/*.list "$apt_dir"/sources.list.d/*.sources; do
+    [ -f "$source_file" ] || continue
+    status=0
+    grep -Eq "^[[:space:]]*([^#[:space:]].*[[:space:]])?${uri}" "$source_file" || status=$?
+    if [ "$status" -eq 1 ]; then
+      continue
+    elif [ "$status" -ne 0 ]; then
+      echo "Failed to read Ubuntu APT sources: $source_file" >&2
+      return 1
+    fi
+    if ! sed -E -i "/^[[:space:]]*#/!s#${uri}#https://snapshot.ubuntu.com/ubuntu/${timestamp}\\3#g" "$source_file"; then
+      echo "Failed to pin Ubuntu APT sources: $source_file" >&2
+      return 1
+    fi
+    found=true
+  done
+  if [ "$found" != true ]; then
+    echo "No Ubuntu archive sources found in $apt_dir for snapshot $timestamp" >&2
+    return 1
+  fi
+}
+
 #the following sed removes all comments of the format {{/* */}}
 sed -i 's/{{\/\*[^*]*\*\/}}//g' /home/packer/provision_source.sh
 sed -i 's/{{\/\*[^*]*\*\/}}//g' /home/packer/tool_installs_distro.sh
@@ -30,6 +72,11 @@ if isMarinerOrAzureLinux "$OS" || isACL "$OS" "$OS_VARIANT"; then
   chmod 755 /opt
   chmod 755 /opt/azure
   chmod 644 ${VHD_LOGS_FILEPATH}
+fi
+
+if isUbuntu "$OS" && [ -n "${VHD_BUILD_TIMESTAMP}" ]; then
+  configureUbuntuBuildSnapshot "$OS_VERSION" "$VHD_BUILD_TIMESTAMP" || exit 1
+  apt_get_update || exit 1
 fi
 
 installJq || echo "WARNING: jq installation failed, VHD Build benchmarks will not be available for this build."
@@ -125,10 +172,6 @@ else
     set +x
     attachUA
     set -x
-  fi
-
-  if [ -n "${VHD_BUILD_TIMESTAMP}" ] && [ "${OS_VERSION}" = "22.04" ]; then
-    sed -i "s#http://azure.archive.ubuntu.com/ubuntu/#https://snapshot.ubuntu.com/ubuntu/${VHD_BUILD_TIMESTAMP}#g" /etc/apt/sources.list
   fi
 
   # Run apt get update to refresh repo list
