@@ -21,12 +21,18 @@ BeforeAll {
 Describe 'Wait-NodeNetworkReady' {
     BeforeEach {
         $script:addressChecks = 0
-        Mock Write-Log {}
+        $script:originalLogPath = $global:LogPath
+        $global:LogPath = Join-Path $TestDrive 'windowsnodereset.log'
+        Mock Write-Host {}
         Mock Start-Sleep {}
         Mock Get-NetIPAddress {
             [PSCustomObject]@{ IPAddress = '192.0.2.4'; AddressState = 'Preferred' }
         }
         Mock Get-HnsNetwork {}
+    }
+
+    AfterEach {
+        $global:LogPath = $script:originalLogPath
     }
 
     It 'does not delay a node whose expected IPv4 address is already Preferred' {
@@ -54,7 +60,7 @@ Describe 'Wait-NodeNetworkReady' {
 
         Should -Invoke Get-NetIPAddress -Times 3 -Exactly
         Should -Invoke Start-Sleep -Times 2 -Exactly -ParameterFilter { $Seconds -eq 1 }
-        Should -Invoke Write-Log -Times 0 -ParameterFilter { $message -like '*Timed out*' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { $Object -like '*Timed out*' }
     }
 
     It 'warns and returns after the bounded wait when IPv4 never becomes ready' {
@@ -65,8 +71,8 @@ Describe 'Wait-NodeNetworkReady' {
 
         Should -Invoke Get-NetIPAddress -Times 3 -Exactly
         Should -Invoke Start-Sleep -Times 2 -Exactly
-        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter {
-            $message -like '*Timed out*after 2 seconds*Continuing node reset*'
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -like '*Timed out*after 2 seconds*Continuing node reset*'
         }
     }
 
@@ -78,8 +84,8 @@ Describe 'Wait-NodeNetworkReady' {
 
         Should -Invoke Get-NetIPAddress -Times 121 -Exactly
         Should -Invoke Start-Sleep -Times 120 -Exactly -ParameterFilter { $Seconds -eq 1 }
-        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter {
-            $message -like '*Timed out*after 120 seconds*Continuing node reset*'
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -like '*Timed out*after 120 seconds*Continuing node reset*'
         }
     }
 
@@ -108,8 +114,8 @@ Describe 'Wait-NodeNetworkReady' {
 
         Should -Invoke Get-NetIPAddress -Times 0
         Should -Invoke Start-Sleep -Times 0
-        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter {
-            $message -like 'Warning: No valid persisted node IPv4*'
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -like '*Warning: No valid persisted node IPv4*'
         }
     }
 
@@ -126,10 +132,10 @@ Describe 'Wait-NodeNetworkReady' {
         Wait-NodeNetworkReady -NetworkPlugin azure -IsDualStackEnabled $false `
             -KubeletConfigArgs '--node-ip=192.0.2.4'
 
-        Should -Invoke Write-Log -Times 2 -Exactly -ParameterFilter {
-            $message -like 'Warning: HNS network * retains APIPA*'
+        Should -Invoke Write-Host -Times 2 -Exactly -ParameterFilter {
+            $Object -like '*Warning: HNS network * retains APIPA*'
         }
-        Should -Invoke Write-Log -Times 0 -ParameterFilter { $message -like '*network other*' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { $Object -like '*network other*' }
         Should -Invoke Get-HnsNetwork -Times 1 -Exactly -ParameterFilter { $Version -eq 1 }
     }
 
@@ -139,8 +145,8 @@ Describe 'Wait-NodeNetworkReady' {
         { Wait-NodeNetworkReady -NetworkPlugin azure -IsDualStackEnabled $false `
             -KubeletConfigArgs '--node-ip=192.0.2.4' } | Should -Not -Throw
 
-        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter {
-            $message -like '*Failed to inspect HNS IPv4*HNS query unavailable*Continuing node reset*'
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -like '*Failed to inspect HNS IPv4*HNS query unavailable*Continuing node reset*'
         }
     }
 }
