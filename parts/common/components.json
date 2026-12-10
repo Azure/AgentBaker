@@ -34,8 +34,8 @@
         {
           "comment": "Windows 2025 servercore for windows 2025. Should have latest version and latest version -1",
           "renovateTag": "registry=https://mcr.microsoft.com, name=windows/servercore",
-          "latestVersion": "10.0.26100.34029",
-          "previousLatestVersion": "10.0.26100.33828",
+          "latestVersion": "10.0.26100.34034",
+          "previousLatestVersion": "10.0.26100.34029",
           "windowsSkuMatch": "2025*"
         },
         {
