@@ -48,8 +48,8 @@ ACL pipelines default both architecture versions to `latest` in
 [acl-image-versions.yaml](../../.pipelines/templates/acl-image-versions.yaml).
 For new builds, one job reads both stock definitions, `acl-3.0-amd64` and
 `acl-3.0-arm64`, through the tenant-shared gallery API. Version names are
-`<architecture date>.<release ID>.<counter>`. The release ID is the original
-publish run's build ID, shared by both architectures. Republish keeps that ID
+`<architecture date>.<release ID>.<counter>`. The release ID is the build ID
+assigned to both architectures from the start. Republish keeps that ID
 and increases the counter. The resolver chooses the numerically newest ID
 with a version present and `excludeFromLatest` explicitly false on both
 architectures, then each architecture's highest unhidden counter within it.
