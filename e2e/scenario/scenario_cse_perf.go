@@ -277,7 +277,7 @@ func cachedKubeletAKSNodeConfigMutator(ubuntuRelease string) func(context.Contex
 var _ = Register(&Scenario{
 	Name: "Ubuntu2204_PreinstalledBinaries_PMCInstall",
 	Description: "Validates CSE timing on the golden image (cached) path where binaries are pre-installed on VHD. " +
-		"Forces the PMC deb package install path (installKubeletKubectlFromPkg → installDebPackageFromFile) " +
+		"Forces the PMC deb package install path (installKubeletKubectlFromPkg → extractDebBinaryFromFile) " +
 		"by clearing CustomKubeBinaryURL and setting ShouldEnforceKubePMCInstall with a VHD-cached kubelet version. " +
 		"This catches regressions like apt lock contention when task ordering changes.",
 	Config: Config{
@@ -293,7 +293,7 @@ var _ = Register(&Scenario{
 			}
 			// Force the PMC deb package install path even on the E2E cluster.
 			// Without this, the CSE would fall back to the URL path which doesn't exercise
-			// installDebPackageFromFile (the function that caused the regression).
+			// installKubeletKubectlFromPkg.
 			vmss.Tags["ShouldEnforceKubePMCInstall"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
