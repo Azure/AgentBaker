@@ -463,15 +463,15 @@
       "multiArchVersionsV2": [
         {
           "renovateTag": "registry=https://mcr.microsoft.com, name=azuremonitor/containerinsights/ciprod/prometheus-collector/images",
-          "latestVersion": "7.5.0-main-11-11-2026-3e060365"
+          "latestVersion": "7.6.0-main-12-08-2026-b38c6650"
         },
         {
           "renovateTag": "registry=https://mcr.microsoft.com, name=azuremonitor/containerinsights/ciprod/prometheus-collector/images",
-          "latestVersion": "7.5.0-main-11-11-2026-3e060365-targetallocator"
+          "latestVersion": "7.6.0-main-12-08-2026-b38c6650-targetallocator"
         },
         {
           "renovateTag": "registry=https://mcr.microsoft.com, name=azuremonitor/containerinsights/ciprod/prometheus-collector/images",
-          "latestVersion": "7.5.0-main-11-11-2026-3e060365-cfg"
+          "latestVersion": "7.6.0-main-12-08-2026-b38c6650-cfg"
         }
       ],
       "windowsVersions": []
