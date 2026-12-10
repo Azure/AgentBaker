@@ -17,6 +17,7 @@ configureUbuntuBuildSnapshot() {
     22.04|24.04|26.04) ;;
     *) return 0 ;;
   esac
+  # shellcheck disable=SC3010
   if [[ ! "$timestamp" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
     echo "Invalid Ubuntu build snapshot timestamp: $timestamp" >&2
     return 1
