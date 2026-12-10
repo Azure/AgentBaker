@@ -234,7 +234,7 @@ Describe 'localdns_exporter.sh restart metrics'
         The output should include 'localdns_service_restarts_total{reason="exit-code"} 0'
         The output should include 'localdns_service_restarts_total{reason="watchdog"} 0'
         The output should include 'localdns_service_restarts_total{reason="timeout"} 0'
-        The output should include 'localdns_service_restarts_total{reason="oom-kill"} 0'
+        The output should not include 'reason="oom-kill"'
         The output should not include 'reason="signal"'
         # The other metrics are still served.
         The output should include "localdns_service_status"

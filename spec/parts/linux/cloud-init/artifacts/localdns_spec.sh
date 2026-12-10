@@ -2599,11 +2599,11 @@ EOF
                 The status should be success
                 The contents of file "$RESTARTS_PROM" should include '# HELP localdns_service_restarts_total Unexpected stops'
                 The contents of file "$RESTARTS_PROM" should include '# TYPE localdns_service_restarts_total counter'
-                The lines of contents of file "$RESTARTS_PROM" should equal 6
+                The lines of contents of file "$RESTARTS_PROM" should equal 5
                 The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="exit-code"} 0'
                 The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="watchdog"} 0'
                 The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="timeout"} 0'
-                The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="oom-kill"} 0'
+                The contents of file "$RESTARTS_PROM" should not include 'reason="oom-kill"'
                 The contents of file "$RESTARTS_PROM" should not include 'reason="signal"'
                 The contents of file "$RESTARTS_PROM" should not include 'reason="other"'
                 Assert file_mode_is "$RESTARTS_PROM" "644"

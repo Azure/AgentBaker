@@ -423,8 +423,8 @@ echo ""
 #
 # localdns.sh counts unexpected unit stops (SERVICE_RESULT != success) in ExecStopPost
 # and writes /run/localdns/restarts.prom. Before the first stop the file does not exist and
-# the exporter serves its fallback. Either way exit-code, watchdog, timeout and oom-kill are
-# always served; other reasons appear on their first stop.
+# the exporter serves its fallback. Either way exit-code, watchdog and timeout are always
+# served; other reasons appear on their first stop.
 #
 # This checks the format only, not the values. A fresh node can already show a stop: the
 # first localdns start during provisioning sometimes fails (exit-code) because
@@ -468,7 +468,7 @@ else
         fi
     done <<< "$RESTART_LINES"
     # The always-served reasons must be present.
-    for reason in exit-code watchdog timeout oom-kill; do
+    for reason in exit-code watchdog timeout; do
         if ! grep -q "^localdns_service_restarts_total{reason=\"${reason}\"} " <<< "$RESTART_LINES"; then
             echo "   ❌ ERROR: Missing localdns_service_restarts_total{reason=\"${reason}\"}"
             print_restart_diagnostics
@@ -476,10 +476,10 @@ else
         fi
     done
     if grep -qv ' 0$' <<< "$RESTART_LINES"; then
-        echo "   ⚠️  WARNING: localdns.service already stopped unexpectedly on this fresh node:"
+        echo "   ⚠️  WARNING: localdns.service already stopped unexpectedly since boot:"
         grep -v ' 0$' <<< "$RESTART_LINES" | sed 's/^/     /'
         echo "   Stop events from the journal:"
-        journalctl -u localdns.service --no-pager 2>/dev/null |
+        journalctl -b -u localdns.service --no-pager 2>/dev/null |
             grep -E 'Main process exited|Failed with result|No Upstream VNET DNS servers' | tail -n 10 | sed 's/^/     /' || true
     fi
     echo "   ✓ localdns_service_restarts_total is well-formed"

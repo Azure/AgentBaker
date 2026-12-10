@@ -21,7 +21,7 @@ restart_counter_supported() {
 }
 
 # Prints localdns_service_restarts_total{reason="$1"} as served by the exporter.
-# Only exit-code, watchdog, timeout and oom-kill start at 0; the other reasons appear on their
+# Only exit-code, watchdog and timeout start at 0; the other reasons appear on their
 # first stop, so a missing series reads as 0. Fails when the scrape fails or the metric is absent.
 restart_counter() {
     local listen metrics

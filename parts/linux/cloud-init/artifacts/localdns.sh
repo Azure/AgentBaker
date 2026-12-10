@@ -64,11 +64,12 @@ LOCALDNS_RUN_DIR="/run/localdns"
 LOCALDNS_RESTARTS_STATE_DIR="${LOCALDNS_RUN_DIR}/restarts"
 # Label values for localdns_service_restarts_total: the SERVICE_RESULT values that can reach
 # ExecStopPost, plus "other" for anything else. The zero-init ones come first.
-LOCALDNS_RESTART_REASONS="exit-code watchdog timeout oom-kill signal core-dump protocol resources other"
+LOCALDNS_RESTART_REASONS="exit-code watchdog timeout signal core-dump oom-kill protocol resources other"
 # Reasons always exported, at 0 until the first stop, so a first stop shows as an increase, not a
 # new series. Only the common ones, to keep the series count low across all nodes; the rest appear
 # on their first stop. localdns_exporter.sh serves the same list at 0 when restarts.prom is missing.
-LOCALDNS_RESTART_REASONS_ZERO_INIT="exit-code watchdog timeout oom-kill"
+# oom-kill is not in the list: systemd never reports it for this unit (see record_localdns_unit_failure).
+LOCALDNS_RESTART_REASONS_ZERO_INIT="exit-code watchdog timeout"
 # localdns_exporter.sh prints the same HELP text in its fallback. A ShellSpec test keeps the two in sync.
 LOCALDNS_RESTARTS_HELP="# HELP localdns_service_restarts_total Unexpected stops of localdns.service since boot (systemd result not success), by result. Each one is followed by an automatic restart, except the stop that hits the start limit."
 
@@ -1297,7 +1298,12 @@ read_localdns_restart_count() {
 #              in 10 min) sends WATCHDOG=trigger and then exits 216, so it can show as watchdog or exit-code.
 #   timeout    a stop took longer than TimeoutStopSec. This includes a requested stop or restart,
 #              so a planned stop can be counted here.
-#   signal / core-dump / oom-kill / protocol / resources  as named by systemd. Anything else is "other".
+#   signal / core-dump / protocol / resources  as named by systemd. Anything else is "other".
+#   oom-kill   counted if systemd reports it, but today it never does: Delegate= in
+#              localdns-delegate.conf makes OOMPolicy default to "continue", so systemd only logs an
+#              OOM kill and does not end the unit. An OOM shows up instead as: signal (the kernel
+#              killed localdns.sh), exit-code (CoreDNS killed during startup, localdns.sh exits 216),
+#              or most likely watchdog (CoreDNS killed while running).
 # start-limit-hit never shows here: a start refused by the start limit runs nothing, not even ExecStopPost.
 # Why not systemd's NRestarts: it goes back to 0 on every manual start/restart and on
 # 'systemctl reset-failed', so it is not monotonic. This counter resets only on reboot (/run).
