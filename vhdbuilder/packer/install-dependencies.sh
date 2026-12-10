@@ -1008,33 +1008,45 @@ cacheGPUContainerImageComponents() {
   # Record the Ubuntu x86_64 GPU driver images used by node provisioning so the
   # VHD vulnerability scan can match their upstream versions against NVIDIA advisories.
   if [ "$OS" = "$UBUNTU_OS_NAME" ] && [ "$(isARM64)" -ne 1 ]; then
-    NVIDIA_DRIVER_INVENTORY_PATH=/opt/azure/containers/nvidia-driver-inventory.cdx.json
+    NVIDIA_DRIVER_INVENTORY_PATH=/opt/azure/containers/nvidia-driver-inventory.spdx.json
     mkdir -p "$(dirname "$NVIDIA_DRIVER_INVENTORY_PATH")"
-    jq -n --slurpfile config "$COMPONENTS_FILEPATH" '
-      {
-        bomFormat: "CycloneDX",
-        specVersion: "1.6",
-        version: 1,
-        components: [
-          $config[0].GPUContainerImages[]
-          | select(.downloadURL | test("^mcr\\.microsoft\\.com/aks/aks-gpu-(cuda-lts|cuda|grid-v20|grid):"))
-          | (.downloadURL | capture("^mcr\\.microsoft\\.com/aks/aks-gpu-(?<driver_type>[^:]+):")) as $image
-          | (.downloadURL | sub(":.*$"; "")) as $image_name
-          | (.gpuVersion.latestVersion | capture("^(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)")) as $driver_version
-          | {
-              type: "library",
-              "bom-ref": ($image_name + "@" + $driver_version.version),
-              name: "nvidia-driver",
-              version: $driver_version.version,
-              properties: [
-                {name: "aks:gpu-driver-type", value: $image.driver_type},
-                {name: "aks:gpu-driver-image", value: $image_name},
-                {name: "aks:gpu-driver-image-tag", value: .gpuVersion.latestVersion}
-              ]
-            }
-        ]
-      }' > "$NVIDIA_DRIVER_INVENTORY_PATH" || exit 1
-    jq -e '.components | length > 0' "$NVIDIA_DRIVER_INVENTORY_PATH" >/dev/null || {
+    jq -n --slurpfile config "$COMPONENTS_FILEPATH" \
+      --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      --arg namespace "https://github.com/Azure/AgentBaker/spdx/nvidia-driver-inventory/$(cat /proc/sys/kernel/random/uuid)" '
+      [
+        $config[0].GPUContainerImages[]
+        | select(.downloadURL | test("^mcr\\.microsoft\\.com/aks/aks-gpu-(cuda-lts|cuda|grid-v20|grid):"))
+        | (.downloadURL | capture("^mcr\\.microsoft\\.com/aks/(?<name>aks-gpu-(?<driver_type>[^:]+)):")) as $image
+        | (.downloadURL | sub(":.*$"; "")) as $image_name
+        | (.gpuVersion.latestVersion | capture("^(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)")) as $driver_version
+        | {
+            SPDXID: ("SPDXRef-nvidia-driver-" + $image.driver_type + "-" + $driver_version.version),
+            name: "nvidia-driver",
+            versionInfo: $driver_version.version,
+            supplier: "Organization: NVIDIA Corporation",
+            downloadLocation: "NOASSERTION",
+            filesAnalyzed: false,
+            externalRefs: [{
+              referenceCategory: "PACKAGE-MANAGER",
+              referenceType: "purl",
+              referenceLocator: ("pkg:oci/" + $image.name + "?repository_url=" + $image_name + "&tag=" + .gpuVersion.latestVersion)
+            }]
+          }
+      ] as $packages
+      | {
+          spdxVersion: "SPDX-2.3",
+          dataLicense: "CC0-1.0",
+          SPDXID: "SPDXRef-DOCUMENT",
+          name: "aks-nvidia-driver-inventory",
+          documentNamespace: $namespace,
+          creationInfo: {created: $created, creators: ["Tool: AgentBaker"]},
+          packages: $packages,
+          relationships: [
+            $packages[]
+            | {spdxElementId: "SPDXRef-DOCUMENT", relationshipType: "DESCRIBES", relatedSpdxElement: .SPDXID}
+          ]
+        }' > "$NVIDIA_DRIVER_INVENTORY_PATH" || exit 1
+    jq -e '.packages | length > 0' "$NVIDIA_DRIVER_INVENTORY_PATH" >/dev/null || {
       echo "Error: no supported NVIDIA driver images found in ${COMPONENTS_FILEPATH}"
       exit 1
     }

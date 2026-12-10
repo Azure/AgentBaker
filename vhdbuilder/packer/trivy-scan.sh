@@ -3,7 +3,7 @@ set -euxo pipefail
 
 TRIVY_REPORT_DIRNAME=/opt/azure/containers
 TRIVY_REPORT_ROOTFS_JSON_PATH=${TRIVY_REPORT_DIRNAME}/trivy-report-rootfs.json
-NVIDIA_DRIVER_INVENTORY_PATH=${TRIVY_REPORT_DIRNAME}/nvidia-driver-inventory.cdx.json
+NVIDIA_DRIVER_INVENTORY_PATH=${TRIVY_REPORT_DIRNAME}/nvidia-driver-inventory.spdx.json
 TRIVY_REPORT_IMAGE_TABLE_PATH=${TRIVY_REPORT_DIRNAME}/trivy-report-images-table.txt
 CVE_DIFF_QUERY_OUTPUT_PATH=${TRIVY_REPORT_DIRNAME}/cve-diff.txt
 CVE_LIST_QUERY_OUTPUT_PATH=${TRIVY_REPORT_DIRNAME}/cve-list.txt
