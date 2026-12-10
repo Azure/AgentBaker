@@ -79,6 +79,27 @@ func TestGetKubeletConfigFileFromFlags(t *testing.T) {
 	}
 }
 
+func TestGetKubeletConfigFileContentIncludesReadOnlyPort(t *testing.T) {
+	tests := []struct {
+		name  string
+		flags map[string]string
+		want  int32
+	}{
+		{name: "disabled", flags: map[string]string{"--read-only-port": "0"}},
+		{name: "default disabled", flags: map[string]string{}},
+		{name: "nonzero preserved", flags: map[string]string{"--read-only-port": "10255"}, want: 10255},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			content := GetKubeletConfigFileContent(tt.flags, nil)
+			var config map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal([]byte(content), &config))
+			require.Contains(t, config, "readOnlyPort")
+			require.JSONEq(t, fmt.Sprint(tt.want), string(config["readOnlyPort"]))
+		})
+	}
+}
+
 func TestGetKubeletConfigFileContentDoesNotActivateFlagMigration(t *testing.T) {
 	flags := map[string]string{
 		"--max-pods":                   "110",

@@ -808,8 +808,15 @@ func marshalToJSON(v any) ([]byte, error) {
 			return nil, err
 		}
 
-		var rawMessage json.RawMessage = data
-		jsonByte, err := json.MarshalIndent(rawMessage, "", "    ")
+		var content map[string]json.RawMessage
+		if err = json.Unmarshal(data, &content); err != nil {
+			return nil, err
+		}
+		// Keep the disabled port explicit without emitting unrelated protobuf defaults.
+		if v != nil && v.GetReadOnlyPort() == 0 {
+			content["readOnlyPort"] = json.RawMessage("0")
+		}
+		jsonByte, err := json.MarshalIndent(content, "", "    ")
 		if err != nil {
 			log.Printf("error marshalling kubelet config file content: %v", err)
 			return nil, err

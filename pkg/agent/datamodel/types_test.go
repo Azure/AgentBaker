@@ -3712,8 +3712,9 @@ func TestAKSKubeletConfigurationFieldsRoundTrip(t *testing.T) {
 		want   string
 	}{
 		{
-			name: "omitted fields",
+			name: "omitted fields default to disabled read-only port",
 			want: `{
+				"readOnlyPort": 0,
 				"authentication": {"x509": {}, "webhook": {}, "anonymous": {}},
 				"authorization": {"webhook": {}}
 			}`,
@@ -3725,6 +3726,7 @@ func TestAKSKubeletConfigurationFieldsRoundTrip(t *testing.T) {
 				RuntimeRequestTimeout: "0s",
 			},
 			want: `{
+				"readOnlyPort": 0,
 				"authentication": {"x509": {}, "webhook": {}, "anonymous": {}},
 				"authorization": {"webhook": {}},
 				"enableServer": false,
@@ -3747,6 +3749,7 @@ func TestAKSKubeletConfigurationFieldsRoundTrip(t *testing.T) {
 				HairpinMode: "promiscuous-bridge",
 			},
 			want: `{
+				"readOnlyPort": 0,
 				"authentication": {"x509": {}, "webhook": {}, "anonymous": {}},
 				"authorization": {"webhook": {}},
 				"enableServer": true,
@@ -3769,6 +3772,7 @@ func TestAKSKubeletConfigurationFieldsRoundTrip(t *testing.T) {
 				ContainerRuntimeEndpoint: "npipe:////./pipe/containerd-containerd",
 			},
 			want: `{
+				"readOnlyPort": 0,
 				"authentication": {"x509": {}, "webhook": {}, "anonymous": {}},
 				"authorization": {"webhook": {}},
 				"volumePluginDir": "C:\\k\\volumeplugins",
@@ -3789,7 +3793,7 @@ func TestAKSKubeletConfigurationFieldsRoundTrip(t *testing.T) {
 	}
 }
 
-func TestAKSKubeletConfigurationLegacyOutputUnchanged(t *testing.T) {
+func TestAKSKubeletConfigurationOutputIncludesReadOnlyPort(t *testing.T) {
 	config := AKSKubeletConfiguration{
 		Kind:           "KubeletConfiguration",
 		APIVersion:     "kubelet.config.k8s.io/v1beta1",
@@ -3801,6 +3805,7 @@ func TestAKSKubeletConfigurationLegacyOutputUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	//nolint:testifylint // byte-exact legacy output
 	require.Equal(t, `{"kind":"KubeletConfiguration","apiVersion":"kubelet.config.k8s.io/v1beta1","address":"0.0.0.0",`+
+		`"readOnlyPort":0,`+
 		`"authentication":{"x509":{},"webhook":{},"anonymous":{}},`+
 		`"authorization":{"webhook":{}},"eventRecordQPS":0,"cpuCFSQuota":false}`, string(content))
 

@@ -2069,7 +2069,7 @@ type AKSKubeletConfiguration struct {
 	it may disrupt components that interact with the Kubelet server.
 	Default: 0 (disabled)
 	+optional. */
-	ReadOnlyPort int32 `json:"readOnlyPort,omitempty"`
+	ReadOnlyPort int32 `json:"readOnlyPort"`
 	/* tlsCertFile is the file containing x509 Certificate for HTTPS. (CA cert,
 	if any, concatenated after server cert). If tlsCertFile and
 	tlsPrivateKeyFile are not provided, a self-signed certificate

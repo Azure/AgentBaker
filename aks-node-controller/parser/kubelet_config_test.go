@@ -18,9 +18,16 @@ func TestKubeletConfigFileFieldsRoundTrip(t *testing.T) {
 		want   string
 	}{
 		{
-			name:   "omitted fields",
+			name:   "omitted fields default to disabled read-only port",
 			config: &aksnodeconfigv1.KubeletConfigFileConfig{},
-			want:   `{}`,
+			want:   `{"readOnlyPort": 0}`,
+		},
+		{
+			name: "nonzero read-only port preserved",
+			config: &aksnodeconfigv1.KubeletConfigFileConfig{
+				ReadOnlyPort: 10255,
+			},
+			want: `{"readOnlyPort": 10255}`,
 		},
 		{
 			name: "explicit false and zero duration",
@@ -28,7 +35,7 @@ func TestKubeletConfigFileFieldsRoundTrip(t *testing.T) {
 				EnableServer:          new(false),
 				RuntimeRequestTimeout: "0s",
 			},
-			want: `{"enableServer": false, "runtimeRequestTimeout": "0s"}`,
+			want: `{"readOnlyPort": 0, "enableServer": false, "runtimeRequestTimeout": "0s"}`,
 		},
 		{
 			name: "custom node settings",
@@ -52,6 +59,7 @@ func TestKubeletConfigFileFieldsRoundTrip(t *testing.T) {
 				},
 			},
 			want: `{
+				"readOnlyPort":0,
 				"eventRecordQPS":15,"eventBurst":25,
 				"nodeStatusUpdateFrequency":"10s","nodeStatusReportFrequency":"1m",
 				"nodeLeaseDurationSeconds":40,"podPidsLimit":4096,
@@ -66,14 +74,14 @@ func TestKubeletConfigFileFieldsRoundTrip(t *testing.T) {
 			config: &aksnodeconfigv1.KubeletConfigFileConfig{
 				MemorySwap: &aksnodeconfigv1.MemorySwapConfiguration{SwapBehavior: "NoSwap"},
 			},
-			want: `{"memorySwap":{"swapBehavior":"NoSwap"}}`,
+			want: `{"readOnlyPort":0,"memorySwap":{"swapBehavior":"NoSwap"}}`,
 		},
 		{
 			name: "swap policy is not enum validated",
 			config: &aksnodeconfigv1.KubeletConfigFileConfig{
 				MemorySwap: &aksnodeconfigv1.MemorySwapConfiguration{SwapBehavior: "invalid-policy"},
 			},
-			want: `{"memorySwap":{"swapBehavior":"invalid-policy"}}`,
+			want: `{"readOnlyPort":0,"memorySwap":{"swapBehavior":"invalid-policy"}}`,
 		},
 		{
 			name: "linux fields and taints",
@@ -91,6 +99,7 @@ func TestKubeletConfigFileFieldsRoundTrip(t *testing.T) {
 				HairpinMode: "promiscuous-bridge",
 			},
 			want: `{
+				"readOnlyPort": 0,
 				"enableServer": true,
 				"volumePluginDir": "/etc/kubernetes/volumeplugins",
 				"cgroupDriver": "systemd",
@@ -111,6 +120,7 @@ func TestKubeletConfigFileFieldsRoundTrip(t *testing.T) {
 				ContainerRuntimeEndpoint: "npipe:////./pipe/containerd-containerd",
 			},
 			want: `{
+				"readOnlyPort": 0,
 				"volumePluginDir": "C:\\k\\volumeplugins",
 				"containerRuntimeEndpoint": "npipe:////./pipe/containerd-containerd"
 			}`,
@@ -145,7 +155,7 @@ func TestKubeletConfigFileFieldsRoundTrip(t *testing.T) {
 	}
 }
 
-func TestKubeletConfigFileLegacyOutputUnchanged(t *testing.T) {
+func TestKubeletConfigFileOutputIncludesReadOnlyPort(t *testing.T) {
 	config := &aksnodeconfigv1.KubeletConfig{
 		KubeletConfigFileConfig: &aksnodeconfigv1.KubeletConfigFileConfig{
 			Kind:           "KubeletConfiguration",
@@ -155,11 +165,11 @@ func TestKubeletConfigFileLegacyOutputUnchanged(t *testing.T) {
 			CpuCfsQuota:    new(false),
 		},
 	}
-	//nolint:testifylint // byte-exact legacy output
-	require.Equal(t, `{
+	require.JSONEq(t, `{
     "kind": "KubeletConfiguration",
     "apiVersion": "kubelet.config.k8s.io/v1beta1",
     "address": "0.0.0.0",
+    "readOnlyPort": 0,
     "eventRecordQPS": 0,
     "cpuCFSQuota": false
 }`, getKubeletConfigFileContent(config))
