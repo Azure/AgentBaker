@@ -6,6 +6,7 @@ import (
 
 	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
 
+	"github.com/Azure/agentbaker/e2e/components"
 	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
@@ -247,38 +248,52 @@ var fullInstallCSEThresholdsAzureLinuxV3 = CSETimingThresholds{
 	},
 }
 
+// cachedKubeletNBCMutator sets a kubelet version that the VHD caches, so CSE installs the cached debs instead
+// of downloading them from PMC. A hardcoded version leaves the VHD cache after Renovate bumps it.
+func cachedKubeletNBCMutator(ubuntuRelease string) func(context.Context, *Cluster, *datamodel.NodeBootstrappingConfiguration) error {
+	return func(_ context.Context, _ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
+		version, err := components.GetCachedUbuntuKubeletVersion(ubuntuRelease)
+		if err != nil {
+			return err
+		}
+		nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion = version
+		nbc.AgentPoolProfile.KubernetesConfig.CustomKubeBinaryURL = ""
+		return nil
+	}
+}
+
+func cachedKubeletAKSNodeConfigMutator(ubuntuRelease string) func(context.Context, *Cluster, *aksnodeconfigv1.Configuration) error {
+	return func(_ context.Context, _ *Cluster, cfg *aksnodeconfigv1.Configuration) error {
+		version, err := components.GetCachedUbuntuKubeletVersion(ubuntuRelease)
+		if err != nil {
+			return err
+		}
+		cfg.KubernetesVersion = version
+		cfg.KubeBinaryConfig.KubeBinaryUrl = ""
+		return nil
+	}
+}
+
 var _ = Register(&Scenario{
 	Name: "Ubuntu2204_PreinstalledBinaries_PMCInstall",
 	Description: "Validates CSE timing on the golden image (cached) path where binaries are pre-installed on VHD. " +
-		"Forces the PMC deb package install path (installKubeletKubectlFromPkg → installDebPackageFromFile) " +
-		"by clearing CustomKubeBinaryURL and setting ShouldEnforceKubePMCInstall with k8s 1.34. " +
+		"Forces the PMC deb package install path (installKubeletKubectlFromPkg → extractDebBinaryFromFile) " +
+		"by clearing CustomKubeBinaryURL and setting ShouldEnforceKubePMCInstall with a VHD-cached kubelet version. " +
 		"This catches regressions like apt lock contention when task ordering changes.",
 	Config: Config{
-		Cluster:                  ClusterKubenet,
-		VHD:                      config.VHDUbuntu2204Gen2Containerd,
-		EagerCSETimingExtraction: true,
-		SkipDefaultValidation:    true,
-		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
-			// The default 1.30 only has tarballs, not .deb files, so it would never
-			// exercise the installDebPackageFromFile code path.
-			nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion = "1.34.8"
-			nbc.AgentPoolProfile.KubernetesConfig.CustomKubeProxyImage = "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.7-2"
-			// Clear CustomKubeBinaryURL to prevent the URL-based install path.
-			// In production, many nodes use the PMC deb package path, not the URL path.
-			nbc.AgentPoolProfile.KubernetesConfig.CustomKubeBinaryURL = ""
-		},
-		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
-			cfg.KubernetesVersion = "1.34.8"
-			cfg.KubeProxyUrl = "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.7-2"
-			cfg.KubeBinaryConfig.KubeBinaryUrl = ""
-		},
+		Cluster:                         ClusterKubenet,
+		VHD:                             config.VHDUbuntu2204Gen2Containerd,
+		EagerCSETimingExtraction:        true,
+		SkipDefaultValidation:           true,
+		BootstrapConfigMutatorWithError: cachedKubeletNBCMutator("r2204"),
+		AKSNodeConfigMutatorWithError:   cachedKubeletAKSNodeConfigMutator("r2204"),
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			if vmss.Tags == nil {
 				vmss.Tags = map[string]*string{}
 			}
 			// Force the PMC deb package install path even on the E2E cluster.
 			// Without this, the CSE would fall back to the URL path which doesn't exercise
-			// installDebPackageFromFile (the function that caused the regression).
+			// installKubeletKubectlFromPkg.
 			vmss.Tags["ShouldEnforceKubePMCInstall"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
@@ -317,20 +332,12 @@ var _ = Register(&Scenario{
 	Description: "Validates CSE timing on the golden image (cached) path for Ubuntu 24.04. " +
 		"Forces the PMC deb package install path by clearing CustomKubeBinaryURL and setting ShouldEnforceKubePMCInstall.",
 	Config: Config{
-		Cluster:                  ClusterKubenet,
-		VHD:                      config.VHDUbuntu2404Gen2Containerd,
-		EagerCSETimingExtraction: true,
-		SkipDefaultValidation:    true,
-		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
-			nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion = "1.34.8"
-			nbc.AgentPoolProfile.KubernetesConfig.CustomKubeProxyImage = "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.7-2"
-			nbc.AgentPoolProfile.KubernetesConfig.CustomKubeBinaryURL = ""
-		},
-		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
-			cfg.KubernetesVersion = "1.34.8"
-			cfg.KubeProxyUrl = "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.7-2"
-			cfg.KubeBinaryConfig.KubeBinaryUrl = ""
-		},
+		Cluster:                         ClusterKubenet,
+		VHD:                             config.VHDUbuntu2404Gen2Containerd,
+		EagerCSETimingExtraction:        true,
+		SkipDefaultValidation:           true,
+		BootstrapConfigMutatorWithError: cachedKubeletNBCMutator("r2404"),
+		AKSNodeConfigMutatorWithError:   cachedKubeletAKSNodeConfigMutator("r2404"),
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			if vmss.Tags == nil {
 				vmss.Tags = map[string]*string{}
@@ -373,20 +380,12 @@ var _ = Register(&Scenario{
 	Description: "Validates CSE timing on the golden image (cached) path for Ubuntu 26.04 minimal. " +
 		"Forces the PMC deb package install path by clearing CustomKubeBinaryURL and setting ShouldEnforceKubePMCInstall.",
 	Config: Config{
-		Cluster:                  ClusterLatestKubernetesVersionKubenet,
-		VHD:                      config.VHDUbuntu2604MinimalGen2Containerd,
-		EagerCSETimingExtraction: true,
-		SkipDefaultValidation:    true,
-		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
-			nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion = "1.36.1"
-			nbc.AgentPoolProfile.KubernetesConfig.CustomKubeProxyImage = "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.36.1-4"
-			nbc.AgentPoolProfile.KubernetesConfig.CustomKubeBinaryURL = ""
-		},
-		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
-			cfg.KubernetesVersion = "1.36.1"
-			cfg.KubeProxyUrl = "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.36.1-4"
-			cfg.KubeBinaryConfig.KubeBinaryUrl = ""
-		},
+		Cluster:                         ClusterLatestKubernetesVersionKubenet,
+		VHD:                             config.VHDUbuntu2604MinimalGen2Containerd,
+		EagerCSETimingExtraction:        true,
+		SkipDefaultValidation:           true,
+		BootstrapConfigMutatorWithError: cachedKubeletNBCMutator("r2604"),
+		AKSNodeConfigMutatorWithError:   cachedKubeletAKSNodeConfigMutator("r2604"),
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			if vmss.Tags == nil {
 				vmss.Tags = map[string]*string{}
