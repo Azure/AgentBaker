@@ -301,12 +301,9 @@ ensureGPUDrivers() {
 # Install AMD AMA core SW package for MA35D (Supernova GPU SKU)
 dnf_install_amd_ama_core_package() {
     ver=$1; retries=$2; wait_sleep=$3; timeout=$4; shift && shift && shift && shift
-    # Currently version 1.5.0 is supported.  Add more versions as they become available.
-    if [ "$ver" = "1.5.0" ]; then
-        AMD_AMA_CORE_PACKAGE="https://download.microsoft.com/download/f030c57a-a582-4bcc-9c7c-593c9a486814/amd-ama-core_1.5.0-20260424092403.x86_64.rpm"
-    else
-        return 1
-    fi
+    # https://download.microsoft.com/download/4015878b-0225-4154-bc78-3d239c01448a supports version 1.5.0 and above.
+    # Future versions can be added to the same release as they become available.
+    AMD_AMA_CORE_PACKAGE="https://download.microsoft.com/download/4015878b-0225-4154-bc78-3d239c01448a/amd-ama-core_$ver.x86_64.rpm"
     for i in $(seq 1 $retries); do
         # RPM_FRONTEND env variable needed to disable license agreement prompt
         RPM_FRONTEND=noninteractive dnf install -y $AMD_AMA_CORE_PACKAGE && break || \
@@ -366,7 +363,8 @@ setupAmdAma() {
           echo "Unable to install Azure Linux packages required for AMD AMA core package, exiting..."
           exit $ERR_AMDAMA_INSTALL_FAIL
         fi
-        TMP="${AMD_AMA_DRIVER_PACKAGE#amd-ama-driver-*:}"; AMD_AMA_DRIVER_VERSION="${TMP%%_*}"
+        # Azure Linux mangles the filenames, so convert back to original version/build format
+        TMP="${AMD_AMA_DRIVER_PACKAGE#amd-ama-driver-*:}"; TMP2="${TMP%%-*}"; AMD_AMA_DRIVER_VERSION="${TMP2//_/-}"
         if ! dnf_install_amd_ama_core_package $AMD_AMA_DRIVER_VERSION 30 1 600; then
           echo "Unable to install AMD AMA core package, exiting..."
           exit $ERR_AMDAMA_INSTALL_FAIL
