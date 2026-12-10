@@ -64,9 +64,10 @@ func TestCloudRefreshScheduleReplacesLegacyCron(t *testing.T) {
 func TestCloudRefreshScheduleCrontabErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name, stderr string
+		wantWrites   int
 	}{
-		{"no existing crontab", "no crontab for root"},
-		{"permission denied", "permission denied"},
+		{"no existing crontab", "no crontab for root", 1},
+		{"permission denied", "permission denied", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newTestCloudInitializer(t, cloudTestUbuntu)
@@ -81,7 +82,7 @@ func TestCloudRefreshScheduleCrontabErrors(t *testing.T) {
 			}
 			err := c.installRefreshSchedule(t.Context(), cloudPlatform{ID: config.OSReleaseIDUbuntu}, "westus2")
 			require.NoError(t, err)
-			require.Equal(t, 1, writes)
+			require.Equal(t, tc.wantWrites, writes)
 		})
 	}
 }
