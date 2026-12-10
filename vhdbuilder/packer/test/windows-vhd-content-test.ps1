@@ -721,6 +721,17 @@ function Test-AksNodeControllerOnVHD {
     }
     Write-OutputWithTimestamp "aks-node-controller version '$ancVersion' is valid"
 
+    $signature = Get-AuthenticodeSignature -FilePath $ancBinary
+    if ($signature.Status -ne "Valid") {
+        if ($signature.Status -eq "NotSigned" -and $SkipSignatureCheckForBinaries["$global:aksToolsDir\"] -contains "aks-node-controller.exe") {
+            Write-OutputWithTimestamp "aks-node-controller.exe is in the ignore list. Ignoring signature validation failure"
+        }
+        else {
+            Write-ErrorWithTimestamp "aks-node-controller binary $ancBinary is not signed (status: $($signature.Status))"
+            exit 1
+        }
+    }
+
     # ANC will run as SYSTEM, so non-admin users must not be able to replace it.
     $writeRights = [System.Security.AccessControl.FileSystemRights]'Write, Delete, ChangePermissions, TakeOwnership'
     $nonAdminSids = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545') # Everyone, Authenticated Users, BUILTIN\Users
