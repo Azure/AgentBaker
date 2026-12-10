@@ -45,6 +45,15 @@ func newTestCloudInitializer(t *testing.T, release string) *cloudInitializer {
 	return c
 }
 
+// cloudEventTasks returns the emitted guest agent task names without the EventLogger prefix.
+func cloudEventTasks(c *cloudInitializer) []string {
+	var tasks []string
+	for _, event := range c.eventLogger.Events() {
+		tasks = append(tasks, strings.TrimPrefix(event.TaskName, "AKS.AKSNodeController."))
+	}
+	return tasks
+}
+
 func cloudTestCertificate(t *testing.T) []byte {
 	t.Helper()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
