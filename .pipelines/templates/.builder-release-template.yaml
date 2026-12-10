@@ -46,15 +46,26 @@ steps:
         artifactName: agentbaker-sources-${{ parameters.artifactName }}
         targetPath: $(Build.ArtifactStagingDirectory)/agentbaker-sources.tar.gz
 
-  - task: UniversalPackages@0
+  - task: AzureCLI@2
     displayName: Download CIS scanner
-    condition: False # TODO: re-enable once MSI-based package feed pulls are enabled
     inputs:
-      command: download
-      vstsFeed: AzCoreLinux-Compliance
-      vstsFeedPackage: cisassessor
-      vstsPackageVersion: '0.0.249'
-      downloadDirectory: vhdbuilder/
+      azureSubscription: $(MSFT_ADO_SERVICE_CONNECTION)
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -euo pipefail
+        ado_token=$(az account get-access-token \
+          --resource 499b84ac-1321-427f-aa17-267ca6975798 \
+          --query accessToken --output tsv)
+        test -n "$ado_token"
+        export AZURE_DEVOPS_EXT_PAT="$ado_token"
+        az artifacts universal download \
+          --organization https://dev.azure.com/msazure \
+          --scope organization \
+          --feed AzCoreLinux-Compliance \
+          --name cisassessor \
+          --version 0.0.358 \
+          --path "$(Build.SourcesDirectory)/vhdbuilder"
 
   - task: DownloadPipelineArtifact@2
     condition: and(or(eq(variables.OS_SKU, 'CBLMariner'), eq(variables.OS_SKU, 'AzureLinux')), eq(variables.IMG_OFFER, 'cbl-mariner'))
@@ -389,7 +400,6 @@ steps:
       PACKER_VNET_RESOURCE_GROUP_NAME: $(PACKER_VNET_RESOURCE_GROUP_NAME)
       PACKER_VNET_NAME: $(PACKER_VNET_NAME)
       SKIP_SCANNING: $(SKIP_SCANNING)
-      SKIP_CIS: "true" # TODO - re-enable once we can use MSI-based package feed pulls for cisassesor
       DRY_RUN: $(DRY_RUN)
 
   - task: AzureCLI@2
