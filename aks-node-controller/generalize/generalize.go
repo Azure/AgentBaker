@@ -33,6 +33,8 @@ var nodeStatePaths = []string{
 	"/opt/azure/containers/boothook.sh",
 	"/opt/bin/boothook.sh",
 	config.Linux().ProvisionJSONFilePath,
+	// A clone without enabled features writes no file, so a captured copy would apply to it.
+	nodeconfigutils.EnabledFeaturesFilePath,
 }
 
 // buildArtifactPaths are VHD build leftovers. A provisioned node does not create them again,
