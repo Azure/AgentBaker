@@ -955,9 +955,9 @@ logs_to_events() {
     fi
 }
 
-# Immutable linux/amd64 config blob of mcr.microsoft.com/oss/kubernetes/pause:3.6. MCR answers a
+# Immutable linux/amd64 config blob path of oss/kubernetes/pause:3.6 on MCR. MCR answers a
 # blob GET with a redirect to the regional data endpoint that serves image layers to this node.
-MCR_DATA_DISCOVERY_URL="https://mcr.microsoft.com/v2/oss/kubernetes/pause/blobs/sha256:7b178dc69474dd40a6471673c620079746e086c341b373fa723c09e043a5b911"
+MCR_DATA_DISCOVERY_PATH="/v2/oss/kubernetes/pause/blobs/sha256:7b178dc69474dd40a6471673c620079746e086c341b373fa723c09e043a5b911"
 
 # Requests $2 and prints nothing when it is reachable, or "$1: curl exit <rc>" when it is not.
 # Further arguments go to curl. Any HTTP response counts as reachable: this detects network
@@ -972,18 +972,18 @@ probeEgressEndpoint() {
     fi
 }
 
-# Probes the regional *.data.mcr.microsoft.com endpoint this node is redirected to. Only the host
-# is kept, because the redirect carries a signed URL that must not reach telemetry. Writes the
-# discovered URL to $1 when probed, or a discovery-incomplete reason to $2 when no valid regional
-# redirect is returned. Provisioning scripts that source these helpers can run under set -x
+# Probes the regional *.data.<mcr_base> endpoint this node is redirected to. Only the host is kept,
+# because the redirect carries a signed URL that must not reach telemetry. $1 is the MCR host;
+# writes the discovered URL to $2 when probed, or a discovery-incomplete reason to $3 when no valid
+# regional redirect is returned. Provisioning scripts that source these helpers can run under set -x
 # (cse_main.sh does), and traced assignments would write the signed redirect to stderr. The capture
 # runs in a subshell with xtrace off and returns only the sanitized host or status.
 probeMcrDataEndpoint() {
-    local checked_file=$1 incomplete_file=$2 result status detail
+    local mcr_base=$1 checked_file=$2 incomplete_file=$3 result status detail
     result=$(
         set +x
         local meta="" rc=0 http_code="" redirect_url="" host="" label=""
-        meta=$(curl -sS -m 5 -o /dev/null -w '%{http_code}|%{redirect_url}' "$MCR_DATA_DISCOVERY_URL" 2>/dev/null) || rc=$?
+        meta=$(curl -sS -m 5 -o /dev/null -w '%{http_code}|%{redirect_url}' "https://${mcr_base}${MCR_DATA_DISCOVERY_PATH}" 2>/dev/null) || rc=$?
         if [ "$rc" -ne 0 ]; then
             printf 'incomplete|curl exit %d\n' "$rc"
             exit 0
@@ -1003,7 +1003,7 @@ probeMcrDataEndpoint() {
         fi
         host=${host%%[/?#]*}
         host=${host,,}
-        label=${host%.data.mcr.microsoft.com}
+        label=${host%".data.${mcr_base}"}
         if [ "$label" = "$host" ]; then
             printf 'incomplete|unexpected redirect host\n'
             exit 0
@@ -1020,7 +1020,7 @@ probeMcrDataEndpoint() {
         printf 'https://%s\n' "$detail" > "$checked_file"
         probeEgressEndpoint "https://${detail}" "https://${detail}"
     else
-        printf 'https://*.data.mcr.microsoft.com: %s\n' "${detail:-discovery failed}" > "$incomplete_file"
+        printf 'https://*.data.%s: %s\n' "$mcr_base" "${detail:-discovery failed}" > "$incomplete_file"
     fi
 }
 
@@ -1074,23 +1074,35 @@ probeMcrCdnAlias() {
 # boots behind a firewall leaves a record in its provisioning telemetry. It records the result as
 # an event and always succeeds: the outbound check remains the only egress gate on provisioning.
 # Probes run in parallel with a single attempt each to keep provisioning time flat.
-# $1 is IMDS compute.azEnvironment. cse_start.sh passes it in because it calls this after deleting
-# the IMDS cache. An unknown or empty cloud records a skipped check.
+# $1 is the Azure cloud environment name resolved by cse_start.sh from IMDS compute.azEnvironment
+# or the configured fallback (TARGET_ENVIRONMENT / sovereign LOCATION). An unknown or empty cloud
+# records a skipped check.
 checkEgressEndpoints() {
-    local az_environment start_time results_dir i blocked checked incomplete level event_file eventsFileName
+    local az_environment start_time results_dir i blocked checked incomplete level event_file eventsFileName mcr_base probe_mcr_data=false
     local -a urls pids=()
     start_time=$(date +"%F %T.%3N")
     az_environment=${1:-}
     az_environment=${az_environment^^}
+    mcr_base="${MCR_REPOSITORY_BASE:-}"
+    mcr_base="${mcr_base%/}"
+    mcr_base="${mcr_base,,}"
     case "$az_environment" in
         AZURECLOUD | AZUREPUBLICCLOUD)
-            urls=(https://mcr-0001.mcr-msedge.net https://mcr.microsoft.com https://login.microsoftonline.com https://management.azure.com https://packages.microsoft.com https://acs-mirror.azureedge.net/acs-mirror/healthz https://packages.aks.azure.com/acs-mirror/healthz) ;;
+            mcr_base="${mcr_base:-mcr.microsoft.com}"
+            [ "$mcr_base" != "mcr.microsoft.com" ] || urls=(https://mcr-0001.mcr-msedge.net)
+            urls+=("https://${mcr_base}" https://login.microsoftonline.com https://management.azure.com https://packages.microsoft.com https://acs-mirror.azureedge.net/acs-mirror/healthz https://packages.aks.azure.com/acs-mirror/healthz)
+            probe_mcr_data=true ;;
         AZUREUSGOVERNMENT | AZUREUSGOVERNMENTCLOUD)
-            urls=(https://mcr.microsoft.com https://login.microsoftonline.us https://management.usgovcloudapi.net https://packages.microsoft.com https://acs-mirror.azureedge.net/acs-mirror/healthz https://packages.aks.azure.com/acs-mirror/healthz) ;;
+            mcr_base="${mcr_base:-mcr.microsoft.com}"
+            urls=("https://${mcr_base}" https://login.microsoftonline.us https://management.usgovcloudapi.net https://packages.microsoft.com https://acs-mirror.azureedge.net/acs-mirror/healthz https://packages.aks.azure.com/acs-mirror/healthz)
+            probe_mcr_data=true ;;
         AZURECHINACLOUD)
-            urls=(https://mcr.azure.cn https://mcr.azk8s.cn https://login.chinacloudapi.cn https://management.chinacloudapi.cn https://packages.microsoft.com https://mirror.azk8s.cn) ;;
+            mcr_base="${mcr_base:-mcr.azure.cn}"
+            urls=("https://${mcr_base}" https://mcr.azk8s.cn https://login.chinacloudapi.cn https://management.chinacloudapi.cn https://packages.microsoft.com https://mirror.azk8s.cn) ;;
         AZUREGERMANCLOUD)
-            urls=(https://mcr.microsoft.com https://login.microsoftonline.de https://management.microsoftazure.de https://packages.microsoft.com https://acs-mirror.azureedge.net/acs-mirror/healthz https://packages.aks.azure.com/acs-mirror/healthz) ;;
+            mcr_base="${mcr_base:-mcr.microsoft.com}"
+            urls=("https://${mcr_base}" https://login.microsoftonline.de https://management.microsoftazure.de https://packages.microsoft.com https://acs-mirror.azureedge.net/acs-mirror/healthz https://packages.aks.azure.com/acs-mirror/healthz)
+            probe_mcr_data=true ;;
         *)
             urls=() ;;
     esac
@@ -1106,9 +1118,10 @@ checkEgressEndpoints() {
         esac > "${results_dir}/blocked.${i}" &
         pids+=($!)
     done
-    case " ${urls[*]} " in
-        *" https://mcr.microsoft.com "*) probeMcrDataEndpoint "${results_dir}/checked.data" "${results_dir}/incomplete.data" > "${results_dir}/blocked.data" & pids+=($!) ;;
-    esac
+    if [ "$probe_mcr_data" = "true" ]; then
+        probeMcrDataEndpoint "$mcr_base" "${results_dir}/checked.data" "${results_dir}/incomplete.data" > "${results_dir}/blocked.data" &
+        pids+=($!)
+    fi
     # Wait only for these probes. A bare wait would also block on unrelated background jobs.
     [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
 

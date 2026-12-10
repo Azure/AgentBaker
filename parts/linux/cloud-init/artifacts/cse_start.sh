@@ -67,13 +67,23 @@ echo $JSON_STRING | tee /var/log/azure/aks/provision.json
 
 # The egress check below runs after this cache is deleted, so keep the cloud name it needs.
 # Custom clouds (such as akscustom running on public-cloud VMs) must use the configured cloud name
-# rather than IMDS, and a fresh run that exits before IMDS is cached falls back to TARGET_ENVIRONMENT.
+# rather than IMDS. When IMDS is missing or unreadable on a fresh run, preserve sovereign clouds from
+# LOCATION before falling back to TARGET_ENVIRONMENT, because GetCloudTargetEnv and aks-node-controller
+# default USNat/USSec (and Bleu/Delos/Singapore in the parser) to AzurePublicCloud.
 if [ "${IS_CUSTOM_CLOUD}" = "true" ]; then
     EGRESS_AZ_ENVIRONMENT="${TARGET_ENVIRONMENT}"
 else
     EGRESS_AZ_ENVIRONMENT=$(jq -r '.compute.azEnvironment // empty' /opt/azure/containers/imds_instance_metadata_cache.json 2>/dev/null)
     if [ -z "${EGRESS_AZ_ENVIRONMENT}" ]; then
-        EGRESS_AZ_ENVIRONMENT="${TARGET_ENVIRONMENT}"
+        EGRESS_LOCATION_NORMALIZED="${LOCATION//[[:space:]]/}"
+        case "${EGRESS_LOCATION_NORMALIZED,,}" in
+            usnat*) EGRESS_AZ_ENVIRONMENT="USNatCloud" ;;
+            ussec*) EGRESS_AZ_ENVIRONMENT="USSecCloud" ;;
+            bleu*) EGRESS_AZ_ENVIRONMENT="AzureBleuCloud" ;;
+            delos*) EGRESS_AZ_ENVIRONMENT="AzureGermanyCloud" ;;
+            singapore*) EGRESS_AZ_ENVIRONMENT="AzureSingaporeCloud" ;;
+            *) EGRESS_AZ_ENVIRONMENT="${TARGET_ENVIRONMENT}" ;;
+        esac
     fi
 fi
 

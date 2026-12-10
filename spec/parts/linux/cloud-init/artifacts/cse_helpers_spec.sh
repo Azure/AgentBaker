@@ -1115,6 +1115,15 @@ EOF
             jq -c '{level: .EventLevel, task: .TaskName, message: (.Message | fromjson)}' "${root}"/events/*.json
             rm -rf "${root}"
         }
+        # Runs the check with a specific MCR_REPOSITORY_BASE and prints the event plus discovery curl args.
+        run_check_with_mcr_base() {
+            local args_file out
+            args_file=$(mktemp)
+            out=$(MCR_REPOSITORY_BASE="$1" ALL_CURL_ARGS_FILE="$args_file" run_check "$2")
+            printf '%s\n' "$out"
+            grep 'v2/oss/kubernetes/pause' "$args_file" || true
+            rm -f "$args_file"
+        }
 
         It 'records an informational event when every public cloud endpoint is reachable'
             FAIL_HOSTS=""
@@ -1200,6 +1209,35 @@ EOF
             The output should include '"level":"Error"'
             The output should include '"https://mcr.azure.cn","https://mcr.azk8s.cn"'
             The output should include '"Blocked":["https://mcr.azure.cn: curl exit 28"]'
+        End
+
+        It 'strips a trailing slash from MCR_REPOSITORY_BASE for public MCR and data discovery'
+            FAIL_HOSTS=""
+            When call run_check_with_mcr_base "mcr.microsoft.com/" AzurePublicCloud
+            The status should be success
+            The output should include '"https://mcr-0001.mcr-msedge.net","https://mcr.microsoft.com"'
+            The output should include 'https://mcr.microsoft.com/v2/oss/kubernetes/pause/blobs/'
+            The output should not include 'https://mcr.microsoft.com//v2/'
+        End
+
+        It 'uses a custom MCR_REPOSITORY_BASE for registry and data discovery and skips the public CDN alias'
+            FAIL_HOSTS=""
+            MCR_DISCOVERY_REDIRECT="https://westus.data.mcr.custom.example/blob?sig=SECRET"
+            When call run_check_with_mcr_base "mcr.custom.example/" AzurePublicCloud
+            The status should be success
+            The output should include '"https://mcr.custom.example"'
+            The output should include '"https://westus.data.mcr.custom.example"'
+            The output should include 'https://mcr.custom.example/v2/oss/kubernetes/pause/blobs/'
+            The output should not include 'mcr-0001.mcr-msedge.net'
+            The output should not include 'SECRET'
+        End
+
+        It 'avoids duplicating mcr.azure.cn when MCR_REPOSITORY_BASE is set on Azure China cloud'
+            FAIL_HOSTS=""
+            When call run_check_with_mcr_base "mcr.azure.cn/" AzureChinaCloud
+            The status should be success
+            The output should include '"Checked":["https://mcr.azure.cn","https://mcr.azk8s.cn"'
+            The output should not include 'v2/oss/kubernetes/pause'
         End
 
         It 'records MCR data discovery as incomplete when a proxy rejects the blob request without a redirect'

@@ -64,7 +64,7 @@ printf "already_complete=%s\n" "${PROVISION_ALREADY_COMPLETE}"'
             awk '/^# The egress check below runs after this cache is deleted/{p=1} p{print} p && /^fi$/{exit}' "${CSE_START}" |
                 sed "s|/opt/azure/containers|${root}/opt/azure/containers|g"
         )
-        env -u IS_CUSTOM_CLOUD -u TARGET_ENVIRONMENT "$@" \
+        env -u IS_CUSTOM_CLOUD -u TARGET_ENVIRONMENT -u LOCATION "$@" \
             bash -c "${block}"'
 printf "cloud=%s\n" "${EGRESS_AZ_ENVIRONMENT}"'
         rm -rf "${root}"
@@ -146,6 +146,27 @@ wait' _ "${root}/var/log/azure/cluster-provision.log"
     It 'falls back to TARGET_ENVIRONMENT when a fresh run exits before IMDS is cached'
         When call egress_cloud_with "" IS_CUSTOM_CLOUD=false TARGET_ENVIRONMENT=AzurePublicCloud
         The output should equal "cloud=AzurePublicCloud"
+    End
+
+    It 'falls back to TARGET_ENVIRONMENT when IMDS cache JSON is malformed'
+        When call egress_cloud_with "{not valid json" IS_CUSTOM_CLOUD=false TARGET_ENVIRONMENT=AzurePublicCloud
+        The output should equal "cloud=AzurePublicCloud"
+    End
+
+    Describe 'preserves sovereign clouds from LOCATION when IMDS is not cached'
+        Parameters
+            "usnateast" "USNatCloud"
+            "USNat West" "USNatCloud"
+            "usseceast" "USSecCloud"
+            "bleufrancecentral" "AzureBleuCloud"
+            "deloscloudgermanycentral" "AzureGermanyCloud"
+            "singaporenorth" "AzureSingaporeCloud"
+        End
+
+        It "maps LOCATION=$1 to $2 instead of AzurePublicCloud"
+            When call egress_cloud_with "" IS_CUSTOM_CLOUD=false LOCATION="$1" TARGET_ENVIRONMENT=AzurePublicCloud
+            The output should equal "cloud=$2"
+        End
     End
 
     It 'uses TARGET_ENVIRONMENT instead of IMDS for custom-cloud nodes'
