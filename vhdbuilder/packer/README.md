@@ -47,9 +47,9 @@ in the same job and reuses those files. For local builds, run `build-tools` befo
 ACL pipelines default both architecture versions to `latest` in
 [acl-image-versions.yaml](../../.pipelines/templates/acl-image-versions.yaml).
 Before building, each job resolves its highest numeric production ACG version
-in the build region, using the CVM region when configured. The concrete version
-is reused for build retries and publishing metadata. Lookup failures or no
-available version fail the job without falling back to an old pin.
+in the final build region, including the CVM override and production's `eastus`
+override. The concrete version is reused for build retries and publishing metadata.
+Lookup failures or no available version fail the job without falling back to an old pin.
 
 This follows publishing as-is, without filtering tags or `excludeFromLatest`.
 Explicit versions bypass resolution. Restore a numeric architecture pin or

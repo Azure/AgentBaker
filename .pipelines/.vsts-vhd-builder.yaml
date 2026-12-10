@@ -13,6 +13,7 @@ pr:
     - vhdbuilder/packer
     - vhdbuilder/scripts/linux
     - .pipelines/.vsts-vhd-builder.yaml
+    - .pipelines/scripts/resolve-acl-image-version.sh
     - .pipelines/templates/acl-image-versions.yaml
     - .pipelines/templates/.builder-release-template.yaml
     - .pipelines/templates/.template-override-components-json.yaml

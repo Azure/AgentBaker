@@ -10,6 +10,11 @@ case "${FEATURE_FLAGS:-}" in
     *cvm*) location="${CVM_PACKER_BUILD_LOCATION:-$location}" ;;
 esac
 
+# Match produce-packer-settings.sh's final Linux production region override.
+case "${ENVIRONMENT:-}" in
+    [Pp][Rr][Oo][Dd]) location=eastus ;;
+esac
+
 if ! versions=$(az sig image-version list-shared \
     --gallery-unique-name "${SIG_SOURCE_GALLERY_UNIQUE_NAME:?}" \
     --gallery-image-definition "${SIG_SOURCE_IMAGE_NAME:?}" \
