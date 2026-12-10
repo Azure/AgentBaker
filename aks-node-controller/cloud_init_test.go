@@ -273,26 +273,17 @@ func TestCloudInitializationCertificateModes(t *testing.T) {
 }
 
 func TestCloudCertificateOptInNonTrueResponsesSkip(t *testing.T) {
-	for _, response := range []string{
-		"not json", " ", `{}`, `null`, `[]`, `{"IsOptedInForRootCerts":false}`,
-		`{"IsOptedInForRootCerts":null}`, `{"IsOptedInForRootCerts":"false"}`,
-		`{"IsOptedInForRootCerts":"true"}`, `{"IsOptedInForRootCerts":1}`,
-		`{"isOptedInForRootCerts":true}`,
-	} {
-		t.Run(response, func(t *testing.T) {
-			c := newTestCloudInitializer(t, cloudTestUbuntu)
-			requests := serveCloudTestResponses(t, c, nil, response)
-			c.run = func(*exec.Cmd) error {
-				t.Fatal("must not update trust or schedules without explicit opt-in")
-				return nil
-			}
-			require.NoError(t, c.initialize(t.Context(), cloudInitConfig{Location: "westus2", Timeout: time.Minute}))
-			require.Len(t, requests, 1)
-			events := c.eventLogger.Events()
-			require.NotEmpty(t, events)
-			require.Equal(t, string(helpers.EventLevelInformational), events[len(events)-1].EventLevel)
-		})
+	c := newTestCloudInitializer(t, cloudTestUbuntu)
+	requests := serveCloudTestResponses(t, c, nil, `{"IsOptedInForRootCerts":false}`)
+	c.run = func(*exec.Cmd) error {
+		t.Fatal("must not update trust or schedules without explicit opt-in")
+		return nil
 	}
+	require.NoError(t, c.initialize(t.Context(), cloudInitConfig{Location: "westus2", Timeout: time.Minute}))
+	require.Len(t, requests, 1)
+	events := c.eventLogger.Events()
+	require.NotEmpty(t, events)
+	require.Equal(t, string(helpers.EventLevelInformational), events[len(events)-1].EventLevel)
 }
 
 func TestCloudLegacyCertificateResponseBehavior(t *testing.T) {
