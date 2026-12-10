@@ -290,8 +290,11 @@ over the existing shared `ACL_BASE_IMAGE_VERSION` fallback. Use separate values
 when the selected architectures have different gallery versions. The overrides
 default to a single space, because the Run pipeline form treats an empty default
 as required; leave that space in all three to use the source defaults. For new
-`acg` builds, this selects the latest image in the build region. To reproduce a
-previous build, pass its numeric gallery version explicitly. Values are trimmed.
+`acg` builds, one resolver freezes the newest published release whose two
+architecture versions are present and explicitly unhidden in the shared gallery.
+Each build job validates that same pair in its own region rather than selecting
+again. See [ACL base image versions](../vhdbuilder/packer/README.md#acl-base-image-versions).
+To reproduce a previous build, pass its numeric gallery version explicitly. Values are trimmed.
 Both the PR and release pipelines expose these parameters.
 The production ACG source is the default. Secure Boot stays enabled for signed sources;
 selecting `acldevel` disables Secure Boot only for ACL test VMs. Older base images

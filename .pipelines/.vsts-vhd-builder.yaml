@@ -14,6 +14,9 @@ pr:
     - vhdbuilder/scripts/linux
     - .pipelines/.vsts-vhd-builder.yaml
     - .pipelines/scripts/resolve-acl-image-version.sh
+    - .pipelines/scripts/resolve-acl-release.py
+    - .pipelines/templates/.acl-release-job.yaml
+    - .pipelines/templates/.acl-release-vars.yaml
     - .pipelines/templates/acl-image-versions.yaml
     - .pipelines/templates/.builder-release-template.yaml
     - .pipelines/templates/.template-override-components-json.yaml
@@ -87,6 +90,11 @@ variables:
 stages:
   - stage: build
     jobs:
+    - template: ./templates/.acl-release-job.yaml
+      parameters:
+        ${{ if eq(parameters.ACL_BASE_IMAGE_SOURCE, 'acg') }}:
+          amd64Version: ${{ coalesce(trim(parameters.ACL_BASE_IMAGE_VERSION_AMD64), trim(parameters.ACL_BASE_IMAGE_VERSION), '$(ACL_AMD64_IMAGE_VERSION)') }}
+          arm64Version: ${{ coalesce(trim(parameters.ACL_BASE_IMAGE_VERSION_ARM64), trim(parameters.ACL_BASE_IMAGE_VERSION), '$(ACL_ARM64_IMAGE_VERSION)') }}
     - job: build2204fipsgen2containerd
       timeoutInMinutes: 360
       steps:
@@ -271,6 +279,9 @@ stages:
             artifactName: azurelinuxv3-gen2-arm64-fips
 
     - job: buildacltlgen2
+      dependsOn: resolveaclrelease
+      variables:
+        - template: ./templates/.acl-release-vars.yaml
       timeoutInMinutes: 360
       steps:
         - bash: |
@@ -295,6 +306,9 @@ stages:
             artifactName: acl-tl-gen2
 
     - job: buildaclarm64tlgen2
+      dependsOn: resolveaclrelease
+      variables:
+        - template: ./templates/.acl-release-vars.yaml
       timeoutInMinutes: 360
       steps:
         - bash: |
@@ -319,6 +333,9 @@ stages:
             artifactName: acl-arm64-tl-gen2
 
     - job: buildaclfipstlgen2
+      dependsOn: resolveaclrelease
+      variables:
+        - template: ./templates/.acl-release-vars.yaml
       timeoutInMinutes: 360
       steps:
         - bash: |
@@ -343,6 +360,9 @@ stages:
             artifactName: acl-fips-tl-gen2
 
     - job: buildaclarm64fipstlgen2
+      dependsOn: resolveaclrelease
+      variables:
+        - template: ./templates/.acl-release-vars.yaml
       timeoutInMinutes: 360
       steps:
         - bash: |

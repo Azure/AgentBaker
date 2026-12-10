@@ -46,17 +46,36 @@ in the same job and reuses those files. For local builds, run `build-tools` befo
 
 ACL pipelines default both architecture versions to `latest` in
 [acl-image-versions.yaml](../../.pipelines/templates/acl-image-versions.yaml).
-For new builds, each job resolves its highest numeric production ACG version
-in the final build region, including the CVM override and production's `eastus`
-override. The concrete version is reused for build retries and publishing metadata.
-Lookup failures or no available version fail the job without falling back to an old pin.
+For new builds, one job freezes both architecture versions from the newest
+eligible release record in
+`mcr.microsoft.com/azurelinux/3.0/image/azure-container-linux`.
+It follows tag-list pagination and orders `release-<20 ASCII digits>` tags
+descending. The ID is the publisher's build ID padded with leading zeroes, not
+an image version or completion time. Each immutable OCI record names the two
+stock image definitions and their exact, potentially different versions.
+Both must be present in the shared gallery in the build region with
+`excludeFromLatest` explicitly false; otherwise the resolver tries an older
+record. An unrecorded image is never selected.
 
-This follows publishing as-is, without filtering tags or `excludeFromLatest`.
+The resolver checks the OCI manifest and release schema, the layer's SHA256 and
+size, and a 64 KiB limit on each response. Invalid records or failed reads fail
+the job, as does finding no eligible pair. No owner-gallery access is needed:
+the publisher checks provisioning succeeded before recording the pair; the
+shared-gallery API exposes visibility but not provisioning state or owner tags.
+MCR must serve these release metadata tags anonymously before enabling this
+default.
+
+Every ACL job validates its frozen version in its final build region, including
+the CVM override and production's `eastus` override. It fails if the version has
+disappeared or become hidden, without independently selecting another release.
+The concrete version is reused for build retries and publishing metadata.
 Official rebuilds reuse the image definition's recorded version from
 `vhdbuilder/publisher_base_image_version.json` when present. Explicit versions
-bypass both restoration and resolution. Restore a numeric architecture pin or
-revert this change to roll back; deleting or hiding a version is not a rollback
-mechanism here.
+bypass both restoration and resolution. Those overrides can intentionally
+depart from the common release. Hiding either member of a release makes the
+next default build select an older visible pair; its immutable MCR record stays
+unchanged. An in-progress build never switches to a different pair. Restore
+numeric architecture pins or revert the selector to disable automatic selection.
 
 # Ubuntu BCC build
 

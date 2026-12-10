@@ -199,6 +199,15 @@ variables:
 stages:
   - stage: build
     jobs:
+      - template: ./templates/.acl-release-job.yaml
+        parameters:
+          enabled: or(${{ parameters.buildacltlgen2 }}, ${{ parameters.buildaclarm64tlgen2 }}, ${{ parameters.buildaclfipstlgen2 }}, ${{ parameters.buildaclarm64fipstlgen2 }}, ${{ parameters.buildaclcvmgen2 }}, ${{ parameters.buildaclcvmfipstlgen2 }})
+          ${{ if and(eq(parameters.ACL_BASE_IMAGE_SOURCE, 'acg'), or(parameters.buildacltlgen2, parameters.buildaclfipstlgen2)) }}:
+            amd64Version: ${{ coalesce(trim(parameters.ACL_BASE_IMAGE_VERSION_AMD64), trim(parameters.ACL_BASE_IMAGE_VERSION), '$(ACL_AMD64_IMAGE_VERSION)') }}
+          ${{ if and(eq(parameters.ACL_BASE_IMAGE_SOURCE, 'acg'), or(parameters.buildaclarm64tlgen2, parameters.buildaclarm64fipstlgen2)) }}:
+            arm64Version: ${{ coalesce(trim(parameters.ACL_BASE_IMAGE_VERSION_ARM64), trim(parameters.ACL_BASE_IMAGE_VERSION), '$(ACL_ARM64_IMAGE_VERSION)') }}
+          ${{ if or(parameters.buildaclcvmgen2, parameters.buildaclcvmfipstlgen2) }}:
+            cvmVersion: $(ACL_AMD64_IMAGE_VERSION)
       - job: buildAzureLinuxV3gen1
         condition: eq('${{ parameters.buildAzureLinuxV3gen1 }}', true)
         dependsOn: [ ]
@@ -930,8 +939,10 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2604-minimal-cvm-gen2-containerd
       - job: buildacltlgen2
-        condition: eq('${{ parameters.buildacltlgen2 }}', true)
-        dependsOn: [ ]
+        condition: and(succeeded(), eq('${{ parameters.buildacltlgen2 }}', true))
+        dependsOn: resolveaclrelease
+        variables:
+          - template: ./templates/.acl-release-vars.yaml
         timeoutInMinutes: 360
         steps:
           - bash: |
@@ -958,8 +969,10 @@ stages:
               artifactName: acl-tl-gen2
               ENABLE_COSI_PUBLISHING: true
       - job: buildaclcvmgen2
-        condition: eq('${{ parameters.buildaclcvmgen2 }}', true)
-        dependsOn: [ ]
+        condition: and(succeeded(), eq('${{ parameters.buildaclcvmgen2 }}', true))
+        dependsOn: resolveaclrelease
+        variables:
+          - template: ./templates/.acl-release-vars.yaml
         timeoutInMinutes: 360
         steps:
           - bash: |
@@ -987,8 +1000,10 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: acl-cvm-gen2
       - job: buildaclcvmfipstlgen2
-        condition: eq('${{ parameters.buildaclcvmfipstlgen2 }}', true)
-        dependsOn: [ ]
+        condition: and(succeeded(), eq('${{ parameters.buildaclcvmfipstlgen2 }}', true))
+        dependsOn: resolveaclrelease
+        variables:
+          - template: ./templates/.acl-release-vars.yaml
         timeoutInMinutes: 360
         steps:
           - bash: |
@@ -1016,8 +1031,10 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: acl-cvm-fips-gen2
       - job: buildaclarm64tlgen2
-        condition: eq('${{ parameters.buildaclarm64tlgen2 }}', true)
-        dependsOn: [ ]
+        condition: and(succeeded(), eq('${{ parameters.buildaclarm64tlgen2 }}', true))
+        dependsOn: resolveaclrelease
+        variables:
+          - template: ./templates/.acl-release-vars.yaml
         timeoutInMinutes: 360
         steps:
           - bash: |
@@ -1044,8 +1061,10 @@ stages:
               artifactName: acl-arm64-tl-gen2
               ENABLE_COSI_PUBLISHING: true
       - job: buildaclfipstlgen2
-        condition: eq('${{ parameters.buildaclfipstlgen2 }}', true)
-        dependsOn: [ ]
+        condition: and(succeeded(), eq('${{ parameters.buildaclfipstlgen2 }}', true))
+        dependsOn: resolveaclrelease
+        variables:
+          - template: ./templates/.acl-release-vars.yaml
         timeoutInMinutes: 360
         steps:
           - bash: |
@@ -1072,8 +1091,10 @@ stages:
               artifactName: acl-fips-tl-gen2
               ENABLE_COSI_PUBLISHING: true
       - job: buildaclarm64fipstlgen2
-        condition: eq('${{ parameters.buildaclarm64fipstlgen2 }}', true)
-        dependsOn: [ ]
+        condition: and(succeeded(), eq('${{ parameters.buildaclarm64fipstlgen2 }}', true))
+        dependsOn: resolveaclrelease
+        variables:
+          - template: ./templates/.acl-release-vars.yaml
         timeoutInMinutes: 360
         steps:
           - bash: |
