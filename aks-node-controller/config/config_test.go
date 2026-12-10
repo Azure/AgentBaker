@@ -12,4 +12,6 @@ func TestForOS(t *testing.T) {
 	require.Equal(t, Linux(), ForOS("darwin"))
 	require.Empty(t, Windows().ReadyReportMarkerPath)
 	require.NotEmpty(t, Linux().ReadyReportMarkerPath)
+	require.Empty(t, Windows().EgressCheckConfigDir)
+	require.NotEmpty(t, Linux().EgressCheckConfigDir)
 }

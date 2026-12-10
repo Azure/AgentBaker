@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
+	"github.com/Azure/agentbaker/aks-node-controller/internal/egresscheck"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -190,6 +191,9 @@ func NewTestApp(t *testing.T, cfg TestAppConfig) *TestApp {
 			eventLogger:           eventLogger,
 			gpuComponentsFilePath: writeTestGPUComponentsFile(t),
 			readyReportMarkerPath: filepath.Join(t.TempDir(), "experimental_skip_ready_report"),
+			launchEgressCheck: func(context.Context, egresscheck.Config, egresscheck.LaunchOptions) error {
+				return nil
+			},
 		},
 	}
 }

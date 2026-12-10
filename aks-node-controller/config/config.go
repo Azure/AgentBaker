@@ -19,6 +19,7 @@ type OS struct {
 	ProvisionCompleteFilePath string
 	ReadyReportMarkerPath     string
 	EventsDirPath             string
+	EgressCheckConfigDir      string
 }
 
 func Linux() OS {
@@ -28,6 +29,7 @@ func Linux() OS {
 		ProvisionCompleteFilePath: "/opt/azure/containers/provision.complete",
 		ReadyReportMarkerPath:     "/var/lib/waagent/experimental_skip_ready_report",
 		EventsDirPath:             "/var/log/azure/Microsoft.Azure.Extensions.CustomScript/events",
+		EgressCheckConfigDir:      "/run/aks",
 	}
 }
 
@@ -39,6 +41,7 @@ func Windows() OS {
 		// The Ready-report handoff is a Linux waagent feature.
 		ReadyReportMarkerPath: "",
 		EventsDirPath:         `C:\WindowsAzure\Logs\Plugins\Microsoft.Compute.CustomScriptExtension\Events\`,
+		EgressCheckConfigDir:  "",
 	}
 }
 

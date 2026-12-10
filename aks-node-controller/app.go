@@ -21,6 +21,7 @@ import (
 	"github.com/Azure/agentbaker/aks-node-controller/config"
 	"github.com/Azure/agentbaker/aks-node-controller/generalize"
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
+	"github.com/Azure/agentbaker/aks-node-controller/internal/egresscheck"
 	"github.com/Azure/agentbaker/aks-node-controller/internal/localdns"
 	"github.com/Azure/agentbaker/aks-node-controller/parser"
 	"github.com/Azure/agentbaker/aks-node-controller/pkg/gpu"
@@ -108,6 +109,8 @@ type App struct {
 	// grpcDialContext overrides how the gRPC LPS client dials, letting tests point the client at
 	// an in-process (bufconn) server. When nil, the real TLS dial to the apiserver front is used.
 	grpcDialContext func(ctx context.Context, target string) (net.Conn, error)
+	// launchEgressCheck overrides egresscheck.LaunchDetached in runProvision tests.
+	launchEgressCheck func(ctx context.Context, cfg egresscheck.Config, opts egresscheck.LaunchOptions) error
 }
 
 // provision.json values are emitted as strings by the shell jq invocation.
@@ -222,6 +225,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 				},
 			},
 			a.localDNSCommand(),
+			a.egressCheckCommand(),
 			{
 				Name:  generalizeCommand,
 				Usage: "Prepare a Linux VM for image capture: remove build and per-node state, and deprovision WALinuxAgent",
@@ -503,12 +507,11 @@ func compareEnvs(ctx context.Context, flags ProvisionFlags, eventLogger *helpers
 	pcEnv := extractCSEEnvVars(provisionConfigCmd.Env)
 
 	// Parse env vars directly from the NBC command file content.
-	nbcCmdContent, err := os.ReadFile(flags.NBCCmd)
+	nbcEnv, err := readNBCCmdEnvVars(flags.NBCCmd)
 	if err != nil {
 		slog.Error("compareEnvs: failed to read nbc-cmd file", "error", err)
 		return
 	}
-	nbcEnv := parseEnvVarsFromNBCCmdContent(string(nbcCmdContent))
 
 	diffs := diffEnvMaps(pcEnv, nbcEnv)
 
@@ -636,6 +639,15 @@ func parseSysctlPairs(content string) map[string]string {
 
 func stripDoubleQuotes(s string) string {
 	return strings.ReplaceAll(s, "\"", "")
+}
+
+// readNBCCmdEnvVars reads an NBC command file and extracts its environment variable assignments.
+func readNBCCmdEnvVars(path string) (map[string]string, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return parseEnvVarsFromNBCCmdContent(string(content)), nil
 }
 
 // parseEnvVarsFromNBCCmdContent extracts environment variable assignments from an NBC command string.
@@ -788,21 +800,42 @@ func envSliceToMap(env []string) map[string]string {
 }
 
 func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionResult, error) {
+	provisionResult, _, err := a.provision(ctx, flags)
+	return provisionResult, err
+}
+
+func (a *App) buildProvisionCmd(ctx context.Context, flags ProvisionFlags) (*exec.Cmd, map[string]string, error) {
+	// If NBC command is provided, we prioritize it over the aks node config for provisioning.
+	switch {
+	case flags.NBCCmd != "":
+		cmd, err := buildCmdFromNBCCmd(ctx, flags.NBCCmd)
+		if err != nil {
+			return nil, nil, err
+		}
+		cseEnv, readErr := readNBCCmdEnvVars(flags.NBCCmd)
+		if readErr != nil {
+			slog.Warn("could not read nbc-cmd for egress-check config", "path", flags.NBCCmd, "error", readErr)
+		}
+		return cmd, cseEnv, nil
+	case flags.ProvisionConfig != "":
+		cmd, err := buildCmdFromProvisionConfig(ctx, flags.ProvisionConfig, a.getGPUComponentsFilePath())
+		if err != nil {
+			return nil, nil, err
+		}
+		return cmd, envSliceToMap(cmd.Env), nil
+	default:
+		return nil, nil, errors.New("--provision-config or --nbc-cmd is required")
+	}
+}
+
+func (a *App) provision(ctx context.Context, flags ProvisionFlags) (*ProvisionResult, map[string]string, error) {
 	provisionResult := &ProvisionResult{}
 
-	var cmd *exec.Cmd
-	var err error
-
-	// If NBC command is provided, we prioritize it over the aks node config for provisioning.
-	if flags.NBCCmd != "" {
-		cmd, err = buildCmdFromNBCCmd(ctx, flags.NBCCmd)
-	} else if flags.ProvisionConfig != "" && flags.NBCCmd == "" {
-		cmd, err = buildCmdFromProvisionConfig(ctx, flags.ProvisionConfig, a.getGPUComponentsFilePath())
-	}
+	cmd, cseEnv, err := a.buildProvisionCmd(ctx, flags)
 	if err != nil {
 		provisionResult.ExitCode = strconv.Itoa(240)
 		provisionResult.Error = err.Error()
-		return provisionResult, err
+		return provisionResult, nil, err
 	}
 
 	var stdoutBuf, stderrBuf bytes.Buffer
@@ -825,7 +858,7 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 	provisionResult.ExitCode = strconv.Itoa(exitCode)
 	provisionResult.Error = fmt.Sprintf("%v", err)
 	provisionResult.Output = strings.Join([]string{stdoutBuf.String(), stderrBuf.String()}, "\n")
-	return provisionResult, err
+	return provisionResult, cseEnv, err
 }
 
 func removeProvisioningInputs(flags ProvisionFlags) error {
@@ -924,7 +957,15 @@ func (a *App) runProvision(ctx context.Context, flags ProvisionFlags, dryRun boo
 	if dryRun {
 		a.cmdRun = cmdRunnerDryRun
 	}
-	provisionResult, provisionErr = a.Provision(ctx, flags)
+	_, statErr := os.Stat(osCfg.ProvisionCompleteFilePath)
+	alreadyComplete := statErr == nil
+	var cseEnv map[string]string
+	provisionResult, cseEnv, provisionErr = a.provision(ctx, flags)
+	if !dryRun && provisionResult.ExitCode != "240" {
+		// Launch egress-check on both success and non-zero CSE exits (such as
+		// ERR_OUTBOUND_CONN_FAIL=50), skipping pre-CSE validation failures (exit 240).
+		a.triggerEgressCheckFailOpen(ctx, cseEnv, alreadyComplete)
+	}
 	if dryRun || provisionErr != nil || provisionResult.ExitCode != "0" {
 		return provisionResult, provisionErr
 	}
