@@ -683,9 +683,11 @@ initialize_network_variables() {
     # Get the network file associated with the default route interface if not already set.
     # This will typically be /run/systemd/network/10-netplan-eth0.network.
     if [ -z "${NETWORK_FILE:-}" ]; then
-        NETWORK_FILE="$(networkctl --json=short status "${DEFAULT_ROUTE_INTERFACE}" 2>/dev/null | jq -r '.NetworkFile')"
+        NETWORK_FILE="$(networkctl --json=short status "${DEFAULT_ROUTE_INTERFACE}" 2>/dev/null | jq -r '.NetworkFile // empty')"
         if ! verify_network_file; then
             echo "Failed to determine network file during variable initialization."
+            # Clear it so a retry looks it up again instead of skipping on a bad value.
+            NETWORK_FILE=""
             return 1
         fi
     fi

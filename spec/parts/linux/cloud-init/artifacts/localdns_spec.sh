@@ -2335,6 +2335,37 @@ EOF
 # This section tests - wait_for_upstream_network
 # This function is defined in parts/linux/cloud-init/artifacts/localdns.sh file.
 #------------------------------------------------------------------------------------------------------------------------------------
+    Describe 'initialize_network_variables'
+        setup() {
+            Include "./parts/linux/cloud-init/artifacts/localdns.sh"
+            TEST_DIR="$(mktemp -d)"
+            GOOD_NETWORK_FILE="${TEST_DIR}/10-netplan-eth0.network"
+            touch "${GOOD_NETWORK_FILE}"
+            NETWORKCTL_STATUS_JSON="{\"NetworkFile\":\"${TEST_DIR}/not-there-yet.network\"}"
+            ip() { echo '[{"dev":"eth0"}]'; }
+            networkctl() { echo "${NETWORKCTL_STATUS_JSON}"; }
+            unset DEFAULT_ROUTE_INTERFACE NETWORK_FILE NETWORK_DROPIN_DIR NETWORK_DROPIN_FILE
+        }
+        cleanup() { rm -rf "$TEST_DIR"; }
+        BeforeEach 'setup'
+        AfterEach 'cleanup'
+
+        # A failed lookup must not leave a value behind that makes the next retry skip the lookup,
+        # or the DNS drop-in ends up in a directory networkd ignores (e.g. /run/systemd/network/null.d).
+        It 'looks the network file up again after a failed lookup'
+            retry_after_missing_network_file() {
+                if initialize_network_variables; then return 1; fi
+                NETWORKCTL_STATUS_JSON="{\"NetworkFile\":\"${GOOD_NETWORK_FILE}\"}"
+                initialize_network_variables && echo "NETWORK_FILE=${NETWORK_FILE} DROPIN_DIR=${NETWORK_DROPIN_DIR}"
+            }
+            When call retry_after_missing_network_file
+            The status should be success
+            The output should include "Failed to determine network file"
+            The output should include "NETWORK_FILE=${GOOD_NETWORK_FILE}"
+            The output should include "DROPIN_DIR=/run/systemd/network/10-netplan-eth0.network.d"
+        End
+    End
+
     Describe 'wait_for_upstream_network'
         setup() {
             Include "./parts/linux/cloud-init/artifacts/localdns.sh"

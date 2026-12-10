@@ -2744,13 +2744,24 @@ fi
 // ValidateLocalDNSRestartKeepsPodNetwork checks that a pod on the node keeps reaching kube-dns (on other nodes)
 // while localdns restarts, i.e. the restart does not drop the node's DHCP lease.
 func ValidateLocalDNSRestartKeepsPodNetwork(ctx context.Context, s *Scenario) error {
-	result, err := execScriptOnVm(ctx, s, s.Runtime.VM, "ls /etc/systemd/network/*.d/60-localdns-keep-dhcp.conf")
-	if err != nil {
-		return fmt.Errorf("check for the localdns keep-DHCP drop-in: %w", err)
-	}
-	if result.exitCode != "0" {
-		logging.Logf(ctx, "SKIP: no localdns keep-DHCP drop-in on this node (VHD predates it, or systemd is not 255-256)")
+	// Skip on the image lane and systemd version, never on the drop-in itself: on a supported image a
+	// missing drop-in is the regression this check exists to catch.
+	if laneResolvedDefaultBranchImage() {
+		logging.Logf(ctx, "SKIP: default-branch image (%s=%s) may predate the keep-DHCP drop-in",
+			config.Config.SIGVersionTagName, config.Config.SIGVersionTagValue)
 		return nil
+	}
+	version, err := execScriptOnVm(ctx, s, s.Runtime.VM, "networkctl --version | awk 'NR == 1 {print $2}'")
+	if err != nil {
+		return fmt.Errorf("read systemd version: %w", err)
+	}
+	if v := strings.TrimSpace(version.stdout); v != "255" && v != "256" {
+		logging.Logf(ctx, "SKIP: localdns only writes the keep-DHCP drop-in on systemd 255-256, node has %q", v)
+		return nil
+	}
+	if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
+		"ls /etc/systemd/network/*.d/60-localdns-keep-dhcp.conf", 0, "localdns keep-DHCP drop-in is missing"); err != nil {
+		return err
 	}
 
 	kubeDNS, err := s.Runtime.Kube.Typed.CoreV1().Services("kube-system").Get(ctx, "kube-dns", metav1.GetOptions{})
