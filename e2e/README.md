@@ -90,6 +90,39 @@ immediately, then retries every 10 seconds for up to two minutes. Each successfu
 scrape must include all required metrics. If readiness never succeeds, validation
 fails with the last error; cancellation stops the retries.
 
+### Kubenet hairpin forwarding
+
+Kubenet uses CNI-managed hairpin veths instead of a promiscuous bridge. This
+avoids duplicate same-node Service packets without installing an ebtables DROP
+rule that can discard legitimate IPVS traffic. Both the NBC and ANC CNI
+templates set `hairpinMode=true` and `promiscMode=false`; the existing
+kubenet/non-Calico template-selection gate is unchanged.
+
+`Ubuntu2004Gen2FIPS`, `Ubuntu2204_PMC_Install`, `Ubuntu2404Gen2`,
+`Ubuntu2604Minimal`, `AzureLinuxV3_ARM64`, and `ACL` use the existing pod helper
+to keep a uniquely named, non-hostNetwork pod on the scenario node while
+inspecting its native networking state. They require the generated CNI
+settings, an up non-promiscuous bridge, hairpin forwarding on its live ports,
+and absence of the obsolete `AKS-DEDUP-PROMISC` chain. The helper cleans up the
+pod; no shared cluster configuration or other nodes are changed.
+
+These checks run for current-source NBC and locally compiled ANC even on
+default-branch VHDs. They skip only when the scenario uses a prebuilt ANC on a
+default-branch image, because that producer may predate the fix. Explicitly
+selected PR/build images always require the assertions. To validate a prebuilt
+producer, select the PR's VHD using `SIG_VERSION_TAG_NAME=buildId` and
+`SIG_VERSION_TAG_VALUE=<VHD build ID>`. Missing or broken artifacts then fail
+rather than silently skipping validation.
+
+The template is written during `basePrep`. NBC requires the updated AgentBaker
+library in the bootstrap producer; ANC requires the updated controller
+binary/image. A VHD-only update with an old NBC producer can still emit the old
+configuration, and cached images that skip `basePrep` need to be rebuilt with
+the updated template. Qualify these delivery paths with fresh nodes, an actual
+reboot, and IPTABLES/IPVS mode transitions. Existing nodes need replacement or
+reimaging with the updated artifacts; changing a template on a running bridge
+is not a supported migration and does not clear old kernel rules.
+
 ### Windows containerd restart plugin
 
 The Windows 2022/2025 base scenarios, combined containerd package scenario,

@@ -2064,6 +2064,7 @@ vm.vfs_cache_pressure={{$s.VMVfsCachePressure}}
 {{- end}}
 `
 
+// Hairpin veths avoid promiscuous-bridge duplicates without dropping IPVS traffic.
 const kubenetCniTemplate = `{
 	"cniVersion": "0.3.1",
 	"name": "kubenet",
@@ -2074,8 +2075,8 @@ const kubenetCniTemplate = `{
 		"addIf": "eth0",
 		"isGateway": true,
 		"ipMasq": false,
-		"promiscMode": true,
-		"hairpinMode": false,
+		"promiscMode": false,
+		"hairpinMode": true,
 		"ipam": {
 			"type": "host-local",
 			"ranges": [{{range $i, $range := .PodCIDRRanges}}{{if $i}}, {{end}}[{"subnet": "{{$range}}"}]{{end}}],

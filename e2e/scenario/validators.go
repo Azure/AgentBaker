@@ -1906,6 +1906,88 @@ func ValidateKubeletNodeIP(ctx context.Context, s *Scenario) error {
 	return errors.Join(errs...)
 }
 
+func ValidateKubenetHairpin(ctx context.Context, s *Scenario) error {
+	if !shouldValidateKubenetHairpin(s) {
+		logging.Logf(ctx, "skipping kubenet hairpin checks for prebuilt ANC on default-branch image (%s=%s); enable ANC compilation or run against the PR's VHD build",
+			config.Config.SIGVersionTagName, config.Config.SIGVersionTagValue)
+		return nil
+	}
+	return startPodAndCheckItRunsWithValidation(ctx, s, podHTTPServerLinux(s), func() error {
+		result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, kubenetHairpinStateScript, 0,
+			"could not inspect kubenet CNI and kernel hairpin configuration")
+		if err != nil {
+			return err
+		}
+		return validateKubenetHairpinState(result.stdout)
+	})
+}
+
+func shouldValidateKubenetHairpin(s *Scenario) bool {
+	return !laneResolvedDefaultBranchImage() || !usesScriptlessProvisioning(s) || enableScriptlessCompilation(s)
+}
+
+// Keep a non-hostNetwork pod running while inspecting its bridge port.
+const kubenetHairpinStateScript = `
+set -euo pipefail
+
+cni=$(jq '[.plugins[] | select(.type == "bridge")]' /etc/cni/net.d/10-containerd-net.conflist)
+bridge=$(ip -j link show cbr0)
+ports=$(bridge -j -d link show master cbr0)
+filter=$(sudo ebtables -t filter -L --Lmac2)
+jq -n --argjson cni "$cni" --argjson bridge "$bridge" --argjson ports "$ports" --arg filter "$filter" \
+    '{cni: $cni, bridge: $bridge, ports: $ports, filter: $filter}'
+`
+
+func validateKubenetHairpinState(data string) error {
+	var state struct {
+		CNI []struct {
+			Bridge      string `json:"bridge"`
+			PromiscMode *bool  `json:"promiscMode"`
+			HairpinMode *bool  `json:"hairpinMode"`
+		} `json:"cni"`
+		Bridge []struct {
+			Name  string   `json:"ifname"`
+			Flags []string `json:"flags"`
+		} `json:"bridge"`
+		Ports []struct {
+			Name    string `json:"ifname"`
+			Hairpin *bool  `json:"hairpin"`
+		} `json:"ports"`
+		Filter string `json:"filter"`
+	}
+	if err := json.Unmarshal([]byte(data), &state); err != nil {
+		return fmt.Errorf("decode kubenet hairpin state: %w", err)
+	}
+	if len(state.CNI) != 1 {
+		return fmt.Errorf("expected exactly one kubenet CNI bridge, got %d", len(state.CNI))
+	}
+	cni := state.CNI[0]
+	if cni.Bridge != "cbr0" || cni.PromiscMode == nil || *cni.PromiscMode || cni.HairpinMode == nil || !*cni.HairpinMode {
+		return fmt.Errorf("expected CNI hairpinMode=true and promiscMode=false for cbr0")
+	}
+	if len(state.Bridge) != 1 || state.Bridge[0].Name != "cbr0" {
+		return fmt.Errorf("expected exactly one cbr0 kernel bridge")
+	}
+	if !slices.Contains(state.Bridge[0].Flags, "UP") || slices.Contains(state.Bridge[0].Flags, "PROMISC") {
+		return fmt.Errorf("expected cbr0 up and non-promiscuous, got flags %q", state.Bridge[0].Flags)
+	}
+	if len(state.Ports) == 0 {
+		return fmt.Errorf("expected a live kubenet bridge port")
+	}
+	for _, port := range state.Ports {
+		if port.Name == "" || port.Hairpin == nil || !*port.Hairpin {
+			return fmt.Errorf("expected hairpin forwarding on bridge port %q", port.Name)
+		}
+	}
+	if !strings.Contains(state.Filter, "Bridge table: filter") {
+		return fmt.Errorf("missing native ebtables filter listing")
+	}
+	if strings.Contains(state.Filter, "Bridge chain: AKS-DEDUP-PROMISC,") {
+		return fmt.Errorf("obsolete AKS-DEDUP-PROMISC chain remains on a hairpin-mode node")
+	}
+	return nil
+}
+
 func ValidateIMDSRestrictionRule(ctx context.Context, s *Scenario, table string) error {
 	cmd := fmt.Sprintf("sudo iptables -t %s -S | grep -q 'AKS managed: added by AgentBaker ensureIMDSRestriction for IMDS restriction feature'", table)
 	if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, cmd, 0, "expected to find IMDS restriction rule, but did not"); err != nil {
