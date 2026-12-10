@@ -32,8 +32,6 @@ trigger:
 pr:
   branches:
     include:
-      - official/*
-      - windows/*
       - main
       - dev
   paths:
