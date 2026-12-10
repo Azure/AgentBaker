@@ -126,14 +126,13 @@ with the hotfixed ANC after acquisition is left to a follow-up change. The
 scheduled certificate refresh runs the same VHD script or binary, so fixes to it
 also need a rebuilt VHD and new or reimaged nodes.
 
-##### Real-VM validation
-
 The [native cloud-initialization E2E gate](../e2e/README.md#native-cloud-initialization-integration-gate)
-runs on Ubuntu 22.04 and Azure Linux 3, with the PR-built ANC installed as both
-the VHD binary that runs `init-cloud` and the provisioning hotfix, and actual
-provisioning through Node Ready. The temporary-root/mock-command tests in this
-module remain unit/component coverage, not VM acceptance. The production
-WireServer default is unchanged and VM provisioning uses the real Azure endpoint.
+sets `ENABLE_NATIVE_CLOUD_INIT=true` and runs on Ubuntu 22.04 and Azure Linux 3,
+with the PR-built ANC installed as both the VHD binary that runs `init-cloud` and
+the provisioning hotfix, and actual provisioning through Node Ready. The
+temporary-root/mock-command tests in this module remain unit/component coverage,
+not VM acceptance. The production WireServer default is unchanged and VM
+provisioning uses the real Azure endpoint.
 
 ### Validating and normalizing AKSNodeConfig
 

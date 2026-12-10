@@ -99,6 +99,8 @@ func TestCloudInitializationFixtureRendersRealBootstrap(t *testing.T) {
 			original, err := base64.StdEncoding.DecodeString(bootstrap.CustomData)
 			require.NoError(t, err)
 			require.Contains(t, string(original), ">/opt/azure/containers/aks-node-controller-config.json")
+			require.Contains(t, string(original), ">"+nodeconfigutils.EnabledFeaturesFilePath,
+				"the native initialization feature must reach the node")
 			require.Equal(t, !native, strings.Contains(string(original), ">/opt/azure/containers/aks-node-controller-nbc-cmd.sh"))
 			customData, err := customDataWithCloudInitializationFixture(bootstrap.CustomData, cloudInitializationArtifacts{
 				ANC: "https://example.test/anc", Proxy: "https://example.test/proxy",
