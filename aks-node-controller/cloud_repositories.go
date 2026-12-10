@@ -116,6 +116,18 @@ func (c *cloudInitializer) initializeUbuntuRepositories(ctx context.Context, pla
 		return err
 	}
 	microsoftSource := endpoint + "/microsoft/ubuntu/" + platform.Version + "/prod"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, microsoftSource, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.repoClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("check RepoDepot Microsoft repository %s: %w", microsoftSource, err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("RepoDepot Microsoft repository %s returned HTTP %d", microsoftSource, resp.StatusCode)
+	}
 	keyPaths, err := c.ubuntuRepositoryKeyrings(ctx, endpoint)
 	if err != nil {
 		return err
