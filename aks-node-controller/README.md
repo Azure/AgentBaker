@@ -109,6 +109,14 @@ configures repositories, and schedules the daily certificate refresh, which runs
 `aks-node-controller refresh-cloud-certificates` instead of the script. Legacy
 Mariner is not supported by the Go path.
 
+For a one-off native certificate diagnostic, set `LOCATION` to the node's Azure
+region and run
+`sudo env AKS_CLOUD_LOG_CERTIFICATES=true /opt/azure/containers/aks-node-controller refresh-cloud-certificates --location "$LOCATION"`.
+This performs a real certificate refresh. Public-certificate JSON records go to
+`/var/log/azure/aks-node-controller.log` and stderr, not the shell path's
+`azure-ca-refresh` syslog tag. The environment override applies only to this
+invocation; scheduled native diagnostics use the same flag and ANC log.
+
 For scriptless nodes using early initialization, neither `init-aks-cloud.sh` nor
 the Go path is hotfixable for that initial run: both run from the VHD before hotfix
 acquisition, and the marker is not version-aware. Fixes to early initialization
