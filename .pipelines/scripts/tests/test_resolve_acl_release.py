@@ -53,9 +53,11 @@ def manifest(body):
 class RegistryTests(unittest.TestCase):
     def test_paginates_and_orders_only_release_ids(self):
         pages = [
-            (encoded({"name": resolver.REPOSITORY, "tags": ["latest", "release-10", f"release-{9:020d}"]}),
+            (encoded({"name": "azurelinux/3.0/azure-container-linux/release",
+                      "tags": ["latest", "release-10", f"release-{9:020d}"]}),
              {"Link": f'</v2/{resolver.REPOSITORY}/tags/list?n=100&last=page1>; rel="next"'}),
-            (encoded({"name": resolver.REPOSITORY, "tags": [f"release-{10:020d}"]}), {}),
+            (encoded({"name": "azurelinux/3.0/azure-container-linux/release",
+                      "tags": [f"release-{10:020d}"]}), {}),
         ]
         with patch.object(resolver, "get", side_effect=pages) as get:
             self.assertEqual(resolver.release_tags(), [f"release-{10:020d}", f"release-{9:020d}"])

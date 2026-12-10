@@ -13,7 +13,7 @@ from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 REGISTRY = "https://mcr.microsoft.com"
-REPOSITORY = "azurelinux/3.0/image/azure-container-linux"
+REPOSITORY = "azurelinux/3.0/azure-container-linux/release"
 API = f"{REGISTRY}/v2/{REPOSITORY}"
 GALLERY = "ae6ab47f-1fc9-4b67-8f82-4636119119c9-ACL"
 MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
