@@ -116,7 +116,7 @@ if [ "$os_id" = "ubuntu" ] && ubuntuKernelIncludesVulnerableModuleFixes; then
   echo "cleanup-vhd: removing vulnerable kernel module deny rules on fixed or future Ubuntu kernel"
   removeVulnerableKernelModuleDenyRulesFromModprobeDirectory
 fi
-if [ "$os_id" = "azurelinux" ] && [ "$os_version_id" = "4.0" ]; then
+if [ "$os_id" = "azurelinux" ] && { [ "$os_version_id" = "3.0" ] || [ "$os_version_id" = "4.0" ]; }; then
   removeCloudInitMountEntries /etc/fstab
 fi
 

@@ -35,6 +35,18 @@ Describe 'cleanup-vhd.sh'
       The path "${FSTAB}.tmp.$$" should not be exist
     End
 
+    It 'removes the entry Azure Linux 3 cloud-init writes'
+      {
+        echo 'UUID=1111 / ext4 defaults 0 1'
+        printf '/dev/disk/cloud/azure_resource-part1\t/mnt\tauto\tdefaults,nofail,x-systemd.after=cloud-init.service,_netdev,comment=cloudconfig\t0\t2\n'
+      } > "$FSTAB"
+
+      When call removeCloudInitMountEntries "$FSTAB"
+      The status should be success
+      The line 1 of output should equal "cleanup-vhd: removing cloud-init mount entries of the build VM from ${FSTAB}"
+      The contents of file "$FSTAB" should equal 'UUID=1111 / ext4 defaults 0 1'
+    End
+
     It 'leaves an fstab without cloud-init entries unchanged'
       printf '%s\n' 'UUID=1111 / ext4 defaults 0 1' 'tmpfs /dev/shm tmpfs nodev,nosuid,noexec' > "$FSTAB"
 
