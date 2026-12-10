@@ -46,15 +46,27 @@ steps:
         artifactName: agentbaker-sources-${{ parameters.artifactName }}
         targetPath: $(Build.ArtifactStagingDirectory)/agentbaker-sources.tar.gz
 
-  - task: UniversalPackages@0
+  - task: AzureCLI@2
     displayName: Download CIS scanner
-    condition: False # TODO: re-enable once MSI-based package feed pulls are enabled
+    condition: and(eq(variables.SKIP_SCANNING, 'false'), eq(variables.SKIP_CIS, 'false'))
     inputs:
-      command: download
-      vstsFeed: AzCoreLinux-Compliance
-      vstsFeedPackage: cisassessor
-      vstsPackageVersion: '0.0.249'
-      downloadDirectory: vhdbuilder/
+      azureSubscription: $(MSFT_ADO_SERVICE_CONNECTION)
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -euo pipefail
+        token=$(az account get-access-token \
+          --resource 499b84ac-1321-427f-aa17-267ca6975798 \
+          --query accessToken --output tsv)
+
+        AZURE_DEVOPS_EXT_PAT="$token" az artifacts universal download \
+          --organization "$ADO_ORGANIZATION" \
+          --feed AzCoreLinux-Compliance \
+          --name cisassessor \
+          --version 0.0.358 \
+          --path "$(Build.SourcesDirectory)/vhdbuilder"
+    env:
+      ADO_ORGANIZATION: $(ADO_ORGANIZATION)
 
   - task: DownloadPipelineArtifact@2
     condition: and(or(eq(variables.OS_SKU, 'CBLMariner'), eq(variables.OS_SKU, 'AzureLinux')), eq(variables.IMG_OFFER, 'cbl-mariner'))
@@ -389,7 +401,7 @@ steps:
       PACKER_VNET_RESOURCE_GROUP_NAME: $(PACKER_VNET_RESOURCE_GROUP_NAME)
       PACKER_VNET_NAME: $(PACKER_VNET_NAME)
       SKIP_SCANNING: $(SKIP_SCANNING)
-      SKIP_CIS: "true" # TODO - re-enable once we can use MSI-based package feed pulls for cisassesor
+      SKIP_CIS: $(SKIP_CIS)
       DRY_RUN: $(DRY_RUN)
 
   - task: AzureCLI@2
@@ -497,7 +509,7 @@ steps:
       TargetFolder: '$(Build.ArtifactStagingDirectory)'
 
   - task: CopyFiles@2
-    condition: and(ne(variables.ENVIRONMENT, 'tme'), eq(variables.OS_SKU, 'Ubuntu'), in(variables.OS_VERSION, '22.04', '24.04'), in(variables.FEATURE_FLAGS, 'None', 'cvm', 'NVIDIA_GB'))
+    condition: and(ne(variables.SKIP_CIS, 'false'), eq(variables.OS_SKU, 'Ubuntu'), in(variables.OS_VERSION, '22.04', '24.04'), in(variables.FEATURE_FLAGS, 'None', 'cvm', 'NVIDIA_GB'))
     displayName: Copy CIS Reports
     inputs:
       SourceFolder: '$(System.DefaultWorkingDirectory)'
