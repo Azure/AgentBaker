@@ -63,7 +63,7 @@ steps:
           --organization "$ADO_ORGANIZATION" \
           --feed AzCoreLinux-Compliance \
           --name cisassessor \
-          --version 0.0.249 \
+          --version 0.0.358 \
           --path "$(Build.SourcesDirectory)/vhdbuilder"
     env:
       ADO_ORGANIZATION: $(ADO_ORGANIZATION)
@@ -509,7 +509,7 @@ steps:
       TargetFolder: '$(Build.ArtifactStagingDirectory)'
 
   - task: CopyFiles@2
-    condition: and(ne(variables.ENVIRONMENT, 'tme'), eq(variables.OS_SKU, 'Ubuntu'), in(variables.OS_VERSION, '22.04', '24.04'), in(variables.FEATURE_FLAGS, 'None', 'cvm', 'NVIDIA_GB'))
+    condition: and(ne(variables.SKIP_CIS, 'false'), eq(variables.OS_SKU, 'Ubuntu'), in(variables.OS_VERSION, '22.04', '24.04'), in(variables.FEATURE_FLAGS, 'None', 'cvm', 'NVIDIA_GB'))
     displayName: Copy CIS Reports
     inputs:
       SourceFolder: '$(System.DefaultWorkingDirectory)'
