@@ -296,6 +296,9 @@ Each build job validates that same pair in its own region rather than selecting
 again. See [ACL base image versions](../vhdbuilder/packer/README.md#acl-base-image-versions).
 To reproduce a previous build, pass its numeric gallery version explicitly. Values are trimmed.
 Both the PR and release pipelines expose these parameters.
+In release runs, either enabled CVM job still needs the shared production release,
+even when Trusted Launch jobs use numeric overrides or the development source.
+Those runs therefore still require MCR.
 The production ACG source is the default. Secure Boot stays enabled for signed sources;
 selecting `acldevel` disables Secure Boot only for ACL test VMs. Older base images
 without `trident-acl-agent` still build; images containing the agent enable its
