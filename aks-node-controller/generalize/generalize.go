@@ -70,6 +70,14 @@ var nvpcrCredentialDirs = []string{
 	"/efi/loader/credentials",
 }
 
+// certificateRefreshUnitPaths are the systemd units, including the timer's enablement link, that
+// refresh Azure cloud CA certificates on Flatcar and ACL.
+var certificateRefreshUnitPaths = []string{
+	"/etc/systemd/system/timers.target.wants/azure-ca-refresh.timer",
+	"/etc/systemd/system/azure-ca-refresh.timer",
+	"/etc/systemd/system/azure-ca-refresh.service",
+}
+
 type generalizeStep struct {
 	name string
 	// imageOnly steps run only without KeepAgent: they stop or replace the guest agent, or they
@@ -85,7 +93,7 @@ func (g *Generalizer) steps() []generalizeStep {
 		{name: "RemoveBuildArtifacts", imageOnly: true, run: g.removeBuildArtifacts},
 		{name: "ResetMachineID", run: g.resetMachineID},
 		{name: "RemoveNodeState", run: g.removeNodeState},
-		{name: "RemoveCertificateRefreshCron", run: g.removeCertificateRefreshCron},
+		{name: "RemoveCertificateRefreshSchedule", run: g.removeCertificateRefreshSchedule},
 		{name: "ResetACLFirstBoot", run: g.resetACLFirstBoot},
 		{name: "DeprovisionAgent", imageOnly: true, run: g.deprovisionAgent},
 		{name: "InstallPinnedAgent", imageOnly: true, run: g.installPinnedWALinuxAgent},
@@ -201,7 +209,12 @@ func (g *Generalizer) resetMachineID(context.Context, map[string]string) error {
 }
 
 func (g *Generalizer) removeNodeState(context.Context, map[string]string) error {
-	for _, p := range nodeStatePaths {
+	return g.removeFiles(nodeStatePaths)
+}
+
+// removeFiles removes each path under the root and skips paths that do not exist.
+func (g *Generalizer) removeFiles(paths []string) error {
+	for _, p := range paths {
 		path := g.path(p)
 		if err := os.Remove(path); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
@@ -214,11 +227,16 @@ func (g *Generalizer) removeNodeState(context.Context, map[string]string) error 
 	return nil
 }
 
-// removeCertificateRefreshCron removes the cron entry that aks-node-controller adds to refresh Azure
-// cloud CA certificates. The entry has this VM's location, and init-aks-cloud.sh on a clone provisioned
-// through NBC replaces only its own entry, so both entries would run. A clone that needs the refresh
-// adds its own entry. On Flatcar and ACL, the refresh is a systemd timer, which a clone overwrites.
-func (g *Generalizer) removeCertificateRefreshCron(ctx context.Context, _ map[string]string) error {
+// removeCertificateRefreshSchedule removes the schedule that aks-node-controller installs to refresh
+// Azure cloud CA certificates, because it has this VM's location. A clone that needs the refresh
+// installs its own. Otherwise, a clone that is not opted in would keep the captured schedule, and on a
+// clone provisioned through NBC, init-aks-cloud.sh replaces only its own cron entry, so both entries
+// would run. On Flatcar and ACL, init-aks-cloud.sh and aks-node-controller write the same systemd
+// units, so the units are removed whichever wrote them.
+func (g *Generalizer) removeCertificateRefreshSchedule(ctx context.Context, _ map[string]string) error {
+	if err := g.removeFiles(certificateRefreshUnitPaths); err != nil {
+		return err
+	}
 	existing, err := g.crontab(ctx, nil, "-l")
 	if err != nil {
 		// For example, root has no crontab, or the OS has no cron.
