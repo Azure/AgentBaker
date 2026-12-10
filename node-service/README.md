@@ -111,6 +111,26 @@ rm -rf /var/lib/aks-node-service /etc/aks-node-service /opt/bin/aks-node-service
 
 Reimaging the node also restores the VHD baseline.
 
+## E2E
+
+`NodeServiceNodeExporter/Ubuntu2404` builds this module, uploads it at test time (no VHD change)
+and runs [`e2e/scenario/validate_node_service.sh`](../e2e/scenario/validate_node_service.sh) on a
+real node against the baked `node-exporter.service`:
+
+1. a valid update (`--collector.processes`) commits and the new metrics are served;
+2. a disallowed setting is rejected without restarting the service;
+3. an unknown collector fails health and is rolled back automatically;
+4. the manager is `kill -9`'d mid-activation and `recover` restores the last good revision;
+5. `rollback` restores the VHD baseline.
+
+The script restores the original config and removes its state on exit. Run it with:
+
+```bash
+cd e2e && ./e2e-local.sh NodeServiceNodeExporter/Ubuntu2404
+```
+
+Container mode is not covered by e2e because it pulls a non-MCR image.
+
 ## Known POC limitations
 
 - Container mode disables `node-exporter-restart.path`, so TLS certificate rotation restarts are not handled.
