@@ -417,14 +417,10 @@ func prepareAKSNode(ctx context.Context, s *Scenario) (*ScenarioVM, error) {
 	if err != nil {
 		return nil, fmt.Errorf("checking if VM size %q supports only NVMe: %w", s.Runtime.VMSize, err)
 	}
-	if config.SkuSupportsNVMe(sku) {
-		if s.Config.VHD.UnsupportedNVMe {
-			logging.Logf(ctx, "VM size %q supports NVMe disk controller but image does not support NVMe, falling back to vm size that supports SCSI %q", s.Runtime.VMSize, config.Config.Gen1SCSIVMSKU)
-			s.Runtime.VMSize = config.Config.Gen1SCSIVMSKU
-			nbc.AgentPoolProfile.VMSize = config.Config.Gen1SCSIVMSKU
-		} else {
-			s.Config.UseNVMe = true
-		}
+	if config.SkuSupportsNVMe(sku) && s.Config.VHD.UnsupportedNVMe {
+		logging.Logf(ctx, "VM size %q supports NVMe disk controller but image does not support NVMe, falling back to vm size that supports SCSI %q", s.Runtime.VMSize, config.Config.Gen1SCSIVMSKU)
+		s.Runtime.VMSize = config.Config.Gen1SCSIVMSKU
+		nbc.AgentPoolProfile.VMSize = config.Config.Gen1SCSIVMSKU
 	}
 
 	start := time.Now()

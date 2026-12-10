@@ -686,7 +686,11 @@ func createVMModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachine,
 		return armcompute.VirtualMachine{}, nil, err
 	}
 
-	if s.Config.UseNVMe {
+	useNVMe, err := useNVMeDiskPlacement(ctx, s, model)
+	if err != nil {
+		return armcompute.VirtualMachine{}, nil, err
+	}
+	if useNVMe {
 		if model.Properties == nil || model.Properties.StorageProfile == nil ||
 			model.Properties.StorageProfile.OSDisk == nil ||
 			model.Properties.StorageProfile.OSDisk.DiffDiskSettings == nil {
@@ -702,6 +706,23 @@ func createVMModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachine,
 		extensions = append(extensions, createVMExtensionLinuxAKSNode(ctx, s.Location))
 	}
 	return model, extensions, nil
+}
+
+// useNVMeDiskPlacement checks the VM size in the final model because VMConfigMutator
+// can replace the default size (for example, an ARM64 scenario on an NVMe-only default SKU).
+func useNVMeDiskPlacement(ctx context.Context, s *Scenario, model armcompute.VirtualMachine) (bool, error) {
+	if s.Config.UseNVMe {
+		return true, nil
+	}
+	if model.Properties == nil || model.Properties.HardwareProfile == nil || model.Properties.HardwareProfile.VMSize == nil {
+		return false, fmt.Errorf("VM model is missing the VM size")
+	}
+	vmSize := string(*model.Properties.HardwareProfile.VMSize)
+	sku, err := getVMSizeSKU(ctx, s.Location, vmSize)
+	if err != nil {
+		return false, fmt.Errorf("checking if VM size %q supports NVMe: %w", vmSize, err)
+	}
+	return config.SkuSupportsNVMe(sku), nil
 }
 
 func usesScriptlessNBCCSECmd(s *Scenario) bool {
