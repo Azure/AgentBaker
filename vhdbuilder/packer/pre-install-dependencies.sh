@@ -74,6 +74,11 @@ if isMarinerOrAzureLinux "$OS" || isACL "$OS" "$OS_VARIANT"; then
   chmod 644 ${VHD_LOGS_FILEPATH}
 fi
 
+if isUbuntu "$OS" && [ -n "${VHD_BUILD_TIMESTAMP}" ]; then
+  configureUbuntuBuildSnapshot "$OS_VERSION" "$VHD_BUILD_TIMESTAMP" || exit 1
+  apt_get_update || exit 1
+fi
+
 installJq || echo "WARNING: jq installation failed, VHD Build benchmarks will not be available for this build."
 capture_benchmark "${SCRIPT_NAME}_source_packer_files_and_declare_variables"
 
@@ -167,10 +172,6 @@ else
     set +x
     attachUA
     set -x
-  fi
-
-  if isUbuntu "$OS" && [ -n "${VHD_BUILD_TIMESTAMP}" ]; then
-    configureUbuntuBuildSnapshot "$OS_VERSION" "$VHD_BUILD_TIMESTAMP" || exit 1
   fi
 
   # Run apt get update to refresh repo list
