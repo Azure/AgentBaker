@@ -444,7 +444,11 @@ func TestCloudInitializationContinuesAfterCronFailures(t *testing.T) {
 			require.NoError(t, c.initialize(t.Context(), cloudInitConfig{
 				Location: "westus2", RepoDepotEndpoint: c.wireEndpoint, Timeout: time.Minute,
 			}))
-			require.Equal(t, 1, writes)
+			if failedArg == "-l" {
+				require.Zero(t, writes)
+			} else {
+				require.Equal(t, 1, writes)
+			}
 			require.Equal(t, 1, cacheUpdates)
 		})
 	}
