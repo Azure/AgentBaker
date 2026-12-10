@@ -45,7 +45,15 @@ func (c *cloudInitializer) refresh(ctx context.Context, platform cloudPlatform, 
 	if err != nil {
 		return false, err
 	}
-	c.event("rcv1p.certCount", fmt.Sprintf("downloaded %d certificates", len(certificates)))
+	if !legacy {
+		crtCount := 0
+		for name := range certificates {
+			if strings.HasSuffix(name, ".crt") {
+				crtCount++
+			}
+		}
+		c.event("rcv1p.certCount", fmt.Sprintf("downloaded %d certificates", crtCount))
+	}
 	if err := c.installCertificates(ctx, platform, certificates); err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
