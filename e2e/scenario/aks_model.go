@@ -964,10 +964,10 @@ func createPrivateZone(ctx context.Context, nodeResourceGroup, privateZoneName s
 		privateZoneName,
 		nil,
 	)
-	if err == nil && !privateZoneFailed(pzResp.PrivateZone) {
+	if err == nil && privateZoneReady(pzResp.PrivateZone) {
 		return &pzResp.PrivateZone, nil
 	}
-	if err == nil {
+	if err == nil && privateZoneFailed(pzResp.PrivateZone) {
 		logging.Logf(ctx, "##vso[task.logissue type=warning;]Private DNS zone %s is in Failed state; reapplying it", privateZoneName)
 	}
 	return createPrivateZoneWithRetry(ctx, nodeResourceGroup, privateZoneName)
@@ -991,7 +991,7 @@ func createPrivateZoneWithRetry(ctx context.Context, nodeResourceGroup, privateZ
 			}
 			// zone may have been created by AKS or a previous attempt that got 409
 			resp, err := config.Azure.PrivateZonesClient.Get(ctx, nodeResourceGroup, privateZoneName, nil)
-			if err == nil && !privateZoneFailed(resp.PrivateZone) {
+			if err == nil && privateZoneReady(resp.PrivateZone) {
 				return &resp.PrivateZone, nil
 			}
 		}
@@ -1018,6 +1018,13 @@ func createPrivateZoneWithRetry(ctx context.Context, nodeResourceGroup, privateZ
 		return &resp.PrivateZone, nil
 	}
 	return nil, fmt.Errorf("failed to create private dns zone %q after 5 attempts, last error: %w", privateZoneName, lastErr)
+}
+
+// privateZoneReady reports whether links and records can be added to the zone. Another E2E
+// process can be creating the same zone; its VNet link PUT then fails with 404 NotFound.
+func privateZoneReady(zone armprivatedns.PrivateZone) bool {
+	return zone.Properties != nil && zone.Properties.ProvisioningState != nil &&
+		*zone.Properties.ProvisioningState == armprivatedns.ProvisioningStateSucceeded
 }
 
 func privateZoneFailed(zone armprivatedns.PrivateZone) bool {

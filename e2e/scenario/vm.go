@@ -26,7 +26,7 @@ import (
 	"github.com/Azure/agentbaker/pkg/agent"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v8"
 	"gopkg.in/yaml.v3"
@@ -228,16 +228,17 @@ func writeScriptHotfixFixture(buildDir string, fixture ScriptHotfixFixture) erro
 // This is a known transient e2e-infrastructure flake; a genuine product regression
 // fails on every attempt and still surfaces once the budget is exhausted.
 const maxOutboundCSERetries = 2
-const vmssLogCollectionTimeout = 4 * time.Minute
 
-func ConfigureAndCreateVMSS(ctx context.Context, s *Scenario) (*ScenarioVM, error) {
-	vm, err := createVMSSRecreatingOnOutboundCSEFlake(ctx, s)
+// maxCreateRetries bounds retries of transient Azure create errors (see isRetryableVMCreationError).
+const maxCreateRetries = 9
 
-	// Register teardown once, for the terminal VMSS (successful attempt, or an exhausted /
-	// non-retryable failure). Intermediate exit-50 retry attempts are deleted synchronously
-	// inside createVMSSRecreatingOnOutboundCSEFlake, so registering here avoids stale cleanup
-	// handlers that would otherwise re-extract logs from and re-delete a VMSS that was already
-	// replaced during the retry loop.
+const vmLogCollectionTimeout = 4 * time.Minute
+
+func ConfigureAndCreateVM(ctx context.Context, s *Scenario) (*ScenarioVM, error) {
+	vm, err := createVMWithRetries(ctx, s)
+
+	// Register teardown once, for the terminal VM. Retried VMs are deleted synchronously
+	// inside createVMWithRetries.
 	s.Cleanup(func(ctx context.Context) error {
 		if vm != nil {
 			defer cleanupBastionTunnel(vm.SSHClient)
@@ -246,7 +247,14 @@ func ConfigureAndCreateVMSS(ctx context.Context, s *Scenario) (*ScenarioVM, erro
 			extractLogsFromVM(ctx, s, vm)
 			return nil
 		})
-		return errors.Join(logErr, deleteVMSS(ctx, s))
+		if config.Config.KeepVM {
+			logging.Logf(ctx, "vm %q will be retained for debugging purposes, please make sure to manually delete it later", s.Runtime.VMName)
+			if keyErr := writeToFile(s.artifactName, "sshkey", string(config.VMSSHPrivateKey)); keyErr != nil {
+				logging.Logf(ctx, "failed to write retained vm %s private ssh key to disk: %s", s.Runtime.VMName, keyErr)
+			}
+			return logErr
+		}
+		return errors.Join(logErr, deleteVM(ctx, s, false))
 	})
 
 	if skipErr := skipIfSKUNotAvailableErr(err, s.Config.SkipOnCapacityError); skipErr != nil {
@@ -256,105 +264,114 @@ func ConfigureAndCreateVMSS(ctx context.Context, s *Scenario) (*ScenarioVM, erro
 	return vm, err
 }
 
-// createVMSSRecreatingOnOutboundCSEFlake creates the VMSS and, on the known transient e2e-infra
-// outbound flake, recreates the node a bounded number of times.
+// createVMWithRetries recreates the VM after two kinds of transient failure, each with its own budget:
+//   - Azure create errors (isRetryableVMCreationError).
+//   - The Linux CSE outbound connectivity preflight check (curl mcr.microsoft.com, optionally via
+//     the e2e proxy), which intermittently fails all of its own retries and exits
+//     ERR_OUTBOUND_CONN_FAIL (50) before kubelet starts.
 //
-// The CSE outbound connectivity preflight check (curl mcr.microsoft.com, optionally via the e2e
-// proxy) intermittently fails all of its own retries and exits ERR_OUTBOUND_CONN_FAIL (50) before
-// kubelet starts. Recreating the node up to maxOutboundCSERetries times reduces PR-gate noise
-// without masking real regressions: a genuine product regression fails on every attempt and still
-// surfaces once the retry budget is exhausted.
-//
-// The returned VMSS is the terminal one (successful attempt, or an exhausted / non-retryable
-// failure); the caller is responsible for registering its teardown.
-func createVMSSRecreatingOnOutboundCSEFlake(ctx context.Context, s *Scenario) (*ScenarioVM, error) {
-	var vm *ScenarioVM
-	var err error
-	for attempt := 0; ; attempt++ {
-		vm, err = CreateVMSSWithRetry(ctx, s)
-		if err == nil {
+// The failed VM is deleted before each retry: a failed or partially provisioned VM can't be reused.
+func createVMWithRetries(ctx context.Context, s *Scenario) (*ScenarioVM, error) {
+	defer logging.LogStepf(ctx, "creating VM %s", s.Runtime.VMName)()
+	model, extensions, err := createVMModel(ctx, s)
+	if err != nil {
+		return &ScenarioVM{}, err
+	}
+	resourceGroupName := *s.Runtime.Cluster.Model.Properties.NodeResourceGroup
+
+	createRetries, outboundRetries := 0, 0
+	for {
+		vm, err := createVM(ctx, s, resourceGroupName, model, extensions, DialSSHOverBastion)
+		switch {
+		case err == nil:
 			return vm, nil
-		}
-		if attempt >= maxOutboundCSERetries || s.IsWindows() || config.Config.KeepVMSS {
+		case isRetryableVMCreationError(err) && !shouldSurfaceCapacityError(s, err) && createRetries < maxCreateRetries:
+			createRetries++
+		case isOutboundCSEFlake(s, vm) && outboundRetries < maxOutboundCSERetries:
+			outboundRetries++
+		default:
 			return vm, err
 		}
-		// The VMExtensionProvisioningError returned by the create operation does not reliably
-		// embed the CSE status JSON, so classify the failure from the extension instance view
-		// (the same source getCustomScriptExtensionStatus parses) rather than string-matching
-		// the ARM error. Only the outbound preflight exit code is treated as retryable.
-		exitCode, ok := getLinuxCSEExitCode(ctx, s)
-		if !ok || exitCode != cseExitCodeOutboundConnFail {
-			return vm, err
-		}
-		logging.Logf(ctx, "CSE failed with ERR_OUTBOUND_CONN_FAIL (exit %s) on VMSS %q: known transient e2e outbound flake, recreating node (attempt %d/%d)", exitCode, s.Runtime.VMSSName, attempt+1, maxOutboundCSERetries)
-		// Close this attempt's bastion tunnel before recreating: the SSH client is established
-		// even on an exit-50 failure (the node booted, only the CSE preflight failed). The single
-		// cleanup registered by the caller covers only the terminal VM, so without this the
-		// detached "az network bastion tunnel" process and SSH client would leak until test exit
-		// and could interfere with subsequent retries.
+		logging.Logf(ctx, "recreating VM %s (create retries %d/%d, outbound CSE retries %d/%d) after: %v",
+			s.Runtime.VMName, createRetries, maxCreateRetries, outboundRetries, maxOutboundCSERetries, err)
 		cleanupBastionTunnel(vm.SSHClient)
-		deleteVMSSAndWait(ctx, s)
+		if deleteErr := deleteVM(ctx, s, true); deleteErr != nil {
+			return vm, errors.Join(err, fmt.Errorf("delete VM before retry: %w", deleteErr))
+		}
+		select {
+		case <-ctx.Done():
+			return vm, err
+		case <-time.After(5 * time.Second):
+		}
 	}
 }
 
-// getLinuxCSEExitCode queries the VMSS instance view and returns the Linux CSE exit code
-// parsed from the CustomScript extension status. It reports ok=false when no parseable CSE
-// exit code is available (e.g. Windows, a non-CSE failure, or the instance view is not yet
-// populated). This is the reliable source of the exit code because the ARM provisioning
-// error does not consistently carry the full CSE status payload.
-func getLinuxCSEExitCode(ctx context.Context, s *Scenario) (string, bool) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-	defer cancel()
-	pager := config.Azure.VMSSVM.NewListPager(*s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMSSName, &armcompute.VirtualMachineScaleSetVMsClientListOptions{
-		Expand: to.Ptr("instanceView"),
+// isOutboundCSEFlake reads the CSE exit code from the instance view that createVM fetched after
+// the failure. The ARM error does not reliably embed the CSE status JSON.
+func isOutboundCSEFlake(s *Scenario, vm *ScenarioVM) bool {
+	if s.IsWindows() || config.Config.KeepVM || vm == nil {
+		return false
+	}
+	for _, status := range cseStatuses(vm.VM) {
+		if cseStatus, err := parseLinuxCSEMessage(*status); err == nil && cseStatus.ExitCode != "" {
+			return cseStatus.ExitCode == cseExitCodeOutboundConnFail
+		}
+	}
+	return false
+}
+
+// cseStatuses returns the CSE extension statuses from a VM instance view. Other extensions
+// (e.g. Compute.AKS.Linux.AKSNode) report unrelated status messages.
+func cseStatuses(vm *armcompute.VirtualMachine) []*armcompute.InstanceViewStatus {
+	if vm == nil || vm.Properties == nil || vm.Properties.InstanceView == nil {
+		return nil
+	}
+	for _, extension := range vm.Properties.InstanceView.Extensions {
+		if extension != nil && extension.Name != nil && *extension.Name == cseExtensionName {
+			var statuses []*armcompute.InstanceViewStatus
+			for _, status := range extension.Statuses {
+				if status != nil {
+					statuses = append(statuses, status)
+				}
+			}
+			return statuses
+		}
+	}
+	return nil
+}
+
+func getVMWithInstanceView(ctx context.Context, s *Scenario) (armcompute.VirtualMachine, error) {
+	resp, err := config.Azure.VMs.Get(ctx, *s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMName, &armcompute.VirtualMachinesClientGetOptions{
+		Expand: to.Ptr(armcompute.InstanceViewTypesInstanceView),
 	})
-	for pager.More() {
-		page, err := pager.NextPage(ctx)
-		if err != nil {
-			return "", false
-		}
-		for _, vmssVM := range page.Value {
-			if vmssVM.Properties == nil || vmssVM.Properties.InstanceView == nil {
-				continue
-			}
-			for _, extension := range vmssVM.Properties.InstanceView.Extensions {
-				// Only inspect the CSE extension; other extensions attached by a scenario must not
-				// be mistaken for the CSE status this classifier depends on.
-				if extension == nil || extension.Name == nil || *extension.Name != cseExtensionName {
-					continue
-				}
-				for _, status := range extension.Statuses {
-					if status == nil {
-						continue
-					}
-					cseStatus, err := parseLinuxCSEMessage(*status)
-					if err != nil || cseStatus == nil || cseStatus.ExitCode == "" {
-						continue
-					}
-					return cseStatus.ExitCode, true
-				}
-			}
-		}
-	}
-	return "", false
+	return resp.VirtualMachine, err
 }
 
-// deleteVMSSAndWait synchronously deletes the scenario's VMSS so the same name can be
-// safely reused on the next provisioning attempt. Unlike deleteVMSS (fire-and-forget at
-// test cleanup), this waits for the delete to complete to avoid a create/delete conflict.
-func deleteVMSSAndWait(ctx context.Context, s *Scenario) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
-	defer cancel()
-	poller, err := config.Azure.VMSS.BeginDelete(ctx, *s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMSSName, &armcompute.VirtualMachineScaleSetsClientBeginDeleteOptions{
+// deleteVM deletes the scenario VM; its OS disk and NICs use DeleteOption=Delete.
+// wait=true lets the caller reuse the VM name.
+func deleteVM(ctx context.Context, s *Scenario, wait bool) error {
+	if wait {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		defer cancel()
+	}
+	poller, err := config.Azure.VMs.BeginDelete(ctx, *s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMName, &armcompute.VirtualMachinesClientBeginDeleteOptions{
 		ForceDeletion: to.Ptr(true),
 	})
 	if err != nil {
-		logging.Logf(ctx, "failed to begin delete of vmss %q for retry: %s", s.Runtime.VMSSName, err)
-		return
+		var respErr *azcore.ResponseError
+		if errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound {
+			return nil
+		}
+		return fmt.Errorf("begin deleting vm %q: %w", s.Runtime.VMName, err)
+	}
+	if !wait {
+		return nil
 	}
 	if _, err := poller.PollUntilDone(ctx, config.PollUntilDoneOptions()); err != nil {
-		logging.Logf(ctx, "failed to wait for delete of vmss %q for retry: %s", s.Runtime.VMSSName, err)
+		return fmt.Errorf("wait for deleting vm %q: %w", s.Runtime.VMName, err)
 	}
+	return nil
 }
 
 // CustomDataWithNBCCmdHack is similar to baker.boothooktemplate, but it uses a hack to run new aks-node-controller binary.
@@ -498,34 +515,34 @@ chmod 0600 %[6]s`,
 	return base64.StdEncoding.EncodeToString(rendered), nil
 }
 
-func createVMSSModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachineScaleSet, error) {
+func createVMModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachine, []*armcompute.VirtualMachineExtension, error) {
 	if s == nil || s.Runtime == nil || s.Runtime.Cluster == nil || s.Runtime.Cluster.Model == nil ||
 		s.Runtime.Cluster.Model.Name == nil || s.Runtime.Cluster.Model.Properties == nil ||
 		s.Runtime.Cluster.Model.Properties.NodeResourceGroup == nil || s.Runtime.Cluster.KubeletIdentity == nil ||
 		s.Runtime.Cluster.KubeletIdentity.ResourceID == nil || s.VHD == nil {
-		return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("scenario runtime is incomplete for VMSS model creation")
+		return armcompute.VirtualMachine{}, nil, fmt.Errorf("scenario runtime is incomplete for VM model creation")
 	}
 	cluster := s.Runtime.Cluster
 	var nodeBootstrapping *datamodel.NodeBootstrapping
 	ab, err := agent.NewAgentBaker()
 	if err != nil {
-		return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("create AgentBaker: %w", err)
+		return armcompute.VirtualMachine{}, nil, fmt.Errorf("create AgentBaker: %w", err)
 	}
 	var cse, customData, aksNodeConfig string
 
 	if s.Runtime.AKSNodeConfig != nil {
 		if s.Runtime.NBC != nil && s.Runtime.NBC.EnableScriptlessAKSNodeConfig {
 			if err := nodeconfigutils.Validate(s.Runtime.AKSNodeConfig); err != nil {
-				return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("validate AKS node config: %w", err)
+				return armcompute.VirtualMachine{}, nil, fmt.Errorf("validate AKS node config: %w", err)
 			}
 		}
 		aksNodeConfigBytes, err := nodeconfigutils.MarshalConfigurationV1(s.Runtime.AKSNodeConfig)
 		if err != nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("marshal AKS node config: %w", err)
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf("marshal AKS node config: %w", err)
 		}
 		aksNodeConfig = string(aksNodeConfigBytes)
 		if s.Runtime.NBC == nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("AKS node config is set without an NBC")
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf("AKS node config is set without an NBC")
 		}
 		s.Runtime.NBC.AKSNodeConfigJSON = aksNodeConfig
 	}
@@ -533,11 +550,11 @@ func createVMSSModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachin
 	if s.Runtime.NBC != nil {
 		nodeBootstrapping, err = ab.GetNodeBootstrapping(ctx, s.Runtime.NBC)
 		if err != nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("get node bootstrapping artifacts: %w", err)
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf("get node bootstrapping artifacts: %w", err)
 		}
 	}
 	if nodeBootstrapping == nil {
-		return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("node bootstrapping artifacts are nil")
+		return armcompute.VirtualMachine{}, nil, fmt.Errorf("node bootstrapping artifacts are nil")
 	}
 
 	scriptlessProvisioningEnabled := usesScriptlessProvisioning(s)
@@ -546,21 +563,21 @@ func createVMSSModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachin
 	customData = nodeBootstrapping.CustomData
 	if s.Config.ANCHotfixFlowFixture {
 		if !enableScriptlessCompilation(s) {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf(
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf(
 				"ANC hotfix flow fixture requires scriptless ANC compilation",
 			)
 		}
 		binaryURL, err := compileAndUploadAKSNodeControllerWithVersion(ctx, s.VHD.Arch, ancHotfixFlowBaseVersion)
 		if err != nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("compile and upload version-stamped aks-node-controller binary: %w", err)
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf("compile and upload version-stamped aks-node-controller binary: %w", err)
 		}
 		customData, err = CustomDataWithANCHotfixFlowFixture(customData, binaryURL)
 		if err != nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("generate custom data with ANC hotfix flow fixture: %w", err)
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf("generate custom data with ANC hotfix flow fixture: %w", err)
 		}
 	} else if s.Config.ScriptHotfixFixture != nil {
 		if !enableScriptlessCompilation(s) {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf(
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf(
 				"script-hotfix fixture requires scriptless ANC compilation",
 			)
 		}
@@ -570,14 +587,14 @@ func createVMSSModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachin
 			*s.Config.ScriptHotfixFixture,
 		)
 		if err != nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf(
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf(
 				"compile and upload ANC with script-hotfix fixture: %w",
 				err,
 			)
 		}
 		customData, err = CustomDataWithNBCCmdHack(customData, binaryURL)
 		if err != nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf(
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf(
 				"generate custom data with script-hotfix ANC: %w",
 				err,
 			)
@@ -585,17 +602,17 @@ func createVMSSModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachin
 	} else if enableScriptlessCompilation(s) {
 		binaryURL, err := CachedCompileAndUploadAKSNodeController(ctx, s.VHD.Arch)
 		if err != nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("compile and upload aks-node-controller binary: %w", err)
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf("compile and upload aks-node-controller binary: %w", err)
 		}
 		customData, err = CustomDataWithNBCCmdHack(customData, binaryURL)
 		if err != nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("generate custom data with NBC cmd hack: %w", err)
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf("generate custom data with NBC cmd hack: %w", err)
 		}
 	}
 	if len(s.Config.CustomDataWriteFiles) > 0 {
 		customData, err = injectWriteFilesEntriesToCustomData(customData, s.Config.CustomDataWriteFiles)
 		if err != nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("inject customData write_files entries: %w", err)
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf("inject customData write_files entries: %w", err)
 		}
 	}
 	if !config.Config.DisableScriptless && !scriptlessProvisioningEnabled && s.VHD.SupportsScriptless() {
@@ -603,22 +620,22 @@ func createVMSSModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachin
 		// which indicates that the scriptless CSE is working as intended
 		decodedCustomData, err := base64.StdEncoding.DecodeString(customData)
 		if err != nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("decode custom data: %w", err)
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf("decode custom data: %w", err)
 		}
 		reader, err := gzip.NewReader(bytes.NewReader(decodedCustomData))
 		if err != nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("create custom data gzip reader: %w", err)
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf("create custom data gzip reader: %w", err)
 		}
 		result, err := io.ReadAll(reader)
 		closeErr := reader.Close()
 		if err != nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("read gzip custom data: %w", err)
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf("read gzip custom data: %w", err)
 		}
 		if closeErr != nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("close custom data gzip reader: %w", closeErr)
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf("close custom data gzip reader: %w", closeErr)
 		}
 		if !strings.Contains(string(result), "/opt/azure/containers/scriptless-cse-overrides.txt") {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("custom data contains other script content, but scriptless CSE CMD is enabled")
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf("custom data contains other script content, but scriptless CSE CMD is enabled")
 		}
 	}
 
@@ -629,10 +646,10 @@ func createVMSSModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachin
 	// These two links are really for local development
 	if config.Config.IsLocalBuild() {
 		logging.Logf(ctx,
-			"VMSS portal link: https://ms.portal.azure.com/#@microsoft.onmicrosoft.com/resource/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Compute/virtualMachineScaleSets/%s/overview",
+			"VM portal link: https://ms.portal.azure.com/#@microsoft.onmicrosoft.com/resource/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Compute/virtualMachines/%s/overview",
 			config.Config.SubscriptionID,
 			*cluster.Model.Properties.NodeResourceGroup,
-			s.Runtime.VMSSName,
+			s.Runtime.VMName,
 		)
 		logging.Logf(ctx,
 			"Managed cluster portal link: https://ms.portal.azure.com/#@microsoft.onmicrosoft.com/resource/subscriptions/%s/resourceGroups/%s/providers/Microsoft.ContainerService/managedClusters/%s/overview",
@@ -642,10 +659,10 @@ func createVMSSModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachin
 		)
 	}
 
-	model := getBaseVMSSModel(s, customData, cse)
+	model := getBaseVMModel(s, customData)
 
-	// always assign the kubelet and e2e VM identities to the VMSS
-	model.Identity = &armcompute.VirtualMachineScaleSetIdentity{
+	// always assign the kubelet and e2e VM identities to the VM
+	model.Identity = &armcompute.VirtualMachineIdentity{
 		Type: to.Ptr(armcompute.ResourceIdentityTypeSystemAssignedUserAssigned),
 		UserAssignedIdentities: map[string]*armcompute.UserAssignedIdentitiesValue{
 			*s.Runtime.Cluster.KubeletIdentity.ResourceID:  {},
@@ -655,30 +672,36 @@ func createVMSSModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachin
 
 	isAzureCNI, err := cluster.IsAzureCNI()
 	if err != nil {
-		return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("checking if cluster is using Azure CNI: %w", err)
+		return armcompute.VirtualMachine{}, nil, fmt.Errorf("checking if cluster is using Azure CNI: %w", err)
 	}
 
 	if isAzureCNI {
-		err = addPodIPConfigsForAzureCNI(&model, s.Runtime.VMSSName, cluster)
+		err = addPodIPConfigsForAzureCNI(&model, s.Runtime.VMName, cluster)
 		if err != nil {
-			return armcompute.VirtualMachineScaleSet{}, err
+			return armcompute.VirtualMachine{}, nil, err
 		}
 	}
 
-	if err := s.PrepareVMSSModel(ctx, &model); err != nil {
-		return armcompute.VirtualMachineScaleSet{}, err
+	if err := s.PrepareVMModel(ctx, &model); err != nil {
+		return armcompute.VirtualMachine{}, nil, err
 	}
 
 	if s.Config.UseNVMe {
-		if model.Properties == nil || model.Properties.VirtualMachineProfile == nil ||
-			model.Properties.VirtualMachineProfile.StorageProfile == nil ||
-			model.Properties.VirtualMachineProfile.StorageProfile.OSDisk == nil ||
-			model.Properties.VirtualMachineProfile.StorageProfile.OSDisk.DiffDiskSettings == nil {
-			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("VMSS model is missing diff disk settings required for NVMe placement")
+		if model.Properties == nil || model.Properties.StorageProfile == nil ||
+			model.Properties.StorageProfile.OSDisk == nil ||
+			model.Properties.StorageProfile.OSDisk.DiffDiskSettings == nil {
+			return armcompute.VirtualMachine{}, nil, fmt.Errorf("VM model is missing diff disk settings required for NVMe placement")
 		}
-		model.Properties.VirtualMachineProfile.StorageProfile.OSDisk.DiffDiskSettings.Placement = to.Ptr(armcompute.DiffDiskPlacementNvmeDisk)
+		model.Properties.StorageProfile.OSDisk.DiffDiskSettings.Placement = to.Ptr(armcompute.DiffDiskPlacementNvmeDisk)
 	}
-	return model, nil
+	var extensions []*armcompute.VirtualMachineExtension
+	if cse != "" {
+		extensions = append(extensions, cseExtension(s, cse))
+	}
+	if s.Config.AKSNodeExtension {
+		extensions = append(extensions, createVMExtensionLinuxAKSNode(ctx, s.Location))
+	}
+	return model, extensions, nil
 }
 
 func usesScriptlessNBCCSECmd(s *Scenario) bool {
@@ -707,49 +730,7 @@ func enableScriptlessCompilation(s *Scenario) bool {
 	return len(s.Config.CustomDataWriteFiles) <= 0
 }
 
-func CreateVMSSWithRetry(ctx context.Context, s *Scenario) (*ScenarioVM, error) {
-	if s == nil || s.Runtime == nil || s.Runtime.Cluster == nil || s.Runtime.Cluster.Model == nil ||
-		s.Runtime.Cluster.Model.Properties == nil || s.Runtime.Cluster.Model.Properties.NodeResourceGroup == nil {
-		return nil, fmt.Errorf("scenario runtime is missing the cluster node resource group")
-	}
-	resourceGroupName := *s.Runtime.Cluster.Model.Properties.NodeResourceGroup
-
-	delay := 5 * time.Second
-	maxAttempts := 10
-	attempt := 0
-
-	for {
-		attempt++
-		vm, err := CreateVMSS(ctx, s, resourceGroupName)
-		if err == nil {
-			return vm, nil
-		}
-
-		// not a retryable error
-		if !isRetryableVMSSCreationError(err) {
-			return vm, err
-		}
-
-		// Opted-in scenarios surface AllocationFailed immediately so ConfigureAndCreateVMSS can
-		// skip on it; retrying would half-provision a VMSS that never boots and mask it as an SSH timeout.
-		if shouldSurfaceCapacityError(s, err) {
-			return vm, err
-		}
-
-		if attempt >= maxAttempts {
-			return vm, fmt.Errorf("failed to create VMSS after %d retries: %w", maxAttempts, err)
-		}
-
-		logging.Logf(ctx, "failed to create VMSS: %v, attempt: %v, retrying in %v", err, attempt, delay)
-		select {
-		case <-ctx.Done():
-			return vm, err
-		case <-time.After(delay):
-		}
-	}
-}
-
-func isRetryableVMSSCreationError(err error) bool {
+func isRetryableVMCreationError(err error) bool {
 	var respErr *azcore.ResponseError
 	// only retry on Azure API errors with specific error codes
 	if !errors.As(err, &respErr) {
@@ -766,121 +747,88 @@ func isRetryableVMSSCreationError(err error) bool {
 	if respErr.StatusCode == 404 && respErr.ErrorCode == "GalleryImageNotFound" {
 		return true
 	}
-	return false
+	// Compute reports transient create failures as RetryableError.
+	return respErr.ErrorCode == "RetryableError"
 }
 
-func CreateVMSS(ctx context.Context, s *Scenario, resourceGroupName string) (*ScenarioVM, error) {
-	defer logging.LogStepf(ctx, "creating VMSS %s", s.Runtime.VMSSName)()
-	model, err := createVMSSModel(ctx, s)
-	if err != nil {
-		return &ScenarioVM{}, err
-	}
-	return createVMSS(ctx, s, resourceGroupName, model, DialSSHOverBastion)
-}
-
-func createVMSS(
+func createVM(
 	ctx context.Context,
 	s *Scenario,
 	resourceGroupName string,
-	model armcompute.VirtualMachineScaleSet,
+	model armcompute.VirtualMachine,
+	extensions []*armcompute.VirtualMachineExtension,
 	dialSSH func(context.Context, *Bastion, string, []byte) (*SSHClient, error),
 ) (*ScenarioVM, error) {
 	vm := &ScenarioVM{}
-	operation, err := config.Azure.VMSS.BeginCreateOrUpdate(
-		ctx,
-		resourceGroupName,
-		s.Runtime.VMSSName,
-		model,
-		nil,
-	)
+	operation, err := config.Azure.VMs.BeginCreateOrUpdate(ctx, resourceGroupName, s.Runtime.VMName, model, nil)
 	if err != nil {
 		return vm, err
 	}
-	// We want to generate SSH instructions as soon as possible, so we can debug CSE issues
-	// Wait for VMSS VM to appear before extracting the private IP
-	vm.VM, err = waitForVMSSVM(ctx, s, operation)
-	if err != nil {
-		return vm, fmt.Errorf("failed to wait for VMSS VM: %w", err)
-	}
+	// Log SSH instructions before provisioning completes, so a hung VM can be debugged.
+	logSSHInstructions(ctx, s, resourceGroupName)
 
-	vm.PrivateIP, err = getPrivateIPFromVMSSVM(ctx, resourceGroupName, s.Runtime.VMSSName, *vm.VM.InstanceID)
-	if err != nil {
-		return vm, errors.Join(pollVMSSCreation(ctx, operation), fmt.Errorf("failed to get VM private IP address: %w", err))
-	}
-
-	// NOTE: teardown (log extraction + VMSS deletion) is registered once by the caller
-	// ConfigureAndCreateVMSS after the outbound-flake retry loop settles, not here per attempt,
-	// to avoid stale cleanup handlers from retried/recreated VMSS instances.
-
-	result := "SSH Instructions: (may take a few minutes for the VM to be ready for SSH)\n========================\n"
-	if config.Config.KeepVMSS {
-		logging.Logf(ctx, "VM will be preserved after the test finishes, PLEASE MANUALLY DELETE THE VMSS. Set KEEP_VMSS=false to delete it automatically after the test finishes\n")
-	} else {
-		logging.Logf(ctx, "VM will be automatically deleted after the test finishes, to preserve it for debugging purposes set KEEP_VMSS=true or pause the test with a breakpoint before the test finishes or failed\n")
-	}
-	// We combine the az aks get credentials in the same line so we don't overwrite the user's kubeconfig.
-	result += fmt.Sprintf(`az network bastion ssh --target-resource-id "%s" --name "%s" --resource-group %s --auth-type ssh-key --username azureuser --ssh-key %s`, *vm.VM.ID, SharedBastionName, config.ResourceGroupName(*s.Runtime.Cluster.Model.Location), config.VMSSHPrivateKeyFileName) + "\n"
-	logging.Log(ctx, result)
-
-	vmssResp, provisionErr := operation.PollUntilDone(ctx, config.PollUntilDoneOptions())
-
-	// In the single-subscription model, if the scenario tags RCV1PCertMode we set the opt-in tag ourselves.
-	weSetRCV1PTag := s.Tags.RCV1PCertMode
-	if provisionErr != nil {
-		logging.Logf(ctx, "VMSS %s provisioning failed: %v", s.Runtime.VMSSName, provisionErr)
-	} else {
-		// Log VMSS tags for diagnostics in the scenario log.
-		// For RCV1P tests, annotates the opt-in tag to help distinguish our tags from platform-injected ones.
-		vmssID := "<unknown>"
-		if vmssResp.ID != nil {
-			vmssID = *vmssResp.ID
-		}
-		logRCV1PAwareTags(ctx, s, "VMSS", "creation", s.Runtime.VMSSName, vmssID, vmssResp.Tags, weSetRCV1PTag, false)
-	}
-	if !s.Config.SkipSSHConnectivityValidation && (provisionErr == nil || vmssVMRunningAfterFailure(ctx, s, vm.VM)) {
-		var bastErr error
-		vm.SSHClient, bastErr = dialSSH(ctx, s.Runtime.Cluster.Bastion, vm.PrivateIP, config.VMSSHPrivateKey)
-		if bastErr != nil {
-			return vm, errors.Join(provisionErr, fmt.Errorf("failed to start bastion tunnel: %w", bastErr))
-		}
+	resp, provisionErr := operation.PollUntilDone(ctx, config.PollUntilDoneOptions())
+	if provisionErr == nil {
+		vm.VM = &resp.VirtualMachine
+		logRCV1PAwareTags(ctx, s, vm.VM)
+		provisionErr = createVMExtensions(ctx, s, resourceGroupName, extensions)
 	}
 	if provisionErr != nil {
-		return vm, provisionErr
+		logging.Logf(ctx, "VM %s provisioning failed: %v", s.Runtime.VMName, provisionErr)
+		// Connect to a running guest anyway, so log collection can explain the failure.
+		if !vmRunningAfterFailure(ctx, s, vm) {
+			return vm, provisionErr
+		}
 	}
 
-	// Wait for VM to be in "Running" power state before proceeding
-	err = waitForVMRunningState(ctx, s, vm.VM)
+	vm.PrivateIP, err = getVMPrivateIP(ctx, vm.VM)
 	if err != nil {
-		return vm, fmt.Errorf("failed to wait for VM to reach running state: %w", err)
+		return vm, errors.Join(provisionErr, fmt.Errorf("failed to get VM private IP address: %w", err))
 	}
-
-	// Log VM instance tags for diagnostics in the scenario log.
-	vmInstanceID := "<unknown>"
-	if vm.VM.ID != nil {
-		vmInstanceID = *vm.VM.ID
+	if !s.Config.SkipSSHConnectivityValidation {
+		vm.SSHClient, err = dialSSH(ctx, s.Runtime.Cluster.Bastion, vm.PrivateIP, config.VMSSHPrivateKey)
+		if err != nil {
+			return vm, errors.Join(provisionErr, fmt.Errorf("failed to start bastion tunnel: %w", err))
+		}
 	}
-	logRCV1PAwareTags(ctx, s, "VM instance", "running", *vm.VM.InstanceID, vmInstanceID, vm.VM.Tags, weSetRCV1PTag, true)
-
-	return &ScenarioVM{
-		VMSS:      &vmssResp.VirtualMachineScaleSet,
-		PrivateIP: vm.PrivateIP,
-		VM:        vm.VM,
-		SSHClient: vm.SSHClient,
-	}, nil
+	return vm, provisionErr
 }
 
-func vmssVMRunningAfterFailure(ctx context.Context, s *Scenario, vm *armcompute.VirtualMachineScaleSetVM) bool {
-	current, err := config.Azure.VMSSVM.Get(ctx, *s.Runtime.Cluster.Model.Properties.NodeResourceGroup,
-		s.Runtime.VMSSName, *vm.InstanceID, &armcompute.VirtualMachineScaleSetVMsClientGetOptions{
-			Expand: to.Ptr(armcompute.InstanceViewTypesInstanceView),
-		})
+func logSSHInstructions(ctx context.Context, s *Scenario, resourceGroupName string) {
+	if config.Config.KeepVM {
+		logging.Logf(ctx, "VM will be preserved after the test finishes, PLEASE MANUALLY DELETE THE VM. Set KEEP_VM=false to delete it automatically after the test finishes\n")
+	} else {
+		logging.Logf(ctx, "VM will be automatically deleted after the test finishes, to preserve it for debugging purposes set KEEP_VM=true or pause the test with a breakpoint before the test finishes or failed\n")
+	}
+	vmID := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Compute/virtualMachines/%s", config.Config.SubscriptionID, resourceGroupName, s.Runtime.VMName)
+	logging.Log(ctx, "SSH Instructions: (may take a few minutes for the VM to be ready for SSH)\n========================\n"+
+		fmt.Sprintf(`az network bastion ssh --target-resource-id "%s" --name "%s" --resource-group %s --auth-type ssh-key --username azureuser --ssh-key %s`, vmID, SharedBastionName, config.ResourceGroupName(*s.Runtime.Cluster.Model.Location), config.VMSSHPrivateKeyFileName)+"\n")
+}
+
+// createVMExtensions creates the extensions one at a time in order, because a VM PUT does not
+// accept extensions and Azure rejects concurrent extension operations on one VM.
+func createVMExtensions(ctx context.Context, s *Scenario, resourceGroupName string, extensions []*armcompute.VirtualMachineExtension) error {
+	for _, extension := range extensions {
+		operation, err := config.Azure.VMExtensions.BeginCreateOrUpdate(ctx, resourceGroupName, s.Runtime.VMName, *extension.Name, *extension, nil)
+		if err == nil {
+			_, err = operation.PollUntilDone(ctx, config.PollUntilDoneOptions())
+		}
+		if err != nil {
+			return fmt.Errorf("create VM extension %q: %w", *extension.Name, err)
+		}
+	}
+	return nil
+}
+
+func vmRunningAfterFailure(ctx context.Context, s *Scenario, vm *ScenarioVM) bool {
+	current, err := getVMWithInstanceView(ctx, s)
 	if err != nil {
 		logging.Logf(ctx, "Skipping SSH diagnostics after provisioning failure: cannot read VM instance view: %v", err)
 		return false
 	}
-	*vm = current.VirtualMachineScaleSetVM
-	if vm.Properties != nil && vm.Properties.InstanceView != nil {
-		for _, status := range vm.Properties.InstanceView.Statuses {
+	vm.VM = &current
+	if current.Properties != nil && current.Properties.InstanceView != nil {
+		for _, status := range current.Properties.InstanceView.Statuses {
 			if status != nil && status.Code != nil && *status.Code == "PowerState/running" {
 				return true
 			}
@@ -890,176 +838,73 @@ func vmssVMRunningAfterFailure(ctx context.Context, s *Scenario, vm *armcompute.
 	return false
 }
 
-// rcv1pTagKey is the VMSS/VM tag that opts a resource into hardened root-cert bootstrap.
+// rcv1pTagKey is the VM tag that opts a resource into hardened root-cert bootstrap.
 const rcv1pTagKey = "platformsettings.host_environment.service.platform_optedin_for_rootcerts"
 
-// logRCV1PAwareTags logs the tags on a VMSS or VM instance, annotating the RCV1P
-// opt-in tag with provenance (set by us vs. platform-injected, inherited or not).
-// resourceKind is a human-readable kind ("VMSS" or "VM instance"); timingVerb describes
-// when the snapshot was taken ("creation" or "running"). inherited indicates the tags
-// were copied from a parent resource (true for VM instance tags inherited from VMSS).
-func logRCV1PAwareTags(ctx context.Context, s *Scenario, resourceKind, timingVerb, name, id string, tags map[string]*string, weSetTag, inherited bool) {
-	if tags == nil {
-		logging.Logf(ctx, "%s %s (id: %s) has no tags after %s", resourceKind, name, id, timingVerb)
+// logRCV1PAwareTags logs the VM tags, annotating the RCV1P opt-in tag with provenance
+// (set by us vs. platform-injected).
+func logRCV1PAwareTags(ctx context.Context, s *Scenario, vm *armcompute.VirtualMachine) {
+	name, id := stringValue(vm.Name), stringValue(vm.ID)
+	if vm.Tags == nil {
+		logging.Logf(ctx, "VM %s (id: %s) has no tags after creation", name, id)
 		return
 	}
-	logging.Logf(ctx, "%s %s (id: %s) tags after %s (%d):", resourceKind, name, id, timingVerb, len(tags))
-	inheritedNote := ""
-	if inherited {
-		inheritedNote = "inherited from VMSS, "
-	}
-	for k, v := range tags {
+	logging.Logf(ctx, "VM %s (id: %s) tags after creation (%d):", name, id, len(vm.Tags))
+	for k, v := range vm.Tags {
 		val := "<nil>"
 		if v != nil {
 			val = *v
 		}
 		if k == rcv1pTagKey {
-			if weSetTag {
-				logging.Logf(ctx, "  tag: %s = %s [RCV1P opt-in tag — %sset by us]", k, val, inheritedNote)
+			// In the single-subscription model, if the scenario tags RCV1PCertMode we set the opt-in tag ourselves.
+			if s.Tags.RCV1PCertMode {
+				logging.Logf(ctx, "  tag: %s = %s [RCV1P opt-in tag — set by us]", k, val)
 			} else {
-				logging.Logf(ctx, "  tag: %s = %s [RCV1P opt-in tag — %splatform-injected]", k, val, inheritedNote)
+				logging.Logf(ctx, "  tag: %s = %s [RCV1P opt-in tag — platform-injected]", k, val)
 			}
 		} else {
 			logging.Logf(ctx, "  tag: %s = %s", k, val)
 		}
 	}
-	if _, hasTag := tags[rcv1pTagKey]; !hasTag && s.Tags.RCV1PCertMode {
-		logging.Logf(ctx, "  [RCV1P opt-in tag %q NOT present on %s — this is expected for negative tests]", rcv1pTagKey, resourceKind)
+	if _, hasTag := vm.Tags[rcv1pTagKey]; !hasTag && s.Tags.RCV1PCertMode {
+		logging.Logf(ctx, "  [RCV1P opt-in tag %q NOT present on VM — this is expected for negative tests]", rcv1pTagKey)
 	}
 }
 
-// waitForVMRunningState polls until the VM reaches "Running" power state or the timeout elapses.
-func waitForVMRunningState(ctx context.Context, s *Scenario, vmssVM *armcompute.VirtualMachineScaleSetVM) error {
-	ctxTimeout, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
-
-	ticker := time.NewTicker(config.Config.DefaultPollInterval)
-	defer ticker.Stop()
-
-	var lastErr error
-	for {
-		// Get the updated VM with instance view to check power state
-		vm, err := config.Azure.VMSSVM.Get(ctxTimeout, *s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMSSName, *vmssVM.InstanceID, &armcompute.VirtualMachineScaleSetVMsClientGetOptions{
-			Expand: to.Ptr(armcompute.InstanceViewTypesInstanceView),
-		})
-
-		if err == nil {
-			// Check if the VM has instance view and statuses
-			if vm.Properties != nil && vm.Properties.InstanceView != nil && vm.Properties.InstanceView.Statuses != nil {
-				for _, status := range vm.Properties.InstanceView.Statuses {
-					if status.Code != nil && strings.HasPrefix(*status.Code, "PowerState/") {
-						powerState := strings.TrimPrefix(*status.Code, "PowerState/")
-						if powerState == "running" {
-							logging.Logf(ctxTimeout, "VM reached running state")
-							*vmssVM = vm.VirtualMachineScaleSetVM
-							return nil
-						}
-						logging.Logf(ctxTimeout, "VM is in power state: %s, waiting for running state...", powerState)
-					}
-				}
-			}
+// getVMPrivateIP returns the private IP of the primary IP configuration on the VM's primary NIC.
+func getVMPrivateIP(ctx context.Context, vm *armcompute.VirtualMachine) (string, error) {
+	if vm == nil || vm.Properties == nil || vm.Properties.NetworkProfile == nil {
+		return "", fmt.Errorf("VM has no network profile")
+	}
+	var nicID string
+	for _, nic := range vm.Properties.NetworkProfile.NetworkInterfaces {
+		if nic == nil || nic.ID == nil {
+			continue
 		}
-
-		if err != nil {
-			lastErr = err
-		}
-
-		select {
-		case <-ctxTimeout.Done():
-			if lastErr != nil {
-				return fmt.Errorf("timeout waiting for VM to reach running state: %w", lastErr)
-			}
-			return fmt.Errorf("timeout waiting for VM to reach running state")
-		case <-ticker.C:
+		if nicID == "" || (nic.Properties != nil && nic.Properties.Primary != nil && *nic.Properties.Primary) {
+			nicID = *nic.ID
 		}
 	}
-}
-
-// waitForVMSSVM polls until a VMSS VM instance appears with network profile or the timeout elapses.
-func waitForVMSSVM(ctx context.Context, s *Scenario, operation *runtime.Poller[armcompute.VirtualMachineScaleSetsClientCreateOrUpdateResponse]) (*armcompute.VirtualMachineScaleSetVM, error) {
-	ticker := time.NewTicker(config.Config.DefaultPollInterval)
-	defer ticker.Stop()
-
-	var lastErr error
-	for {
-		pager := config.Azure.VMSSVM.NewListPager(*s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMSSName, &armcompute.VirtualMachineScaleSetVMsClientListOptions{
-			Expand: to.Ptr("instanceView"),
-		})
-
-		if pager.More() {
-			page, err := pager.NextPage(ctx)
-			if err == nil && len(page.Value) > 0 {
-				vmssVM := page.Value[0]
-				// Verify it has network profile
-				if vmssVM.Properties != nil && vmssVM.Properties.NetworkProfile != nil {
-					return vmssVM, nil
-				}
-			}
-			if err != nil {
-				lastErr = err
-			}
-		}
-
-		if err := pollVMSSCreation(ctx, operation); err != nil {
-			return nil, err
-		}
-
-		select {
-		case <-ctx.Done():
-			if lastErr != nil {
-				return nil, fmt.Errorf("timeout waiting for VMSS VM: %w", lastErr)
-			}
-			return nil, fmt.Errorf("timeout waiting for VMSS VM")
-		case <-ticker.C:
-		}
+	if nicID == "" {
+		return "", fmt.Errorf("no network interfaces found for VM")
 	}
-}
-
-func pollVMSSCreation(ctx context.Context, operation *runtime.Poller[armcompute.VirtualMachineScaleSetsClientCreateOrUpdateResponse]) error {
-	if _, err := operation.Poll(ctx); err != nil {
-		return fmt.Errorf("polling VMSS creation: %w", err)
-	}
-	if operation.Done() {
-		_, err := operation.Result(ctx)
-		return err
-	}
-	return nil
-}
-
-// getPrivateIPFromVMSSVM extracts the private IP address from a VMSS VM by querying its network interfaces.
-func getPrivateIPFromVMSSVM(ctx context.Context, resourceGroup, vmssName, instanceID string) (string, error) {
-	// Query the network interface to get the IP configuration
-	pager := config.Azure.NetworkInterfaces.NewListVirtualMachineScaleSetVMNetworkInterfacesPager(
-		resourceGroup,
-		vmssName,
-		instanceID,
-		nil,
-	)
-
-	if !pager.More() {
-		return "", fmt.Errorf("no network interfaces found for VMSS VM")
-	}
-
-	page, err := pager.NextPage(ctx)
+	resourceID, err := arm.ParseResourceID(nicID)
 	if err != nil {
-		return "", fmt.Errorf("failed to get network interfaces: %w", err)
+		return "", fmt.Errorf("parse network interface ID %q: %w", nicID, err)
 	}
-
-	if len(page.Value) == 0 {
-		return "", fmt.Errorf("no network interfaces found")
+	nic, err := config.Azure.NetworkInterfaces.Get(ctx, resourceID.ResourceGroupName, resourceID.Name, nil)
+	if err != nil {
+		return "", fmt.Errorf("failed to get network interface: %w", err)
 	}
-
-	nic := page.Value[0]
-	if nic.Properties == nil || nic.Properties.IPConfigurations == nil || len(nic.Properties.IPConfigurations) == 0 {
-		return "", fmt.Errorf("network interface has no IP configurations")
+	if nic.Properties != nil {
+		for _, ipConfig := range nic.Properties.IPConfigurations {
+			if ipConfig != nil && ipConfig.Properties != nil && ipConfig.Properties.Primary != nil && *ipConfig.Properties.Primary &&
+				ipConfig.Properties.PrivateIPAddress != nil {
+				return *ipConfig.Properties.PrivateIPAddress, nil
+			}
+		}
 	}
-
-	ipConfig := nic.Properties.IPConfigurations[0]
-	if ipConfig.Properties == nil || ipConfig.Properties.PrivateIPAddress == nil {
-		return "", fmt.Errorf("IP configuration has no private IP address")
-	}
-
-	return *ipConfig.Properties.PrivateIPAddress, nil
+	return "", fmt.Errorf("network interface %q has no primary private IP address", nicID)
 }
 
 // isAllocationFailure reports Azure's async no-capacity signal: an HTTP-200 operation result
@@ -1103,22 +948,22 @@ func skipIfSKUNotAvailableErr(err error, scenarioSkipsOnCapacity bool) error {
 }
 
 func extractLogsFromVM(ctx context.Context, s *Scenario, vm *ScenarioVM) {
-	ctx, cancel := context.WithTimeout(ctx, vmssLogCollectionTimeout)
+	ctx, cancel := context.WithTimeout(ctx, vmLogCollectionTimeout)
 	defer cancel()
 	if s.IsWindows() {
 		extractLogsFromVMWindows(ctx, s)
 		return
 	}
-	// When provisioning fails before an SSH connection is established (e.g. the VMSS create
-	// or VM allocation itself failed), there is no SSH client to collect in-VM logs with.
+	// When provisioning fails before an SSH connection is established (e.g. the VM create
+	// or allocation itself failed), there is no SSH client to collect in-VM logs with.
 	// Skip SSH-based extraction in that case to avoid a burst of noisy "ssh client is nil"
 	// errors that would otherwise obscure the real provisioning failure. Boot diagnostics are
-	// still collected best-effort below, and VMSS deletion is handled by the caller.
+	// still collected best-effort below, and VM deletion is handled by the caller.
 	if vm == nil || vm.SSHClient == nil {
 		if s.Config.SkipSSHConnectivityValidation {
-			logging.Logf(ctx, "skipping SSH log extraction for VMSS %q: scenario skips SSH connectivity", s.Runtime.VMSSName)
+			logging.Logf(ctx, "skipping SSH log extraction for VM %q: scenario skips SSH connectivity", s.Runtime.VMName)
 		} else {
-			logging.Logf(ctx, "skipping SSH log extraction for VMSS %q: no SSH connection; SSH logs unavailable", s.Runtime.VMSSName)
+			logging.Logf(ctx, "skipping SSH log extraction for VM %q: no SSH connection; SSH logs unavailable", s.Runtime.VMName)
 		}
 	} else if err := extractLogsFromVMLinux(ctx, s, vm); err != nil {
 		logging.Logf(ctx, "failed to extract logs from VM: %s", err)
@@ -1131,62 +976,35 @@ func extractLogsFromVM(ctx context.Context, s *Scenario, vm *ScenarioVM) {
 }
 
 func extractBootDiagnostics(ctx context.Context, s *Scenario) error {
-	// Only extract boot diagnostics for Linux VMs
-	if s.VHD.OS == config.OSWindows {
+	bootDiagResp, err := config.Azure.VMs.RetrieveBootDiagnosticsData(ctx, *s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMName, nil)
+	if err != nil {
+		return fmt.Errorf("failed to get boot diagnostics for VM %s: %w", s.Runtime.VMName, err)
+	}
+	if bootDiagResp.SerialConsoleLogBlobURI == nil || *bootDiagResp.SerialConsoleLogBlobURI == "" {
 		return nil
 	}
 
 	httpClient := config.NewHttpClient()
 	defer httpClient.CloseIdleConnections()
-	pager := config.Azure.VMSSVM.NewListPager(*s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMSSName, nil)
-	for pager.More() {
-		page, err := pager.NextPage(ctx)
+	var lastErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("collect serial console log for VM %s: %w", s.Runtime.VMName, err)
+		}
+		contents, err := downloadSerialConsoleLog(ctx, httpClient, *bootDiagResp.SerialConsoleLogBlobURI)
 		if err != nil {
-			return fmt.Errorf("failed to get VMSS instances: %v", err)
+			lastErr = err
+			logging.Logf(ctx, "failed to download serial console log for VM %s: %v", s.Runtime.VMName, err)
+			continue
 		}
-
-		for _, vmInstance := range page.Value {
-			// Get boot diagnostics data
-			bootDiagResp, err := config.Azure.VMSSVM.RetrieveBootDiagnosticsData(ctx, *s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMSSName, *vmInstance.InstanceID, nil)
-			if err != nil {
-				return fmt.Errorf("failed to get boot diagnostics for VM %s: %v", *vmInstance.InstanceID, err)
-			}
-
-			if bootDiagResp.SerialConsoleLogBlobURI == nil {
-				continue
-			}
-			if *bootDiagResp.SerialConsoleLogBlobURI == "" {
-				continue
-			}
-			// Save serial console log if available
-			logFile := fmt.Sprintf("serial-console-vm-%s.log", *vmInstance.InstanceID)
-			attempts := 0
-			var lastErr error
-			for {
-				if err := ctx.Err(); err != nil {
-					return fmt.Errorf("collect serial console log for VM %s: %w", *vmInstance.InstanceID, err)
-				}
-				if attempts >= 3 {
-					return fmt.Errorf("failed to collect serial console log for VM %s after 3 attempts: %w", *vmInstance.InstanceID, lastErr)
-				}
-				attempts++
-
-				contents, err := downloadSerialConsoleLog(ctx, httpClient, *bootDiagResp.SerialConsoleLogBlobURI)
-				if err != nil {
-					lastErr = err
-					logging.Logf(ctx, "failed to download serial console log for VM %s: %v", *vmInstance.InstanceID, err)
-					continue
-				}
-				if err := writeToFile(s.artifactName, logFile, string(contents)); err != nil {
-					lastErr = err
-					logging.Logf(ctx, "failed to write serial console log for VM %s: %v", *vmInstance.InstanceID, err)
-					continue
-				}
-				break
-			}
+		if err := writeToFile(s.artifactName, "serial-console-vm.log", string(contents)); err != nil {
+			lastErr = err
+			logging.Logf(ctx, "failed to write serial console log for VM %s: %v", s.Runtime.VMName, err)
+			continue
 		}
+		return nil
 	}
-	return nil
+	return fmt.Errorf("failed to collect serial console log for VM %s after 3 attempts: %w", s.Runtime.VMName, lastErr)
 }
 
 func downloadSerialConsoleLog(ctx context.Context, client *http.Client, blobURI string) ([]byte, error) {
@@ -1323,24 +1141,11 @@ func extractLogsFromVMWindows(ctx context.Context, s *Scenario) {
 		return
 	}
 
-	pager := config.Azure.VMSSVM.NewListPager(*s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMSSName, nil)
-	page, err := pager.NextPage(ctx)
-	if err != nil {
-		logging.Logf(ctx, "failed to list VMSS instances: %s", err)
-		return
-	}
-	if len(page.Value) == 0 {
-		logging.Logf(ctx, "no VMSS instances found")
-		return
-	}
-
-	instanceID := *page.Value[0].InstanceID
-	blobPrefix := s.Runtime.VMSSName
+	blobPrefix := s.Runtime.VMName
 	blobUrl := config.Config.BlobStorageAccountURL() + "/" + config.Config.BlobContainer + "/" + blobPrefix
 
-	client := config.Azure.VMSSVMRunCommands
+	client := config.Azure.VMRunCommands
 
-	// Invoke the RunCommand on the VMSS instance
 	logging.Logf(ctx, "uploading windows logs to blob storage at %s, may take a few minutes", blobUrl)
 
 	azurePortalURL := fmt.Sprintf(
@@ -1357,10 +1162,10 @@ func extractLogsFromVMWindows(ctx context.Context, s *Scenario) {
 	pollerResp, err := client.BeginCreateOrUpdate(
 		ctx,
 		*s.Runtime.Cluster.Model.Properties.NodeResourceGroup,
-		s.Runtime.VMSSName,
-		instanceID,
+		s.Runtime.VMName,
 		"RunPowerShellScript",
 		armcompute.VirtualMachineRunCommand{
+			Location: to.Ptr(s.Location),
 			Properties: &armcompute.VirtualMachineRunCommandProperties{
 				TimeoutInSeconds: to.Ptr(runCommandTimeout), // 20 minutes should be enough
 				Source: &armcompute.VirtualMachineRunCommandScriptSource{
@@ -1374,7 +1179,7 @@ func extractLogsFromVMWindows(ctx context.Context, s *Scenario) {
 					},
 					{
 						Name:  to.Ptr("arg2"),
-						Value: to.Ptr(s.Runtime.VMSSName),
+						Value: to.Ptr(s.Runtime.VMName),
 					},
 					{
 						Name:  to.Ptr("arg3"),
@@ -1386,14 +1191,14 @@ func extractLogsFromVMWindows(ctx context.Context, s *Scenario) {
 		nil,
 	)
 	if err != nil {
-		logging.Logf(ctx, "failed to initiate run command on VMSS instance %s: %s", instanceID, err)
+		logging.Logf(ctx, "failed to initiate run command on VM %s: %s", s.Runtime.VMName, err)
 		return
 	}
 
 	// Poll the result until the operation is completed
 	runCommandResp, err := pollerResp.PollUntilDone(ctx, config.PollUntilDoneOptions())
 	if err != nil {
-		logging.Logf(ctx, "failed to poll run command on VMSS instance %s: %s", instanceID, err)
+		logging.Logf(ctx, "failed to poll run command on VM %s: %s", s.Runtime.VMName, err)
 	} else {
 		respJSON, _ := json.MarshalIndent(runCommandResp, "", "  ")
 		logging.Logf(ctx, "run command executed successfully:\n%s", respJSON)
@@ -1435,179 +1240,137 @@ func extractLogsFromVMWindows(ctx context.Context, s *Scenario) {
 	logging.Logf(ctx, "logs collected to %s", artifactDir(s.artifactName))
 }
 
-func deleteVMSS(ctx context.Context, s *Scenario) error {
-	if config.Config.KeepVMSS {
-		logging.Logf(ctx, "vmss %q will be retained for debugging purposes, please make sure to manually delete it later", s.Runtime.VMSSName)
-		if err := writeToFile(s.artifactName, "sshkey", string(config.VMSSHPrivateKey)); err != nil {
-			logging.Logf(ctx, "failed to write retained vmss %s private ssh key to disk: %s", s.Runtime.VMSSName, err)
-		}
-		return nil
-	}
-	_, err := config.Azure.VMSS.BeginDelete(ctx, *s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMSSName, &armcompute.VirtualMachineScaleSetsClientBeginDeleteOptions{
-		ForceDeletion: to.Ptr(true),
-	})
-	if err != nil {
-		var respErr *azcore.ResponseError
-		if errors.As(err, &respErr) && respErr.StatusCode == 404 {
-			return nil
-		}
-		return fmt.Errorf("begin deleting vmss %q: %w", s.Runtime.VMSSName, err)
-	}
-	return nil
-}
-
-// Adds additional IP configs to the passed in vmss model based on the chosen cluster's setting of "maxPodsPerNode",
+// Adds additional IP configs to the passed in VM model based on the chosen cluster's setting of "maxPodsPerNode",
 // as we need be able to allow AKS to allocate an additional IP config for each pod running on the given node.
 // Additional info: https://learn.microsoft.com/en-us/azure/aks/configure-azure-cni
-func addPodIPConfigsForAzureCNI(vmss *armcompute.VirtualMachineScaleSet, vmssName string, cluster *Cluster) error {
+func addPodIPConfigsForAzureCNI(vm *armcompute.VirtualMachine, vmName string, cluster *Cluster) error {
 	maxPodsPerNode, err := cluster.MaxPodsPerNode()
 	if err != nil {
 		return fmt.Errorf("failed to read agentpool MaxPods value from chosen cluster model: %w", err)
 	}
 
-	var podIPConfigs []*armcompute.VirtualMachineScaleSetIPConfiguration
+	nicConfig, err := getVMNICConfig(vm)
+	if err != nil {
+		return fmt.Errorf("unable to get vm nic: %w", err)
+	}
 	for i := 1; i <= maxPodsPerNode; i++ {
-		ipConfig := &armcompute.VirtualMachineScaleSetIPConfiguration{
-			Name: to.Ptr(fmt.Sprintf("%s%d", vmssName, i)),
-			Properties: &armcompute.VirtualMachineScaleSetIPConfigurationProperties{
-				Subnet: &armcompute.APIEntityReference{
+		nicConfig.Properties.IPConfigurations = append(nicConfig.Properties.IPConfigurations, &armcompute.VirtualMachineNetworkInterfaceIPConfiguration{
+			Name: to.Ptr(fmt.Sprintf("%s%d", vmName, i)),
+			Properties: &armcompute.VirtualMachineNetworkInterfaceIPConfigurationProperties{
+				Subnet: &armcompute.SubResource{
 					ID: to.Ptr(cluster.SubnetID),
 				},
 			},
-		}
-		podIPConfigs = append(podIPConfigs, ipConfig)
+		})
 	}
-	vmssNICConfig, err := getVMSSNICConfig(vmss)
-	if err != nil {
-		return fmt.Errorf("unable to get vmss nic: %w", err)
-	}
-	vmss.Properties.VirtualMachineProfile.NetworkProfile.NetworkInterfaceConfigurations[0].Properties.IPConfigurations =
-		append(vmssNICConfig.Properties.IPConfigurations, podIPConfigs...)
 	return nil
 }
 
-// addSecondaryNIC appends a secondary (non-primary) NIC to the VMSS model,
+// addSecondaryNIC appends a secondary (non-primary) NIC to the VM model,
 // using the same subnet as the primary NIC. This triggers configureSecondaryNICs
 // during node provisioning.
-func addSecondaryNIC(vmss *armcompute.VirtualMachineScaleSet) {
-	primaryNIC, err := getVMSSNICConfig(vmss)
-	if err != nil {
-		panic(fmt.Sprintf("addSecondaryNIC: unable to get primary NIC config: %v", err))
-	}
-	if len(primaryNIC.Properties.IPConfigurations) == 0 {
-		panic("addSecondaryNIC: primary NIC has no IP configurations")
-	}
-	subnetID := primaryNIC.Properties.IPConfigurations[0].Properties.Subnet.ID
-	if subnetID == nil || *subnetID == "" {
-		panic("addSecondaryNIC: primary NIC subnet ID is nil or empty")
-	}
-	vmss.Properties.VirtualMachineProfile.NetworkProfile.NetworkInterfaceConfigurations = append(
-		vmss.Properties.VirtualMachineProfile.NetworkProfile.NetworkInterfaceConfigurations,
-		&armcompute.VirtualMachineScaleSetNetworkConfiguration{
-			Name: to.Ptr("secondary-nic"),
-			Properties: &armcompute.VirtualMachineScaleSetNetworkConfigurationProperties{
-				Primary: to.Ptr(false),
-				IPConfigurations: []*armcompute.VirtualMachineScaleSetIPConfiguration{
-					{
-						Name: to.Ptr("secondary-nic-ipconfig"),
-						Properties: &armcompute.VirtualMachineScaleSetIPConfigurationProperties{
-							Primary:                 to.Ptr(true),
-							PrivateIPAddressVersion: to.Ptr(armcompute.IPVersionIPv4),
-							Subnet: &armcompute.APIEntityReference{
-								ID: subnetID,
-							},
-						},
-					},
+func addSecondaryNIC(vm *armcompute.VirtualMachine) {
+	addSecondaryNICWithIPConfigs(vm, "addSecondaryNIC", func(subnetID *string) []*armcompute.VirtualMachineNetworkInterfaceIPConfiguration {
+		return []*armcompute.VirtualMachineNetworkInterfaceIPConfiguration{
+			{
+				Name: to.Ptr("secondary-nic-ipconfig"),
+				Properties: &armcompute.VirtualMachineNetworkInterfaceIPConfigurationProperties{
+					Primary:                 to.Ptr(true),
+					PrivateIPAddressVersion: to.Ptr(armcompute.IPVersionsIPv4),
+					Subnet:                  &armcompute.SubResource{ID: subnetID},
 				},
 			},
-		},
-	)
+		}
+	})
 }
 
 // enableAcceleratedNetworking explicitly enables Accelerated Networking on the
-// primary NIC of the VMSS. This ensures MANA (Microsoft Azure Network Adapter)
+// primary NIC of the VM. This ensures MANA (Microsoft Azure Network Adapter)
 // is active on the VM, which is required for V5+ VM series.
-func enableAcceleratedNetworking(vmss *armcompute.VirtualMachineScaleSet) {
-	primaryNIC, err := getVMSSNICConfig(vmss)
+func enableAcceleratedNetworking(vm *armcompute.VirtualMachine) {
+	primaryNIC, err := getVMNICConfig(vm)
 	if err != nil {
 		panic(fmt.Sprintf("enableAcceleratedNetworking: unable to get primary NIC config: %v", err))
 	}
 	if primaryNIC.Properties == nil {
-		primaryNIC.Properties = &armcompute.VirtualMachineScaleSetNetworkConfigurationProperties{}
+		primaryNIC.Properties = &armcompute.VirtualMachineNetworkInterfaceConfigurationProperties{}
 	}
 	primaryNIC.Properties.EnableAcceleratedNetworking = to.Ptr(true)
 }
 
 // addDualStackSecondaryNIC appends a secondary (non-primary) NIC with both IPv4 and IPv6
-// IP configurations to the VMSS model, using the same subnet as the primary NIC.
-func addDualStackSecondaryNIC(vmss *armcompute.VirtualMachineScaleSet) {
-	primaryNIC, err := getVMSSNICConfig(vmss)
+// IP configurations to the VM model, using the same subnet as the primary NIC.
+func addDualStackSecondaryNIC(vm *armcompute.VirtualMachine) {
+	addSecondaryNICWithIPConfigs(vm, "addDualStackSecondaryNIC", func(subnetID *string) []*armcompute.VirtualMachineNetworkInterfaceIPConfiguration {
+		return []*armcompute.VirtualMachineNetworkInterfaceIPConfiguration{
+			{
+				Name: to.Ptr("secondary-nic-ipconfig-v4"),
+				Properties: &armcompute.VirtualMachineNetworkInterfaceIPConfigurationProperties{
+					Primary:                 to.Ptr(true),
+					PrivateIPAddressVersion: to.Ptr(armcompute.IPVersionsIPv4),
+					Subnet:                  &armcompute.SubResource{ID: subnetID},
+				},
+			},
+			{
+				Name: to.Ptr("secondary-nic-ipconfig-v6"),
+				Properties: &armcompute.VirtualMachineNetworkInterfaceIPConfigurationProperties{
+					Primary:                 to.Ptr(false),
+					PrivateIPAddressVersion: to.Ptr(armcompute.IPVersionsIPv6),
+					Subnet:                  &armcompute.SubResource{ID: subnetID},
+				},
+			},
+		}
+	})
+}
+
+func addSecondaryNICWithIPConfigs(vm *armcompute.VirtualMachine, caller string, ipConfigs func(subnetID *string) []*armcompute.VirtualMachineNetworkInterfaceIPConfiguration) {
+	primaryNIC, err := getVMNICConfig(vm)
 	if err != nil {
-		panic(fmt.Sprintf("addDualStackSecondaryNIC: unable to get primary NIC config: %v", err))
+		panic(fmt.Sprintf("%s: unable to get primary NIC config: %v", caller, err))
 	}
 	if len(primaryNIC.Properties.IPConfigurations) == 0 {
-		panic("addDualStackSecondaryNIC: primary NIC has no IP configurations")
+		panic(fmt.Sprintf("%s: primary NIC has no IP configurations", caller))
 	}
 	subnetID := primaryNIC.Properties.IPConfigurations[0].Properties.Subnet.ID
 	if subnetID == nil || *subnetID == "" {
-		panic("addDualStackSecondaryNIC: primary NIC subnet ID is nil or empty")
+		panic(fmt.Sprintf("%s: primary NIC subnet ID is nil or empty", caller))
 	}
-	vmss.Properties.VirtualMachineProfile.NetworkProfile.NetworkInterfaceConfigurations = append(
-		vmss.Properties.VirtualMachineProfile.NetworkProfile.NetworkInterfaceConfigurations,
-		&armcompute.VirtualMachineScaleSetNetworkConfiguration{
-			Name: to.Ptr("secondary-nic"),
-			Properties: &armcompute.VirtualMachineScaleSetNetworkConfigurationProperties{
-				Primary: to.Ptr(false),
-				IPConfigurations: []*armcompute.VirtualMachineScaleSetIPConfiguration{
-					{
-						Name: to.Ptr("secondary-nic-ipconfig-v4"),
-						Properties: &armcompute.VirtualMachineScaleSetIPConfigurationProperties{
-							Primary:                 to.Ptr(true),
-							PrivateIPAddressVersion: to.Ptr(armcompute.IPVersionIPv4),
-							Subnet: &armcompute.APIEntityReference{
-								ID: subnetID,
-							},
-						},
-					},
-					{
-						Name: to.Ptr("secondary-nic-ipconfig-v6"),
-						Properties: &armcompute.VirtualMachineScaleSetIPConfigurationProperties{
-							Primary:                 to.Ptr(false),
-							PrivateIPAddressVersion: to.Ptr(armcompute.IPVersionIPv6),
-							Subnet: &armcompute.APIEntityReference{
-								ID: subnetID,
-							},
-						},
-					},
-				},
+	vm.Properties.NetworkProfile.NetworkInterfaceConfigurations = append(
+		vm.Properties.NetworkProfile.NetworkInterfaceConfigurations,
+		&armcompute.VirtualMachineNetworkInterfaceConfiguration{
+			// VM NICs are resource-group-level resources, so the name must be unique per VM.
+			Name: to.Ptr(*primaryNIC.Name + "-secondary"),
+			Properties: &armcompute.VirtualMachineNetworkInterfaceConfigurationProperties{
+				Primary:          to.Ptr(false),
+				DeleteOption:     to.Ptr(armcompute.DeleteOptionsDelete),
+				IPConfigurations: ipConfigs(subnetID),
 			},
 		},
 	)
 }
 
-func generateVMSSNameLinux(artifactName string) string {
+func generateVMNameLinux(artifactName string) string {
 	name := fmt.Sprintf("%s-%s-%s", time.Now().Format(time.DateOnly), randomLowercaseString(4), artifactName)
 	name = strings.ReplaceAll(name, "_", "")
 	name = strings.ReplaceAll(name, "/", "")
 	name = strings.ReplaceAll(name, "Test", "")
 	name = strings.ToLower(name)
-	if len(name) > 57 { // a limit for VMSS name
+	if len(name) > 57 { // keeps NIC and IP configuration names derived from the VM name valid
 		name = name[:57]
 	}
 	return strings.TrimRight(name, "-.")
 }
 
-func generateVMSSNameWindows() string {
-	// windows has a limit of 9 characters for VMSS name
-	// and doesn't allow "-"
+func generateVMNameWindows() string {
+	// Windows computer names are limited to 15 characters.
 	return fmt.Sprintf("win%s", randomLowercaseString(4))
 }
 
-func generateVMSSName(s *Scenario) string {
+func generateVMName(s *Scenario) string {
 	if s.IsWindows() {
-		return generateVMSSNameWindows()
+		return generateVMNameWindows()
 	}
-	return generateVMSSNameLinux(s.artifactName)
+	return generateVMNameLinux(s.artifactName)
 }
 
 func injectWriteFilesEntriesToCustomData(customData string, entries []CustomDataWriteFile) (string, error) {
@@ -1799,78 +1562,76 @@ func indentYAMLBlock(content, indent string) string {
 	return strings.Join(lines, "\n")
 }
 
-func getBaseVMSSModel(s *Scenario, customData, cseCmd string) armcompute.VirtualMachineScaleSet {
-	model := armcompute.VirtualMachineScaleSet{
+func getBaseVMModel(s *Scenario, customData string) armcompute.VirtualMachine {
+	model := armcompute.VirtualMachine{
 		Location: to.Ptr(s.Location),
-		SKU: &armcompute.SKU{
-			Name:     to.Ptr(scenarioVMSize(s)),
-			Capacity: to.Ptr[int64](1),
-		},
-		Properties: &armcompute.VirtualMachineScaleSetProperties{
-			Overprovision: to.Ptr(false),
-			UpgradePolicy: &armcompute.UpgradePolicy{
-				Mode: to.Ptr(armcompute.UpgradeModeAutomatic),
+		Tags:     map[string]*string{},
+		Properties: &armcompute.VirtualMachineProperties{
+			HardwareProfile: &armcompute.HardwareProfile{
+				VMSize: to.Ptr(armcompute.VirtualMachineSizeTypes(scenarioVMSize(s))),
 			},
-			VirtualMachineProfile: &armcompute.VirtualMachineScaleSetVMProfile{
-				DiagnosticsProfile: &armcompute.DiagnosticsProfile{
-					BootDiagnostics: &armcompute.BootDiagnostics{
-						Enabled: to.Ptr(true),
-					},
+			DiagnosticsProfile: &armcompute.DiagnosticsProfile{
+				BootDiagnostics: &armcompute.BootDiagnostics{
+					Enabled: to.Ptr(true),
 				},
-				OSProfile: &armcompute.VirtualMachineScaleSetOSProfile{
-					ComputerNamePrefix: to.Ptr(s.Runtime.VMSSName),
-					AdminUsername:      to.Ptr("azureuser"),
-					CustomData:         &customData,
-					LinuxConfiguration: &armcompute.LinuxConfiguration{
-						SSH: &armcompute.SSHConfiguration{
-							PublicKeys: []*armcompute.SSHPublicKey{
-								{
-									KeyData: to.Ptr(string(config.VMSSHPublicKey)),
-									Path:    to.Ptr("/home/azureuser/.ssh/authorized_keys"),
-								},
+			},
+			OSProfile: &armcompute.OSProfile{
+				ComputerName:  to.Ptr(s.Runtime.VMName),
+				AdminUsername: to.Ptr("azureuser"),
+				CustomData:    &customData,
+				LinuxConfiguration: &armcompute.LinuxConfiguration{
+					SSH: &armcompute.SSHConfiguration{
+						PublicKeys: []*armcompute.SSHPublicKey{
+							{
+								KeyData: to.Ptr(string(config.VMSSHPublicKey)),
+								Path:    to.Ptr("/home/azureuser/.ssh/authorized_keys"),
 							},
 						},
 					},
 				},
-				StorageProfile: &armcompute.VirtualMachineScaleSetStorageProfile{
-					OSDisk: &armcompute.VirtualMachineScaleSetOSDisk{
-						CreateOption: to.Ptr(armcompute.DiskCreateOptionTypesFromImage),
-						DiskSizeGB:   to.Ptr(int32(50)),
-						OSType:       to.Ptr(armcompute.OperatingSystemTypesLinux),
-						Caching:      to.Ptr(armcompute.CachingTypesReadOnly),
-						DiffDiskSettings: &armcompute.DiffDiskSettings{
-							Option:    to.Ptr(armcompute.DiffDiskOptionsLocal),
-							Placement: to.Ptr(armcompute.DiffDiskPlacementResourceDisk),
-						},
+			},
+			StorageProfile: &armcompute.StorageProfile{
+				OSDisk: &armcompute.OSDisk{
+					CreateOption: to.Ptr(armcompute.DiskCreateOptionTypesFromImage),
+					DeleteOption: to.Ptr(armcompute.DiskDeleteOptionTypesDelete),
+					DiskSizeGB:   to.Ptr(int32(50)),
+					OSType:       to.Ptr(armcompute.OperatingSystemTypesLinux),
+					Caching:      to.Ptr(armcompute.CachingTypesReadOnly),
+					DiffDiskSettings: &armcompute.DiffDiskSettings{
+						Option:    to.Ptr(armcompute.DiffDiskOptionsLocal),
+						Placement: to.Ptr(armcompute.DiffDiskPlacementResourceDisk),
 					},
 				},
-				NetworkProfile: &armcompute.VirtualMachineScaleSetNetworkProfile{
-					NetworkInterfaceConfigurations: []*armcompute.VirtualMachineScaleSetNetworkConfiguration{
-						{
-							Name: to.Ptr(s.Runtime.VMSSName),
-							Properties: &armcompute.VirtualMachineScaleSetNetworkConfigurationProperties{
-								Primary:            to.Ptr(true),
-								EnableIPForwarding: to.Ptr(true),
-								IPConfigurations: []*armcompute.VirtualMachineScaleSetIPConfiguration{
-									{
-										Name: to.Ptr(fmt.Sprintf("%s0", s.Runtime.VMSSName)),
-										Properties: &armcompute.VirtualMachineScaleSetIPConfigurationProperties{
-											Primary:                 to.Ptr(true),
-											PrivateIPAddressVersion: to.Ptr(armcompute.IPVersionIPv4),
-											LoadBalancerBackendAddressPools: []*armcompute.SubResource{
-												{
-													ID: to.Ptr(
-														fmt.Sprintf(
-															loadBalancerBackendAddressPoolIDTemplate,
-															config.Config.SubscriptionID,
-															*s.Runtime.Cluster.Model.Properties.NodeResourceGroup,
-														),
+			},
+			NetworkProfile: &armcompute.NetworkProfile{
+				// Required for NICs that the VM creates from NetworkInterfaceConfigurations.
+				NetworkAPIVersion: to.Ptr(armcompute.NetworkAPIVersionTwoThousandTwenty1101),
+				NetworkInterfaceConfigurations: []*armcompute.VirtualMachineNetworkInterfaceConfiguration{
+					{
+						Name: to.Ptr(s.Runtime.VMName),
+						Properties: &armcompute.VirtualMachineNetworkInterfaceConfigurationProperties{
+							Primary:            to.Ptr(true),
+							DeleteOption:       to.Ptr(armcompute.DeleteOptionsDelete),
+							EnableIPForwarding: to.Ptr(true),
+							IPConfigurations: []*armcompute.VirtualMachineNetworkInterfaceIPConfiguration{
+								{
+									Name: to.Ptr(fmt.Sprintf("%s0", s.Runtime.VMName)),
+									Properties: &armcompute.VirtualMachineNetworkInterfaceIPConfigurationProperties{
+										Primary:                 to.Ptr(true),
+										PrivateIPAddressVersion: to.Ptr(armcompute.IPVersionsIPv4),
+										LoadBalancerBackendAddressPools: []*armcompute.SubResource{
+											{
+												ID: to.Ptr(
+													fmt.Sprintf(
+														loadBalancerBackendAddressPoolIDTemplate,
+														config.Config.SubscriptionID,
+														*s.Runtime.Cluster.Model.Properties.NodeResourceGroup,
 													),
-												},
+												),
 											},
-											Subnet: &armcompute.APIEntityReference{
-												ID: to.Ptr(s.Runtime.Cluster.SubnetID),
-											},
+										},
+										Subnet: &armcompute.SubResource{
+											ID: to.Ptr(s.Runtime.Cluster.SubnetID),
 										},
 									},
 								},
@@ -1882,41 +1643,40 @@ func getBaseVMSSModel(s *Scenario, customData, cseCmd string) armcompute.Virtual
 		},
 	}
 
-	if cseCmd != "" {
-		model.Properties.VirtualMachineProfile.ExtensionProfile = &armcompute.VirtualMachineScaleSetExtensionProfile{
-			Extensions: []*armcompute.VirtualMachineScaleSetExtension{
-				{
-					Name: to.Ptr(cseExtensionName),
-					Properties: &armcompute.VirtualMachineScaleSetExtensionProperties{
-						Publisher:               to.Ptr("Microsoft.Azure.Extensions"),
-						Type:                    to.Ptr("CustomScript"),
-						TypeHandlerVersion:      to.Ptr("2.1"),
-						AutoUpgradeMinorVersion: to.Ptr(true),
-						Settings:                map[string]interface{}{},
-						ProtectedSettings: map[string]interface{}{
-							"commandToExecute": cseCmd,
-						},
-					},
-				},
-			},
-		}
-	}
 	if s.IsWindows() {
-		model.Identity = &armcompute.VirtualMachineScaleSetIdentity{
-			Type: to.Ptr(armcompute.ResourceIdentityTypeSystemAssignedUserAssigned),
-			UserAssignedIdentities: map[string]*armcompute.UserAssignedIdentitiesValue{
-				config.Config.VMIdentityResourceID(s.Location): {},
-			},
-		}
-		model.Properties.VirtualMachineProfile.StorageProfile.OSDisk.OSType = to.Ptr(armcompute.OperatingSystemTypesWindows)
-		model.Properties.VirtualMachineProfile.OSProfile.LinuxConfiguration = nil
-		model.Properties.VirtualMachineProfile.ExtensionProfile.Extensions[0].Properties.Publisher = to.Ptr("Microsoft.Compute")
-		model.Properties.VirtualMachineProfile.ExtensionProfile.Extensions[0].Properties.Type = to.Ptr("CustomScriptExtension")
-		model.Properties.VirtualMachineProfile.ExtensionProfile.Extensions[0].Properties.TypeHandlerVersion = to.Ptr("1.10")
-		model.Properties.VirtualMachineProfile.OSProfile.AdminUsername = to.Ptr("azureuser")
-		model.Properties.VirtualMachineProfile.OSProfile.AdminPassword = to.Ptr(generateWindowsPassword())
+		model.Properties.StorageProfile.OSDisk.OSType = to.Ptr(armcompute.OperatingSystemTypesWindows)
+		model.Properties.OSProfile.LinuxConfiguration = nil
+		model.Properties.OSProfile.AdminPassword = to.Ptr(generateWindowsPassword())
 	}
 	return model
+}
+
+func cseExtension(s *Scenario, cseCmd string) *armcompute.VirtualMachineExtension {
+	publisher, extensionType, version := "Microsoft.Azure.Extensions", "CustomScript", "2.1"
+	if s.IsWindows() {
+		publisher, extensionType, version = "Microsoft.Compute", "CustomScriptExtension", "1.10"
+	}
+	return &armcompute.VirtualMachineExtension{
+		Name:     to.Ptr(cseExtensionName),
+		Location: to.Ptr(s.Location),
+		Properties: &armcompute.VirtualMachineExtensionProperties{
+			Publisher:               to.Ptr(publisher),
+			Type:                    to.Ptr(extensionType),
+			TypeHandlerVersion:      to.Ptr(version),
+			AutoUpgradeMinorVersion: to.Ptr(true),
+			Settings:                map[string]interface{}{},
+			ProtectedSettings: map[string]interface{}{
+				"commandToExecute": cseCmd,
+			},
+		},
+	}
+}
+
+func setVMSize(vm *armcompute.VirtualMachine, size string) {
+	if vm.Properties == nil {
+		vm.Properties = &armcompute.VirtualMachineProperties{}
+	}
+	vm.Properties.HardwareProfile = &armcompute.HardwareProfile{VMSize: to.Ptr(armcompute.VirtualMachineSizeTypes(size))}
 }
 
 func scenarioVMSize(s *Scenario) string {
@@ -1959,13 +1719,12 @@ func randomInt(bound int) int {
 	return int(n.Int64())
 }
 
-func getVMSSNICConfig(vmss *armcompute.VirtualMachineScaleSet) (*armcompute.VirtualMachineScaleSetNetworkConfiguration, error) {
-	if vmss != nil && vmss.Properties != nil &&
-		vmss.Properties.VirtualMachineProfile != nil && vmss.Properties.VirtualMachineProfile.NetworkProfile != nil {
-		networkProfile := vmss.Properties.VirtualMachineProfile.NetworkProfile
+func getVMNICConfig(vm *armcompute.VirtualMachine) (*armcompute.VirtualMachineNetworkInterfaceConfiguration, error) {
+	if vm != nil && vm.Properties != nil && vm.Properties.NetworkProfile != nil {
+		networkProfile := vm.Properties.NetworkProfile
 		if len(networkProfile.NetworkInterfaceConfigurations) > 0 {
 			return networkProfile.NetworkInterfaceConfigurations[0], nil
 		}
 	}
-	return nil, fmt.Errorf("unable to extract vmss nic info, vmss model or vmss model properties were nil/empty:\n%+v", vmss)
+	return nil, fmt.Errorf("unable to extract vm nic info, vm model or vm model properties were nil/empty:\n%+v", vm)
 }

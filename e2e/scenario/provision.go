@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -66,12 +65,13 @@ func runVHDCachingScenario(ctx context.Context, name string, original *Scenario)
 		return validationErr
 	}
 
-	bakeScenario.Config.VMConfigMutator = func(vmss *armcompute.VirtualMachineScaleSet) {
+	bakeScenario.Config.VMConfigMutator = func(vm *armcompute.VirtualMachine) {
 		if original.VMConfigMutator != nil {
-			original.VMConfigMutator(vmss)
+			original.VMConfigMutator(vm)
 		}
-		if vmss.Properties.VirtualMachineProfile.StorageProfile.OSDisk != nil {
-			vmss.Properties.VirtualMachineProfile.StorageProfile.OSDisk.DiffDiskSettings = nil
+		// Ephemeral OS disks can't be deallocated and captured.
+		if vm.Properties.StorageProfile.OSDisk != nil {
+			vm.Properties.StorageProfile.OSDisk.DiffDiskSettings = nil
 		}
 	}
 	if original.BootstrapConfigMutator != nil || original.BootstrapConfigMutatorWithError != nil || original.PreProvisionBootstrapConfigMutator != nil {
@@ -273,7 +273,7 @@ func runScenario(ctx context.Context, scenarioName string, s *Scenario) (runErr 
 	}
 	s.Runtime.Cluster = cluster
 	s.Runtime.VMSize = config.Config.VMSKU()
-	s.Runtime.VMSSName = generateVMSSName(s)
+	s.Runtime.VMName = generateVMName(s)
 
 	testKube, err := cluster.NewKubeclientForTest()
 	if err != nil {
@@ -282,9 +282,9 @@ func runScenario(ctx context.Context, scenarioName string, s *Scenario) (runErr 
 	s.Runtime.Kube = testKube
 
 	// use shorter timeout for faster feedback on test failures
-	vmssCtx, cancel := context.WithTimeout(ctx, config.Config.TestTimeoutVMSS)
+	vmCtx, cancel := context.WithTimeout(ctx, config.Config.TestTimeoutVM)
 	defer cancel()
-	s.Runtime.VM, err = prepareAKSNode(vmssCtx, s)
+	s.Runtime.VM, err = prepareAKSNode(vmCtx, s)
 	if s.ExpectedError != "" {
 		return assert.ErrorContains(err, s.ExpectedError)
 	}
@@ -299,7 +299,7 @@ func runScenario(ctx context.Context, scenarioName string, s *Scenario) (runErr 
 		defer validationCancel()
 		return validateVM(validationCtx, s)
 	}
-	return validateVM(vmssCtx, s)
+	return validateVM(vmCtx, s)
 }
 
 func prepareNodeConfiguration(ctx context.Context, s *Scenario, nbc *datamodel.NodeBootstrappingConfiguration) error {
@@ -428,20 +428,20 @@ func prepareAKSNode(ctx context.Context, s *Scenario) (*ScenarioVM, error) {
 	}
 
 	start := time.Now()
-	scenarioVM, err := ConfigureAndCreateVMSS(ctx, s)
+	scenarioVM, err := ConfigureAndCreateVM(ctx, s)
 	// Expected failures are checked by the runner; cleanup still collects debug information.
 	if s.ExpectedError != "" {
 		return scenarioVM, err
 	}
 	if err != nil {
-		return scenarioVM, annotateVMSSCreateError(s, err)
+		return scenarioVM, annotateVMCreateError(s, err)
 	}
 	if scenarioVM == nil || scenarioVM.VM == nil {
-		return nil, fmt.Errorf("create vmss %q returned an incomplete VM", s.Runtime.VMSSName)
+		return nil, fmt.Errorf("create vm %q returned an incomplete VM", s.Runtime.VMName)
 	}
 
 	if !s.Runtime.NBC.IsCustomDataOnlyProvisioningEnabled() {
-		if err := getCustomScriptExtensionStatus(ctx, s, scenarioVM.VM); err != nil {
+		if err := getCustomScriptExtensionStatus(ctx, s); err != nil {
 			return scenarioVM, err
 		}
 	}
@@ -449,12 +449,12 @@ func prepareAKSNode(ctx context.Context, s *Scenario) (*ScenarioVM, error) {
 	if !s.Config.SkipDefaultValidation {
 		readinessWaitStarted := time.Now()
 		provisioningElapsed := readinessWaitStarted.Sub(start)
-		scenarioVM.KubeName, err = s.Runtime.Kube.WaitUntilNodeReady(ctx, s.Runtime.VMSSName)
+		scenarioVM.KubeName, err = s.Runtime.Kube.WaitUntilNodeReady(ctx, s.Runtime.VMName)
 		if err != nil {
 			return scenarioVM, err
 		}
 		readyObservedAt := time.Now()
-		logging.Logf(ctx, "Node %s observed Ready after %s (VMSS provisioning and CSE status check: %s; additional readiness wait: %s)",
+		logging.Logf(ctx, "Node %s observed Ready after %s (VM provisioning and CSE status check: %s; additional readiness wait: %s)",
 			scenarioVM.KubeName,
 			readyObservedAt.Sub(start).Round(time.Millisecond),
 			provisioningElapsed.Round(time.Millisecond),
@@ -464,11 +464,11 @@ func prepareAKSNode(ctx context.Context, s *Scenario) (*ScenarioVM, error) {
 	return scenarioVM, nil
 }
 
-func annotateVMSSCreateError(s *Scenario, err error) error {
+func annotateVMCreateError(s *Scenario, err error) error {
 	if _, skipped := err.(*skipError); skipped {
 		return err
 	}
-	return fmt.Errorf("create vmss %q, check %s for vm logs: %w", s.Runtime.VMSSName, artifactDir(s.artifactName), err)
+	return fmt.Errorf("create vm %q, check %s for vm logs: %w", s.Runtime.VMName, artifactDir(s.artifactName), err)
 }
 
 func maybeSkipScenario(ctx context.Context, name string, s *Scenario) error {
@@ -604,92 +604,46 @@ func validateVM(ctx context.Context, s *Scenario) error {
 	return err
 }
 
-func getCustomScriptExtensionStatus(ctx context.Context, s *Scenario, vmssVM *armcompute.VirtualMachineScaleSetVM) error {
-	if vmssVM == nil || vmssVM.Properties == nil {
-		return fmt.Errorf("VMSS VM is missing properties")
+func getCustomScriptExtensionStatus(ctx context.Context, s *Scenario) error {
+	// Read a fresh instance view: the VM object from creation predates the CSE run.
+	// Use a bounded fresh context: this collects post-mortem CSE status, so it should complete
+	// even if the caller's ctx was cancelled (e.g., test timeout), but must not hang the suite.
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	vm, err := getVMWithInstanceView(readCtx, s)
+	if err != nil {
+		return fmt.Errorf("get VM instance view for CSE status: %w", err)
 	}
-	// Re-fetch the VM with instance view to ensure we have fresh extension status data.
-	// The VM object passed in may have been fetched before the CSE finished executing,
-	// so the extension status message could be empty or stale.
-	if vmssVM.InstanceID != nil {
-		// Bounded fresh context (matches other diagnostic/cleanup paths in this file):
-		// this re-fetch collects post-mortem CSE status, so it should complete even if
-		// the caller's ctx was cancelled (e.g., test timeout), but must not hang the
-		// suite indefinitely on a stalled ARM call.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-		defer cancel()
-		freshVM, err := config.Azure.VMSSVM.Get(ctx,
-			*s.Runtime.Cluster.Model.Properties.NodeResourceGroup,
-			s.Runtime.VMSSName,
-			*vmssVM.InstanceID,
-			&armcompute.VirtualMachineScaleSetVMsClientGetOptions{
-				Expand: to.Ptr(armcompute.InstanceViewTypesInstanceView),
-			})
-		if err == nil && freshVM.Properties != nil && freshVM.Properties.InstanceView != nil {
-			vmssVM.Properties.InstanceView = freshVM.Properties.InstanceView
-		} else if err != nil {
-			logging.Logf(ctx, "warning: failed to re-fetch VM instance view for CSE status: %v", err)
+	statuses := cseStatuses(&vm)
+	if len(statuses) == 0 {
+		var extensions []*armcompute.VirtualMachineExtensionInstanceView
+		if vm.Properties != nil && vm.Properties.InstanceView != nil {
+			extensions = vm.Properties.InstanceView.Extensions
+		}
+		extensionsJSON, _ := json.MarshalIndent(extensions, "", "  ")
+		return fmt.Errorf("failed to get CSE output, VM extensions: %s", string(extensionsJSON))
+	}
+	status := statuses[0]
+	if !s.IsWindows() {
+		resp, err := parseLinuxCSEMessage(*status)
+		if err != nil {
+			return fmt.Errorf("parse CSE message with error, error %w", err)
+		}
+		if resp.ExitCode != "0" {
+			return fmt.Errorf("CSE %s, output=%s, error=%s, cse output: %s", resp.ExitCode, resp.Output, resp.Error, *status.Message)
+		}
+		return nil
+	}
+	// Save the Windows CSE output for troubleshooting.
+	if status.Message != nil && *status.Message != "" {
+		if err := writeToFile(s.artifactName, "windows-cse-output.log", *status.Message); err != nil {
+			logging.Logf(ctx, "failed to save Windows CSE output: %v", err)
 		}
 	}
-
-	if vmssVM.Properties.InstanceView == nil {
-		return fmt.Errorf("VMSS VM is missing instance view")
+	if status.Code == nil || !strings.EqualFold(*status.Code, "ProvisioningState/succeeded") {
+		return fmt.Errorf("failed to get CSE output, error: %s", stringValue(status.Message))
 	}
-	for _, extension := range vmssVM.Properties.InstanceView.Extensions {
-		// Only process the CSE extension, skip other extensions (e.g., ManagedIdentity)
-		// whose empty status messages would overwrite the actual CSE output file.
-		// The extension name in InstanceView is typically "vmssCSE" (matching the resource name)
-		// but may also appear as the handler type. Match on known CSE identifiers.
-		if extension.Name == nil {
-			continue
-		}
-		name := strings.ToLower(*extension.Name)
-		isCSE := name == "vmsscse" ||
-			strings.Contains(name, "customscript") ||
-			strings.Contains(name, "aksnode")
-		if !isCSE {
-			continue
-		}
-		for _, status := range extension.Statuses {
-			if status == nil {
-				continue
-			}
-			if s.IsWindows() {
-				// Save the CSE output for Windows VMs for better troubleshooting.
-				// Only write when the message has actual content to avoid overwriting
-				// with an empty file from a status entry that has no output.
-				if status.Message != nil && *status.Message != "" {
-					logDir := artifactDir(s.artifactName)
-					if err := os.MkdirAll(logDir, 0755); err == nil {
-						logFile := filepath.Join(logDir, "windows-cse-output.log")
-						err = os.WriteFile(logFile, []byte(*status.Message), 0644)
-						if err != nil {
-							logging.Logf(ctx, "failed to save Windows CSE output to %s: %v", logFile, err)
-						} else {
-							logging.Logf(ctx, "saved Windows CSE output to %s (%d bytes)", logFile, len(*status.Message))
-						}
-					}
-				}
-
-				if status.Code == nil || !strings.EqualFold(*status.Code, "ProvisioningState/succeeded") {
-					return fmt.Errorf("failed to get CSE output, error: %s", *status.Message)
-				}
-				return nil
-
-			} else {
-				resp, err := parseLinuxCSEMessage(*status)
-				if err != nil {
-					return fmt.Errorf("parse CSE message with error, error %w", err)
-				}
-				if resp.ExitCode != "0" {
-					return fmt.Errorf("vmssCSE %s, output=%s, error=%s, cse output: %s", resp.ExitCode, resp.Output, resp.Error, *status.Message)
-				}
-				return nil
-			}
-		}
-	}
-	extensionsJSON, _ := json.MarshalIndent(vmssVM.Properties.InstanceView.Extensions, "", "  ")
-	return fmt.Errorf("failed to get CSE output, VM extensions: %s", string(extensionsJSON))
+	return nil
 }
 
 func parseLinuxCSEMessage(status armcompute.InstanceViewStatus) (*datamodel.CSEStatus, error) {
@@ -726,52 +680,23 @@ func parseLinuxCSEMessage(status armcompute.InstanceViewStatus) (*datamodel.CSES
 	return &cseStatus, nil
 }
 
-func addVMExtensionToVMSS(properties *armcompute.VirtualMachineScaleSetProperties, extension *armcompute.VirtualMachineScaleSetExtension) *armcompute.VirtualMachineScaleSetProperties {
-	if properties == nil {
-		properties = &armcompute.VirtualMachineScaleSetProperties{}
+func addTrustedLaunchToVM(vm *armcompute.VirtualMachine) {
+	if vm.Properties == nil {
+		vm.Properties = &armcompute.VirtualMachineProperties{}
+	}
+	if vm.Properties.SecurityProfile == nil {
+		vm.Properties.SecurityProfile = &armcompute.SecurityProfile{}
 	}
 
-	if properties.VirtualMachineProfile == nil {
-		properties.VirtualMachineProfile = &armcompute.VirtualMachineScaleSetVMProfile{}
+	vm.Properties.SecurityProfile.SecurityType = to.Ptr(armcompute.SecurityTypesTrustedLaunch)
+	if vm.Properties.SecurityProfile.UefiSettings == nil {
+		vm.Properties.SecurityProfile.UefiSettings = &armcompute.UefiSettings{}
 	}
-
-	if properties.VirtualMachineProfile.ExtensionProfile == nil {
-		properties.VirtualMachineProfile.ExtensionProfile = &armcompute.VirtualMachineScaleSetExtensionProfile{}
-	}
-
-	if properties.VirtualMachineProfile.ExtensionProfile.Extensions == nil {
-		properties.VirtualMachineProfile.ExtensionProfile.Extensions = []*armcompute.VirtualMachineScaleSetExtension{}
-	}
-
-	// NOTE: This is not checking if we are adding a duplicate extension.
-	properties.VirtualMachineProfile.ExtensionProfile.Extensions = append(properties.VirtualMachineProfile.ExtensionProfile.Extensions, extension)
-	return properties
+	vm.Properties.SecurityProfile.UefiSettings.SecureBootEnabled = to.Ptr(true)
+	vm.Properties.SecurityProfile.UefiSettings.VTpmEnabled = to.Ptr(true)
 }
 
-func addTrustedLaunchToVMSS(properties *armcompute.VirtualMachineScaleSetProperties) *armcompute.VirtualMachineScaleSetProperties {
-	if properties == nil {
-		properties = &armcompute.VirtualMachineScaleSetProperties{}
-	}
-
-	if properties.VirtualMachineProfile == nil {
-		properties.VirtualMachineProfile = &armcompute.VirtualMachineScaleSetVMProfile{}
-	}
-
-	if properties.VirtualMachineProfile.SecurityProfile == nil {
-		properties.VirtualMachineProfile.SecurityProfile = &armcompute.SecurityProfile{}
-	}
-
-	properties.VirtualMachineProfile.SecurityProfile.SecurityType = to.Ptr(armcompute.SecurityTypesTrustedLaunch)
-	if properties.VirtualMachineProfile.SecurityProfile.UefiSettings == nil {
-		properties.VirtualMachineProfile.SecurityProfile.UefiSettings = &armcompute.UefiSettings{}
-	}
-	properties.VirtualMachineProfile.SecurityProfile.UefiSettings.SecureBootEnabled = to.Ptr(true)
-	properties.VirtualMachineProfile.SecurityProfile.UefiSettings.VTpmEnabled = to.Ptr(true)
-
-	return properties
-}
-
-// aclVMSSSecurityProfile deploys ACL VMs as TrustedLaunch. ACL builds set
+// aclVMSecurityProfile deploys ACL VMs as TrustedLaunch. ACL builds set
 // ENABLE_TRUSTED_LAUNCH, so their SIG image definitions are created with
 // SecurityType=TrustedLaunch and reject Standard deployments; TrustedLaunch also
 // works once those definitions move to TrustedLaunchSupported. Secure Boot is
@@ -779,27 +704,22 @@ func addTrustedLaunchToVMSS(properties *armcompute.VirtualMachineScaleSetPropert
 // (e.g. acldevel-sourced images) need: their kernel/shim is not enrolled in the
 // platform's Secure Boot db, so with Secure Boot on, UEFI firmware returns
 // "Access denied" loading the kernel EFI stub and boot never completes.
-func aclVMSSSecurityProfile(properties *armcompute.VirtualMachineScaleSetProperties, baseImageSigned bool) *armcompute.VirtualMachineScaleSetProperties {
-	properties = addTrustedLaunchToVMSS(properties)
+func aclVMSecurityProfile(vm *armcompute.VirtualMachine, baseImageSigned bool) {
+	addTrustedLaunchToVM(vm)
 	if !baseImageSigned {
-		properties.VirtualMachineProfile.SecurityProfile.UefiSettings.SecureBootEnabled = to.Ptr(false)
+		vm.Properties.SecurityProfile.UefiSettings.SecureBootEnabled = to.Ptr(false)
 	}
-	return properties
 }
 
-func createVMExtensionLinuxAKSNode(ctx context.Context, location *string) (*armcompute.VirtualMachineScaleSetExtension, error) {
+func createVMExtensionLinuxAKSNode(ctx context.Context, location string) *armcompute.VirtualMachineExtension {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	region := config.Config.DefaultLocation
-	if location != nil {
-		region = *location
-	}
 
 	const fallbackExtensionVersion = "1.413"
 	extensionName := "Compute.AKS.Linux.AKSNode"
 	publisher := "Microsoft.AKS"
 	extensionVersion, err := CachedGetLatestVMExtensionImageVersion(ctx, GetLatestExtensionVersionRequest{
-		Location:  region,
+		Location:  location,
 		ExtType:   extensionName,
 		Publisher: publisher,
 	})
@@ -807,20 +727,21 @@ func createVMExtensionLinuxAKSNode(ctx context.Context, location *string) (*armc
 		logging.Logf(ctx, "warning: failed to get latest VM extension version, falling back to %s: %v", fallbackExtensionVersion, err)
 		extensionVersion = fallbackExtensionVersion
 	}
-	logging.Logf(ctx, "Using VM extension version %s for extension type %s in region %s", extensionVersion, extensionName, region)
+	logging.Logf(ctx, "Using VM extension version %s for extension type %s in region %s", extensionVersion, extensionName, location)
 
-	return &armcompute.VirtualMachineScaleSetExtension{
-		Name: to.Ptr(extensionName),
-		Properties: &armcompute.VirtualMachineScaleSetExtensionProperties{
+	return &armcompute.VirtualMachineExtension{
+		Name:     to.Ptr(extensionName),
+		Location: to.Ptr(location),
+		Properties: &armcompute.VirtualMachineExtensionProperties{
 			Publisher:          to.Ptr(publisher),
 			Type:               to.Ptr(extensionName),
 			TypeHandlerVersion: to.Ptr(extensionVersion),
 		},
-	}, nil
+	}
 }
 
-// RunCommand executes a script on the VMSS VM with the configured instance ID via the
-// Azure VMSS RunCommand v2 API (VirtualMachineRunCommand resource). This is the API
+// RunCommand executes a script on the scenario VM via the
+// Azure RunCommand v2 API (VirtualMachineRunCommand resource). This is the API
 // already used by production aks-rp PIS code; using it here keeps test and production
 // on the same surface and avoids the v1 RunCommand extension's failure modes
 // (e.g. the Microsoft.CPlat.Core/RunCommandWindows "Keyset does not exist" error
@@ -841,11 +762,10 @@ func RunCommand(ctx context.Context, s *Scenario, command string) (armcompute.Vi
 func runCommand(ctx context.Context, s *Scenario, command string) (result armcompute.VirtualMachineRunCommandInstanceView, err error) {
 	if s.Runtime == nil || s.Runtime.Cluster == nil || s.Runtime.Cluster.Model == nil ||
 		s.Runtime.Cluster.Model.Properties == nil || s.Runtime.Cluster.Model.Properties.NodeResourceGroup == nil ||
-		s.Runtime.VM == nil || s.Runtime.VM.VM == nil || s.Runtime.VM.VM.InstanceID == nil {
+		s.Runtime.VMName == "" {
 		return armcompute.VirtualMachineRunCommandInstanceView{}, fmt.Errorf("scenario runtime is incomplete for RunCommand")
 	}
 	rg := *s.Runtime.Cluster.Model.Properties.NodeResourceGroup
-	instanceID := *s.Runtime.VM.VM.InstanceID
 	// VirtualMachineRunCommand resources persist on the VM until explicitly deleted;
 	// use a unique name per call so concurrent / repeated calls don't collide, and
 	// delete it before returning below.
@@ -865,16 +785,16 @@ func runCommand(ctx context.Context, s *Scenario, command string) (result armcom
 		},
 	}
 
-	poller, err := config.Azure.VMSSVMRunCommands.BeginCreateOrUpdate(ctx, rg, s.Runtime.VMSSName, instanceID, runCommandName, runCmd, nil)
+	poller, err := config.Azure.VMRunCommands.BeginCreateOrUpdate(ctx, rg, s.Runtime.VMName, runCommandName, runCmd, nil)
 	if err != nil {
-		return armcompute.VirtualMachineRunCommandInstanceView{}, fmt.Errorf("failed to start RunCommand on VMSS VM: %w", err)
+		return armcompute.VirtualMachineRunCommandInstanceView{}, fmt.Errorf("failed to start RunCommand on VM: %w", err)
 	}
 	defer func() {
 		// Finish deletion before subsequent VM operations, such as a restart.
 		// Use a fresh context so we still clean up if the caller's ctx is cancelled.
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		deletePoller, deleteErr := config.Azure.VMSSVMRunCommands.BeginDelete(cleanupCtx, rg, s.Runtime.VMSSName, instanceID, runCommandName, nil)
+		deletePoller, deleteErr := config.Azure.VMRunCommands.BeginDelete(cleanupCtx, rg, s.Runtime.VMName, runCommandName, nil)
 		if deleteErr == nil {
 			_, deleteErr = deletePoller.PollUntilDone(cleanupCtx, config.PollUntilDoneOptions())
 		}
@@ -883,13 +803,13 @@ func runCommand(ctx context.Context, s *Scenario, command string) (result armcom
 		}
 	}()
 	if _, err := poller.PollUntilDone(ctx, config.PollUntilDoneOptions()); err != nil {
-		return armcompute.VirtualMachineRunCommandInstanceView{}, fmt.Errorf("failed to wait for RunCommand on VMSS VM: %w", err)
+		return armcompute.VirtualMachineRunCommandInstanceView{}, fmt.Errorf("failed to wait for RunCommand on VM: %w", err)
 	}
 
 	// CreateOrUpdate (PUT) never includes InstanceView in the response — it's only
 	// returned by Get when $expand=instanceView is set. Fetch it explicitly so we
 	// get stdout/stderr/exit code.
-	getResp, err := config.Azure.VMSSVMRunCommands.Get(ctx, rg, s.Runtime.VMSSName, instanceID, runCommandName, &armcompute.VirtualMachineScaleSetVMRunCommandsClientGetOptions{
+	getResp, err := config.Azure.VMRunCommands.GetByVirtualMachine(ctx, rg, s.Runtime.VMName, runCommandName, &armcompute.VirtualMachineRunCommandsClientGetByVirtualMachineOptions{
 		Expand: to.Ptr("instanceView"),
 	})
 	if err != nil {
@@ -939,7 +859,7 @@ func runCommandScriptError(view armcompute.VirtualMachineRunCommandInstanceView)
 
 // windowsSysprepScript runs Sysprep /generalize on the test VM. It pre-emptively drops
 // any SysPrepExternal\Generalize provider entry pointing at VMAgentDisabler.dll: when
-// the DLL can't be loaded, Sysprep stalls past our vmssCtx deadline. The same workaround
+// the DLL can't be loaded, Sysprep stalls past our vmCtx deadline. The same workaround
 // has lived in vhdbuilder/packer/windows/sysprep.ps1 since 2020 (PR #429).
 //
 // Pre-cleanup of C:\Windows\Panther and unattend.xml follows
@@ -1014,7 +934,7 @@ fi
 func CreateImage(ctx context.Context, s *Scenario) (*config.Image, error) {
 	if s.Runtime == nil || s.Runtime.Cluster == nil || s.Runtime.Cluster.Model == nil ||
 		s.Runtime.Cluster.Model.Properties == nil || s.Runtime.Cluster.Model.Properties.NodeResourceGroup == nil ||
-		s.Runtime.VM == nil || s.Runtime.VM.VM == nil || s.Runtime.VM.VM.InstanceID == nil {
+		s.Runtime.VM == nil || s.Runtime.VMName == "" {
 		return nil, fmt.Errorf("scenario runtime is incomplete for image creation")
 	}
 	if s.IsWindows() {
@@ -1027,17 +947,19 @@ func CreateImage(ctx context.Context, s *Scenario) (*config.Image, error) {
 		}
 	}
 
-	vm, err := config.Azure.VMSSVM.Get(ctx, *s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMSSName, *s.Runtime.VM.VM.InstanceID, &armcompute.VirtualMachineScaleSetVMsClientGetOptions{})
+	// The image definition needs the Hyper-V generation from the instance view.
+	vm, err := getVMWithInstanceView(ctx, s)
 	if err != nil {
-		return nil, fmt.Errorf("Failed to get VMSS VM for image creation: %w", err)
+		return nil, fmt.Errorf("failed to get VM for image creation: %w", err)
 	}
 	if vm.Properties == nil || vm.Properties.StorageProfile == nil || vm.Properties.StorageProfile.OSDisk == nil ||
-		vm.Properties.StorageProfile.OSDisk.ManagedDisk == nil || vm.Properties.StorageProfile.OSDisk.ManagedDisk.ID == nil {
-		return nil, fmt.Errorf("VMSS VM is missing its managed OS disk ID")
+		vm.Properties.StorageProfile.OSDisk.ManagedDisk == nil || vm.Properties.StorageProfile.OSDisk.ManagedDisk.ID == nil ||
+		vm.Properties.InstanceView == nil || vm.Properties.InstanceView.HyperVGeneration == nil {
+		return nil, fmt.Errorf("VM is missing its managed OS disk ID or Hyper-V generation")
 	}
 
-	logging.Log(ctx, "Deallocating VMSS VM...")
-	poll, err := config.Azure.VMSSVM.BeginDeallocate(ctx, *s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMSSName, *s.Runtime.VM.VM.InstanceID, nil)
+	logging.Log(ctx, "Deallocating VM...")
+	poll, err := config.Azure.VMs.BeginDeallocate(ctx, *s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMName, nil)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to begin deallocate: %w", err)
 	}
@@ -1058,19 +980,16 @@ func CreateImage(ctx context.Context, s *Scenario) (*config.Image, error) {
 		s,
 		version,
 		*vm.Properties.StorageProfile.OSDisk.ManagedDisk.ID,
+		armcompute.HyperVGeneration(*vm.Properties.InstanceView.HyperVGeneration),
 	)
 }
 
 // CreateSIGImageVersionFromDisk creates a new SIG image version directly from a VM disk
-func CreateSIGImageVersionFromDisk(ctx context.Context, s *Scenario, version string, diskResourceID string) (*config.Image, error) {
+func CreateSIGImageVersionFromDisk(ctx context.Context, s *Scenario, version, diskResourceID string, hyperVGeneration armcompute.HyperVGeneration) (*config.Image, error) {
 	startTime := time.Now()
 	defer func() {
 		logging.Logf(ctx, "Created SIG image version %s from disk %s in %s", version, diskResourceID, time.Since(startTime))
 	}()
-	if s.Runtime == nil || s.Runtime.VM == nil || s.Runtime.VM.VM == nil ||
-		s.Runtime.VM.VM.Properties == nil || s.Runtime.VM.VM.Properties.InstanceView == nil {
-		return nil, fmt.Errorf("scenario runtime is missing VM instance metadata for image creation")
-	}
 	if s.Config.VHD == nil {
 		return nil, fmt.Errorf("scenario VHD is nil")
 	}
@@ -1092,7 +1011,7 @@ func CreateSIGImageVersionFromDisk(ctx context.Context, s *Scenario, version str
 		Location:         s.Location,
 		Arch:             s.VHD.Arch,
 		Windows:          s.IsWindows(),
-		HyperVGeneration: s.Runtime.VM.VM.Properties.InstanceView.HyperVGeneration,
+		HyperVGeneration: &hyperVGeneration,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create or get gallery image: %w", err)
@@ -1320,16 +1239,9 @@ func runScenarioUbuntu2404GPUNPD(name, vmSize, location, k8sSystemPoolSKU string
 				cfg.GpuConfig.ConfigGpuDriver = true
 				cfg.GpuConfig.EnableNvidia = to.Ptr(true)
 			},
-			VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
-				vmss.SKU.Name = to.Ptr(vmSize)
-
-				extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
-				if err != nil {
-					return fmt.Errorf("creating AKS VM extension: %w", err)
-				}
-
-				vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
-				return nil
+			AKSNodeExtension: true,
+			VMConfigMutator: func(vm *armcompute.VirtualMachine) {
+				setVMSize(vm, vmSize)
 			},
 			Validator: func(ctx context.Context, s *Scenario) error {
 				// First, ensure nvidia-modprobe install does not restart kubelet and temporarily cause node to be unschedulable

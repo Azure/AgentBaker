@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,11 +13,8 @@ import (
 	"time"
 
 	"github.com/Azure/agentbaker/e2e/config"
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v8"
-	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/containerservice/armcontainerservice/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
@@ -179,21 +175,10 @@ func TestCVMPlatformUsesHCLReportNotSystemdDiagnostics(t *testing.T) {
 	}
 }
 
-func cvmModelTestScenario(name string, vmss *armcompute.VirtualMachineScaleSet) *Scenario {
+func cvmModelTestScenario(name string) *Scenario {
 	return &Scenario{
 		artifactName: name,
-		Runtime: &ScenarioRuntime{
-			ResolvedVHD: cvmTestImageID,
-			VM: &ScenarioVM{
-				VMSS: vmss,
-				VM: &armcompute.VirtualMachineScaleSetVM{
-					InstanceID: to.Ptr("0"),
-					Properties: &armcompute.VirtualMachineScaleSetVMProperties{
-						StorageProfile: &armcompute.StorageProfile{ImageReference: &armcompute.ImageReference{ID: to.Ptr(cvmTestImageID)}},
-					},
-				},
-			},
-		},
+		Runtime:      &ScenarioRuntime{ResolvedVHD: cvmTestImageID},
 	}
 }
 
@@ -203,26 +188,24 @@ func TestValidateObservedCVMModel(t *testing.T) {
 	config.Config.E2ELoggingDir = loggingDir
 	t.Cleanup(func() { config.Config.E2ELoggingDir = original })
 
-	vmss := &armcompute.VirtualMachineScaleSet{
+	vm := &armcompute.VirtualMachine{
 		Location: to.Ptr(cvmLocation),
-		Properties: &armcompute.VirtualMachineScaleSetProperties{
-			VirtualMachineProfile: &armcompute.VirtualMachineScaleSetVMProfile{
-				StorageProfile: &armcompute.VirtualMachineScaleSetStorageProfile{
-					ImageReference: &armcompute.ImageReference{ID: to.Ptr(cvmTestImageID)},
-				},
+		Properties: &armcompute.VirtualMachineProperties{
+			StorageProfile: &armcompute.StorageProfile{
+				ImageReference: &armcompute.ImageReference{ID: to.Ptr(cvmTestImageID)},
 			},
 		},
 	}
-	configureConfidentialVM(vmss, cvmSNPSKU, armcompute.SecurityEncryptionTypesVMGuestStateOnly)
-	scenario := cvmModelTestScenario("cvm-model", vmss)
+	configureConfidentialVM(vm, cvmSNPSKU, armcompute.SecurityEncryptionTypesVMGuestStateOnly)
+	scenario := cvmModelTestScenario("cvm-model")
 
-	checks, err := validateObservedCVMModel(scenario, cvmPlatformSEVSNP, armcompute.SecurityEncryptionTypesVMGuestStateOnly)
+	checks, err := validateObservedCVMModel(scenario, vm, cvmPlatformSEVSNP, armcompute.SecurityEncryptionTypesVMGuestStateOnly)
 	require.NoError(t, err)
 	require.NotEmpty(t, checks)
 	for _, check := range checks {
 		assert.True(t, check.Passed, check.Name)
 	}
-	for _, name := range []string{"vmss-model.json", "disk-security.json", "encryption-at-host.json"} {
+	for _, name := range []string{"vm-model.json", "disk-security.json", "encryption-at-host.json"} {
 		_, err := os.Stat(filepath.Join(loggingDir, "cvm-model", "cvm", name))
 		require.NoError(t, err)
 	}
@@ -236,15 +219,14 @@ func TestValidateObservedCVMModelReportsConfigurationDrift(t *testing.T) {
 
 	scenario := &Scenario{
 		artifactName: "cvm-drift",
-		Runtime: &ScenarioRuntime{VM: &ScenarioVM{VMSS: &armcompute.VirtualMachineScaleSet{
-			Location: to.Ptr("eastus"),
-			SKU:      &armcompute.SKU{Name: to.Ptr("wrong-sku")},
-		}}},
+		Runtime:      &ScenarioRuntime{},
 	}
+	vm := &armcompute.VirtualMachine{Location: to.Ptr("eastus")}
+	setVMSize(vm, "wrong-sku")
 
-	checks, err := validateObservedCVMModel(scenario, cvmPlatformTDX, armcompute.SecurityEncryptionTypesDiskWithVMGuestState)
+	checks, err := validateObservedCVMModel(scenario, vm, cvmPlatformTDX, armcompute.SecurityEncryptionTypesDiskWithVMGuestState)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "vmss.location")
+	assert.Contains(t, err.Error(), "vm.location")
 	assert.Condition(t, func() bool {
 		for _, check := range checks {
 			if !check.Passed {
@@ -271,30 +253,28 @@ func TestValidateObservedCVMDiskSecurity(t *testing.T) {
 				if platform == cvmPlatformTDX {
 					sku = cvmTDXSKU
 				}
-				vmss := &armcompute.VirtualMachineScaleSet{
+				vm := &armcompute.VirtualMachine{
 					Location: to.Ptr(cvmLocation),
-					Properties: &armcompute.VirtualMachineScaleSetProperties{
-						VirtualMachineProfile: &armcompute.VirtualMachineScaleSetVMProfile{
-							StorageProfile: &armcompute.VirtualMachineScaleSetStorageProfile{
-								ImageReference: &armcompute.ImageReference{ID: to.Ptr(cvmTestImageID)},
-							},
+					Properties: &armcompute.VirtualMachineProperties{
+						StorageProfile: &armcompute.StorageProfile{
+							ImageReference: &armcompute.ImageReference{ID: to.Ptr(cvmTestImageID)},
 						},
 					},
 				}
-				configureConfidentialVM(vmss, sku, encryptionType)
-				s := cvmModelTestScenario("cvm-disk-security", vmss)
+				configureConfidentialVM(vm, sku, encryptionType)
+				s := cvmModelTestScenario("cvm-disk-security")
 
-				_, err := validateObservedCVMModel(s, platform, encryptionType)
+				_, err := validateObservedCVMModel(s, vm, platform, encryptionType)
 				require.NoError(t, err)
 
 				otherType := armcompute.SecurityEncryptionTypesVMGuestStateOnly
 				if encryptionType == otherType {
 					otherType = armcompute.SecurityEncryptionTypesDiskWithVMGuestState
 				}
-				checks, err := validateObservedCVMModel(s, platform, otherType)
-				require.ErrorContains(t, err, "vmss.osDiskSecurity")
+				checks, err := validateObservedCVMModel(s, vm, platform, otherType)
+				require.ErrorContains(t, err, "vm.osDiskSecurity")
 				for _, check := range checks {
-					if check.Name == "vmss.osDiskSecurity" {
+					if check.Name == "vm.osDiskSecurity" {
 						assert.Equal(t, otherType, check.Expected)
 						assert.Equal(t, encryptionType, check.Observed)
 						assert.False(t, check.Passed)
@@ -323,81 +303,6 @@ func TestCVMImageReferenceMatchesResolvedVersion(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, cvmImageMatches(tt.expected, tt.observed))
-		})
-	}
-}
-
-func TestRefreshCVMModelDoesNotTrustCreationResponse(t *testing.T) {
-	previousAzure, previousLogDir := config.Azure, config.Config.E2ELoggingDir
-	config.Config.E2ELoggingDir = t.TempDir()
-	t.Cleanup(func() { config.Azure, config.Config.E2ELoggingDir = previousAzure, previousLogDir })
-	for _, tt := range []struct {
-		name          string
-		vmssDrift     bool
-		instanceDrift bool
-		readFails     bool
-	}{
-		{name: "matching"},
-		{name: "VMSS changed", vmssDrift: true},
-		{name: "instance differs from VMSS", instanceDrift: true},
-		{name: "read fails", readFails: true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			vmss := &armcompute.VirtualMachineScaleSet{Location: to.Ptr(cvmLocation)}
-			configureConfidentialVM(vmss, cvmSNPSKU, armcompute.SecurityEncryptionTypesVMGuestStateOnly)
-			vmss.Properties.VirtualMachineProfile.StorageProfile.ImageReference = &armcompute.ImageReference{ID: to.Ptr(cvmTestImageID)}
-			s := cvmModelTestScenario("fresh-model", vmss)
-			s.Runtime.VMSSName = "vmss"
-			s.Runtime.Cluster = &Cluster{Model: &armcontainerservice.ManagedCluster{
-				Properties: &armcontainerservice.ManagedClusterProperties{NodeResourceGroup: to.Ptr("rg")},
-			}}
-			vmssBody, err := json.Marshal(vmss)
-			require.NoError(t, err)
-			vmBody, err := json.Marshal(s.Runtime.VM.VM)
-			require.NoError(t, err)
-			var paths []string
-			respond := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
-				assert.Equal(t, http.MethodGet, req.Method)
-				paths = append(paths, req.URL.Path)
-				body := string(vmssBody)
-				drift := tt.vmssDrift
-				if strings.HasSuffix(req.URL.Path, "/virtualMachines/0") {
-					body = string(vmBody)
-					drift = tt.instanceDrift
-				}
-				if drift {
-					body = strings.ReplaceAll(body, cvmTestImageID, cvmTestImageID+"4")
-				}
-				status := http.StatusOK
-				if tt.readFails {
-					status, body = http.StatusForbidden, `{"error":{"code":"AuthorizationFailed","message":"read denied"}}`
-				}
-				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}
-			})
-			options := &arm.ClientOptions{ClientOptions: policy.ClientOptions{PerCallPolicies: []policy.Policy{respond}}}
-			config.Azure = &config.AzureClient{}
-			config.Azure.VMSS, err = armcompute.NewVirtualMachineScaleSetsClient("test", nil, options)
-			require.NoError(t, err)
-			config.Azure.VMSSVM, err = armcompute.NewVirtualMachineScaleSetVMsClient("test", nil, options)
-			require.NoError(t, err)
-			err = refreshCVMModel(t.Context(), s)
-			if tt.readFails {
-				require.ErrorContains(t, err, "read fresh CVM VMSS model")
-				return
-			}
-			require.NoError(t, err)
-			require.Len(t, paths, 2)
-			assert.Equal(t, "/subscriptions/test/resourceGroups/rg/providers/Microsoft.Compute/virtualMachineScaleSets/vmss", paths[0])
-			assert.Equal(t, paths[0]+"/virtualMachines/0", paths[1])
-			_, err = validateObservedCVMModel(s, cvmPlatformSEVSNP, armcompute.SecurityEncryptionTypesVMGuestStateOnly)
-			switch {
-			case tt.vmssDrift:
-				require.ErrorContains(t, err, "vmss.imageReference")
-			case tt.instanceDrift:
-				require.ErrorContains(t, err, "vm.imageReference")
-			default:
-				require.NoError(t, err)
-			}
 		})
 	}
 }

@@ -252,7 +252,7 @@ func TestEnsureSharedFirewallReconcilesRules(t *testing.T) {
 			}
 
 			updates := 0
-			responder := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
+			responder := azureTestPolicy(func(req *http.Request) *http.Response {
 				require.True(t, strings.HasSuffix(req.URL.Path, "/azureFirewalls/"+SharedFirewallName))
 				switch req.Method {
 				case http.MethodGet:
@@ -312,7 +312,7 @@ func TestEnsureSharedInfraPreservesOtherClusterSubnets(t *testing.T) {
 	t.Cleanup(func() { config.Config, config.Azure = originalConfig, originalAzure })
 	config.Config = &config.Configuration{SubscriptionID: "test"}
 	var deletedSubnets []string
-	responder := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
+	responder := azureTestPolicy(func(req *http.Request) *http.Response {
 		path := req.URL.Path
 		if req.Method == http.MethodDelete {
 			deletedSubnets = append(deletedSubnets, path)
@@ -385,7 +385,7 @@ func TestEnsureSharedBastionRecreatesFailedBastion(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls []string
 			deleted := false
-			responder := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
+			responder := azureTestPolicy(func(req *http.Request) *http.Response {
 				resource := "bastion"
 				if strings.HasSuffix(req.URL.Path, "/publicIPAddresses/"+SharedBastionPIPName) {
 					resource = "pip"
@@ -444,7 +444,7 @@ func TestEnsureSubnetReappliesFailedSubnet(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			const natID = "/subscriptions/test/resourceGroups/rg/providers/Microsoft.Network/natGateways/nat"
 			puts := 0
-			responder := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
+			responder := azureTestPolicy(func(req *http.Request) *http.Response {
 				require.True(t, strings.HasSuffix(req.URL.Path, "/subnets/AzureBastionSubnet"), req.URL.Path)
 				switch req.Method {
 				case http.MethodGet:
@@ -482,7 +482,7 @@ func TestReapplyFailedSubnetRereadsAfterConflict(t *testing.T) {
 	config.Config = &config.Configuration{SubscriptionID: "test", DefaultPollInterval: time.Millisecond}
 
 	gets, puts := 0, 0
-	responder := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
+	responder := azureTestPolicy(func(req *http.Request) *http.Response {
 		switch req.Method {
 		case http.MethodGet:
 			gets++

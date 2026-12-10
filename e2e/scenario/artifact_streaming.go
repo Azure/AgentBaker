@@ -48,7 +48,7 @@ var streamingOperationIDRegex = regexp.MustCompile(`--id\s+([0-9a-fA-F-]{36})`)
 //     overlayfs (the fallback path taken for plain OCI images like busybox).
 //
 // Uses the cluster's ANONYMOUS-pull private ACR (Cluster: ClusterAzureBootstrapProfileCache, which
-// attaches one). Anonymous pull is required because on the standalone e2e VMSS node the acr-mirror
+// attaches one). Anonymous pull is required because on the standalone e2e VM node the acr-mirror
 // service has no managed identity to obtain an AAD token, so it cannot authenticate to a
 // non-anonymous ACR to serve the overlaybd streaming manifest — the pull then silently falls back
 // to overlayfs. Against an anonymous-pull ACR, acr-mirror's anonymous path succeeds and streaming

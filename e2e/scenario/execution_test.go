@@ -153,10 +153,10 @@ func TestExecutionCleanupFailureOverridesOutcome(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			outcome := runExecution(context.Background(), "CleanupFails", "CleanupFails", &Scenario{},
 				func(_ context.Context, _ string, s *Scenario) error {
-					s.Cleanup(func(context.Context) error { return errors.New("delete vmss") })
+					s.Cleanup(func(context.Context) error { return errors.New("delete vm") })
 					return test.runErr
 				})
-			require.ErrorContains(t, outcome.Error, "delete vmss")
+			require.ErrorContains(t, outcome.Error, "delete vm")
 			assert.Empty(t, outcome.SkipReason)
 			if test.runErr != nil {
 				assert.ErrorContains(t, outcome.Error, test.runErr.Error())
@@ -326,13 +326,13 @@ func TestVHDStageArtifactNamePreservesAttempt(t *testing.T) {
 	assert.Equal(t, filepath.Join("Retry", "attempt-2", "vhd-provision"), vhdStageArtifactName(scenario, "Retry", "vhd-provision"))
 }
 
-func TestAnnotateVMSSCreateErrorPreservesSkip(t *testing.T) {
+func TestAnnotateVMCreateErrorPreservesSkip(t *testing.T) {
 	skip := &skipError{message: "SKU not available"}
 	scenario := &Scenario{
-		Runtime:      &ScenarioRuntime{VMSSName: "vmss"},
+		Runtime:      &ScenarioRuntime{VMName: "vm"},
 		artifactName: "Scenario",
 	}
 
-	assert.Same(t, skip, annotateVMSSCreateError(scenario, skip))
-	assert.ErrorContains(t, annotateVMSSCreateError(scenario, errors.New("create failed")), "check "+artifactDir(scenario.artifactName)+" for vm logs")
+	assert.Same(t, skip, annotateVMCreateError(scenario, skip))
+	assert.ErrorContains(t, annotateVMCreateError(scenario, errors.New("create failed")), "check "+artifactDir(scenario.artifactName)+" for vm logs")
 }

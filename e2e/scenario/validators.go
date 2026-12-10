@@ -176,8 +176,8 @@ func ValidateKubeletServingCertificateRotation(ctx context.Context, s *Scenario)
 }
 
 func validateKubeletServingCertificateRotationLinux(ctx context.Context, s *Scenario) error {
-	if _, ok := s.Runtime.VM.VMSS.Tags["aks-disable-kubelet-serving-certificate-rotation"]; ok {
-		logging.Logf(ctx, "linux VMSS has KSCR disablement tag, will validate that KSCR has been disabled")
+	if _, ok := s.Runtime.VM.VM.Tags["aks-disable-kubelet-serving-certificate-rotation"]; ok {
+		logging.Logf(ctx, "linux VM has KSCR disablement tag, will validate that KSCR has been disabled")
 		errs := []error{
 			ValidateDirectoryContent(ctx, s, "/etc/kubernetes/certs", []string{"kubeletserver.crt", "kubeletserver.key"}),
 			ValidateFileExcludesContent(ctx, s, "/etc/default/kubelet", "kubernetes.azure.com/kubelet-serving-ca=cluster"),
@@ -219,8 +219,8 @@ func validateKubeletServingCertificateRotationLinux(ctx context.Context, s *Scen
 }
 
 func validateKubeletServingCertificateRotationWindows(ctx context.Context, s *Scenario) error {
-	if _, ok := s.Runtime.VM.VMSS.Tags["aks-disable-kubelet-serving-certificate-rotation"]; ok {
-		logging.Logf(ctx, "windows VMSS has KSCR disablement tag, will validate that KSCR has been disabled")
+	if _, ok := s.Runtime.VM.VM.Tags["aks-disable-kubelet-serving-certificate-rotation"]; ok {
+		logging.Logf(ctx, "windows VM has KSCR disablement tag, will validate that KSCR has been disabled")
 		return errors.Join(
 			ValidateDirectoryContent(ctx, s, "c:\\k\\pki", []string{"kubelet.crt", "kubelet.key"}),
 			ValidateWindowsProcessDoesNotContainArgumentStrings(ctx, s, "kubelet.exe", []string{"--rotate-server-certificates=true", "kubernetes.azure.com/kubelet-serving-ca=cluster"}),
@@ -3832,7 +3832,7 @@ func ValidateGPUWorkloadSchedulable(ctx context.Context, s *Scenario, gpuCount i
 
 // ValidatePubkeySSHDisabled validates that SSH with private key authentication is disabled by checking sshd_config
 func ValidatePubkeySSHDisabled(ctx context.Context, s *Scenario) error {
-	// Part 1. Use VMSS RunCommand to check sshd_config directly on the node
+	// Part 1. Use VM RunCommand to check sshd_config directly on the node
 	resp, err := RunCommand(ctx, s, `#!/bin/bash
 # Check if PubkeyAuthentication is disabled in sshd_config
 if grep -q "^PubkeyAuthentication no" /etc/ssh/sshd_config; then
@@ -4643,29 +4643,8 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 	}
 
 	// 3. Check for ExtHandler errors
-	// On Ubuntu 22.04 FIPS VHDs, waagent logs "Cannot convert PFX to PEM" because
-	// of a known bug with VMSS that fails to propagate the FIPS additionalCapabilities.
-	// Until the VMSS bug is fixed, skip the "Cannot convert PFX to PEM" errors.
-	// TODO: Remove the conditional exclusion once the underlying VMSS issue is resolved.
-	isUbuntu2204FIPS := s.VHD == config.VHDUbuntu2204FIPSContainerd ||
-		s.VHD == config.VHDUbuntu2204Gen2FIPSContainerd ||
-		s.VHD == config.VHDUbuntu2204Gen2FIPSTLContainerd
-	grepCmd := fmt.Sprintf("sudo grep 'ERROR ExtHandler' %s || true", waagentLogFile)
-	if isUbuntu2204FIPS {
-		grepCmd = fmt.Sprintf("sudo grep 'ERROR ExtHandler' %s | grep -v 'Cannot convert PFX to PEM' | grep -v 'CHAIN_ZERO' || true", waagentLogFile)
-	}
-	extHandlerErrors, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
-		strings.Join([]string{
-			"set -e",
-			grepCmd,
-		}, "\n"), 0,
-		"failed to scan waagent log for ExtHandler errors")
-	if err != nil {
-		return errors.Join(append(errs, fmt.Errorf("scan waagent log for ExtHandler errors: %w", err))...)
-	}
-
-	errOutput := strings.TrimSpace(extHandlerErrors.stdout)
-	if errOutput != "" {
+	if extHandlerErrors := waagentExtHandlerErrors(logContents); len(extHandlerErrors) > 0 {
+		errOutput := strings.Join(extHandlerErrors, "\n")
 		logFileName := "waagent-exthandler-errors.log"
 		if err := writeToFile(s.artifactName, logFileName, logContents); err != nil {
 			logging.Logf(ctx, "Warning: failed to write waagent log to file: %v", err)
@@ -4680,6 +4659,25 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 	}
 	logging.Log(ctx, "waagent.log validation passed: WALinuxAgent running correctly with no ExtHandler errors")
 	return nil
+}
+
+// waagentExtHandlerErrors returns the "ERROR ExtHandler" lines of waagent.log, except a goal state
+// fetch that failed with 410 Gone. The CSE extension is added after the VM is created, which replaces
+// the goal state. If waagent is still fetching the old one, it gets 410 Gone and fetches the new one.
+func waagentExtHandlerErrors(log string) []string {
+	lines := strings.Split(log, "\n")
+	var errs []string
+	for i, line := range lines {
+		if !strings.Contains(line, "ERROR ExtHandler") {
+			continue
+		}
+		if strings.Contains(line, "Error fetching the goal state: [ProtocolError]") &&
+			i+1 < len(lines) && strings.HasPrefix(lines[i+1], "Inner error: [ResourceGoneError]") {
+			continue
+		}
+		errs = append(errs, line)
+	}
+	return errs
 }
 
 // ValidateCollectWindowsLogsScript runs c:\k\debug\collect-windows-logs.ps1 on the node

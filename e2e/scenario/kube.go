@@ -198,46 +198,41 @@ func (k *Kubeclient) WaitUntilPodRunning(ctx context.Context, namespace string, 
 	return pod, err
 }
 
-func (k *Kubeclient) WaitUntilNodeReady(ctx context.Context, vmssName string) (string, error) {
-	defer logging.LogStepf(ctx, "waiting for node %s to be ready", vmssName)()
+func (k *Kubeclient) WaitUntilNodeReady(ctx context.Context, vmName string) (string, error) {
+	defer logging.LogStepf(ctx, "waiting for node %s to be ready", vmName)()
 	var lastNode *corev1.Node
 
 	err := wait.PollUntilContextTimeout(ctx, 10*time.Second, 10*time.Minute, true, func(ctx context.Context) (bool, error) {
-		nodes, err := k.Typed.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+		// The node name is the VM computer name, which kubelet lowercases.
+		node, err := k.Typed.CoreV1().Nodes().Get(ctx, strings.ToLower(vmName), metav1.GetOptions{})
 		if err != nil {
-			logging.Logf(ctx, "error listing nodes: %v", err)
+			if !errorsk8s.IsNotFound(err) {
+				logging.Logf(ctx, "error getting node %s: %v", vmName, err)
+			}
 			return false, nil
 		}
 
-		for i := range nodes.Items {
-			node := &nodes.Items[i]
-			if !strings.HasPrefix(node.Name, vmssName) {
-				continue
+		lastNode = node
+		nodeTaints, _ := json.Marshal(node.Spec.Taints)
+		nodeConditions, _ := json.Marshal(node.Status.Conditions)
+
+		for _, cond := range node.Status.Conditions {
+			if cond.Type == corev1.NodeReady && cond.Status == corev1.ConditionTrue {
+				logging.Logf(ctx, "node %s is ready. Taints: %s Conditions: %s", node.Name, string(nodeTaints), string(nodeConditions))
+				return true, nil
 			}
-
-			lastNode = node
-			nodeTaints, _ := json.Marshal(node.Spec.Taints)
-			nodeConditions, _ := json.Marshal(node.Status.Conditions)
-
-			for _, cond := range node.Status.Conditions {
-				if cond.Type == corev1.NodeReady && cond.Status == corev1.ConditionTrue {
-					logging.Logf(ctx, "node %s is ready. Taints: %s Conditions: %s", node.Name, string(nodeTaints), string(nodeConditions))
-					return true, nil
-				}
-			}
-
-			logging.Logf(ctx, "node %s is not ready. Taints: %s Conditions: %s", node.Name, string(nodeTaints), string(nodeConditions))
 		}
 
+		logging.Logf(ctx, "node %s is not ready. Taints: %s Conditions: %s", node.Name, string(nodeTaints), string(nodeConditions))
 		return false, nil
 	})
 
 	if err != nil {
 		if lastNode == nil {
-			return "", fmt.Errorf("%q did not appear in the Kubernetes API server: %w", vmssName, err)
+			return "", fmt.Errorf("%q did not appear in the Kubernetes API server: %w", vmName, err)
 		}
 		nodeString, _ := json.Marshal(lastNode)
-		return "", fmt.Errorf("failed to wait for %q (%s) to be ready: %w; status=%+v detail=%s", vmssName, lastNode.Name, err, lastNode.Status, string(nodeString))
+		return "", fmt.Errorf("failed to wait for %q (%s) to be ready: %w; status=%+v detail=%s", vmName, lastNode.Name, err, lastNode.Status, string(nodeString))
 	}
 
 	return lastNode.Name, nil
