@@ -83,6 +83,7 @@ func (g *Generalizer) steps() []generalizeStep {
 		{name: "RemoveBuildArtifacts", imageOnly: true, run: g.removeBuildArtifacts},
 		{name: "ResetMachineID", run: g.resetMachineID},
 		{name: "RemoveNodeState", run: g.removeNodeState},
+		{name: "RemoveCertificateRefreshCron", run: g.removeCertificateRefreshCron},
 		{name: "ResetACLFirstBoot", run: g.resetACLFirstBoot},
 		{name: "DeprovisionAgent", imageOnly: true, run: g.deprovisionAgent},
 		{name: "InstallPinnedAgent", imageOnly: true, run: g.installPinnedWALinuxAgent},
@@ -209,6 +210,54 @@ func (g *Generalizer) removeNodeState(context.Context, map[string]string) error 
 		slog.Info("removed", "path", path)
 	}
 	return nil
+}
+
+// removeCertificateRefreshCron removes the cron entry that aks-node-controller adds to refresh Azure
+// cloud CA certificates. The entry has this VM's location, and init-aks-cloud.sh on a clone provisioned
+// through NBC replaces only its own entry, so both entries would run. A clone that needs the refresh
+// adds its own entry. On Flatcar and ACL, the refresh is a systemd timer, which a clone overwrites.
+func (g *Generalizer) removeCertificateRefreshCron(ctx context.Context, _ map[string]string) error {
+	existing, err := g.crontab(ctx, nil, "-l")
+	if err != nil {
+		// For example, root has no crontab, or the OS has no cron.
+		slog.Info("skip certificate refresh cron removal: cannot read crontab", "error", err)
+		return nil
+	}
+	var kept strings.Builder
+	removed := false
+	for line := range strings.Lines(string(existing)) {
+		// Same match as isNativeRefreshCron in package main, which this package cannot import.
+		if strings.Contains(line, "refresh-cloud-certificates") && strings.Contains(line, "aks-node-controller") {
+			removed = true
+			continue
+		}
+		kept.WriteString(line)
+	}
+	if !removed {
+		return nil
+	}
+	if _, err = g.crontab(ctx, []byte(kept.String()), "-"); err != nil {
+		return err
+	}
+	slog.Info("removed certificate refresh cron entry")
+	return nil
+}
+
+// crontab runs crontab with input on stdin. Unlike runCmd, it does not copy the crontab to stderr.
+func (g *Generalizer) crontab(ctx context.Context, input []byte, arg string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "crontab", arg)
+	cmd.Stdin = bytes.NewReader(input)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	run := g.execCmd
+	if run == nil {
+		run = (*exec.Cmd).Run
+	}
+	if err := run(cmd); err != nil {
+		return nil, fmt.Errorf("run %s: %w: %s", cmd.String(), err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.Bytes(), nil
 }
 
 // deprovisionAgent runs the standard Azure Linux generalization. It also removes the last provisioned

@@ -26,7 +26,8 @@ func TestGeneralize(t *testing.T) {
 	newGeneralizer := func(t *testing.T) (*Generalizer, string) {
 		root := t.TempDir()
 		writeUnderRoot(t, root, config.OSReleasePath, "ID=ubuntu\n")
-		return &Generalizer{KeepAgent: true, rootDir: root}, root
+		// The fake crontab is empty.
+		return &Generalizer{KeepAgent: true, rootDir: root, execCmd: func(*exec.Cmd) error { return nil }}, root
 	}
 
 	t.Run("removes per-node state and keeps basePrep and agent state", func(t *testing.T) {
@@ -88,7 +89,7 @@ func TestGeneralize(t *testing.T) {
 		}
 
 		require.NoError(t, g.Run(context.Background()))
-		assert.Empty(t, cmds)
+		assert.Equal(t, []string{"crontab -l"}, cmds)
 		assert.FileExists(t, artifact)
 		assert.FileExists(t, anchor)
 		for _, path := range logs {
@@ -155,7 +156,7 @@ func TestGeneralizeACLFirstBoot(t *testing.T) {
 				writeUnderRoot(t, root, filepath.Join("/boot/EFI/Linux", tc.wantUKI+".extra.d", "firstboot.addon.efi"), "existing")
 			}
 
-			err := (&Generalizer{KeepAgent: true, rootDir: root}).Run(context.Background())
+			err := (&Generalizer{KeepAgent: true, rootDir: root, execCmd: func(*exec.Cmd) error { return nil }}).Run(context.Background())
 			if tc.wantErr {
 				assert.Error(t, err)
 				return
@@ -172,6 +173,50 @@ func TestGeneralizeACLFirstBoot(t *testing.T) {
 				want = "existing"
 			}
 			assert.Equal(t, want, string(content))
+		})
+	}
+}
+
+func TestGeneralizeRemovesCertificateRefreshCron(t *testing.T) {
+	const kept = "5 2 * * * /usr/bin/keep-me\n" +
+		"0 19 * * * \"/opt/azure/containers/init-aks-cloud.sh\" ca-refresh \"usnateast\"\n"
+	const native = "0 19 * * * PATH=/usr/sbin:/usr/bin \"/opt/azure/containers/aks-node-controller\" " +
+		"refresh-cloud-certificates --location \"usnateast\"\n"
+	for _, tc := range []struct {
+		name, failArg, want string
+		wantErr             bool
+	}{
+		{name: "removes only the aks-node-controller entry", want: kept},
+		{name: "skips an unreadable crontab", failArg: "-l", want: kept + native},
+		{name: "fails when the entry cannot be removed", failArg: "-", want: kept + native, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeUnderRoot(t, root, config.OSReleasePath, "ID=ubuntu\n")
+			writeUnderRoot(t, root, "/etc/machine-id", "id\n")
+			cron := kept + native
+			g := &Generalizer{KeepAgent: true, rootDir: root, execCmd: func(cmd *exec.Cmd) error {
+				require.Equal(t, "crontab", cmd.Args[0])
+				switch cmd.Args[1] {
+				case tc.failArg:
+					return errors.New("exit status 1")
+				case "-l":
+					_, err := io.WriteString(cmd.Stdout, cron)
+					return err
+				default:
+					data, err := io.ReadAll(cmd.Stdin)
+					cron = string(data)
+					return err
+				}
+			}}
+
+			err := g.Run(context.Background())
+			if tc.wantErr {
+				require.ErrorContains(t, err, "RemoveCertificateRefreshCron")
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.want, cron)
 		})
 	}
 }
@@ -256,6 +301,7 @@ func TestGeneralizeImage(t *testing.T) {
 		assert.Equal(t, []string{
 			"systemctl daemon-reload",
 			"systemctl disable --now containerd",
+			"crontab -l",
 			"systemctl kill --signal=SIGKILL gcd.service",
 			"systemctl disable --now gcd.service",
 			"systemctl mask --runtime walinuxagent.service waagent.service",
