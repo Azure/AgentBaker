@@ -173,8 +173,16 @@ func (c *cloudInitializer) backupUbuntuSources() error {
 }
 
 func (c *cloudInitializer) ubuntuRepositoryKeyrings(ctx context.Context, endpoint string) ([]string, error) {
+	platform, err := c.platform()
+	if err != nil {
+		return nil, err
+	}
+	keys := []string{"microsoft.asc", "msopentech.asc"}
+	if platform.Version == "26.04" {
+		keys = append(keys, "microsoft-2025.asc")
+	}
 	var keyPaths []string
-	for _, key := range []string{"microsoft.asc", "msopentech.asc"} {
+	for _, key := range keys {
 		body, err := c.repositoryGET(ctx, endpoint+"/keys/"+key)
 		if err != nil {
 			return nil, fmt.Errorf("download RepoDepot key %s: %w", key, err)
