@@ -1,0 +1,33 @@
+parameters:
+  - name: enabled
+    type: string
+    default: 'true'
+  - name: amd64Version
+    type: string
+    default: ''
+  - name: arm64Version
+    type: string
+    default: ''
+  - name: cvmVersion
+    type: string
+    default: ''
+
+jobs:
+  - job: resolveaclrelease
+    displayName: Resolve one ACL release for all architectures
+    condition: and(succeeded(), ${{ parameters.enabled }})
+    timeoutInMinutes: 15
+    steps:
+      - task: AzureCLI@2
+        name: release
+        displayName: Freeze the ACL release pair
+        timeoutInMinutes: 10
+        inputs:
+          azureSubscription: $(VHD_ARM_SERVICE_CONNECTION)
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: python3 .pipelines/scripts/resolve-acl-release.py
+        env:
+          ACL_REQUESTED_AMD64_VERSION: ${{ parameters.amd64Version }}
+          ACL_REQUESTED_ARM64_VERSION: ${{ parameters.arm64Version }}
+          ACL_REQUESTED_CVM_VERSION: ${{ parameters.cvmVersion }}

@@ -46,17 +46,37 @@ in the same job and reuses those files. For local builds, run `build-tools` befo
 
 ACL pipelines default both architecture versions to `latest` in
 [acl-image-versions.yaml](../../.pipelines/templates/acl-image-versions.yaml).
-For new builds, each job resolves its highest numeric production ACG version
-in the final build region, including the CVM override and production's `eastus`
-override. The concrete version is reused for build retries and publishing metadata.
-Lookup failures or no available version fail the job without falling back to an old pin.
+For new builds, one job reads both stock definitions, `acl-3.0-amd64` and
+`acl-3.0-arm64`, through the tenant-shared gallery API. Version names are
+`<architecture date>.<release ID>.<counter>`. The release ID is the build ID
+assigned to both architectures from the start. Republish keeps that ID
+and increases the counter. The resolver chooses the numerically newest ID
+with a version present and `excludeFromLatest` explicitly false on both
+architectures, then each architecture's highest unhidden counter within it.
+Dates need not agree and do not determine release order. Legacy versions whose
+middle numbers differ do not form a pair.
 
-This follows publishing as-is, without filtering tags or `excludeFromLatest`.
+The resolver freezes the pair once per run so publishing, republishing or hiding
+between jobs cannot split the release ID. Failed gallery reads, malformed
+responses or no eligible pair fail the job. No registry record, image tag or
+owner-gallery access is needed. The publisher checks provisioning succeeded
+before unhiding; the shared API does not expose provisioning state.
+
+Every ACL job validates its frozen version in its final build region, including
+the CVM override and production's `eastus` override. It fails if the version has
+disappeared or become hidden, without independently selecting another release.
+The concrete version is reused for build retries and publishing metadata.
 Official rebuilds reuse the image definition's recorded version from
 `vhdbuilder/publisher_base_image_version.json` when present. Explicit versions
-bypass both restoration and resolution. Restore a numeric architecture pin or
-revert this change to roll back; deleting or hiding a version is not a rollback
-mechanism here.
+bypass both restoration and resolution in their own jobs. In release runs,
+either enabled CVM job still needs the shared production release, even when
+Trusted Launch jobs use numeric overrides or the development source. Those runs
+therefore still require a visible production pair. Those overrides can intentionally
+depart from the common release. Rollback hides all counters on both architectures
+for the bad release ID; the next default build selects an older visible pair.
+Hiding only a higher counter can instead expose an older counter of the same ID.
+An in-progress build never switches to a different pair. Restore
+numeric architecture pins or revert the selector to disable automatic selection.
 
 # Ubuntu BCC build
 

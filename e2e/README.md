@@ -290,9 +290,16 @@ over the existing shared `ACL_BASE_IMAGE_VERSION` fallback. Use separate values
 when the selected architectures have different gallery versions. The overrides
 default to a single space, because the Run pipeline form treats an empty default
 as required; leave that space in all three to use the source defaults. For new
-`acg` builds, this selects the latest image in the build region. To reproduce a
-previous build, pass its numeric gallery version explicitly. Values are trimmed.
+`acg` builds, one resolver freezes the newest common numeric middle component of
+both architectures' gallery versions, using each architecture's highest unhidden
+counter within that release. Both versions must be present and explicitly unhidden.
+Each build job validates its frozen version in its own region rather than selecting
+again. See [ACL base image versions](../vhdbuilder/packer/README.md#acl-base-image-versions).
+To reproduce a previous build, pass its numeric gallery version explicitly. Values are trimmed.
 Both the PR and release pipelines expose these parameters.
+In release runs, either enabled CVM job still needs the shared production release,
+even when Trusted Launch jobs use numeric overrides or the development source.
+Those runs therefore still require a visible production pair.
 The production ACG source is the default. Secure Boot stays enabled for signed sources;
 selecting `acldevel` disables Secure Boot only for ACL test VMs. Older base images
 without `trident-acl-agent` still build; images containing the agent enable its
