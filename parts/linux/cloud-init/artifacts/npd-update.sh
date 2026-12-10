@@ -604,7 +604,8 @@ npd_remove_obsolete_configs() {
 # check_dns_issues.sh historically derives CoreDNS from kube-proxy iptables and
 # can fall back to 10.0.0.10. On Cilium/no-kube-proxy clusters with a custom
 # dnsServiceIp this points to the wrong destination. Patch the script in place
-# to prefer kubelet --cluster-dns from /etc/default/kubelet.
+# to prefer kubelet --cluster-dns from /etc/default/kubelet and fall back to
+# clusterDNS in /etc/default/kubeletconfig.json.
 npd_patch_dns_issues_plugin() {
     local script="${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh" tmp rc
     [ -f "${script}" ] || return 0
@@ -615,13 +616,18 @@ npd_patch_dns_issues_plugin() {
         BEGIN { injected = 0 }
         {
             print
-            if (!injected && $0 ~ /^[[:space:]]*get_coredns_ip[[:space:]]*\(\)[[:space:]]*\{[[:space:]]*$/) {
+            if (!injected && $0 ~ /^[[:space:]]*(function[[:space:]]+)?get_coredns_ip[[:space:]]*\(\)[[:space:]]*\{[[:space:]]*$/) {
                 print "    # AKS AgentBaker: prefer kubelet --cluster-dns over kube-proxy iptables."
                 print "    local coredns_ip"
                 print "    coredns_ip=$(grep -Eo -- \"--cluster-dns(=|[[:space:]]+)[^\\\"[:space:]]+\" /etc/default/kubelet 2>/dev/null \\"
                 print "        | head -n1 \\"
                 print "        | sed -E \"s/^--cluster-dns(=|[[:space:]]+)//\" \\"
                 print "        | cut -d, -f1 || true)"
+                print "    if [ -z \"${coredns_ip}\" ]; then"
+                print "        coredns_ip=$(grep -Eo -- \"\\\"clusterDNS\\\"[[:space:]]*:[[:space:]]*\\[[^]]+\\]\" /etc/default/kubeletconfig.json 2>/dev/null \\"
+                print "            | grep -Eo \"([0-9]{1,3}\\.){3}[0-9]{1,3}\" \\"
+                print "            | head -n1 || true)"
+                print "    fi"
                 print "    if [ -n \"${coredns_ip}\" ]; then"
                 print "        echo \"${coredns_ip}\""
                 print "        return"
@@ -634,9 +640,13 @@ npd_patch_dns_issues_plugin() {
 
     if [ "${rc:-0}" -ne 0 ]; then
         rm -f "${tmp}"
-        # If the script shape changed upstream and there is no get_coredns_ip
-        # function, avoid breaking unrelated config updates.
-        [ "${rc}" -eq 3 ] && return 0
+        # If the script shape changed upstream and there is no compatible
+        # get_coredns_ip function, keep NPD updates non-fatal but log clearly.
+        if [ "${rc}" -eq 3 ]; then
+            echo "${NPD_COMPONENT:-npdConfig}: warning: could not patch ${script}; no compatible get_coredns_ip function found" >&2
+            knead_emit_npd_event Warning "No compatible get_coredns_ip function found in ${script}" Warning
+            return 0
+        fi
         return 1
     fi
 

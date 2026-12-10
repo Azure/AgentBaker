@@ -30,15 +30,24 @@ npdConfigAptConf() (
     npd_apt_conf
 )
 
+applyNPDDnsIssuesPatch() (
+    # shellcheck disable=SC1090,SC1091
+    source "${NPD_UPDATE_SCRIPT:-/home/packer/npd-update.sh}" || return 1
+    NPD_UPDATE_DIR="${NPD_BUILD_DIR:-/tmp/npd-build}"
+    NPD_COMPONENT=npdConfig
+    npd_patch_dns_issues_plugin
+)
+
 installNPDPackage() {
     local package="$1"
     local version="$2"
-    local cache_dir="/opt/node-problem-detector/downloads"
+    local cache_dir="${NPD_PACKAGE_CACHE:-/opt/node-problem-detector/downloads}"
+    local npd_bin_dir="${NPD_BIN_DIR:-/opt/bin}"
     local full_version
 
     # components.json pins revisionless upstream versions; bake the newest
     # matching package revision, as for other package-backed components.
-    mkdir -p "${cache_dir}" /opt/bin || return 1
+    mkdir -p "${cache_dir}" "${npd_bin_dir}" || return 1
     local apt_conf=""
     if isUbuntu && [ "${package}" = "node-problem-detector-aks-config" ]; then
         apt_conf="$(npdConfigAptConf)" || return 1
@@ -75,10 +84,11 @@ installNPDPackage() {
     holdNPDPackage "${package}" || return 1
 
     [ "${package}" = "node-problem-detector-aks-config" ] || return 0
-    ln -snf /usr/bin/node-problem-detector /opt/bin/node-problem-detector || return 1
+    applyNPDDnsIssuesPatch || return 1
+    ln -snf /usr/bin/node-problem-detector "${npd_bin_dir}/node-problem-detector" || return 1
 
     local executable
-    for executable in /usr/bin/node-problem-detector /usr/bin/npd-log-counter /usr/bin/npd-health-checker /opt/bin/node-problem-detector-startup.sh; do
+    for executable in /usr/bin/node-problem-detector /usr/bin/npd-log-counter /usr/bin/npd-health-checker "${npd_bin_dir}/node-problem-detector-startup.sh"; do
         if [ ! -x "${executable}" ]; then
             echo "[npd] Missing executable: ${executable}"
             return 1

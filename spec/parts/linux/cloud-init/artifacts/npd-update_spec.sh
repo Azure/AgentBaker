@@ -126,6 +126,7 @@ EOF
         The status should be success
         The contents of file "${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh" should include 'AKS AgentBaker: prefer kubelet --cluster-dns'
         The contents of file "${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh" should include '/etc/default/kubelet'
+        The contents of file "${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh" should include '/etc/default/kubeletconfig.json'
         The contents of file "${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh" should include '--cluster-dns(=|[[:space:]]+)'
     End
 
@@ -146,6 +147,32 @@ EOF
         The status should be success
         The contents of file "${TEST_CALLS}" should equal "cleanup
 patch"
+    End
+
+    It 'patches function-style signatures'
+        cat > "${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh" <<'EOF'
+#!/bin/bash
+function get_coredns_ip() {
+    local coredns_ip
+    coredns_ip="10.0.0.10"
+    echo "${coredns_ip}"
+}
+EOF
+        When call npd_patch_dns_issues_plugin
+        The status should be success
+        The contents of file "${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh" should include 'AKS AgentBaker: prefer kubelet --cluster-dns'
+    End
+
+    It 'warns and no-ops when no compatible get_coredns_ip function is found'
+        cat > "${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh" <<'EOF'
+#!/bin/bash
+echo "no function"
+EOF
+        When call npd_patch_dns_issues_plugin
+        The status should be success
+        The stderr should include 'warning: could not patch'
+        The contents of file "${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh" should equal '#!/bin/bash
+echo "no function"'
     End
 End
 
