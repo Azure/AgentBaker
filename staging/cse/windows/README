@@ -17,6 +17,23 @@
         - `Invoke-Pester vhdbuilder/packer/windows/*.tests.ps1 -Passthru`
 1. Watch out different powershell versions. Sometimes JSON parsing works differently in your local powershell and in the pipeline. Which is annoying.
 
+# Reboot IPv4 readiness
+
+On single-stack Azure CNI nodes, `windowsnodereset.ps1` waits for the IPv4
+address persisted in kubelet's `--node-ip` argument to be `Preferred` before
+network cleanup and kubelet restart. The polling budget is 120 one-second
+waits, with no delay when the address is already ready. A timeout is logged
+and node reset continues. Older configurations without a usable persisted
+IPv4 address are logged and skip this check; non-Azure CNI and dual-stack
+startup paths are unchanged.
+
+This is a defensive guard for network recreation, not a repair for HNS state
+initialized earlier in boot. APIPA `ManagementIP` values on `ext` or `azure`
+networks are logged, but the guard does not restart HNS or delete additional
+networks. It does not change the initial-provisioning readiness timeout.
+Existing nodes need the updated startup script to receive this behavior;
+publishing a CSE scripts package does not update their installed script.
+
 # Credential provider metadata compatibility
 
 On a Dalec cache miss, `Resolve-DalecCredentialProviderPackageFromMetadata`
