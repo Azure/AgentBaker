@@ -80,7 +80,8 @@ func (c *cloudInitializer) installCronRefresh(ctx context.Context, command strin
 		}
 		var exitErr interface{ ExitCode() int }
 		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 || !strings.Contains(err.Error(), "no crontab for") {
-			slog.Warn("could not read existing crontab, continuing with an empty crontab", "error", err)
+			slog.Warn("could not read existing crontab, skipping Azure cloud certificate refresh schedule update", "error", err)
+			return nil
 		}
 		existing = nil
 	}
