@@ -375,15 +375,16 @@ func TestParseWindowsContentScanResult(t *testing.T) {
 }
 
 func TestWaagentExtHandlerErrors(t *testing.T) {
-	const goalStateGone = "2026-12-09T01:53:29.001531Z ERROR ExtHandler ExtHandler Error fetching the goal state: [ProtocolError] Error fetching goal state\n" +
+	const goalStateGone = "2026-12-09T01:53:20.266180Z ERROR ExtHandler ExtHandler Error fetching the goal state: [ProtocolError] Error fetching goal state\n" +
 		"Inner error: [ResourceGoneError] [HTTP Failed] [410: Gone] b'<Error/>'\n" +
 		"Traceback (most recent call last):\n"
-	const goalStateTimeout = "2026-12-09T01:53:29.001531Z ERROR ExtHandler ExtHandler Error fetching the goal state: [ProtocolError] Error fetching goal state\n" +
-		"Inner error: [HttpError] [HTTP Failed] GET ... timed out\n"
+	const connectionReset = "2026-12-10T08:11:19.444233Z ERROR ExtHandler ExtHandler Error fetching the goal state: [ProtocolError] [Wireserver Exception] [HttpError] [HTTP Failed] GET http://168.63.129.16/machine/ -- IOError [Errno 104] Connection reset by peer -- 6 attempts made\n"
+	const stillFailing = "2026-12-10T08:11:25.467117Z ERROR ExtHandler ExtHandler Fetching the goal state is still failing: [ProtocolError] GET vmSettings: Timeout\n"
+	const recovered = "2026-12-10T08:11:25.467117Z INFO ExtHandler ExtHandler Fetching the goal state recovered from previous errors. Fetched incarnation_2\n"
 	const certificates = "2026-12-09T01:53:29.001531Z ERROR ExtHandler ExtHandler Error fetching the goal state certificates: Cannot convert PFX to PEM\n"
 
-	require.Empty(t, waagentExtHandlerErrors("INFO ExtHandler ok\n"+goalStateGone))
-	require.Len(t, waagentExtHandlerErrors(goalStateTimeout), 1)
-	require.Len(t, waagentExtHandlerErrors(certificates), 1)
-	require.Len(t, waagentExtHandlerErrors(goalStateGone+certificates), 1)
+	require.Empty(t, waagentExtHandlerErrors("INFO ExtHandler ok\n"+goalStateGone+connectionReset+stillFailing+recovered))
+	require.Len(t, waagentExtHandlerErrors(goalStateGone), 1, "not recovered yet")
+	require.Len(t, waagentExtHandlerErrors(goalStateGone+recovered+connectionReset), 1, "failed again after recovery")
+	require.Len(t, waagentExtHandlerErrors(certificates+recovered), 1, "not a goal state fetch error")
 }

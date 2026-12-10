@@ -4617,7 +4617,8 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 	extHandlerRunning := regexp.MustCompile(`ExtHandler WALinuxAgent-\S+ running as process`)
 
 	var logContents string
-	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
+	// Reads use the scenario ctx: a poll deadline during a read would close the VM's shared SSH client.
+	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, 2*time.Minute, true, func(context.Context) (bool, error) {
 		logResult, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
 			"sudo cat "+waagentLogFile, 0,
 			"could not read waagent log")
@@ -4626,10 +4627,12 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 			return false, nil
 		}
 		logContents = logResult.stdout
+		// Also wait for waagent to recover from a goal state fetch error logged just before the read.
 		return strings.Contains(logContents, autoUpdateMarker) &&
-			extHandlerRunning.MatchString(logContents), nil
+			extHandlerRunning.MatchString(logContents) &&
+			!slices.ContainsFunc(waagentExtHandlerErrors(logContents), isWaagentGoalStateFetchError), nil
 	})
-	if err != nil {
+	if err != nil && (logContents == "" || ctx.Err() != nil) {
 		return fmt.Errorf("wait for waagent log initialization: %w", err)
 	}
 
@@ -4661,23 +4664,26 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 	return nil
 }
 
-// waagentExtHandlerErrors returns the "ERROR ExtHandler" lines of waagent.log, except a goal state
-// fetch that failed with 410 Gone. The CSE extension is added after the VM is created, which replaces
-// the goal state. If waagent is still fetching the old one, it gets 410 Gone and fetches the new one.
+// waagentExtHandlerErrors returns the "ERROR ExtHandler" lines of waagent.log, except goal state
+// fetch errors that waagent recovered from later. WireServer and HostGAPlugin requests fail now and
+// then (410 Gone when adding CSE replaces the goal state, timeouts, connection resets, 502). waagent
+// retries on its next goal state poll and logs the recovery.
 func waagentExtHandlerErrors(log string) []string {
-	lines := strings.Split(log, "\n")
 	var errs []string
-	for i, line := range lines {
-		if !strings.Contains(line, "ERROR ExtHandler") {
-			continue
+	for line := range strings.SplitSeq(log, "\n") {
+		if strings.Contains(line, "ERROR ExtHandler") {
+			errs = append(errs, line)
 		}
-		if strings.Contains(line, "Error fetching the goal state: [ProtocolError]") &&
-			i+1 < len(lines) && strings.HasPrefix(lines[i+1], "Inner error: [ResourceGoneError]") {
-			continue
+		if strings.Contains(line, " INFO ExtHandler ExtHandler Fetching the goal state recovered from previous errors") {
+			errs = slices.DeleteFunc(errs, isWaagentGoalStateFetchError)
 		}
-		errs = append(errs, line)
 	}
 	return errs
+}
+
+func isWaagentGoalStateFetchError(line string) bool {
+	return strings.Contains(line, " ERROR ExtHandler ExtHandler Error fetching the goal state: ") ||
+		strings.Contains(line, " ERROR ExtHandler ExtHandler Fetching the goal state is still failing: ")
 }
 
 // ValidateCollectWindowsLogsScript runs c:\k\debug\collect-windows-logs.ps1 on the node
