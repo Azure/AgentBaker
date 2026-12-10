@@ -714,7 +714,8 @@ function Test-AksNodeControllerOnVHD {
     }
 
     $ancVersion = ((& $ancBinary version 2>&1) -join "").Trim()
-    if ($LASTEXITCODE -ne 0 -or $ancVersion -notmatch '^[0-9]+(\.[0-9]+)*$') {
+    # The pipeline stamps the Windows release date in the Linux VHD format, YYYYMM.DD.PATCH.
+    if ($LASTEXITCODE -ne 0 -or $ancVersion -notmatch '^[0-9]{6}\.[0-9]{2}\.[0-9]+$') {
         Write-ErrorWithTimestamp "aks-node-controller version check failed (exit code $LASTEXITCODE): '$ancVersion'"
         exit 1
     }

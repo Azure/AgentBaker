@@ -101,12 +101,17 @@ steps:
       itemPattern: '${{ parameters.csePackageFileName }}'
       targetPath: ${{ parameters.csePackageDir }}
 
+  - bash: bash ./.pipelines/scripts/windows_set_build_date.sh
+    condition: and(succeeded(), ne(variables.skipping_vhd_build, 'true'))
+    displayName: Set BUILD_DATE
+
   - bash: make -f packer.mk build-aks-node-controller-windows
     condition: and(succeeded(), ne(variables.skipping_vhd_build, 'true'))
     displayName: Build aks-node-controller
     retryCountOnTaskFailure: 3
     env:
       ARCHITECTURE: ${{ parameters.architecture }}
+      IMAGE_VERSION: $(ANC_VERSION)
 
   - task: AzureCLI@2
     condition: and(succeeded(), ne(variables.skipping_vhd_build, 'true'))
