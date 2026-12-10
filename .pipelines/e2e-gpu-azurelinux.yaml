@@ -28,17 +28,8 @@ trigger:
     include:
       - e2e/**
       - '**/*.go'
-pr:
-  branches:
-    include:
-      - official/*
-      - windows/*
-      - main
-      - dev
-  paths:
-    include:
-      - e2e/**
-      - '**/*.go'
+# PR filters match target branches, so disable automatic PR runs.
+pr: none
 jobs:
   - template: ./templates/e2e-template.yaml
     parameters:
