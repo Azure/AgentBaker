@@ -33,7 +33,9 @@ var _ = Register(&Scenario{
 		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
 			cfg.VmSize = "Standard_D2pds_V5"
 		},
-		Validator: ValidateKubenetHairpin,
+		Validator: func(ctx context.Context, s *Scenario) error {
+			return ValidateKubenetHairpin(ctx, s)
+		},
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			vmss.SKU.Name = to.Ptr("Standard_D2pds_V5")
 		},
