@@ -128,9 +128,7 @@ func extendResourceGroupDeadline(ctx context.Context, azure *config.AzureClient,
 func saturdayDeadline(due time.Time) time.Time {
 	due = due.UTC()
 	days := (int(time.Saturday) - int(due.Weekday()) + 7) % 7
-	// Saturday 14:00 UTC avoids weekday office hours in the US, NZ, and AU.
-	// GC deletes within minutes of the deadline, so it must not overlap the
-	// daily scheduled E2E runs (08:00-10:00 UTC starts in .pipelines/e2e*.yaml).
+	// Saturday 14:00 UTC avoids weekday office hours in the US, NZ, and AU and the daily scheduled E2E runs (08:00-10:00 UTC).
 	deadline := due.Truncate(24*time.Hour).AddDate(0, 0, days).Add(14 * time.Hour)
 	if deadline.Before(due) {
 		deadline = deadline.AddDate(0, 0, 7)
