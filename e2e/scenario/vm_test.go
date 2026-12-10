@@ -593,3 +593,49 @@ func TestInjectWriteFilesEntriesToBoothookCustomDataPreservesNohupCommand(t *tes
 	require.Contains(t, got, "\nnohup /bin/bash /opt/azure/containers/aks-node-controller-launcher.sh")
 	require.NotContains(t, got, "nohup\n")
 }
+
+func TestUseNVMeDiskPlacementUsesFinalVMSize(t *testing.T) {
+	client, err := armcompute.NewResourceSKUsClient("test", nil, &arm.ClientOptions{
+		ClientOptions: policy.ClientOptions{PerCallPolicies: []policy.Policy{
+			azureTestPolicy(func(req *http.Request) *http.Response {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body: io.NopCloser(strings.NewReader(`{"value":[
+						{"name":"Standard_D2ds_v7","resourceType":"virtualMachines","capabilities":[{"name":"DiskControllerTypes","value":"NVMe"}]},
+						{"name":"Standard_D2pds_v5","resourceType":"virtualMachines","capabilities":[]}
+					]}`)),
+					Request: req,
+				}
+			}),
+		}},
+	})
+	require.NoError(t, err)
+	previousAzure := config.Azure
+	config.Azure = &config.AzureClient{ResourceSKUs: client}
+	t.Cleanup(func() { config.Azure = previousAzure })
+
+	model := func(size string) armcompute.VirtualMachine {
+		return armcompute.VirtualMachine{Properties: &armcompute.VirtualMachineProperties{
+			HardwareProfile: &armcompute.HardwareProfile{VMSize: to.Ptr(armcompute.VirtualMachineSizeTypes(size))},
+		}}
+	}
+	// The SKU catalogue cache lives for the process, so use a region no other test uses.
+	s := &Scenario{
+		Location: "NVMePlacementTest" + t.Name(),
+		Runtime:  &ScenarioRuntime{VMSize: "Standard_D2ds_v7"},
+	}
+
+	got, err := useNVMeDiskPlacement(t.Context(), s, model("Standard_D2pds_v5"))
+	require.NoError(t, err)
+	assert.False(t, got, "a VM size pinned by VMConfigMutator must not inherit the default size's NVMe placement")
+
+	got, err = useNVMeDiskPlacement(t.Context(), s, model("Standard_D2ds_v7"))
+	require.NoError(t, err)
+	assert.True(t, got)
+
+	s.Config.UseNVMe = true
+	got, err = useNVMeDiskPlacement(t.Context(), s, model("Standard_D2pds_v5"))
+	require.NoError(t, err)
+	assert.True(t, got, "explicit UseNVMe wins")
+}
