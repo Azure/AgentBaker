@@ -49,7 +49,7 @@ npd_select_component() {
             NPD_REQUIRED_PACKAGES=""
             NPD_RELEASE_HOOK=npd_config_release
             NPD_VALIDATE_HOOK=npd_validate_config_stage
-            NPD_POST_INSTALL_HOOK=npd_remove_obsolete_configs
+            NPD_POST_INSTALL_HOOK=npd_post_install_config
             NPD_ACTIVATION_CHECK=:
             ;;
         npdBinary)
@@ -599,6 +599,56 @@ npd_remove_obsolete_configs() {
             ;;
         *) return 1 ;;
     esac
+}
+
+# check_dns_issues.sh historically derives CoreDNS from kube-proxy iptables and
+# can fall back to 10.0.0.10. On Cilium/no-kube-proxy clusters with a custom
+# dnsServiceIp this points to the wrong destination. Patch the script in place
+# to prefer kubelet --cluster-dns from /etc/default/kubelet.
+npd_patch_dns_issues_plugin() {
+    local script="${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh" tmp rc
+    [ -f "${script}" ] || return 0
+    grep -q 'AKS AgentBaker: prefer kubelet --cluster-dns' "${script}" && return 0
+
+    tmp="$(mktemp "${NPD_UPDATE_DIR}/check_dns_issues.sh.XXXXXX")" || return 1
+    awk '
+        BEGIN { injected = 0 }
+        {
+            print
+            if (!injected && $0 ~ /^[[:space:]]*get_coredns_ip[[:space:]]*\(\)[[:space:]]*\{[[:space:]]*$/) {
+                print "    # AKS AgentBaker: prefer kubelet --cluster-dns over kube-proxy iptables."
+                print "    local coredns_ip"
+                print "    coredns_ip=$(grep -Eo -- \"--cluster-dns(=|[[:space:]]+)[^\\\"[:space:]]+\" /etc/default/kubelet 2>/dev/null \\"
+                print "        | head -n1 \\"
+                print "        | sed -E \"s/^--cluster-dns(=|[[:space:]]+)//\" \\"
+                print "        | cut -d, -f1 || true)"
+                print "    if [ -n \"${coredns_ip}\" ]; then"
+                print "        echo \"${coredns_ip}\""
+                print "        return"
+                print "    fi"
+                injected = 1
+            }
+        }
+        END { if (!injected) exit 3 }
+    ' "${script}" > "${tmp}" || rc=$?
+
+    if [ "${rc:-0}" -ne 0 ]; then
+        rm -f "${tmp}"
+        # If the script shape changed upstream and there is no get_coredns_ip
+        # function, avoid breaking unrelated config updates.
+        [ "${rc}" -eq 3 ] && return 0
+        return 1
+    fi
+
+    if [ -x "${script}" ]; then
+        chmod +x "${tmp}" || return 1
+    fi
+    mv "${tmp}" "${script}" || return 1
+}
+
+npd_post_install_config() {
+    npd_remove_obsolete_configs || return 1
+    npd_patch_dns_issues_plugin
 }
 
 # ----------------------------------------------------------------------------

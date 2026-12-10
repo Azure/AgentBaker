@@ -40,7 +40,7 @@ Describe 'NPD component selection'
         The variable NPD_PENDING_FILE should equal "${TEST_DIR}/work/pending"
         The variable NPD_RELEASE_HOOK should equal npd_config_release
         The variable NPD_VALIDATE_HOOK should equal npd_validate_config_stage
-        The variable NPD_POST_INSTALL_HOOK should equal npd_remove_obsolete_configs
+        The variable NPD_POST_INSTALL_HOOK should equal npd_post_install_config
         The variable NPD_ACTIVATION_CHECK should equal ':'
     End
 
@@ -92,6 +92,60 @@ Describe 'NPD component selection'
         The status should be success
         The output should equal "${TEST_DIR}/work/apt/apt.conf"
         The contents of file "${TEST_DIR}/work/apt/sources.list" should equal 'deb [arch=amd64,arm64] https://packages.microsoft.com/ubuntu/24.04/prod noble main'
+    End
+End
+
+Describe 'NPD DNS plugin patching'
+    Include ./parts/linux/cloud-init/artifacts/npd-update.sh
+
+    setup() {
+        TEST_DIR="$(mktemp -d)"
+        NPD_UPDATE_DIR="${TEST_DIR}/work"
+        NPD_CONFIG_DIR="${TEST_DIR}/etc/node-problem-detector.d"
+        mkdir -p "${NPD_UPDATE_DIR}" "${NPD_CONFIG_DIR}/plugin"
+        cat > "${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh" <<'EOF'
+#!/bin/bash
+get_coredns_ip() {
+    local coredns_ip
+    coredns_ip=$(iptables-save -t nat | awk '/kube-system\/kube-dns:dns-tcp cluster IP/ {print $11; exit}' | cut -d/ -f1)
+    if [ -z "${coredns_ip}" ]; then
+        coredns_ip="10.0.0.10"
+    fi
+    echo "${coredns_ip}"
+}
+EOF
+        chmod +x "${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh"
+    }
+
+    cleanup() { rm -rf "${TEST_DIR}"; }
+    BeforeEach setup
+    AfterEach cleanup
+
+    It 'injects kubelet cluster-dns detection ahead of the iptables lookup'
+        When call npd_patch_dns_issues_plugin
+        The status should be success
+        The contents of file "${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh" should include 'AKS AgentBaker: prefer kubelet --cluster-dns'
+        The contents of file "${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh" should include '/etc/default/kubelet'
+        The contents of file "${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh" should include '--cluster-dns(=|[[:space:]]+)'
+    End
+
+    It 'is idempotent and does not inject duplicate blocks'
+        npd_patch_dns_issues_plugin
+        npd_patch_dns_issues_plugin
+        When run grep -c 'AKS AgentBaker: prefer kubelet --cluster-dns' "${NPD_CONFIG_DIR}/plugin/check_dns_issues.sh"
+        The status should be success
+        The output should equal '1'
+    End
+
+    It 'runs cleanup and patch from the config post-install hook'
+        TEST_CALLS="${TEST_DIR}/calls"
+        touch "${TEST_CALLS}"
+        npd_remove_obsolete_configs() { echo cleanup >> "${TEST_CALLS}"; }
+        npd_patch_dns_issues_plugin() { echo patch >> "${TEST_CALLS}"; }
+        When call npd_post_install_config
+        The status should be success
+        The contents of file "${TEST_CALLS}" should equal "cleanup
+patch"
     End
 End
 
