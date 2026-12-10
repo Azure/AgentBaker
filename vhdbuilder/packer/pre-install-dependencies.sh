@@ -289,9 +289,11 @@ if [[ ${UBUNTU_RELEASE//./} -ge 2204 && "${ENABLE_FIPS,,}" != "true" ]]; then
   else
     echo "Kernel packages for Ubuntu ${UBUNTU_RELEASE} are not available. Skipping purging and subsequent installation."
   fi
-  # Pin the 6.14 series: since 7.0, linux-azure-nvidia is a transitional package for linux-azure-64k.
-  # 10_azure_nvidia only recognizes *-azure-nvidia kernels, so an azure-64k kernel becomes the default for all hardware.
-  NVIDIA_KERNEL_PACKAGE="linux-azure-nvidia-6.14"
+  # Ubuntu 24.04 ARM64 ships a dual kernel: the LTS -azure kernel for vanilla ARM64 hardware plus an
+  # NVIDIA GPU kernel. Use the unversioned linux-azure-nvidia meta-package, which on noble resolves to
+  # the 7.0 Azure 64K kernel (7.0.0-1020-azure-64k); 10_azure_nvidia GRUB-selects it on NVIDIA hardware.
+  # The GB image overrides this below with its own validated kernel from gb-mai-bom.json.
+  NVIDIA_KERNEL_PACKAGE="linux-azure-nvidia"
   # shellcheck disable=SC3014
   if [[ "${CPU_ARCH}" == "arm64" && "${UBUNTU_RELEASE}" = "24.04" ]]; then
     # This is the ubuntu 2404arm64gen2containerd image or the 2404arm64gb image
@@ -339,15 +341,17 @@ if [[ ${UBUNTU_RELEASE//./} -ge 2204 && "${ENABLE_FIPS,,}" != "true" ]]; then
       add-apt-repository --remove ppa:canonical-kernel-team/ppa
     else
       apt-get update
-      if apt-cache show "${NVIDIA_KERNEL_PACKAGE}" &> /dev/null; then
-        echo "ARM64 image. Installing NVIDIA kernel and its packages alongside LTS kernel"
-        wait_for_apt_locks
-        apt install --no-install-recommends -y "${NVIDIA_KERNEL_PACKAGE}"
-        echo "after installation:"
-        dpkg -l | grep "linux-.*-azure-nvidia" || true
-      else
-        echo "ARM64 image. NVIDIA kernel not available, skipping installation."
+      # Fail loudly if the NVIDIA kernel cannot be resolved: this image is dual-kernel and must ship
+      # the GPU kernel, so a missing package has to fail the build here rather than surface later as a
+      # generic missing-kernel error in the post-install dual-kernel assertion.
+      if ! apt-get install -s "${NVIDIA_KERNEL_PACKAGE}" &> /dev/null; then
+        echo "ERROR: ARM64 image. NVIDIA kernel package ${NVIDIA_KERNEL_PACKAGE} is not available, cannot continue!" && exit 1
       fi
+      echo "ARM64 image. Installing NVIDIA kernel and its packages alongside LTS kernel"
+      wait_for_apt_locks
+      apt install --no-install-recommends -y "${NVIDIA_KERNEL_PACKAGE}"
+      echo "after installation:"
+      dpkg -l | grep -E "linux-.*-azure-(nvidia|64k)" || true
     fi
   fi
   wait_for_apt_locks

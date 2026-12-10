@@ -29,7 +29,7 @@ fi
 capture_benchmark "${SCRIPT_NAME}_source_packer_files_and_declare_variables"
 
 if [ $OS = $UBUNTU_OS_NAME ]; then
-  # We do not purge extra kernels from the Ubuntu 24.04 ARM images, since those images must dual-boot for NVIDIA GB.
+  # We do not purge extra kernels from the Ubuntu 24.04 ARM images, since those images are dual-kernel for NVIDIA GPU support: the general image carries the 7.0 -azure-64k GPU kernel and the GB image carries its -azure-nvidia kernel, each alongside the LTS -azure kernel.
   if [ $CPU_ARCH != "arm64" ] || [ $UBUNTU_RELEASE != "24.04" ]; then
     # shellcheck disable=SC2021
     current_kernel="$(uname -r | cut -d- -f-2)"
