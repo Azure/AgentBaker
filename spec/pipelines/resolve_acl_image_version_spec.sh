@@ -6,7 +6,7 @@ Describe 'Resolve the ACL base image version'
     SCRIPT_PATH="${PWD}/.pipelines/scripts/resolve-acl-image-version.sh"
     TEST_DIR="${SHELLSPEC_WORKDIR}/acl-image-version.${SHELLSPEC_EXAMPLE_NO}"
     mkdir -p "$TEST_DIR"
-    export AZ_CALLS="${TEST_DIR}/az-calls" AZ_STATUS=0
+    export AZ_CALLS="${TEST_DIR}/az-calls" AZ_STATUS=0 AZ_REQUIRE_TENANT=false
     : > "$AZ_CALLS"
     export AZ_VERSIONS=$'20261202.9.9\n20261130.999999.0\n20261202.10.10\n20261202.10.2'
     export SIG_SOURCE_GALLERY_UNIQUE_NAME=shared-acl-gallery
@@ -20,6 +20,15 @@ Describe 'Resolve the ACL base image version'
     if [ "$AZ_STATUS" -ne 0 ]; then
       echo 'mock Azure CLI lookup failed' >&2
       return "$AZ_STATUS"
+    fi
+    if [ "$AZ_REQUIRE_TENANT" = true ]; then
+      case " $* " in
+        *' --shared-to tenant '*) ;;
+        *)
+          echo 'mock tenant-shared gallery requires tenant visibility' >&2
+          return 3
+          ;;
+      esac
     fi
     printf '%s\n' "$AZ_VERSIONS"
   }
@@ -49,6 +58,14 @@ Describe 'Resolve the ACL base image version'
       The contents of file "$AZ_CALLS" should include "<acl-3.0-$1>"
       The contents of file "$AZ_CALLS" should include "<$4>"
     End
+  End
+
+  It 'resolves a gallery shared with the build tenant'
+    AZ_REQUIRE_TENANT=true
+
+    When call resolve_version
+    The status should be success
+    The output should include '##vso[task.setvariable variable=SIG_SOURCE_IMAGE_VERSION]20261202.10.10'
   End
 
   It 'leaves an explicit pin or source override unchanged without querying Azure'
