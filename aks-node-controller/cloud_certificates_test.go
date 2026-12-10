@@ -437,7 +437,9 @@ func TestCloudPeriodicRefreshDoesNotInitializeRepositoriesOrSchedules(t *testing
 	require.Len(t, requests, 5)
 	_, err := os.Stat(c.path(defaultAptSourcesDir))
 	require.ErrorIs(t, err, os.ErrNotExist)
+	require.Equal(t, []string{"rcv1p.certEndpointMode", "rcv1p.optedIn", "rcv1p.certCount", "CloudCertificateRefresh"},
+		cloudEventTasks(c))
 	events := c.eventLogger.Events()
-	require.Len(t, events, 1)
-	require.Equal(t, "AKS.AKSNodeController.CloudCertificateRefresh", events[0].TaskName)
+	require.True(t, strings.HasPrefix(events[0].Message, "mode=rcv1p, location=westus2 |"), events[0].Message)
+	require.True(t, strings.HasPrefix(events[2].Message, "downloaded 2 certificates |"), events[2].Message)
 }

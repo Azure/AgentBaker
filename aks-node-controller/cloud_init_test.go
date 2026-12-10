@@ -281,8 +281,9 @@ func TestCloudCertificateOptInNonTrueResponsesSkip(t *testing.T) {
 	}
 	require.NoError(t, c.initialize(t.Context(), cloudInitConfig{Location: "westus2", Timeout: time.Minute}))
 	require.Len(t, requests, 1)
+	require.Equal(t, []string{"rcv1p.certEndpointMode", "rcv1p.notOptedIn", "CloudRepositoryInitialization", "CloudInitialization"},
+		cloudEventTasks(c))
 	events := c.eventLogger.Events()
-	require.NotEmpty(t, events)
 	require.Equal(t, string(helpers.EventLevelInformational), events[len(events)-1].EventLevel)
 }
 

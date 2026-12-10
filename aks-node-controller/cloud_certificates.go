@@ -18,11 +18,23 @@ func (c *cloudInitializer) refresh(ctx context.Context, platform cloudPlatform, 
 	c.clearCertificateCache()
 	legacy := strings.HasPrefix(location, "ussec") || strings.HasPrefix(location, "usnat")
 	slog.Info("selecting Azure cloud certificate endpoint", "legacy", legacy, "location", location)
+	mode := "rcv1p"
+	if legacy {
+		mode = "legacy"
+	}
+	// Task names keep the init-aks-cloud.sh suffixes (AKS.CSE.rcv1p.*) so one Kusto filter
+	// covers both paths and can tell an opt-out apart from an installation.
+	c.event("rcv1p.certEndpointMode", fmt.Sprintf("mode=%s, location=%s", mode, location))
 	if !legacy {
 		optedIn, optInErr := c.isOptedInForRootCerts(ctx)
-		if optInErr != nil || !optedIn {
+		if optInErr != nil {
 			return false, optInErr
 		}
+		if !optedIn {
+			c.event("rcv1p.notOptedIn", "IsOptedInForRootCerts=false, skipping cert installation")
+			return false, nil
+		}
+		c.event("rcv1p.optedIn", "IsOptedInForRootCerts=true")
 	}
 	var certificates map[string][]byte
 	if legacy {
@@ -33,6 +45,7 @@ func (c *cloudInitializer) refresh(ctx context.Context, platform cloudPlatform, 
 	if err != nil {
 		return false, err
 	}
+	c.event("rcv1p.certCount", fmt.Sprintf("downloaded %d certificates", len(certificates)))
 	if err := c.installCertificates(ctx, platform, certificates); err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()

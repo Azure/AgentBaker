@@ -135,6 +135,14 @@ func (c *cloudInitializer) withEvent(task string, action func() error) error {
 	return err
 }
 
+// event records a point-in-time informational guest agent event.
+func (c *cloudInitializer) event(task, message string) {
+	if c.eventLogger != nil {
+		now := time.Now()
+		c.eventLogger.LogEvent(task, message, helpers.EventLevelInformational, now, now)
+	}
+}
+
 func (c *cloudInitializer) command(ctx context.Context, input []byte, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, cloudCommandTimeout)
 	defer cancel()
