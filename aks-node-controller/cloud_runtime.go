@@ -165,8 +165,8 @@ func (c *cloudInitializer) commandWithCallerDeadline(ctx context.Context, input 
 		slog.Info("Azure cloud trust-store update output", "command", name,
 			"stdout", stdout.String(), "stderr", stderr.String())
 	}
-	if name == "dnf" {
-		// DNF can report unavailable repositories on stderr despite exiting zero.
+	if name == "dnf" || name == "apt-get" {
+		// Package managers can report unavailable repositories on stderr despite exiting zero.
 		_, _ = stdout.Write(stderr.Bytes())
 	}
 	return stdout.Bytes(), nil
