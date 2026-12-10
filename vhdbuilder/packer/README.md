@@ -46,24 +46,21 @@ in the same job and reuses those files. For local builds, run `build-tools` befo
 
 ACL pipelines default both architecture versions to `latest` in
 [acl-image-versions.yaml](../../.pipelines/templates/acl-image-versions.yaml).
-For new builds, one job freezes both architecture versions from the newest
-eligible release record in
-`mcr.microsoft.com/azurelinux/3.0/azure-container-linux/release`.
-It follows tag-list pagination and orders `release-<20 ASCII digits>` tags
-descending. The ID is the publisher's build ID padded with leading zeroes, not
-an image version or completion time. Each immutable OCI record names the two
-stock image definitions and their exact, potentially different versions.
-Both must be present in the shared gallery in the build region with
-`excludeFromLatest` explicitly false; otherwise the resolver tries an older
-record. An unrecorded image is never selected.
+For new builds, one job reads both stock definitions, `acl-3.0-amd64` and
+`acl-3.0-arm64`, through the tenant-shared gallery API. Version names are
+`<architecture date>.<release ID>.<counter>`. The release ID is the original
+publish run's build ID, shared by both architectures. Republish keeps that ID
+and increases the counter. The resolver chooses the numerically newest ID
+with a version present and `excludeFromLatest` explicitly false on both
+architectures, then each architecture's highest unhidden counter within it.
+Dates need not agree and do not determine release order. Legacy versions whose
+middle numbers differ do not form a pair.
 
-The resolver checks the OCI manifest and release schema, the layer's SHA256 and
-size, and a 64 KiB limit on each response. Invalid records or failed reads fail
-the job, as does finding no eligible pair. No owner-gallery access is needed:
-the publisher checks provisioning succeeded before recording the pair; the
-shared-gallery API exposes visibility but not provisioning state or owner tags.
-MCR must serve these release metadata tags anonymously before enabling this
-default.
+The resolver freezes the pair once per run so publishing, republishing or hiding
+between jobs cannot split the release ID. Failed gallery reads, malformed
+responses or no eligible pair fail the job. No registry record, image tag or
+owner-gallery access is needed. The publisher checks provisioning succeeded
+before unhiding; the shared API does not expose provisioning state.
 
 Every ACL job validates its frozen version in its final build region, including
 the CVM override and production's `eastus` override. It fails if the version has
@@ -74,10 +71,11 @@ Official rebuilds reuse the image definition's recorded version from
 bypass both restoration and resolution in their own jobs. In release runs,
 either enabled CVM job still needs the shared production release, even when
 Trusted Launch jobs use numeric overrides or the development source. Those runs
-therefore still require MCR. Those overrides can intentionally
-depart from the common release. Hiding either member of a release makes the
-next default build select an older visible pair; its immutable MCR record stays
-unchanged. An in-progress build never switches to a different pair. Restore
+therefore still require a visible production pair. Those overrides can intentionally
+depart from the common release. Rollback hides all counters on both architectures
+for the bad release ID; the next default build selects an older visible pair.
+Hiding only a higher counter can instead expose an older counter of the same ID.
+An in-progress build never switches to a different pair. Restore
 numeric architecture pins or revert the selector to disable automatic selection.
 
 # Ubuntu BCC build

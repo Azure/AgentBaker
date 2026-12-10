@@ -10,7 +10,7 @@ Describe 'Resolve the ACL base image version'
     : > "$AZ_CALLS"
     export AZ_VERSIONS='[{"name":"20261202.10.10","excludeFromLatest":false}]'
     export SIG_SOURCE_GALLERY_UNIQUE_NAME=ae6ab47f-1fc9-4b67-8f82-4636119119c9-ACL
-    export ACL_RESOLVED_RELEASE_ID=00000000000001287654
+    export ACL_RESOLVED_RELEASE_ID=10
     export ACL_RESOLVED_AMD64_VERSION=20261202.10.10 ACL_RESOLVED_ARM64_VERSION=20261202.10.10
     export SIG_SOURCE_IMAGE_NAME=acl-3.0-amd64 SIG_SOURCE_IMAGE_VERSION=latest
     export PACKER_BUILD_LOCATION=westus3 CVM_PACKER_BUILD_LOCATION=westeurope FEATURE_FLAGS=None ENVIRONMENT=tme
@@ -256,6 +256,16 @@ Describe 'Resolve the ACL base image version'
     The error should include 'mock Azure CLI lookup failed'
     The output should include '##vso[task.logissue type=error]Failed to list ACL image versions'
     The output should not include 'task.setvariable'
+  End
+
+  It 'rejects a frozen version from a different release before lookup'
+    ACL_RESOLVED_AMD64_VERSION=20261202.11.10
+
+    When call resolve_version
+    The status should be failure
+    The output should include 'The frozen ACL version does not match the release ID.'
+    The output should not include 'task.setvariable'
+    The contents of file "$AZ_CALLS" should equal ''
   End
 
   It 'includes resolver-only changes in the Linux VHD PR trigger'

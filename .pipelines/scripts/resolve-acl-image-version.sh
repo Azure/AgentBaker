@@ -44,13 +44,13 @@ if [ -z "$version" ]; then
             fi
             version=$(printf '%s\n' "$versions" | sort -V | tail -n 1) ;;
         *)
-            echo '##vso[task.logissue type=error]Tagged latest resolution requires a stock ACL production image.'
+            echo '##vso[task.logissue type=error]Paired latest resolution requires a stock ACL production image.'
             exit 1 ;;
     esac
     if [ "$SIG_SOURCE_GALLERY_UNIQUE_NAME" = ae6ab47f-1fc9-4b67-8f82-4636119119c9-ACL ]; then
         release_id="${ACL_RESOLVED_RELEASE_ID:-}"
         # shellcheck disable=SC3010
-        if [[ ! "$release_id" =~ ^[0-9]{20}$ ]]; then
+        if [[ ! "$release_id" =~ ^(0|[1-9][0-9]*)$ ]]; then
             echo '##vso[task.logissue type=error]The frozen ACL release ID is missing or invalid.'
             exit 1
         fi
@@ -64,6 +64,13 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 
 if [ -n "$release_id" ]; then
+    version_id="${version#*.}"
+    version_id="${version_id%%.*}"
+    # shellcheck disable=SC3010
+    if [[ ! "$version_id" =~ ^0*${release_id}$ ]]; then
+        echo '##vso[task.logissue type=error]The frozen ACL version does not match the release ID.'
+        exit 1
+    fi
     if ! versions=$(az sig image-version list-shared \
         --gallery-unique-name "$SIG_SOURCE_GALLERY_UNIQUE_NAME" \
         --gallery-image-definition "$SIG_SOURCE_IMAGE_NAME" \
