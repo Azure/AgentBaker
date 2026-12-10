@@ -1,5 +1,7 @@
 [Unit]
 Description=Configure nftables rules for handling Azure SLB IPv6 health probe packets
+Wants=network-online.target
+After=network-online.target
 Before=kubelet.service
 
 [Service]
