@@ -17,11 +17,12 @@ set +x
 # * SIG_IMAGE_NAME_PREFIX (will overwrite the value in the pipeline)
 # * SIG_IMAGE_VERSION (will overwrite the value in the pipeline)
 # * WINDOWS_SKU
-# * BUILD_DATE - set by windows_set_build_date.sh
+# * USE_RELEASE_DATE
 #
 # Outputs:
 # * MODE - the build mode. Is always set to "windowsVhdMode" as this is the windows pipeline.
 # * SKIPVALIDATEREOFFERUPDATE - is always set to True
+# * BUILD_DATE
 
 
 # First we validate the branch. Production VHDs must be created from branches of the form
@@ -111,13 +112,31 @@ else
     export WS_SKU=$(echo $WINDOWS_SKU | tr '-' '_')
 fi
 
-: "${BUILD_DATE:?BUILD_DATE must be set by windows_set_build_date.sh}"
+if [ "${USE_RELEASE_DATE:-}" = "False" ]; then
+  echo "use current date as build date";  BUILD_DATE=$(date +"%y%m%d")
+else
+  echo "use release date as build date"
+  echo "${RELEASE_DATE:-}" | grep -E '[[:digit:]]{6}'
+  if (( $? != 0 )); then
+    echo "The release date ${RELEASE_DATE} is not valid date. Release date format: YYMMDD."
+    exit 1
+  fi
+  export BUILD_DATE=${RELEASE_DATE}
+fi
+echo "Default BUILD_DATE is $BUILD_DATE"
+if [ -n "${CUSTOM_BUILD_DATE:-}" ]; then
+  echo "set BUILD_DATE to ${CUSTOM_BUILD_DATE}"
+  export BUILD_DATE=${CUSTOM_BUILD_DATE}
+fi
 
 echo "Modified SIG_IMAGE_VERSION: ${SIG_IMAGE_VERSION}"
 echo "Modified SIG_IMAGE_NAME: ${SIG_IMAGE_NAME}"
 echo "Modified SIG_GALLERY_NAME: ${SIG_GALLERY_NAME}"
 echo "Set build date to $BUILD_DATE"
 echo "Use CSE pacakge at URI: ${WINDOWS_CSE_PACKAGE_URI}"
+
+# Stamp aks-node-controller with the release date in the Linux format (YYYYMM.DD.0).
+IMAGE_VERSION="20${BUILD_DATE:0:4}.${BUILD_DATE:4:2}.0" make -f packer.mk build-aks-node-controller-windows
 
 # Finally, we invoke packer to build the VHD.
 packer init ./vhdbuilder/packer/packer-plugin.pkr.hcl
@@ -138,6 +157,7 @@ echo "##vso[task.setvariable variable=SIG_GALLERY_NAME]$SIG_GALLERY_NAME"
 echo "##vso[task.setvariable variable=SIG_IMAGE_NAME]$SIG_IMAGE_NAME"
 echo "##vso[task.setvariable variable=SIG_IMAGE_VERSION]$SIG_IMAGE_VERSION"
 echo "##vso[task.setvariable variable=SKIPVALIDATEREOFFERUPDATE]True"
+echo "##vso[task.setvariable variable=BUILD_DATE]$BUILD_DATE"
 echo "##vso[task.setvariable variable=DRY_RUN]${DRY_RUN}"
 echo "##vso[task.setvariable variable=WINDOWS_CSE_PACKAGE_URI]${WINDOWS_CSE_PACKAGE_URI}"
 echo "##vso[task.setvariable variable=OS_DISK_URI]${OS_DISK_URI}"

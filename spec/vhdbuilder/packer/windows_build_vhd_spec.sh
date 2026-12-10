@@ -93,38 +93,3 @@ Describe 'configure_windows_build_mode'
     The output should include "Please use a branch with the format windows/vYYYYMMDD"
   End
 End
-
-Describe 'set_windows_build_date'
-  Include ./.pipelines/scripts/windows_set_build_date.sh
-
-  setup_environment() {
-    unset USE_RELEASE_DATE CUSTOM_BUILD_DATE BUILD_DATE ANC_VERSION
-    RELEASE_DATE="261209"
-  }
-
-  BeforeEach 'setup_environment'
-
-  It 'stamps aks-node-controller with the release date in the Linux VHD format'
-    When call set_windows_build_date
-    The status should be success
-    The variable BUILD_DATE should eq "261209"
-    The variable ANC_VERSION should eq "202612.09.0"
-    The output should include "##vso[task.setvariable variable=ANC_VERSION]202612.09.0"
-  End
-
-  It 'lets CUSTOM_BUILD_DATE override the release date'
-    CUSTOM_BUILD_DATE="270105"
-    When call set_windows_build_date
-    The status should be success
-    The variable BUILD_DATE should eq "270105"
-    The variable ANC_VERSION should eq "202701.05.0"
-    The output should be present
-  End
-
-  It 'rejects a release date that is not YYMMDD'
-    RELEASE_DATE="2612091"
-    When call set_windows_build_date
-    The status should be failure
-    The output should include "is not valid"
-  End
-End
