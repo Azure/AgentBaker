@@ -2,11 +2,13 @@ BeforeAll {
     # Load functions without running the host's startup cleanup or changing services.
     $ast = [System.Management.Automation.Language.Parser]::ParseFile(
         (Join-Path $PSScriptRoot 'provisioningscripts/windowsnodereset.ps1'), [ref]$null, [ref]$null)
-    foreach ($statement in $ast.EndBlock.Statements) {
-        if ($statement -is [System.Management.Automation.Language.FunctionDefinitionAst]) {
-            Invoke-Expression $statement.Extent.Text
-        }
-    }
+    # Keep the original file/line extents so Pester credits execution to the source.
+    [System.Management.Automation.Language.StatementAst[]]$functions = @($ast.EndBlock.Statements | Where-Object {
+        $_ -is [System.Management.Automation.Language.FunctionDefinitionAst]
+    } | ForEach-Object { $_.Copy() })
+    $functionBlock = [System.Management.Automation.Language.StatementBlockAst]::new($ast.Extent, $functions, $null)
+    $functionScript = [System.Management.Automation.Language.ScriptBlockAst]::new($ast.Extent, $null, $functionBlock, $false)
+    . $functionScript.GetScriptBlock()
 
     function Get-NetIPAddress {
         [CmdletBinding()]
@@ -87,6 +89,30 @@ Describe 'Wait-NodeNetworkReady' {
         Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
             $Object -like '*Timed out*after 120 seconds*Continuing node reset*'
         }
+    }
+
+    It 'checks readiness and HNS once without sleeping when the wait budget is zero' {
+        Mock Get-NetIPAddress {}
+
+        Wait-NodeNetworkReady -NetworkPlugin azure -IsDualStackEnabled $false `
+            -KubeletConfigArgs '--node-ip=192.0.2.4' -MaxWaitTimeSeconds 0
+
+        Should -Invoke Get-NetIPAddress -Times 1 -Exactly
+        Should -Invoke Start-Sleep -Times 0
+        Should -Invoke Get-HnsNetwork -Times 1 -Exactly
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -like '*Timed out*after 0 seconds*Continuing node reset*'
+        }
+    }
+
+    It 'uses the first persisted address in a comma-separated node-ip argument' {
+        Wait-NodeNetworkReady -NetworkPlugin azure -IsDualStackEnabled $false `
+            -KubeletConfigArgs '--node-ip=192.0.2.4,2001:db8::4'
+
+        Should -Invoke Get-NetIPAddress -Times 1 -Exactly -ParameterFilter {
+            $IPAddress -eq '192.0.2.4' -and $AddressFamily -eq 'IPv4'
+        }
+        Should -Invoke Start-Sleep -Times 0
     }
 
     It 'leaves <Plugin> dual-stack=<DualStack> startup behavior unchanged' -ForEach @(
