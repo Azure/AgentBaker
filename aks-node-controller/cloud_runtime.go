@@ -126,7 +126,7 @@ func (c *cloudInitializer) withEvent(task string, action func() error) error {
 	err := action()
 	level, message := helpers.EventLevelInformational, "Completed"
 	if err != nil {
-		level, message = helpers.EventLevelError, err.Error()
+		level, message = helpers.EventLevelError, boundedRepositoryTelemetryText(err.Error(), 1536)
 		slog.Error("Azure cloud operation failed", "task", task, "error", err)
 	}
 	if c.eventLogger != nil {
