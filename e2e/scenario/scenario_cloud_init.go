@@ -20,6 +20,9 @@ import (
 const cloudInitMCRURL = "mcr.microsoft.com"
 const cloudInitPublicVMDNSSuffix = "cloudapp.azure.com"
 
+// ANC initializes AKSNodeConfig nodes natively only when this feature is enabled.
+const cloudInitNativeFeature = "ENABLE_NATIVE_CLOUD_INIT"
+
 var _ = Register(newCloudInitializationScenario("Ubuntu2204_NativeCloudInit_OptedIn", config.VHDUbuntu2204Gen2Containerd, true, true))
 var _ = Register(newCloudInitializationScenario("Ubuntu2204_NativeCloudInit_NotOptedIn", config.VHDUbuntu2204Gen2Containerd, true, false))
 var _ = Register(newCloudInitializationScenario("Ubuntu2204_CloudInit_NBCPrecedence", config.VHDUbuntu2204Gen2Containerd, false, true))
@@ -51,6 +54,11 @@ func newCloudInitializationScenario(name string, image *config.Image, native, op
 				nbc.EnableScriptlessNBCCSECmd = !native
 				nbc.EnableScriptlessCSECmd = false
 				nbc.ContainerService.Properties.CustomCloudEnv = cloudInitializationPublicEnvironment()
+				// NBC scenarios set it too, since NBC must still run the shell.
+				if nbc.EnabledFeatures == nil {
+					nbc.EnabledFeatures = map[string]string{}
+				}
+				nbc.EnabledFeatures[cloudInitNativeFeature] = "true"
 			},
 			BootstrapConfigMutatorWithError: func(ctx context.Context, _ *Cluster, _ *datamodel.NodeBootstrappingConfiguration) error {
 				return cloudInitializationPrerequisites(ctx, optIn)

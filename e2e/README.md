@@ -240,9 +240,13 @@ changing vendor metadata, signatures or packages; apt/dnf, gpg and system CA
 tools execute normally. Repository response counters, successful cache telemetry,
 the exact PR binary hashes, an instrumented **real** legacy script, and Phase 3
 launch checks prevent opt-out, empty-repository, old-binary or NBC-only false greens.
-Every scenario requires a completed `init-cloud` and an empty handoff marker.
-Native scenarios must not call the legacy script at all; NBC scenarios must call
-it exactly once, from the VHD binary rather than from provisioning.
+Every scenario sets `ENABLE_NATIVE_CLOUD_INIT=true` in the bootstrap config's
+`EnabledFeatures`, which AgentBaker writes to
+`/opt/azure/containers/enabled_features.sh`. Without the key, ANC runs the legacy
+script for AKSNodeConfig too. All scenarios require a completed `init-cloud` and
+an empty handoff marker. Native scenarios must not call the legacy script at all.
+NBC scenarios ignore the key and must call it exactly once, from the VHD binary
+rather than from provisioning.
 
 On opted-in native VMs, the registered refresh command, which must point at the
 VHD binary, is then executed directly, without waiting until 19:00. Repository
@@ -262,9 +266,10 @@ trusted by the system bundle. Real sovereign certificates and VHDs, air-gapped
 egress and HTTPS RepoDepot endpoints are not covered.
 
 Standard Phase 3 scenarios install the PR-built ANC only as the hotfix, so their
-`init-cloud` runs the ANC already on the VHD. Before release, changes to early
-initialization are exercised only by this gate or by E2E on a VHD built from the
-change.
+`init-cloud` runs the ANC already on the VHD. They do not set the key, so they use
+the legacy script. Before release, changes to early initialization are exercised
+only by this gate or by E2E on a VHD built from the change, and the Go path only
+with the key set.
 
 The manual CI entrypoint is [`.pipelines/e2e-anc-cloud-init.yaml`](../.pipelines/e2e-anc-cloud-init.yaml).
 Select a subscription with `Microsoft.Compute/PlatformSettingsOverride`
