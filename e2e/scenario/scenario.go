@@ -69,8 +69,9 @@ var _ = Register(&Scenario{
 	Name:        "ACL",
 	Description: "Tests that a node using an ACL VHD can be properly bootstrapped and custom CA was correctly added",
 	Config: Config{
-		Cluster: ClusterKubenet,
-		VHD:     config.VHDACLGen2TL,
+		Cluster:                      ClusterKubenet,
+		VHD:                          config.VHDACLGen2TL,
+		ExpectedContainerSnapshotter: "overlayfs",
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 		},
 		AKSNodeConfigMutator: func(_ *Cluster, config *aksnodeconfigv1.Configuration) {
@@ -83,6 +84,7 @@ var _ = Register(&Scenario{
 				ValidateFileHasContent(ctx, s, "/etc/os-release", "ID=azurelinux"),
 				ValidateFileHasContent(ctx, s, "/etc/os-release", "VARIANT_ID=azurecontainerlinux"),
 				ValidateFileDoesNotExist(ctx, s, "/etc/extensions/artifact-streaming.raw"),
+				validateACLDefaultSnapshotter(ctx, s),
 				ValidateSystemdUnitIsNotRunning(ctx, s, "artifact-streaming-setup.service"),
 				ValidateSystemdUnitIsNotRunning(ctx, s, "acr-mirror.service"),
 				ValidateSystemdUnitIsNotRunning(ctx, s, "overlaybd-tcmu.service"),
@@ -178,8 +180,9 @@ var _ = Register(&Scenario{
 	Name:        "ACL_ARM64",
 	Description: "Tests that a node using an ACL VHD on ARM64 architecture can be properly bootstrapped",
 	Config: Config{
-		Cluster: ClusterKubenet,
-		VHD:     config.VHDACLArm64Gen2TL,
+		Cluster:                      ClusterKubenet,
+		VHD:                          config.VHDACLArm64Gen2TL,
+		ExpectedContainerSnapshotter: "overlayfs",
 		// v6 (Cobalt 100) only supports NVMe disk controllers, not ResourceDisk
 		UseNVMe: true,
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
@@ -199,6 +202,7 @@ var _ = Register(&Scenario{
 				ValidateFileHasContent(ctx, s, "/etc/os-release", "ID=azurelinux"),
 				ValidateFileHasContent(ctx, s, "/etc/os-release", "VARIANT_ID=azurecontainerlinux"),
 				ValidateFileExists(ctx, s, "/etc/ssl/certs/ca-certificates.crt"),
+				validateACLDefaultSnapshotter(ctx, s),
 			)
 		},
 	},
