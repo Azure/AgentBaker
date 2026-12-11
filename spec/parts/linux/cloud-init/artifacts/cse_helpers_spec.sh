@@ -1083,6 +1083,322 @@ EOF
             The output should include "failed to enable and start kubereserved.slice"
         End
     End
+
+    Describe 'checkEgressEndpoints'
+        # Stub curl: hosts in FAIL_HOSTS time out, a --connect-to through the CDN alias counts as that
+        # host, and MCR discovery redirects to a signed regional data endpoint URL.
+        curl() {
+            # Real curl is a binary that writes no xtrace, so the stub silences its own trace.
+            { set +x; } 2>/dev/null
+            local target=${*: -1} host arg
+            host=${target#https://}
+            host=${host%%/*}
+            for arg in "$@"; do
+                case $arg in *:443:mcr-0001.mcr-msedge.net:443) host=mcr-0001.mcr-msedge.net ;; esac
+            done
+            if [ "${RECORD_ALIAS_ARGS:-}" = "1" ] && [ "$host" = "mcr-0001.mcr-msedge.net" ]; then
+                printf 'args=%s|NO_PROXY=%s|no_proxy=%s\n' "$*" "${NO_PROXY-<unset>}" "${no_proxy-<unset>}" > "${ALIAS_ARGS_FILE}"
+            fi
+            if [ -n "${ALL_CURL_ARGS_FILE:-}" ]; then
+                printf '%s\n' "$*" >> "${ALL_CURL_ARGS_FILE}"
+            fi
+            case " ${FAIL_HOSTS:-} " in *" ${host} "*) printf '%s\n' "${CURL_ERR:-curl: (28) Connection timed out}" >&2; return "${CURL_EXIT:-28}" ;; esac
+            case "$*" in *redirect_url*) printf '%s|%s' "${MCR_DISCOVERY_CODE:-307}" "${MCR_DISCOVERY_REDIRECT-https://eastus.data.mcr.microsoft.com/blob?sig=SECRET}" ;; esac
+            return 0
+        }
+        # Runs the check for the given cloud against a sandboxed events directory, then prints its event.
+        run_check() {
+            local root
+            root=$(mktemp -d)
+            EVENTS_LOGGING_DIR="${root}/events/"
+            checkEgressEndpoints "$1" || echo "unexpected failure"
+            jq -c '{level: .EventLevel, task: .TaskName, message: (.Message | fromjson)}' "${root}"/events/*.json
+            rm -rf "${root}"
+        }
+        # Runs the check with a specific MCR_REPOSITORY_BASE and prints the event plus discovery curl args.
+        run_check_with_mcr_base() {
+            local args_file out
+            args_file=$(mktemp)
+            out=$(MCR_REPOSITORY_BASE="$1" ALL_CURL_ARGS_FILE="$args_file" run_check "$2")
+            printf '%s\n' "$out"
+            grep 'v2/oss/kubernetes/pause' "$args_file" || true
+            rm -f "$args_file"
+        }
+
+        It 'records an informational event when every public cloud endpoint is reachable'
+            FAIL_HOSTS=""
+            When call run_check AzurePublicCloud
+            The status should be success
+            The output should include '"level":"Informational","task":"AKS.CSE.egressCheck"'
+            The output should include '"https://mcr-0001.mcr-msedge.net","https://mcr.microsoft.com"'
+            The output should include '"https://eastus.data.mcr.microsoft.com"'
+            The output should include '"Blocked":[],"Skipped":false,"Incomplete":[]'
+        End
+
+        It 'records a blocked MCR data endpoint by host only, without tracing the signed query'
+            FAIL_HOSTS="eastus.data.mcr.microsoft.com"
+            # Trace with set -x, but in a subshell so tracing cannot leak into ShellSpec and hang it.
+            When call eval '( set -x; run_check AzurePublicCloud )'
+            The output should include '"level":"Error"'
+            The output should include '"Blocked":["https://eastus.data.mcr.microsoft.com: curl exit 28"]'
+            The output should not include 'SECRET'
+            The output should not include 'sig='
+            The stderr should not include 'SECRET'
+            The stderr should not include 'sig='
+        End
+
+        It 'skips clouds without a public endpoint list'
+            FAIL_HOSTS="mcr.microsoft.com"
+            When call run_check USNatCloud
+            The status should be success
+            The output should include '"Checked":[],"Blocked":[],"Skipped":true'
+        End
+
+        It 'records a blocked CDN alias under its own name, not mcr.microsoft.com'
+            FAIL_HOSTS="mcr-0001.mcr-msedge.net"
+            When call run_check AzurePublicCloud
+            The status should be success
+            The output should include '"level":"Error"'
+            The output should include '"Blocked":["https://mcr-0001.mcr-msedge.net: curl exit 28"]'
+        End
+
+        It 'does not leak proxy credentials from curl stderr on failure'
+            FAIL_HOSTS="mcr.microsoft.com"
+            CURL_EXIT=5
+            CURL_ERR="curl: (5) Could not resolve proxy: http://proxyuser:SuperSecretProxyPass@bad-proxy:8080"
+            When call run_check AzurePublicCloud
+            The status should be success
+            The output should include '"level":"Error"'
+            The output should include '"Blocked":["https://mcr.microsoft.com: curl exit 5"]'
+            The output should not include 'SuperSecretProxyPass'
+            The output should not include 'proxyuser'
+            The stderr should not include 'SuperSecretProxyPass'
+        End
+
+        It 'records a single bounded exit code entry for multiline TLS diagnostics'
+            FAIL_HOSTS="mcr.microsoft.com"
+            CURL_EXIT=60
+            CURL_ERR=$'curl: (60) SSL certificate problem: unable to get local issuer certificate\nMore details here: https://curl.se/docs/sslcerts.html\n\ncurl failed to verify the legitimacy of the server.'
+            When call run_check AzurePublicCloud
+            The status should be success
+            The output should include '"level":"Error"'
+            The output should include '"Blocked":["https://mcr.microsoft.com: curl exit 60"]'
+            The output should not include 'unable to get local issuer certificate'
+        End
+
+        It 'does not pass --proxy-insecure to curl'
+            run_check_recording_args() {
+                local args_file args_out
+                args_file=$(mktemp)
+                ALL_CURL_ARGS_FILE="$args_file" run_check AzurePublicCloud >/dev/null
+                args_out=$(cat "$args_file")
+                rm -f "$args_file"
+                printf '%s\n' "$args_out"
+            }
+            FAIL_HOSTS=""
+            When call run_check_recording_args
+            The status should be success
+            The output should include 'https://mcr.microsoft.com'
+            The output should not include '--proxy-insecure'
+        End
+
+        It 'probes mcr.azure.cn in Azure China cloud'
+            FAIL_HOSTS="mcr.azure.cn"
+            When call run_check AzureChinaCloud
+            The status should be success
+            The output should include '"level":"Error"'
+            The output should include '"https://mcr.azure.cn","https://mcr.azk8s.cn"'
+            The output should include '"Blocked":["https://mcr.azure.cn: curl exit 28"]'
+        End
+
+        It 'strips a trailing slash from MCR_REPOSITORY_BASE for public MCR and data discovery'
+            FAIL_HOSTS=""
+            When call run_check_with_mcr_base "mcr.microsoft.com/" AzurePublicCloud
+            The status should be success
+            The output should include '"https://mcr-0001.mcr-msedge.net","https://mcr.microsoft.com"'
+            The output should include 'https://mcr.microsoft.com/v2/oss/kubernetes/pause/blobs/'
+            The output should not include 'https://mcr.microsoft.com//v2/'
+        End
+
+        It 'uses a custom MCR_REPOSITORY_BASE for registry and data discovery and skips the public CDN alias'
+            FAIL_HOSTS=""
+            MCR_DISCOVERY_REDIRECT="https://westus.data.mcr.custom.example/blob?sig=SECRET"
+            When call run_check_with_mcr_base "mcr.custom.example/" AzurePublicCloud
+            The status should be success
+            The output should include '"https://mcr.custom.example"'
+            The output should include '"https://westus.data.mcr.custom.example"'
+            The output should include 'https://mcr.custom.example/v2/oss/kubernetes/pause/blobs/'
+            The output should not include 'mcr-0001.mcr-msedge.net'
+            The output should not include 'SECRET'
+        End
+
+        It 'avoids duplicating mcr.azure.cn when MCR_REPOSITORY_BASE is set on Azure China cloud'
+            FAIL_HOSTS=""
+            When call run_check_with_mcr_base "mcr.azure.cn/" AzureChinaCloud
+            The status should be success
+            The output should include '"Checked":["https://mcr.azure.cn","https://mcr.azk8s.cn"'
+            The output should not include 'v2/oss/kubernetes/pause'
+        End
+
+        It 'records MCR data discovery as incomplete when a proxy rejects the blob request without a redirect'
+            FAIL_HOSTS=""
+            MCR_DISCOVERY_CODE="403"
+            MCR_DISCOVERY_REDIRECT=""
+            When call run_check AzurePublicCloud
+            The status should be success
+            The output should include '"level":"Informational"'
+            The output should include '"Blocked":[],"Skipped":false'
+            The output should include '"Incomplete":["https://*.data.mcr.microsoft.com: HTTP 403 without https redirect"]'
+            The output should not include 'eastus.data.mcr.microsoft.com'
+        End
+
+        It 'records MCR data discovery as incomplete when curl fails or returns a non-HTTP status'
+            FAIL_HOSTS="mcr.microsoft.com"
+            When call run_check AzurePublicCloud
+            The status should be success
+            The output should include '"level":"Error"'
+            The output should include '"Incomplete":["https://*.data.mcr.microsoft.com: curl exit 28"]'
+        End
+
+        It 'records MCR data discovery as incomplete without leaking query secrets on non-HTTPS, unexpected, or invalid redirects'
+            FAIL_HOSTS=""
+            MCR_DISCOVERY_CODE="invalid"
+            MCR_DISCOVERY_REDIRECT="http://eastus.data.mcr.microsoft.com/blob?sig=SECRET"
+            When call eval '( set -x; run_check AzurePublicCloud )'
+            The status should be success
+            The output should include '"Incomplete":["https://*.data.mcr.microsoft.com: no https redirect"]'
+            The output should not include 'SECRET'
+            The output should not include 'sig='
+            The stderr should not include 'SECRET'
+            The stderr should not include 'sig='
+        End
+
+        It 'records unexpected MCR redirect hosts as incomplete without leaking query secrets'
+            FAIL_HOSTS=""
+            MCR_DISCOVERY_CODE="307"
+            MCR_DISCOVERY_REDIRECT="https://proxy.example.com/login?sig=SECRET"
+            When call eval '( set -x; run_check AzurePublicCloud )'
+            The status should be success
+            The output should include '"Incomplete":["https://*.data.mcr.microsoft.com: unexpected redirect host"]'
+            The output should not include 'proxy.example.com'
+            The output should not include 'SECRET'
+            The output should not include 'sig='
+            The stderr should not include 'SECRET'
+            The stderr should not include 'sig='
+        End
+
+        It 'records invalid MCR regional labels as incomplete without leaking query secrets'
+            FAIL_HOSTS=""
+            MCR_DISCOVERY_CODE="307"
+            MCR_DISCOVERY_REDIRECT="https://bad_host.data.mcr.microsoft.com/blob?sig=SECRET"
+            When call eval '( set -x; run_check AzurePublicCloud )'
+            The status should be success
+            The output should include '"Incomplete":["https://*.data.mcr.microsoft.com: invalid redirect host"]'
+            The output should not include 'bad_host.data.mcr.microsoft.com'
+            The output should not include 'SECRET'
+            The output should not include 'sig='
+            The stderr should not include 'SECRET'
+            The stderr should not include 'sig='
+        End
+
+        # Runs checkEgressEndpoints with explicit NO_PROXY/no_proxy settings and prints the curl arguments
+        # and proxy-bypass environment observed by the MCR CDN alias probe.
+        run_alias_noproxy() {
+            local args_file out
+            args_file=$(mktemp)
+            (
+                unset NO_PROXY no_proxy
+                [ "$1" = "<unset>" ] || export NO_PROXY="$1"
+                [ "$2" = "<unset>" ] || export no_proxy="$2"
+                RECORD_ALIAS_ARGS=1 ALIAS_ARGS_FILE="$args_file" run_check AzurePublicCloud >/dev/null
+            )
+            out=$(cat "$args_file")
+            rm -f "$args_file"
+            printf '%s\n' "$out"
+        }
+
+        It 'bypasses the proxy for the MCR CDN alias when NO_PROXY matches the alias'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "mcr-0001.mcr-msedge.net" "<unset>"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'matches comma-delimited domain-suffix NO_PROXY entries with surrounding horizontal whitespace against the MCR CDN alias'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy $'localhost,\t.mcr-msedge.net \t, example.com' "<unset>"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'does not treat space-delimited NO_PROXY entries without commas as matching the MCR CDN alias'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "localhost .mcr-msedge.net" "<unset>"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should not include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'matches literal wildcard NO_PROXY="*"'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "*" "<unset>"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'does not treat a comma-combined wildcard in NO_PROXY as matching the MCR CDN alias'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "localhost,*" "<unset>"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should not include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'clears NO_PROXY for the MCR CDN alias probe when only mcr.microsoft.com is in NO_PROXY'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "mcr.microsoft.com" "<unset>"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should include '|NO_PROXY=<unset>|no_proxy=<unset>'
+            The output should not include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'does not bypass the proxy for port-qualified or partial-label NO_PROXY entries'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "mcr-0001.mcr-msedge.net:443,msedge.net" "<unset>"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should not include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'gives non-empty lowercase no_proxy precedence over NO_PROXY'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "mcr-0001.mcr-msedge.net" "localhost"
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should not include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'falls back to NO_PROXY when lowercase no_proxy is empty, matching libcurl'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "mcr-0001.mcr-msedge.net" ""
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should include '--noproxy mcr.microsoft.com'
+        End
+
+        It 'clears NO_PROXY when lowercase no_proxy is empty and NO_PROXY matches only mcr.microsoft.com'
+            FAIL_HOSTS=""
+            When call run_alias_noproxy "mcr.microsoft.com" ""
+            The status should be success
+            The output should include '--connect-to mcr.microsoft.com:443:mcr-0001.mcr-msedge.net:443'
+            The output should include '|NO_PROXY=<unset>|no_proxy=<unset>'
+            The output should not include '--noproxy mcr.microsoft.com'
+        End
+    End
 End
 
 Describe 'GPU driver image reference resolution'

@@ -957,6 +957,206 @@ logs_to_events() {
     fi
 }
 
+# Immutable linux/amd64 config blob path of oss/kubernetes/pause:3.6 on MCR. MCR answers a
+# blob GET with a redirect to the regional data endpoint that serves image layers to this node.
+MCR_DATA_DISCOVERY_PATH="/v2/oss/kubernetes/pause/blobs/sha256:7b178dc69474dd40a6471673c620079746e086c341b373fa723c09e043a5b911"
+
+# Requests $2 and prints nothing when it is reachable, or "$1: curl exit <rc>" when it is not.
+# Further arguments go to curl. Any HTTP response counts as reachable: this detects network
+# blocking, not service health. Raw curl stderr is discarded so malformed proxy URLs cannot leak
+# credentials and multi-KB TLS errors cannot truncate WALinuxAgent's event message JSON.
+probeEgressEndpoint() {
+    local label=$1 url=$2 rc=0
+    shift 2
+    curl -sS -I -m 5 "$@" "$url" >/dev/null 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        printf '%s: curl exit %d\n' "$label" "$rc"
+    fi
+}
+
+# Probes the regional *.data.<mcr_base> endpoint this node is redirected to. Only the host is kept,
+# because the redirect carries a signed URL that must not reach telemetry. $1 is the MCR host;
+# writes the discovered URL to $2 when probed, or a discovery-incomplete reason to $3 when no valid
+# regional redirect is returned. Provisioning scripts that source these helpers can run under set -x
+# (cse_main.sh does), and traced assignments would write the signed redirect to stderr. The capture
+# runs in a subshell with xtrace off and returns only the sanitized host or status.
+probeMcrDataEndpoint() {
+    local mcr_base=$1 checked_file=$2 incomplete_file=$3 result status detail
+    result=$(
+        set +x
+        local meta="" rc=0 http_code="" redirect_url="" host="" label=""
+        meta=$(curl -sS -m 5 -o /dev/null -w '%{http_code}|%{redirect_url}' "https://${mcr_base}${MCR_DATA_DISCOVERY_PATH}" 2>/dev/null) || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            printf 'incomplete|curl exit %d\n' "$rc"
+            exit 0
+        fi
+        http_code=${meta%%|*}
+        redirect_url=${meta#*|}
+        if [ "$redirect_url" = "$meta" ]; then
+            redirect_url=""
+        fi
+        host=${redirect_url#https://}
+        if [ "$host" = "$redirect_url" ]; then
+            case "$http_code" in
+                [0-9][0-9][0-9]) printf 'incomplete|HTTP %s without https redirect\n' "$http_code" ;;
+                *) printf 'incomplete|no https redirect\n' ;;
+            esac
+            exit 0
+        fi
+        host=${host%%[/?#]*}
+        host=${host,,}
+        label=${host%".data.${mcr_base}"}
+        if [ "$label" = "$host" ]; then
+            printf 'incomplete|unexpected redirect host\n'
+            exit 0
+        fi
+        LC_ALL=C # keeps [a-z] byte-ranged so only ASCII labels match, as the old anchored regex did
+        case $label in
+            (''|*[!a-z0-9-]*) printf 'incomplete|invalid redirect host\n'; exit 0 ;;
+        esac
+        printf 'host|%s\n' "$host"
+    )
+    status=${result%%|*}
+    detail=${result#*|}
+    if [ "$status" = "host" ] && [ -n "$detail" ]; then
+        printf 'https://%s\n' "$detail" > "$checked_file"
+        probeEgressEndpoint "https://${detail}" "https://${detail}"
+    else
+        printf 'https://*.data.%s: %s\n' "$mcr_base" "${detail:-discovery failed}" > "$incomplete_file"
+    fi
+}
+
+# Returns 0 when $1 (a DNS hostname) matches an entry in $no_proxy or $NO_PROXY using libcurl's
+# hostname-bypass semantics (non-empty lowercase no_proxy takes precedence over NO_PROXY, literal
+# "*" matches all hosts, comma delimiters with surrounding horizontal whitespace trimmed, exact host
+# or leading-dot/domain suffix; curl does not parse :port suffixes in NO_PROXY).
+hostMatchesNoProxy() {
+    local host=${1,,} no_proxy_list="${no_proxy:-${NO_PROXY:-}}" entry
+    local -a entries
+    host=${host%.}
+    [ -n "$no_proxy_list" ] || return 1
+    [ "$no_proxy_list" != "*" ] || return 0
+    IFS=',' read -r -a entries <<< "$no_proxy_list"
+    for entry in "${entries[@]}"; do
+        entry=${entry#"${entry%%[![:blank:]]*}"}
+        entry=${entry%"${entry##*[![:blank:]]}"}
+        [ -n "$entry" ] || continue
+        entry=${entry,,}
+        entry=${entry#.}
+        entry=${entry%.}
+        [ -n "$entry" ] || continue
+        case "$host" in
+            "$entry"|*."$entry") return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# Probes the MCR CDN alias while keeping mcr.microsoft.com for SNI and TLS certificate validation.
+# Curl evaluates NO_PROXY against the request URL hostname (mcr.microsoft.com), not the --connect-to
+# target, so evaluate NO_PROXY against the alias itself and override curl's proxy decision to match.
+probeMcrCdnAlias() {
+    local label=$1 alias_host="mcr-0001.mcr-msedge.net"
+    local -a curl_args=(--connect-to "mcr.microsoft.com:443:${alias_host}:443")
+    if hostMatchesNoProxy "$alias_host"; then
+        curl_args+=(--noproxy "mcr.microsoft.com")
+    elif hostMatchesNoProxy "mcr.microsoft.com"; then
+        # mcr.microsoft.com is bypassed but the alias is not, so clear NO_PROXY/no_proxy for this probe
+        # (safer than --noproxy "" across older libcurl builds).
+        (
+            unset NO_PROXY no_proxy
+            probeEgressEndpoint "$label" https://mcr.microsoft.com "${curl_args[@]}"
+        )
+        return
+    fi
+    probeEgressEndpoint "$label" https://mcr.microsoft.com "${curl_args[@]}"
+}
+
+# Mirrors the endpoints that node-problem-detector's EgressBlocked check probes, so a node that
+# boots behind a firewall leaves a record in its provisioning telemetry. It records the result as
+# an event and always succeeds: the outbound check remains the only egress gate on provisioning.
+# Probes run in parallel with a single attempt each to keep provisioning time flat.
+# $1 is the Azure cloud environment name resolved by cse_start.sh from IMDS compute.azEnvironment
+# or the configured fallback (TARGET_ENVIRONMENT / sovereign LOCATION). An unknown or empty cloud
+# records a skipped check.
+checkEgressEndpoints() {
+    local az_environment start_time results_dir i blocked checked incomplete level event_file eventsFileName mcr_base probe_mcr_data=false
+    local -a urls pids=()
+    start_time=$(date +"%F %T.%3N")
+    az_environment=${1:-}
+    az_environment=${az_environment^^}
+    mcr_base="${MCR_REPOSITORY_BASE:-}"
+    mcr_base="${mcr_base%/}"
+    mcr_base="${mcr_base,,}"
+    case "$az_environment" in
+        AZURECLOUD | AZUREPUBLICCLOUD)
+            mcr_base="${mcr_base:-mcr.microsoft.com}"
+            [ "$mcr_base" != "mcr.microsoft.com" ] || urls=(https://mcr-0001.mcr-msedge.net)
+            urls+=("https://${mcr_base}" https://login.microsoftonline.com https://management.azure.com https://packages.microsoft.com https://acs-mirror.azureedge.net/acs-mirror/healthz https://packages.aks.azure.com/acs-mirror/healthz)
+            probe_mcr_data=true ;;
+        AZUREUSGOVERNMENT | AZUREUSGOVERNMENTCLOUD)
+            mcr_base="${mcr_base:-mcr.microsoft.com}"
+            urls=("https://${mcr_base}" https://login.microsoftonline.us https://management.usgovcloudapi.net https://packages.microsoft.com https://acs-mirror.azureedge.net/acs-mirror/healthz https://packages.aks.azure.com/acs-mirror/healthz)
+            probe_mcr_data=true ;;
+        AZURECHINACLOUD)
+            mcr_base="${mcr_base:-mcr.azure.cn}"
+            urls=("https://${mcr_base}" https://mcr.azk8s.cn https://login.chinacloudapi.cn https://management.chinacloudapi.cn https://packages.microsoft.com https://mirror.azk8s.cn) ;;
+        AZUREGERMANCLOUD)
+            mcr_base="${mcr_base:-mcr.microsoft.com}"
+            urls=("https://${mcr_base}" https://login.microsoftonline.de https://management.microsoftazure.de https://packages.microsoft.com https://acs-mirror.azureedge.net/acs-mirror/healthz https://packages.aks.azure.com/acs-mirror/healthz)
+            probe_mcr_data=true ;;
+        *)
+            urls=() ;;
+    esac
+
+    results_dir=$(mktemp -d) || return 0
+    for i in "${!urls[@]}"; do
+        case "${urls[$i]}" in
+            # The CDN alias serves the registry certificate, so connect through it as mcr.microsoft.com.
+            https://mcr-0001.mcr-msedge.net)
+                probeMcrCdnAlias "${urls[$i]}" ;;
+            *)
+                probeEgressEndpoint "${urls[$i]}" "${urls[$i]}" ;;
+        esac > "${results_dir}/blocked.${i}" &
+        pids+=($!)
+    done
+    if [ "$probe_mcr_data" = "true" ]; then
+        probeMcrDataEndpoint "$mcr_base" "${results_dir}/checked.data" "${results_dir}/incomplete.data" > "${results_dir}/blocked.data" &
+        pids+=($!)
+    fi
+    # Wait only for these probes. A bare wait would also block on unrelated background jobs.
+    [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
+
+    blocked=$({ cat /dev/null "${results_dir}"/blocked.* 2>/dev/null || true; } | jq -R -s -c 'split("\n") | map(select(length > 0))')
+    checked=$(
+        {
+            [ "${#urls[@]}" -eq 0 ] || printf '%s\n' "${urls[@]}"
+            [ ! -f "${results_dir}/checked.data" ] || cat "${results_dir}/checked.data"
+        } | jq -R -s -c 'split("\n") | map(select(length > 0))'
+    )
+    incomplete=$({ [ ! -f "${results_dir}/incomplete.data" ] || cat "${results_dir}/incomplete.data"; } | jq -R -s -c 'split("\n") | map(select(length > 0))')
+    rm -rf "$results_dir"
+    level=Informational
+    [ "${blocked:-[]}" = "[]" ] || level=Error
+
+    # The name must stay digits-only for WALinuxAgent to collect it.
+    eventsFileName="$(date +%s%N)${BASHPID}"
+    mkdir -p "$EVENTS_LOGGING_DIR" || return 0
+    event_file=$(mktemp "${EVENTS_LOGGING_DIR%/}/../.egress-check.XXXXXX") || return 0
+    if ! jq -cn \
+            --arg Timestamp "$start_time" --arg OperationId "$(date +"%F %T.%3N")" --arg EventLevel "$level" \
+            --arg AzEnvironment "$az_environment" --argjson Checked "${checked:-[]}" \
+            --argjson Blocked "${blocked:-[]}" --argjson Incomplete "${incomplete:-[]}" \
+            '{Timestamp: $Timestamp, OperationId: $OperationId, TaskName: "AKS.CSE.egressCheck", Version: "1.23", EventPid: 0, EventTid: 0,
+              EventLevel: $EventLevel,
+              Message: ({AzEnvironment: $AzEnvironment, Checked: $Checked, Blocked: $Blocked, Skipped: ($Checked | length == 0), Incomplete: $Incomplete, SchemaVersion: 1} | tojson)}' > "$event_file" ||
+        ! mv "$event_file" "${EVENTS_LOGGING_DIR%/}/${eventsFileName}.json"; then
+        rm -f "$event_file"
+        echo "WARNING: could not record the egress endpoint check result" >&2
+    fi
+    return 0
+}
+
 # Cache file for IMDS instance metadata to avoid redundant network calls.
 # The IMDS endpoint provides VM metadata that doesn't change during provisioning,
 # so we can safely cache it for the duration of CSE execution.
