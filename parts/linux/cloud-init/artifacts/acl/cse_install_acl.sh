@@ -111,10 +111,11 @@ installCriCtlPackage() {
 }
 
 installKubeletKubectlFromPkg() {
+    local registry="${2:-${MCR_REPOSITORY_BASE:-mcr.microsoft.com}}"
     maskKubeletSysextUpholds || exit $ERR_K8S_INSTALL_ERR
 
-    if mergeSysexts kubelet "${2:-mcr.microsoft.com}"/oss/v2/kubernetes/kubelet-sysext "$1" \
-                    kubectl "${2:-mcr.microsoft.com}"/oss/v2/kubernetes/kubectl-sysext "$1"; then
+    if mergeSysexts kubelet "${registry%/}"/oss/v2/kubernetes/kubelet-sysext "$1" \
+                    kubectl "${registry%/}"/oss/v2/kubernetes/kubectl-sysext "$1"; then
         ln -snf /usr/bin/{kubelet,kubectl} /opt/bin/
         # Clean up stale cached binaries that were not used
         rm -f /opt/bin/kubelet-* /opt/bin/kubectl-* &
@@ -128,7 +129,8 @@ installKubeletKubectlFromBootstrapProfileRegistry() {
 }
 
 installCredentialProviderFromPkg() {
-    if mergeSysexts azure-acr-credential-provider "${2:-mcr.microsoft.com}"/oss/v2/kubernetes/azure-acr-credential-provider-sysext "$1"; then
+    local registry="${2:-${MCR_REPOSITORY_BASE:-mcr.microsoft.com}}"
+    if mergeSysexts azure-acr-credential-provider "${registry%/}"/oss/v2/kubernetes/azure-acr-credential-provider-sysext "$1"; then
         mkdir -p "${CREDENTIAL_PROVIDER_BIN_DIR}"
         chown -R root:root "${CREDENTIAL_PROVIDER_BIN_DIR}"
         ln -snf /usr/bin/azure-acr-credential-provider "$CREDENTIAL_PROVIDER_BIN_DIR/acr-credential-provider"
