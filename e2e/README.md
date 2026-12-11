@@ -98,6 +98,32 @@ the running daemon with `ctr plugins list`. They require a healthy CRI plugin
 and reject both the containerd 1.x and 2.x restart plugins. This checks that
 the plugin is disabled in the running daemon, not just in its config file.
 
+### Windows reboot IPv4 readiness
+
+`Windows2022Gen2_AzureNetwork_Reboot` and
+`Windows2025Gen2_AzureNetwork_Reboot` install the branch CSE package and verify
+the installed node-reset script's hash before rebooting their own scenario VM.
+These separate lifecycle scenarios leave the existing provisioning scenarios
+unchanged. They require a new boot time, successful startup-task completion,
+and a successful IPv4 readiness log entry from that boot, then check HNS v1
+management addresses and fresh Server Core/Nano Server workloads.
+
+A VHD-cached Server Core pod must reach `https://mcr.microsoft.com/v2/` before
+and after reboot. This external request intentionally tests pod outbound HTTPS;
+it does not download a replacement image or test artifact. Pods have unique
+labels/names and are restricted to the scenario node.
+These checks do not inject or reproduce an APIPA race, verify deallocate/resume,
+or prove repair of previously incorrect HNS state.
+
+To run only these two cases in the Windows E2E pipeline, set its `tagsToRun`
+parameter to
+`name=Windows2022Gen2_AzureNetwork_Reboot,name=Windows2025Gen2_AzureNetwork_Reboot`.
+The default remains `os=windows`. Locally, select the two scenario names:
+
+```sh
+./e2e-local.sh Windows2022Gen2_AzureNetwork_Reboot Windows2025Gen2_AzureNetwork_Reboot
+```
+
 ### PIS GPU coverage
 
 `Ubuntu2404_ManagedGPU_VHDCaching` and `AzureLinuxV3_ManagedGPU_VHDCaching`
