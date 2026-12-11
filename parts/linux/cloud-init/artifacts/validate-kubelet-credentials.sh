@@ -54,8 +54,9 @@ validate() {
     echo "will check credential validity against apiserver url: $CREDENTIAL_VALIDATION_APISERVER_URL"
 
     local retry_count=0
+    local network_retried=false
     while true; do
-        code=$(curl -sL \
+        code=$(curl -sSL \
             -m $RETRY_TIMEOUT_SECONDS \
             -o /dev/null \
             -w "%{http_code}" \
@@ -74,19 +75,15 @@ validate() {
 
         if [ $code -eq 000 ]; then
             echo "(retry=$retry_count) curl response code is $code, curl exited with code: $curl_code"
-            echo "retrying once more to get a more detailed error response..."
-
-            if ! curl -L \
-                -m $RETRY_TIMEOUT_SECONDS \
-                -H "Accept: application/json, */*" \
-                -H "Authorization: Bearer $token" \
-                --cacert "$CREDENTIAL_VALIDATION_KUBE_CA_FILE" \
-                "${CREDENTIAL_VALIDATION_APISERVER_URL}/version?timeout=${RETRY_TIMEOUT_SECONDS}s"; then
-                echo "curl exited with code: $?"
+            if [ "$network_retried" = true ]; then
+                echo "proceeding to start kubelet..."
+                return 0
             fi
-
-            echo "proceeding to start kubelet..."
-            return 0
+            # A single request can time out while the apiserver is reachable. Retry once, but do not
+            # use the full retry budget, so an unreachable apiserver does not delay kubelet start.
+            network_retried=true
+            echo "retrying once more..."
+            continue
         fi
 
         echo "(retry=$retry_count) received invalid HTTP status code from apiserver: $code"

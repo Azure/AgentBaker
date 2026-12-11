@@ -37,6 +37,7 @@ EOF
     cleanup() {
         rm -f $MOCK_KUBECONFIG_PATH
         rm -f $MOCK_BOOTSTRAP_KUBECONFIG_PATH
+        rm -f curl-calls curl-called
     }
     sleep() {
         echo "sleep $@"
@@ -126,11 +127,12 @@ EOF
         The status should be success
     End
 
-    It 'should exit 0 after retrying curl once if the initial status is 000'
+    It 'should exit 0 after retrying curl once if the status is 000 twice'
         command() {
             return 0
         }
         curl() {
+            echo "call" >> curl-calls
             echo "000"
             return 6
         }
@@ -139,10 +141,35 @@ EOF
         The stdout should include 'will validate kubelet bootstrap credentials'
         The stdout should include 'will check credential validity against apiserver url: url'
         The stdout should include '(retry=0) curl response code is 000, curl exited with code: 6'
-        The stdout should include 'retrying once more to get a more detailed error response...'
-        The stdout should include '000'
+        The stdout should include 'retrying once more...'
         The stdout should include 'proceeding to start kubelet...'
+        The stdout should not include 'kubelet bootstrap token credential is valid'
         The stdout should not include 'sleep'
+        The contents of file curl-calls should equal "call
+call"
+        The status should be success
+    End
+
+    It 'should validate the bootstrap token if curl succeeds after an initial 000'
+        command() {
+            return 0
+        }
+        curl() {
+            if [ -f curl-called ]; then
+                echo "200"
+                return 0
+            fi
+            touch curl-called
+            echo "000"
+            return 28
+        }
+
+        When call validateKubeletCredentials
+        The stdout should include '(retry=0) curl response code is 000, curl exited with code: 28'
+        The stdout should include 'retrying once more...'
+        The stdout should include '(retry=0) received valid HTTP status code from apiserver: 200'
+        The stdout should include 'kubelet bootstrap token credential is valid'
+        The stdout should not include 'proceeding to start kubelet...'
         The status should be success
     End
 End
