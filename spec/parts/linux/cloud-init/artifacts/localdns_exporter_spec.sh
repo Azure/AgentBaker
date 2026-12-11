@@ -198,6 +198,78 @@ Describe 'localdns_exporter.sh HTTP request routing'
     End
 End
 
+Describe 'localdns_exporter.sh restart metrics'
+    SCRIPT_PATH="./parts/linux/cloud-init/artifacts/localdns_exporter.sh"
+
+    setup() {
+        TEST_RUN_DIR="$(mktemp -d)"
+    }
+    cleanup() {
+        rm -rf "$TEST_RUN_DIR"
+    }
+    BeforeEach 'setup'
+    AfterEach 'cleanup'
+
+    It 'serves restarts.prom from the run dir'
+        printf '%s\n' \
+            '# HELP localdns_service_restarts_total Unexpected stops of localdns.service since boot, by systemd result.' \
+            '# TYPE localdns_service_restarts_total counter' \
+            'localdns_service_restarts_total{reason="signal"} 3' \
+            'localdns_service_restarts_total{reason="watchdog"} 0' \
+            > "${TEST_RUN_DIR}/restarts.prom"
+        When run bash -c "echo 'GET /metrics HTTP/1.1' | LOCALDNS_RUN_DIR='${TEST_RUN_DIR}' $SCRIPT_PATH"
+        The status should be success
+        The output should include "HTTP/1.1 200 OK"
+        The output should include "# TYPE localdns_service_restarts_total counter"
+        The output should include 'localdns_service_restarts_total{reason="signal"} 3'
+        The output should include 'localdns_service_restarts_total{reason="watchdog"} 0'
+        The output should include "localdns_service_status"
+    End
+
+    It 'serves the zero-init reasons at 0 when restarts.prom is missing'
+        When run bash -c "echo 'GET /metrics HTTP/1.1' | LOCALDNS_RUN_DIR='${TEST_RUN_DIR}' $SCRIPT_PATH"
+        The status should be success
+        The output should include "HTTP/1.1 200 OK"
+        The output should include "# TYPE localdns_service_restarts_total counter"
+        The output should include 'localdns_service_restarts_total{reason="exit-code"} 0'
+        The output should include 'localdns_service_restarts_total{reason="watchdog"} 0'
+        The output should include 'localdns_service_restarts_total{reason="timeout"} 0'
+        The output should not include 'reason="oom-kill"'
+        The output should not include 'reason="signal"'
+        # The other metrics are still served.
+        The output should include "localdns_service_status"
+        The output should include "localdns_vnetdns_forward_info"
+    End
+End
+
+# The exporter fallback is a copy of what localdns.sh writes with no state. Keep the two in sync.
+Describe 'localdns_exporter.sh restart fallback'
+    SCRIPT_PATH="./parts/linux/cloud-init/artifacts/localdns_exporter.sh"
+
+    setup() {
+        Include "./parts/linux/cloud-init/artifacts/localdns.sh"
+        TEST_RUN_DIR="$(mktemp -d)"
+        LOCALDNS_RUN_DIR="${TEST_RUN_DIR}/written"
+        LOCALDNS_RESTARTS_STATE_DIR="${LOCALDNS_RUN_DIR}/restarts"
+    }
+    cleanup() {
+        rm -rf "$TEST_RUN_DIR"
+    }
+    BeforeEach 'setup'
+    AfterEach 'cleanup'
+
+    served_restart_lines() {
+        echo 'GET /metrics HTTP/1.1' | LOCALDNS_RUN_DIR="${TEST_RUN_DIR}/missing" "$SCRIPT_PATH" |
+            tr -d '\r' | grep 'localdns_service_restarts_total'
+    }
+
+    It 'matches export_restart_metrics in localdns.sh with no state'
+        export_restart_metrics
+        When call served_restart_lines
+        The output should equal "$(cat "${TEST_RUN_DIR}/written/restarts.prom")"
+    End
+End
+
 build_large_ss_listen_output() {
     awk 'BEGIN {
         print "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process"

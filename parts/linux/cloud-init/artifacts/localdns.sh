@@ -58,6 +58,21 @@ LOCALDNS_SHUTDOWN_DELAY=5
 # Localdns pid file.
 LOCALDNS_PID_FILE="/run/localdns.pid"
 
+# Runtime state for the restart counter. /run is tmpfs, so everything here is gone after a reboot.
+LOCALDNS_RUN_DIR="/run/localdns"
+# Unit failure counters, one file per systemd result.
+LOCALDNS_RESTARTS_STATE_DIR="${LOCALDNS_RUN_DIR}/restarts"
+# Label values for localdns_service_restarts_total: the SERVICE_RESULT values that can reach
+# ExecStopPost, plus "other" for anything else. The zero-init ones come first.
+LOCALDNS_RESTART_REASONS="exit-code watchdog timeout signal core-dump oom-kill protocol resources other"
+# Reasons always exported, at 0 until the first stop, so a first stop shows as an increase, not a
+# new series. Only the common ones, to keep the series count low across all nodes; the rest appear
+# on their first stop. localdns_exporter.sh serves the same list at 0 when restarts.prom is missing.
+# oom-kill is not in the list: systemd never reports it for this unit (see record_localdns_unit_failure).
+LOCALDNS_RESTART_REASONS_ZERO_INIT="exit-code watchdog timeout"
+# localdns_exporter.sh prints the same HELP text in its fallback. A ShellSpec test keeps the two in sync.
+LOCALDNS_RESTARTS_HELP="# HELP localdns_service_restarts_total Unexpected stops of localdns.service since boot (systemd result not success), by result. Each one is followed by an automatic restart, except the stop that hits the start limit."
+
 # Path of coredns binary used by localdns.
 COREDNS_BINARY_PATH="${LOCALDNS_SCRIPT_PATH}/binary/coredns"
 
@@ -1122,6 +1137,9 @@ cleanup_iptables_and_dns() {
 # lifecycle separately. It always exits 0 so that a best-effort cleanup failure
 # cannot wedge systemd's recovery. Cleanup failures are logged.
 localdns_cleanup_mode() {
+    # Count the stop first, so the counter moves even if the cleanup below fails or hangs.
+    record_localdns_unit_failure
+    export_restart_metrics
     cleanup_iptables_and_dns || echo "LocalDNS cleanup failed: network drop-in may not have been removed; node DNS may still point at the dead listener ${LOCALDNS_NODE_LISTENER_IP}."
     exit 0
 }
@@ -1255,6 +1273,101 @@ export_resource_metrics() {
         return 0
     fi
 
+    return 0
+}
+
+# Prints the restart count stored in the given state file. A missing or corrupt file counts as 0.
+read_localdns_restart_count() {
+    local count
+    count=$(cat "$1" 2>/dev/null || true)
+    case "$count" in
+        ''|*[!0-9]*) count=0 ;;
+    esac
+    echo "$count"
+}
+
+# Called from ExecStopPost ('localdns.sh cleanup'). systemd sets SERVICE_RESULT there.
+# The reason comes from SERVICE_RESULT (systemd's Result), never from the exit status: a watchdog
+# kill can also end with exit status 216, the same as a startup error.
+# A requested stop ends with "success" and is not counted: systemctl stop/restart, the
+# livepatch handler restart, node shutdown (the SIGTERM trap exits 0).
+# Any other result is an unexpected stop: add 1 to the counter for that result. These become
+# localdns_service_restarts_total{reason=...}:
+#   exit-code  localdns.sh exited non-zero, most often a startup error (corefile, slice, binary, network).
+#   watchdog   no WATCHDOG=1 ping for WatchdogSec (5 failed health checks in a row). This script
+#              never restarts CoreDNS itself: if the CoreDNS child dies, the health checks fail and
+#              the unit is killed here, about WatchdogSec later. The sliding window path (10 failures
+#              in 10 min) sends WATCHDOG=trigger and then exits 216, so it can show as watchdog or exit-code.
+#   timeout    a stop took longer than TimeoutStopSec. This includes a requested stop or restart,
+#              so a planned stop can be counted here.
+#   signal / core-dump / protocol / resources  as named by systemd. Anything else is "other".
+#   oom-kill   counted if systemd reports it, but today it never does: Delegate= in
+#              localdns-delegate.conf makes OOMPolicy default to "continue", so systemd only logs an
+#              OOM kill and does not end the unit. An OOM shows up instead as: signal (the kernel
+#              killed localdns.sh), exit-code (CoreDNS killed during startup, localdns.sh exits 216),
+#              or most likely watchdog (CoreDNS killed while running). Task 41124911 tracks setting
+#              OOMPolicy=stop and adding oom-kill back to the zero-init list.
+# start-limit-hit never shows here: a start refused by the start limit runs nothing, not even ExecStopPost.
+# Why not systemd's NRestarts: it goes back to 0 on every manual start/restart and on
+# 'systemctl reset-failed', so it is not monotonic. This counter resets only on reboot (/run).
+# The stop that hits the start limit (5 starts in 720s) is counted, but no restart follows it.
+# Best effort: it always returns 0, so it cannot block the cleanup that follows.
+record_localdns_unit_failure() {
+    local result="${SERVICE_RESULT:-success}" file count
+    if [ "$result" = "success" ]; then
+        return 0
+    fi
+    # Only known values become label values. Anything else is "other".
+    case " ${LOCALDNS_RESTART_REASONS} " in
+        *" ${result} "*) ;;
+        *) result="other" ;;
+    esac
+
+    if ! mkdir -p "${LOCALDNS_RESTARTS_STATE_DIR}"; then
+        echo "WARNING: Failed to create ${LOCALDNS_RESTARTS_STATE_DIR}. Restart not counted."
+        return 0
+    fi
+    file="${LOCALDNS_RESTARTS_STATE_DIR}/${result}"
+    count=$(read_localdns_restart_count "$file")
+    if ! { echo $((count + 1)) > "${file}.tmp" && mv -f "${file}.tmp" "$file"; }; then
+        echo "WARNING: Failed to update ${file}. Restart not counted."
+        rm -f "${file}.tmp"
+    fi
+    return 0
+}
+
+# Export the restart counters to restarts.prom for the metrics exporter.
+# Writes the zero-init reasons always, and any other reason once it has a state file.
+# The file lives in /run, not next to the other .prom files in /opt: the exporter socket starts
+# before localdns.service, so a file that survived a reboot would serve the previous boot's counts.
+# Same temp file + atomic rename pattern as export_resource_metrics. Best effort: always returns 0.
+export_restart_metrics() {
+    local restarts_prom_file="${LOCALDNS_RUN_DIR}/restarts.prom"
+    local reason state tmp
+
+    if ! mkdir -p "${LOCALDNS_RUN_DIR}"; then
+        echo "WARNING: Failed to create ${LOCALDNS_RUN_DIR}. Restart metrics export skipped."
+        return 0
+    fi
+    if ! tmp="$(mktemp "${restarts_prom_file}.XXXXXX")"; then
+        echo "WARNING: Failed to create temp file for ${restarts_prom_file}. Restart metrics export skipped."
+        return 0
+    fi
+    if ! {
+        echo "${LOCALDNS_RESTARTS_HELP}"
+        echo "# TYPE localdns_service_restarts_total counter"
+        for reason in ${LOCALDNS_RESTART_REASONS}; do
+            state="${LOCALDNS_RESTARTS_STATE_DIR}/${reason}"
+            case " ${LOCALDNS_RESTART_REASONS_ZERO_INIT} " in
+                *" ${reason} "*) ;;
+                *) [ -f "$state" ] || continue ;;
+            esac
+            echo "localdns_service_restarts_total{reason=\"${reason}\"} $(read_localdns_restart_count "$state")"
+        done
+    } > "$tmp" || ! chmod 0644 "$tmp" || ! mv -f "$tmp" "${restarts_prom_file}"; then
+        echo "WARNING: Failed to write ${restarts_prom_file}. Restart metrics export skipped."
+        rm -f "$tmp"
+    fi
     return 0
 }
 

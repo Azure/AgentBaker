@@ -2514,6 +2514,127 @@ EOF
         End
     End
 
+# This section tests - read_localdns_restart_count, record_localdns_unit_failure, export_restart_metrics.
+# These functions are defined in parts/linux/cloud-init/artifacts/localdns.sh file.
+#------------------------------------------------------------------------------------------------------------------------------------
+    Describe 'restart metrics'
+        setup() {
+            Include "./parts/linux/cloud-init/artifacts/localdns.sh"
+            TEST_DIR="$(mktemp -d)"
+            LOCALDNS_RUN_DIR="${TEST_DIR}/run/localdns"
+            LOCALDNS_RESTARTS_STATE_DIR="${LOCALDNS_RUN_DIR}/restarts"
+            RESTARTS_PROM="${LOCALDNS_RUN_DIR}/restarts.prom"
+            unset SERVICE_RESULT
+        }
+        cleanup() {
+            rm -rf "$TEST_DIR"
+        }
+        BeforeEach 'setup'
+        AfterEach 'cleanup'
+
+        file_mode_is() {
+            [ "$(stat -c '%a' "$1" 2>/dev/null)" = "$2" ]
+        }
+
+        Describe 'record_localdns_unit_failure'
+            It 'does not count a requested stop (success)'
+                SERVICE_RESULT="success"
+                When call record_localdns_unit_failure
+                The status should be success
+                The path "$LOCALDNS_RESTARTS_STATE_DIR" should not be exist
+            End
+
+            It 'treats an unset SERVICE_RESULT as success'
+                When call record_localdns_unit_failure
+                The status should be success
+                The path "$LOCALDNS_RESTARTS_STATE_DIR" should not be exist
+            End
+
+            It 'adds 1 for each stop with the same result'
+                SERVICE_RESULT="signal"
+                record_localdns_unit_failure
+                When call record_localdns_unit_failure
+                The status should be success
+                The contents of file "${LOCALDNS_RESTARTS_STATE_DIR}/signal" should equal "2"
+            End
+
+            It 'keeps a separate counter per result'
+                SERVICE_RESULT="watchdog"
+                record_localdns_unit_failure
+                SERVICE_RESULT="exit-code"
+                When call record_localdns_unit_failure
+                The contents of file "${LOCALDNS_RESTARTS_STATE_DIR}/watchdog" should equal "1"
+                The contents of file "${LOCALDNS_RESTARTS_STATE_DIR}/exit-code" should equal "1"
+            End
+
+            It 'counts protocol and resources by name'
+                SERVICE_RESULT="protocol"
+                record_localdns_unit_failure
+                SERVICE_RESULT="resources"
+                When call record_localdns_unit_failure
+                The contents of file "${LOCALDNS_RESTARTS_STATE_DIR}/protocol" should equal "1"
+                The contents of file "${LOCALDNS_RESTARTS_STATE_DIR}/resources" should equal "1"
+                The path "${LOCALDNS_RESTARTS_STATE_DIR}/other" should not be exist
+            End
+
+            It 'counts an unknown result as other'
+                SERVICE_RESULT="foo"
+                When call record_localdns_unit_failure
+                The contents of file "${LOCALDNS_RESTARTS_STATE_DIR}/other" should equal "1"
+                The path "${LOCALDNS_RESTARTS_STATE_DIR}/foo" should not be exist
+            End
+
+            It 'starts again from 0 when the state file is corrupt'
+                mkdir -p "$LOCALDNS_RESTARTS_STATE_DIR"
+                echo "abc" > "${LOCALDNS_RESTARTS_STATE_DIR}/signal"
+                SERVICE_RESULT="signal"
+                When call record_localdns_unit_failure
+                The contents of file "${LOCALDNS_RESTARTS_STATE_DIR}/signal" should equal "1"
+            End
+        End
+
+        Describe 'export_restart_metrics'
+            It 'creates the run dir and writes only the zero-init reasons at 0 when there is no state'
+                When call export_restart_metrics
+                The status should be success
+                The contents of file "$RESTARTS_PROM" should include '# HELP localdns_service_restarts_total Unexpected stops'
+                The contents of file "$RESTARTS_PROM" should include '# TYPE localdns_service_restarts_total counter'
+                The lines of contents of file "$RESTARTS_PROM" should equal 5
+                The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="exit-code"} 0'
+                The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="watchdog"} 0'
+                The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="timeout"} 0'
+                The contents of file "$RESTARTS_PROM" should not include 'reason="oom-kill"'
+                The contents of file "$RESTARTS_PROM" should not include 'reason="signal"'
+                The contents of file "$RESTARTS_PROM" should not include 'reason="other"'
+                Assert file_mode_is "$RESTARTS_PROM" "644"
+            End
+
+            It 'writes the values from the state files, and other reasons only when they have one'
+                mkdir -p "$LOCALDNS_RESTARTS_STATE_DIR"
+                echo 3 > "${LOCALDNS_RESTARTS_STATE_DIR}/signal"
+                echo 1 > "${LOCALDNS_RESTARTS_STATE_DIR}/oom-kill"
+                echo "abc" > "${LOCALDNS_RESTARTS_STATE_DIR}/watchdog"
+                When call export_restart_metrics
+                The lines of contents of file "$RESTARTS_PROM" should equal 7
+                The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="signal"} 3'
+                The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="oom-kill"} 1'
+                The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="watchdog"} 0'
+                The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="exit-code"} 0'
+                The contents of file "$RESTARTS_PROM" should not include 'reason="core-dump"'
+            End
+
+            It 'returns 0 with a WARNING when the run dir cannot be created'
+                # A regular file in the path makes mkdir fail, even for root.
+                touch "${TEST_DIR}/blocker"
+                LOCALDNS_RUN_DIR="${TEST_DIR}/blocker/localdns"
+                When call export_restart_metrics
+                The status should be success
+                The stdout should include "WARNING: Failed to create ${TEST_DIR}/blocker/localdns. Restart metrics export skipped."
+                The stderr should include "mkdir"
+            End
+        End
+    End
+
 # This section tests - annotate_node_with_hosts_plugin_status
 # This function is defined in parts/linux/cloud-init/artifacts/localdns.sh file.
 #------------------------------------------------------------------------------------------------------------------------------------
@@ -3003,6 +3124,10 @@ EOF
             # networkctl reload succeeds by default.
             NETWORKCTL_RELOAD_CMD="networkctl_reload_mock"
             networkctl_reload_mock() { return 0; }
+            # Cleanup mode also records and exports the restart counter. Keep both in TEST_DIR.
+            LOCALDNS_RUN_DIR="${TEST_DIR}/run/localdns"
+            LOCALDNS_RESTARTS_STATE_DIR="${LOCALDNS_RUN_DIR}/restarts"
+            unset SERVICE_RESULT
         }
 
         cleanup_dirs() {
@@ -3078,6 +3203,16 @@ EOF
             When run localdns_cleanup_mode
             The status should be success
             The stdout should include "LocalDNS cleanup failed: network drop-in may not have been removed"
+        End
+
+        It 'cleanup mode counts an unexpected stop before cleanup runs'
+            SERVICE_RESULT="watchdog"
+            cleanup_iptables_and_dns() { return 1; }
+            When run localdns_cleanup_mode
+            The status should be success
+            The stdout should include "LocalDNS cleanup failed"
+            The contents of file "${LOCALDNS_RESTARTS_STATE_DIR}/watchdog" should equal "1"
+            The contents of file "${LOCALDNS_RUN_DIR}/restarts.prom" should include 'localdns_service_restarts_total{reason="watchdog"} 1'
         End
     End
 End

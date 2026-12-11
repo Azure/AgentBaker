@@ -131,11 +131,24 @@ set -uo pipefail
 DROPIN="` + localdnsFaultDropIn + `"
 
 fail() { echo "FAIL: $*"; exit 1; }
-
+` + localdnsRestartCounterHelpers + `
 sudo mkdir -p "$(dirname "$DROPIN")"
 printf '[Service]\nExecStart=\nExecStart=/bin/false\n' | sudo tee "$DROPIN" >/dev/null
 sudo systemctl daemon-reload
 sudo systemctl reset-failed localdns.service 2>/dev/null || true
+
+# Restart counter: every failed run of the crash loop must count as reason="exit-code".
+# Read after reset-failed, which does not change it, and before the first faulted start.
+counter_checked=false
+if restart_counter_supported; then
+    exit_code_before=$(restart_counter exit-code) || {
+        restart_counter_diagnostics
+        fail "could not read localdns_service_restarts_total{reason=\"exit-code\"} before the crash loop"
+    }
+    counter_checked=true
+else
+    echo "WARNING: this VHD's localdns.sh has no restart counter; skipping restart counter checks"
+fi
 
 fault_start=$(date +%s)
 
@@ -196,6 +209,14 @@ done
 burst=$(systemctl show localdns.service -p StartLimitBurst --value)
 [ "$nrestarts" -ge "$burst" ] ||
     fail "localdns restarted $nrestarts times against a burst of $burst; the limiter did not bound this failure."
+
+# The crash loop ran $burst times: the manual start plus burst-1 automatic restarts. Each
+# run exited 1, so ExecStopPost saw SERVICE_RESULT=exit-code and counted it. The refused
+# start never ran, so it has no ExecStopPost and is not counted. The stop half of the
+# 'systemctl restart' above ended with success and is not counted either.
+if [ "$counter_checked" = true ]; then
+    expect_restart_count exit-code "$((exit_code_before + burst))" "after the crash loop hit the start limit"
+fi
 
 echo "OK: localdns reached terminal 'failed' via the start limiter"
 `
