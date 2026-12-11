@@ -124,6 +124,14 @@ require rebuilding the VHD and provisioning from the rebuilt image; a hotfix doe
 not rerun initialization after a successful early initialization. Rerunning it
 with the hotfixed ANC after acquisition is left to a follow-up change.
 
+The [native cloud-initialization E2E gate](../e2e/README.md#native-cloud-initialization-integration-gate)
+sets `ENABLE_NATIVE_CLOUD_INIT=true` and runs on Ubuntu 22.04 and Azure Linux 3,
+with the PR-built ANC installed as both the VHD binary that runs `init-cloud` and
+the provisioning hotfix, and actual provisioning through Node Ready. The
+temporary-root/mock-command tests in this module remain unit/component coverage,
+not VM acceptance. The production WireServer default is unchanged and VM
+provisioning uses the real Azure endpoint.
+
 ### Validating and normalizing AKSNodeConfig
 
 Before serializing a typed config, producers such as RP should call:

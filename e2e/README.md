@@ -151,6 +151,8 @@ Eligible non-caching scenarios with an `AKSNodeConfigMutator` or
 provisioning, using AKSNodeConfig instead of the NBC command. A bootstrap config mutator can opt out
 by setting `EnableScriptlessAKSNodeConfig = false`, or explicitly select Phase 3
 without an AKSNodeConfig mutator by setting it to `true`.
+The native cloud-initialization scenarios below set it explicitly: the native
+scenarios select Phase 3 and the NBC-precedence scenarios opt out.
 The runner constructs AKSNodeConfig directly from the cluster and VHD using
 `createAKSNodeConfig`, applies the ANC mutators, validates and
 normalizes Phase 3 settings with `nodeconfigutils.Validate`,
@@ -214,6 +216,90 @@ scriptless/hotfix tests, and scenarios without common SSH validation. Set
 provisioning path, such as CustomData-only delivery. Sampling cannot be combined
 with `--disable-scriptless` or `--test-pre-provision`. Runtime failures and skips
 remain visible through normal per-scenario reporting.
+
+### Native cloud-initialization integration gate
+
+Run this gate from the PR's checkout: it supplies the ANC binary and the real
+provisioning scripts. The fixture installs the PR-built ANC both at the VHD
+path, where the launcher runs `init-cloud`, and as the provisioning hotfix,
+simulating a VHD built from the PR.
+The `nativecloudinit=true` tag selects eight scenarios, all retaining the normal
+Node Ready and pod validations:
+
+| Image | Native opt-in | Native opt-out | Native legacy endpoint | Both flags / NBC precedence |
+| --- | --- | --- | --- | --- |
+| Ubuntu 22.04 | `Ubuntu2204_NativeCloudInit_OptedIn` | `Ubuntu2204_NativeCloudInit_NotOptedIn` | `Ubuntu2204_NativeCloudInit_LegacyCertEndpoint` | `Ubuntu2204_CloudInit_NBCPrecedence` |
+| Azure Linux 3 | `AzureLinuxV3_NativeCloudInit_OptedIn` | `AzureLinuxV3_NativeCloudInit_NotOptedIn` | `AzureLinuxV3_NativeCloudInit_LegacyCertEndpoint` | `AzureLinuxV3_CloudInit_NBCPrecedence` |
+
+These reuse the RCV1P subscription prerequisite and real VM opt-in tag. No
+WireServer endpoint is changed in ANC or redirected on the VM. The public Azure
+test environment uses the supported `akscustom` input contract to enable a
+nonempty RepoDepot endpoint while retaining public ARM, identity and registry
+endpoints. A loopback proxy forwards Ubuntu and Microsoft repositories without
+changing vendor metadata, signatures or packages; apt/dnf, gpg and system CA
+tools execute normally. Repository response counters, successful cache telemetry,
+the exact PR binary hashes, an instrumented **real** legacy script, and Phase 3
+launch checks prevent opt-out, empty-repository, old-binary or NBC-only false greens.
+Every scenario sets `ENABLE_NATIVE_CLOUD_INIT=true` in the bootstrap config's
+`EnabledFeatures`, which AgentBaker writes to
+`/opt/azure/containers/enabled_features.sh`. Without the key, ANC runs the legacy
+script for AKSNodeConfig too. All scenarios require a completed `init-cloud` and
+an empty handoff marker. Native scenarios must not call the legacy script at all.
+NBC scenarios ignore the key and must call it exactly once, from the VHD binary
+rather than from provisioning.
+
+On opted-in native VMs, the registered refresh command, which must point at the
+VHD binary, is then executed directly, without waiting until 19:00. Repository
+files/keyrings and the root crontab's contents and inode/timestamp must remain
+unchanged.
+
+The legacy-endpoint scenarios set only the node location to `usseceast`, which
+selects the legacy certificate endpoint used by USSec/USNat; the VM, cluster,
+ARM and identity remain in public Azure, and no opt-in tag is requested. Public
+WireServer returns an empty legacy package, so initialization must log the
+legacy selection, continue past the empty package as the shell does, and still
+schedule the refresh for that location. The scheduled command is then run in a
+network namespace where WireServer's address is a local double that serves one
+generated root CA only from the legacy endpoint: no other request, such as the
+opt-in query, may reach it, and the certificate must be cached as `.crt` and
+trusted by the system bundle. Real sovereign certificates and VHDs, air-gapped
+egress and HTTPS RepoDepot endpoints are not covered.
+
+Standard Phase 3 scenarios install the PR-built ANC only as the hotfix, so their
+`init-cloud` runs the ANC already on the VHD. They do not set the key, so they use
+the legacy script. Before release, changes to early initialization are exercised
+only by this gate or by E2E on a VHD built from the change, and the Go path only
+with the key set.
+
+The manual CI entrypoint is [`.pipelines/e2e-anc-cloud-init.yaml`](../.pipelines/e2e-anc-cloud-init.yaml).
+Select a subscription with `Microsoft.Compute/PlatformSettingsOverride`
+registered and **without** platform-injected opt-in tags. Missing prerequisites
+are failures in this strict gate, not skipped tests; missing VHDs/capacity must
+not make the suite green. The YAML does not create an ADO pipeline definition
+or configure GitHub required checks; the pipeline owner must register it and
+require its successful result before merging.
+
+With the normal E2E configuration prepared, its equivalent local invocation is:
+
+```bash
+cd e2e
+REQUIRE_NATIVE_CLOUD_INTEGRATION=true RCV1P_TAGS_AUTO_INJECTED=false \
+  SKIP_TESTS_WITH_SKU_CAPACITY_ISSUE=false IGNORE_SCENARIOS_WITH_MISSING_VHD=false \
+  TAGS_TO_RUN=nativecloudinit=true TAGS_TO_SKIP= \
+  go run . run --retries 0 --suite-timeout 85m
+```
+
+Do not set `DISABLE_SCRIPTLESS` or `DISABLE_SCRIPT_LESS_COMPILATION`, use
+`CustomDataWriteFiles`, or enable pre-provision/VHD caching for these scenarios.
+The fixtures are delivered through the existing boothook hook instead.
+Component tests in throwaway containers are useful for CA/TLS, gpg, apt/dnf,
+cron and failure-policy checks, but are **not** a substitute for these VM and
+Node Ready results. The systemd refresh backend and injected failures, such as an
+exhausted repository cache refresh, have unit/component coverage only. Azure
+Linux's complete public-vendor repository fixture targets AMD64; the vendor AMD
+repository does not publish ARM64 metadata.
+Flatcar/ACL full-native VM acceptance remains separate coverage. Legacy Mariner
+is not supported by the native path.
 
 ### LocalDNS fallback checks
 
