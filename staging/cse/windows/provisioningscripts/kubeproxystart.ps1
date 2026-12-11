@@ -76,6 +76,14 @@ foreach ($feature in $KubeproxyFeatureGates) {
         continue
     }
 
+    # WinDSR feature gate is GA since 1.34 and removed in 1.38.0, kube-proxy fails to start with
+    # "unrecognized feature gate: WinDSR". Keep it in the config so --enable-dsr and the Azure CNI
+    # loopback DSR setup still work, but don't pass it to kube-proxy.
+    # https://github.com/kubernetes/kubernetes/blob/v1.37.1/pkg/features/kube_features.go#L2282
+    if (($feature -like "WinDSR=*") -and ((Compare-SemanticVersion -Version1 $KubernetesVersion -Version2 "1.38.0") -ge 0)) {
+        continue
+    }
+
     if ($featureGateArgs -ne "") {
         $featureGateArgs += ","
     }
