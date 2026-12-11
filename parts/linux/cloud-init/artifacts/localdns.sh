@@ -1287,6 +1287,8 @@ read_localdns_restart_count() {
 }
 
 # Called from ExecStopPost ('localdns.sh cleanup'). systemd sets SERVICE_RESULT there.
+# The reason comes from SERVICE_RESULT (systemd's Result), never from the exit status: a watchdog
+# kill can also end with exit status 216, the same as a startup error.
 # A requested stop ends with "success" and is not counted: systemctl stop/restart, the
 # livepatch handler restart, node shutdown (the SIGTERM trap exits 0).
 # Any other result is an unexpected stop: add 1 to the counter for that result. These become
@@ -1303,7 +1305,8 @@ read_localdns_restart_count() {
 #              localdns-delegate.conf makes OOMPolicy default to "continue", so systemd only logs an
 #              OOM kill and does not end the unit. An OOM shows up instead as: signal (the kernel
 #              killed localdns.sh), exit-code (CoreDNS killed during startup, localdns.sh exits 216),
-#              or most likely watchdog (CoreDNS killed while running).
+#              or most likely watchdog (CoreDNS killed while running). Task 41124911 tracks setting
+#              OOMPolicy=stop and adding oom-kill back to the zero-init list.
 # start-limit-hit never shows here: a start refused by the start limit runs nothing, not even ExecStopPost.
 # Why not systemd's NRestarts: it goes back to 0 on every manual start/restart and on
 # 'systemctl reset-failed', so it is not monotonic. This counter resets only on reboot (/run).

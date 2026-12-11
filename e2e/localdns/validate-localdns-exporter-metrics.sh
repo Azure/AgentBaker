@@ -431,6 +431,8 @@ echo ""
 # systemd-resolved briefly has no DNS server after the network reload, and systemd restarts
 # it. Non-zero values print a WARNING with the unit's stop events. The scenario validators
 # check the counting itself, by comparing values before and after each fault.
+# The startup race is fixed by https://github.com/Azure/AgentBaker/pull/10301 (startup waits
+# for a default route and upstream DNS). Once it merges, make this check strict again.
 #
 # Gate: PR e2e can run on VHDs built before this metric existed. Those nodes have no
 # export_restart_metrics in localdns.sh, so skip with a WARNING there. This is the one
@@ -476,7 +478,7 @@ else
         fi
     done
     if grep -qv ' 0$' <<< "$RESTART_LINES"; then
-        echo "   ⚠️  WARNING: localdns.service already stopped unexpectedly since boot:"
+        echo "   ⚠️  WARNING: localdns.service already stopped unexpectedly since boot (startup race fix: https://github.com/Azure/AgentBaker/pull/10301):"
         grep -v ' 0$' <<< "$RESTART_LINES" | sed 's/^/     /'
         echo "   Stop events from the journal:"
         journalctl -b -u localdns.service --no-pager 2>/dev/null |
