@@ -91,7 +91,8 @@ installGPUDriverImage() {
 # (CSE 84) and kills the .path trigger that would otherwise regenerate the spec later. Tolerate the
 # three known codes: 1 (MIG mode on with no MIG instances, which never succeeds), 2 (panic before the
 # driver userspace is ready), 127 (nvidia-smi missing on pre-reorder aks-gpu images). Anything else
-# still fails the unit. GPU pods reach the device via containerd's nvidia-container-runtime, not CDI.
+# still fails the unit. The managed device plugin generates its own CDI specifications; it does
+# not depend on the specification from this refresh service.
 #
 # Multi-GPU nodes on both architectures need a wider start timeout. Toolkit 1.20.1 sets
 # TimeoutStartSec=90s in 10-container-engines.conf. CDI discovery can exceed that limit on
@@ -464,7 +465,10 @@ startNvidiaManagedExpServices() {
     # 1. Start the nvidia-device-plugin service or dra-driver-nvidia-gpu service.
     if [ "${ENABLE_MANAGED_GPU_EXPERIENCE}" = "true" ]; then
         # Create systemd override directory to configure device plugin
-        NVIDIA_DEVICE_PLUGIN_OVERRIDE_DIR="/etc/systemd/system/nvidia-device-plugin.service.d"
+        local NVIDIA_DEVICE_PLUGIN_OVERRIDE_DIR="/etc/systemd/system/nvidia-device-plugin.service.d"
+        # This is a host service. Use the host driver root explicitly so CDI also works
+        # on Azure Linux and older Ubuntu images without the aks-gpu /driver-root link.
+        local device_plugin_args="--device-list-strategy=cdi-cri --driver-root-ctr-path=/"
         mkdir -p "${NVIDIA_DEVICE_PLUGIN_OVERRIDE_DIR}"
 
         if [ "${MIG_NODE}" = "true" ]; then
@@ -477,25 +481,18 @@ startNvidiaManagedExpServices() {
             # Note: NVIDIA_MIG_STRATEGY values from RP are "None", "Single", "Mixed".
             # "None" and "Single" both result in using the "single" strategy.
             if [ "${NVIDIA_MIG_STRATEGY}" = "Mixed" ]; then
-                MIG_STRATEGY_FLAG="--mig-strategy mixed"
+                device_plugin_args="${device_plugin_args} --mig-strategy mixed"
             else
                 # Default to "single" for "Single", "None", empty, or any other value
-                MIG_STRATEGY_FLAG="--mig-strategy single"
+                device_plugin_args="${device_plugin_args} --mig-strategy single"
             fi
-
-            tee "${NVIDIA_DEVICE_PLUGIN_OVERRIDE_DIR}/10-device-plugin-config.conf" > /dev/null <<EOF
-[Service]
-ExecStart=
-ExecStart=/usr/bin/nvidia-device-plugin ${MIG_STRATEGY_FLAG} --pass-device-specs
-EOF
-        else
-            # Configure with pass-device-specs for non-MIG nodes
-            tee "${NVIDIA_DEVICE_PLUGIN_OVERRIDE_DIR}/10-device-plugin-config.conf" > /dev/null <<'EOF'
-[Service]
-ExecStart=
-ExecStart=/usr/bin/nvidia-device-plugin --pass-device-specs
-EOF
         fi
+
+        tee "${NVIDIA_DEVICE_PLUGIN_OVERRIDE_DIR}/10-device-plugin-config.conf" > /dev/null <<EOF
+[Service]
+ExecStart=
+ExecStart=/usr/bin/nvidia-device-plugin ${device_plugin_args}
+EOF
 
         # Reload systemd to pick up the override
         systemctl daemon-reload
