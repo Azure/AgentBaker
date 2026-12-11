@@ -2778,6 +2778,24 @@ testKMPP() {
   echo "$test:Finish"
 }
 
+# dnf-automatic ignores tdnf locks, so every tdnf-locked package must also be excluded there.
+testTdnfLocksExcludedFromDNFAutomatic() {
+  local test="testTdnfLocksExcludedFromDNFAutomatic" os_sku="$1" excluded package
+  case "${os_sku}" in
+    CBLMariner|AzureLinux) ;;
+    *) return 0 ;;
+  esac
+  echo "$test:Start"
+  excluded="$(sed -n '/^\[base\]/,/^\[/s/^excludepkgs[[:space:]]*=[[:space:]]*//p' /etc/dnf/automatic.conf)"
+  sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' /etc/tdnf/locks.d/*.conf 2>/dev/null | while IFS= read -r package || [ -n "${package}" ]; do
+    case " ${excluded} " in
+      *" ${package} "*) ;;
+      *) err "$test" "tdnf-locked package ${package} is not excluded from dnf-automatic" ;;
+    esac
+  done
+  echo "$test:Finish"
+}
+
 testKneadSecurityPatchingAssets() {
   local test="testKneadSecurityPatchingAssets"
   local os_sku="$1"
@@ -3124,6 +3142,7 @@ testNetworkdRecoveryArtifacts
 testNodeExporter $OS_SKU
 testNodeProblemDetector $OS_SKU $OS_VERSION
 testKMPP
+testTdnfLocksExcludedFromDNFAutomatic $OS_SKU
 testAKSNodeControllerBinary
 testAKSNodeControllerVersion
 testAKSNodeControllerService
