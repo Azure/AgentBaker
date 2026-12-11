@@ -1406,9 +1406,20 @@ EOF
             LOCALDNS_NODE_LISTENER_IP="169.254.10.10"
 
             Include "./parts/linux/cloud-init/artifacts/localdns.sh"
+
+            NETWORK_FILE="/run/systemd/network/10-netplan-eth0.network"
+            LOCALDNS_KEEP_DHCP_DROPIN_ROOT="/tmp/test-etc-systemd-network"
+            KEEP_DHCP_DROPIN="${LOCALDNS_KEEP_DHCP_DROPIN_ROOT}/10-netplan-eth0.network.d/60-localdns-keep-dhcp.conf"
+            MOCK_SYSTEMD_VERSION="255"
+            networkctl() {
+                if [ "$1" = "--version" ] && [ -n "${MOCK_SYSTEMD_VERSION}" ]; then
+                    echo "systemd ${MOCK_SYSTEMD_VERSION} (${MOCK_SYSTEMD_VERSION}-1)"
+                fi
+                return 0
+            }
         }
         cleanup() {
-            rm -rf "$NETWORK_DROPIN_DIR"
+            rm -rf "$NETWORK_DROPIN_DIR" "/tmp/test-etc-systemd-network"
         }
         BeforeEach 'setup'
         AfterEach 'cleanup'
@@ -1427,6 +1438,35 @@ EOF
                 When call disable_dhcp_use_clusterlistener
                 The status should be failure
                 The output should include "Failed to reload networkctl."
+            End
+
+            It 'should write the keep-DHCP drop-in under /etc in the same reload as the DNS drop-in'
+                NETWORKCTL_RELOAD_CMD="true"
+                When call disable_dhcp_use_clusterlistener
+                The status should be success
+                The contents of file "${KEEP_DHCP_DROPIN}" should equal "[Network]
+KeepConfiguration=dhcp"
+                The file "${NETWORK_DROPIN_FILE}" should be exist
+            End
+
+            It 'should skip the keep-DHCP drop-in on systemd 249'
+                NETWORKCTL_RELOAD_CMD="true"
+                MOCK_SYSTEMD_VERSION="249"
+                When call disable_dhcp_use_clusterlistener
+                The status should be success
+                The file "${KEEP_DHCP_DROPIN}" should not be exist
+                The contents of file "${NETWORK_DROPIN_FILE}" should include "UseDNS=false"
+            End
+
+            It 'should still point DNS at localdns when the keep-DHCP drop-in cannot be written'
+                NETWORKCTL_RELOAD_CMD="true"
+                mkdir -p "${LOCALDNS_KEEP_DHCP_DROPIN_ROOT}"
+                touch "${KEEP_DHCP_DROPIN%/*}" # a file where the directory should be makes mkdir fail
+                When call disable_dhcp_use_clusterlistener
+                The status should be success
+                The output should include "WARNING: Failed to write"
+                The error should be present
+                The contents of file "${NETWORK_DROPIN_FILE}" should include "UseDNS=false"
             End
 
     End
@@ -2057,7 +2097,8 @@ EOF
                 echo 'NOTIFY_SOCKET=/run/systemd/notify'
                 echo 'WATCHDOG_USEC=60000000'
                 # The shipped startup sequence: probe --no-block support once, then send READY=1.
-                sed -n '/^SYSTEMD_NOTIFY_FLAGS=()$/,/^fi$/p' "$LOCALDNS_SRC"
+                sed -n '/^SYSTEMD_NOTIFY_FLAGS=()$/,/^esac$/p' "$LOCALDNS_SRC"
+                sed -n '/^if \[ -n "\${NOTIFY_SOCKET:-}" \]; then$/,/^fi$/p' "$LOCALDNS_SRC"
                 echo 'start_localdns_watchdog'
             } > "$harness"
         }
@@ -2094,11 +2135,11 @@ EOF
         It 'passes the flags on every systemd-notify call'
             # A call without "${SYSTEMD_NOTIFY_FLAGS[@]}" would wait for the acknowledgement again.
             check_notify_calls() {
-                echo "flagged=$(grep -cE '^[^#]*systemd-notify "\$\{SYSTEMD_NOTIFY_FLAGS\[@\]\}" (WATCHDOG=1|WATCHDOG=trigger|--ready)$' "$LOCALDNS_SRC")"
+                echo "flagged=$(grep -cE '^[^#]*systemd-notify "\$\{SYSTEMD_NOTIFY_FLAGS\[@\]\}" (WATCHDOG=1|WATCHDOG=trigger|--ready|EXTEND_TIMEOUT_USEC=[0-9]+)$' "$LOCALDNS_SRC")"
                 grep -nE '^[^#]*systemd-notify ' "$LOCALDNS_SRC" | grep -vF -e '"${SYSTEMD_NOTIFY_FLAGS[@]}"' -e 'systemd-notify --help' || true
             }
             When call check_notify_calls
-            The output should equal "flagged=3"
+            The output should equal "flagged=4"
         End
     End
 
@@ -2336,6 +2377,128 @@ EOF
             When run wait_for_localdns_removed_from_resolv_conf 2
             The status should be success
             The stdout should include "DNS configuration refreshed successfully"
+        End
+    End
+
+#------------------------------------------------------------------------------------------------------------------------------------
+# This section tests - wait_for_upstream_network
+# This function is defined in parts/linux/cloud-init/artifacts/localdns.sh file.
+#------------------------------------------------------------------------------------------------------------------------------------
+    Describe 'initialize_network_variables'
+        setup() {
+            Include "./parts/linux/cloud-init/artifacts/localdns.sh"
+            TEST_DIR="$(mktemp -d)"
+            GOOD_NETWORK_FILE="${TEST_DIR}/10-netplan-eth0.network"
+            touch "${GOOD_NETWORK_FILE}"
+            NETWORKCTL_STATUS_JSON="{\"NetworkFile\":\"${TEST_DIR}/not-there-yet.network\"}"
+            ip() { echo '[{"dev":"eth0"}]'; }
+            networkctl() { echo "${NETWORKCTL_STATUS_JSON}"; }
+            unset DEFAULT_ROUTE_INTERFACE NETWORK_FILE NETWORK_DROPIN_DIR NETWORK_DROPIN_FILE
+        }
+        cleanup() { rm -rf "$TEST_DIR"; }
+        BeforeEach 'setup'
+        AfterEach 'cleanup'
+
+        # A failed lookup must not leave a value behind that makes the next retry skip the lookup,
+        # or the DNS drop-in ends up in a directory networkd ignores (e.g. /run/systemd/network/null.d).
+        It 'looks the network file up again after a failed lookup'
+            retry_after_missing_network_file() {
+                if initialize_network_variables; then return 1; fi
+                NETWORKCTL_STATUS_JSON="{\"NetworkFile\":\"${GOOD_NETWORK_FILE}\"}"
+                initialize_network_variables && echo "NETWORK_FILE=${NETWORK_FILE} DROPIN_DIR=${NETWORK_DROPIN_DIR}"
+            }
+            When call retry_after_missing_network_file
+            The status should be success
+            The output should include "Failed to determine network file"
+            The output should include "NETWORK_FILE=${GOOD_NETWORK_FILE}"
+            The output should include "DROPIN_DIR=/run/systemd/network/10-netplan-eth0.network.d"
+        End
+    End
+
+    Describe 'wait_for_upstream_network'
+        setup() {
+            Include "./parts/linux/cloud-init/artifacts/localdns.sh"
+            TEST_DIR="/tmp/localdnstest-$$"
+            RESOLV_CONF="${TEST_DIR}/resolv.conf"
+            ROUTE_MARKER="${TEST_DIR}/route-up"
+            NOTIFY_LOG="${TEST_DIR}/notify.log"
+            mkdir -p "${TEST_DIR}"
+            echo "nameserver 168.63.129.16" > "$RESOLV_CONF"
+            NOTIFY_SOCKET=/run/systemd/notify
+            SYSTEMD_NOTIFY_FLAGS=(--no-block)
+            systemd-notify() { echo "$*" >> "$NOTIFY_LOG"; }
+            # The default route is present once the marker file exists.
+            initialize_network_variables() {
+                [ -f "$ROUTE_MARKER" ] || { echo "Unable to determine the default route interface for ${AZURE_DNS_IP}."; return 1; }
+                DEFAULT_ROUTE_INTERFACE=eth0
+            }
+        }
+        cleanup() {
+            rm -rf "$TEST_DIR"
+        }
+        BeforeEach 'setup'
+        AfterEach 'cleanup'
+
+        It 'returns at once when the network is available, without extending the start timeout'
+            touch "$ROUTE_MARKER"
+            When call wait_for_upstream_network 10
+            The status should be success
+            The stdout should include "DNS configuration refreshed successfully"
+            The stdout should not include "Waiting up to"
+            The file "$NOTIFY_LOG" should not be exist
+        End
+
+        It 'waits for a default route that comes back, extending the start timeout meanwhile'
+            (sleep 3 && touch "$ROUTE_MARKER") &
+            When call wait_for_upstream_network 20
+            The status should be success
+            The stdout should include "Waiting up to 20 seconds"
+            The stdout should include "Network is available. Default route interface: eth0."
+            The contents of file "$NOTIFY_LOG" should include "--no-block EXTEND_TIMEOUT_USEC=90000000"
+        End
+
+        It 'waits for upstream nameservers that come back with the route already up'
+            touch "$ROUTE_MARKER"
+            : > "$RESOLV_CONF"
+            # Past the first attempt's 5s resolv.conf wait.
+            (sleep 7 && echo "nameserver 168.63.129.16" > "$RESOLV_CONF") &
+            When call wait_for_upstream_network 20
+            The status should be success
+            The stdout should include "Waiting up to 20 seconds"
+            The stdout should include "Network is available."
+        End
+
+        It 'fails after max_wait_seconds when the network does not come back'
+            When call wait_for_upstream_network 3
+            The status should be failure
+            The stdout should include "Timed out after 3 seconds waiting for the network."
+            The stdout should include "Unable to determine the default route interface"
+        End
+
+        It 'does not notify systemd outside a Type=notify unit'
+            NOTIFY_SOCKET=""
+            When call wait_for_upstream_network 3
+            The status should be failure
+            The stdout should include "Timed out after 3 seconds"
+            The file "$NOTIFY_LOG" should not be exist
+        End
+
+        # A waiting start that times out must still fit StartLimitBurst starts inside
+        # StartLimitIntervalSec, or a lasting outage would never reach 'failed'.
+        It 'is bounded below the restart budget threshold of localdns.service'
+            check_bound() {
+                local unit="./parts/linux/cloud-init/artifacts/localdns.service"
+                local bound interval burst restart_sec
+                bound=$(sed -n 's/^if ! wait_for_upstream_network \([0-9]*\); then$/\1/p' ./parts/linux/cloud-init/artifacts/localdns.sh)
+                interval=$(sed -n 's/^StartLimitIntervalSec=//p' "$unit")
+                burst=$(sed -n 's/^StartLimitBurst=//p' "$unit")
+                restart_sec=$(sed -n 's/^RestartSec=//p' "$unit")
+                echo "bound=${bound} threshold=$((interval / burst))"
+                [ -n "$bound" ] && [ $((bound + restart_sec)) -lt $((interval / burst)) ]
+            }
+            When call check_bound
+            The status should be success
+            The stdout should equal "bound=120 threshold=144"
         End
     End
 
@@ -3018,6 +3181,18 @@ EOF
             The stdout should include "Successfully removed network drop-in file."
             The stdout should include "Reloading network configuration succeeded."
             The path "$NETWORK_DROPIN_FILE" should not be exist
+        End
+
+        It 'leaves the keep-DHCP drop-in in place so the reload keeps the lease'
+            LOCALDNS_KEEP_DHCP_DROPIN_ROOT="${TEST_DIR}/etc/systemd/network"
+            keep_dhcp_dropin="${LOCALDNS_KEEP_DHCP_DROPIN_ROOT}/eth0.network.d/60-localdns-keep-dhcp.conf"
+            mkdir -p "${keep_dhcp_dropin%/*}"
+            printf '[Network]\nKeepConfiguration=dhcp\n' > "${keep_dhcp_dropin}"
+            When call cleanup_iptables_and_dns
+            The status should be success
+            The stdout should include "Successfully removed network drop-in file."
+            The path "$NETWORK_DROPIN_FILE" should not be exist
+            The path "${keep_dhcp_dropin}" should be exist
         End
 
         It 'removes existing localdns iptables rules and reports success'

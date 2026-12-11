@@ -2758,6 +2758,69 @@ fi
 	return nil
 }
 
+// ValidateLocalDNSRestartKeepsPodNetwork checks that a pod on the node keeps reaching kube-dns (on other nodes)
+// while localdns restarts, i.e. the restart does not drop the node's DHCP lease.
+func ValidateLocalDNSRestartKeepsPodNetwork(ctx context.Context, s *Scenario) error {
+	// Skip on the image lane and systemd version, never on the drop-in itself: on a supported image a
+	// missing drop-in is the regression this check exists to catch.
+	if laneResolvedDefaultBranchImage() {
+		logging.Logf(ctx, "SKIP: default-branch image (%s=%s) may predate the keep-DHCP drop-in",
+			config.Config.SIGVersionTagName, config.Config.SIGVersionTagValue)
+		return nil
+	}
+	version, err := execScriptOnVm(ctx, s, s.Runtime.VM, "networkctl --version | awk 'NR == 1 {print $2}'")
+	if err != nil {
+		return fmt.Errorf("read systemd version: %w", err)
+	}
+	if v := strings.TrimSpace(version.stdout); v != "255" && v != "256" {
+		logging.Logf(ctx, "SKIP: localdns only writes the keep-DHCP drop-in on systemd 255-256, node has %q", v)
+		return nil
+	}
+	if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
+		"ls /etc/systemd/network/*.d/60-localdns-keep-dhcp.conf", 0, "localdns keep-DHCP drop-in is missing"); err != nil {
+		return err
+	}
+
+	kubeDNS, err := s.Runtime.Kube.Typed.CoreV1().Services("kube-system").Get(ctx, "kube-dns", metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("get kube-dns service: %w", err)
+	}
+	// Reuse the busybox test pod, but have it connect to kube-dns every 20ms and print ok/FAIL.
+	const app = "localdns-restart-probe"
+	pod := podHTTPServerLinux(s)
+	pod.Name = s.Runtime.VM.KubeName + "-" + app
+	pod.Labels = map[string]string{"app": app}
+	pod.Spec.Containers[0].Ports = nil
+	pod.Spec.Containers[0].Args = []string{fmt.Sprintf(
+		"while :; do nc -w 1 %s 53 </dev/null >/dev/null 2>&1 && echo ok || echo FAIL; usleep 20000; done", kubeDNS.Spec.ClusterIP)}
+
+	return startPodAndCheckItRunsWithValidation(ctx, s, pod, func() error {
+		time.Sleep(5 * time.Second)
+		if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
+			"sudo systemctl reset-failed localdns && sudo systemctl restart localdns", 0, "restart localdns"); err != nil {
+			return err
+		}
+		time.Sleep(5 * time.Second)
+
+		pods, err := s.Runtime.Kube.Typed.CoreV1().Pods(pod.Namespace).List(ctx, metav1.ListOptions{
+			LabelSelector: "app=" + app, FieldSelector: "spec.nodeName=" + s.Runtime.VM.KubeName})
+		if err != nil || len(pods.Items) != 1 {
+			return fmt.Errorf("find %s pod: %d found, err: %v", app, len(pods.Items), err)
+		}
+		raw, err := s.Runtime.Kube.Typed.CoreV1().Pods(pod.Namespace).GetLogs(pods.Items[0].Name, &corev1.PodLogOptions{}).DoRaw(ctx)
+		if err != nil {
+			return fmt.Errorf("get %s logs: %w", app, err)
+		}
+		logs := string(raw)
+		attempts, failures := strings.Count(logs, "\n"), strings.Count(logs, "FAIL")
+		logging.Logf(ctx, "pod connections to kube-dns across a localdns restart: %d attempts, %d failed", attempts, failures)
+		if attempts == 0 || failures != 0 {
+			return fmt.Errorf("restarting localdns interrupted pod traffic: %d of %d connections to kube-dns failed", failures, attempts)
+		}
+		return nil
+	})
+}
+
 // ValidateLocalDNSHostsFile checks that /etc/localdns/hosts contains at least one IPv4 entry for each critical FQDN.
 // This validation approach avoids flakiness with CDN/frontdoor-backed FQDNs (like mcr.microsoft.com) whose A records
 // can rotate between queries. We verify presence, not exact IP matching.

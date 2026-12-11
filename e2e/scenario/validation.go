@@ -209,6 +209,7 @@ func ValidateCommonLocalDNS(ctx context.Context, s *Scenario) error {
 		ValidateLocalDNSResolution(ctx, s, "169.254.10.10"),
 		ValidateLocalDNSConntrackRules(ctx, s),
 		ValidateLocalDNSExporterMetrics(ctx, s),
+		ValidateLocalDNSRestartKeepsPodNetwork(ctx, s),
 	}
 	if !s.IsHostsPluginEnabled() {
 		return errors.Join(errs...)
