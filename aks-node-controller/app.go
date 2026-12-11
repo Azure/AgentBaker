@@ -108,6 +108,9 @@ type App struct {
 	// grpcDialContext overrides how the gRPC LPS client dials, letting tests point the client at
 	// an in-process (bufconn) server. When nil, the real TLS dial to the apiserver front is used.
 	grpcDialContext func(ctx context.Context, target string) (net.Conn, error)
+	// Cloud initialization overrides keep init-cloud and certificate refresh tests independent of the host.
+	initializeNativeCloud    func(context.Context, cloudInitConfig) error
+	refreshCloudCertificates func(context.Context, string) error
 }
 
 // provision.json values are emitted as strings by the shell jq invocation.
@@ -189,6 +192,19 @@ func (a *App) Run(ctx context.Context, args []string) int {
 				},
 			},
 			{
+				Name:  "refresh-cloud-certificates",
+				Usage: "Refresh Azure cloud CA certificates without configuring repositories",
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: "location", Required: true, Usage: "Azure region used to select the certificate endpoint"},
+				},
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					if cmd.Args().Len() != 0 {
+						return fmt.Errorf("unexpected refresh-cloud-certificates arguments: %s", strings.Join(cmd.Args().Slice(), " "))
+					}
+					return a.runCloudCertificateRefresh(ctx, cmd.String("location"))
+				},
+			},
+			{
 				Name:  "download-hotfix",
 				Usage: "Download the requested hotfix binary",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -267,7 +283,7 @@ func (a *App) initCloudCommand() *cli.Command {
 			err := a.initializeCloud(ctx, ProvisionFlags{
 				ProvisionConfig: cmd.String("provision-config"),
 				NBCCmd:          cmd.String("nbc-cmd"),
-			}, initCloudScriptPath, initCloudMarkerPath)
+			}, initCloudScriptPath, initCloudMarkerPath, nodeconfigutils.EnabledFeaturesFilePath)
 			if err != nil {
 				slog.Error("early cloud initialization failed", "error", err)
 			}

@@ -33,6 +33,8 @@ var nodeStatePaths = []string{
 	"/opt/azure/containers/boothook.sh",
 	"/opt/bin/boothook.sh",
 	config.Linux().ProvisionJSONFilePath,
+	// A clone without enabled features writes no file, so a captured copy would apply to it.
+	nodeconfigutils.EnabledFeaturesFilePath,
 }
 
 // buildArtifactPaths are VHD build leftovers. A provisioned node does not create them again,
@@ -68,6 +70,14 @@ var nvpcrCredentialDirs = []string{
 	"/efi/loader/credentials",
 }
 
+// certificateRefreshUnitPaths are the systemd units, including the timer's enablement link, that
+// refresh Azure cloud CA certificates on Flatcar and ACL.
+var certificateRefreshUnitPaths = []string{
+	"/etc/systemd/system/timers.target.wants/azure-ca-refresh.timer",
+	"/etc/systemd/system/azure-ca-refresh.timer",
+	"/etc/systemd/system/azure-ca-refresh.service",
+}
+
 type generalizeStep struct {
 	name string
 	// imageOnly steps run only without KeepAgent: they stop or replace the guest agent, or they
@@ -83,6 +93,7 @@ func (g *Generalizer) steps() []generalizeStep {
 		{name: "RemoveBuildArtifacts", imageOnly: true, run: g.removeBuildArtifacts},
 		{name: "ResetMachineID", run: g.resetMachineID},
 		{name: "RemoveNodeState", run: g.removeNodeState},
+		{name: "RemoveCertificateRefreshSchedule", run: g.removeCertificateRefreshSchedule},
 		{name: "ResetACLFirstBoot", run: g.resetACLFirstBoot},
 		{name: "DeprovisionAgent", imageOnly: true, run: g.deprovisionAgent},
 		{name: "InstallPinnedAgent", imageOnly: true, run: g.installPinnedWALinuxAgent},
@@ -198,7 +209,12 @@ func (g *Generalizer) resetMachineID(context.Context, map[string]string) error {
 }
 
 func (g *Generalizer) removeNodeState(context.Context, map[string]string) error {
-	for _, p := range nodeStatePaths {
+	return g.removeFiles(nodeStatePaths)
+}
+
+// removeFiles removes each path under the root and skips paths that do not exist.
+func (g *Generalizer) removeFiles(paths []string) error {
+	for _, p := range paths {
 		path := g.path(p)
 		if err := os.Remove(path); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
@@ -209,6 +225,59 @@ func (g *Generalizer) removeNodeState(context.Context, map[string]string) error 
 		slog.Info("removed", "path", path)
 	}
 	return nil
+}
+
+// removeCertificateRefreshSchedule removes the schedule that aks-node-controller installs to refresh
+// Azure cloud CA certificates, because it has this VM's location. A clone that needs the refresh
+// installs its own. Otherwise, a clone that is not opted in would keep the captured schedule, and on a
+// clone provisioned through NBC, init-aks-cloud.sh replaces only its own cron entry, so both entries
+// would run. On Flatcar and ACL, init-aks-cloud.sh and aks-node-controller write the same systemd
+// units, so the units are removed whichever wrote them.
+func (g *Generalizer) removeCertificateRefreshSchedule(ctx context.Context, _ map[string]string) error {
+	if err := g.removeFiles(certificateRefreshUnitPaths); err != nil {
+		return err
+	}
+	existing, err := g.crontab(ctx, nil, "-l")
+	if err != nil {
+		// For example, root has no crontab, or the OS has no cron.
+		slog.Info("skip certificate refresh cron removal: cannot read crontab", "error", err)
+		return nil
+	}
+	var kept strings.Builder
+	removed := false
+	for line := range strings.Lines(string(existing)) {
+		// Same match as isNativeRefreshCron in package main, which this package cannot import.
+		if strings.Contains(line, "refresh-cloud-certificates") && strings.Contains(line, "aks-node-controller") {
+			removed = true
+			continue
+		}
+		kept.WriteString(line)
+	}
+	if !removed {
+		return nil
+	}
+	if _, err = g.crontab(ctx, []byte(kept.String()), "-"); err != nil {
+		return err
+	}
+	slog.Info("removed certificate refresh cron entry")
+	return nil
+}
+
+// crontab runs crontab with input on stdin. Unlike runCmd, it does not copy the crontab to stderr.
+func (g *Generalizer) crontab(ctx context.Context, input []byte, arg string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "crontab", arg)
+	cmd.Stdin = bytes.NewReader(input)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	run := g.execCmd
+	if run == nil {
+		run = (*exec.Cmd).Run
+	}
+	if err := run(cmd); err != nil {
+		return nil, fmt.Errorf("run %s: %w: %s", cmd.String(), err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.Bytes(), nil
 }
 
 // deprovisionAgent runs the standard Azure Linux generalization. It also removes the last provisioned

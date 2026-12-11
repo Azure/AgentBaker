@@ -98,17 +98,31 @@ The VHD launcher calls `init-cloud` before acquiring a hotfix. ANC uses the NBC
 command when present, otherwise AKSNodeConfig, and records successful initialization
 in `/run/aks/init-aks-cloud.done` so provisioning does not repeat it. Older NBC
 commands that do not support this marker retain the previous hotfix ordering. On
-failure, the launcher skips acquisition and provisioning retries initialization.
+failure, the launcher skips acquisition and provisioning retries initialization
+with `init-aks-cloud.sh`.
 
-For scriptless nodes using early initialization, `init-aks-cloud.sh` is not
-hotfixable for that initial run: it runs before hotfix acquisition, and the marker
-is not script-version-aware. Fixes to early initialization require rebuilding the
-VHD and provisioning from the rebuilt image; replacing the script in a hotfix does
-not rerun it after a successful early initialization.
+With NBC, `init-cloud` runs `init-aks-cloud.sh` as before. With AKSNodeConfig alone,
+it also runs the script unless `/opt/azure/containers/enabled_features.sh` sets
+`ENABLE_NATIVE_CLOUD_INIT=true`, so the Go path can be turned off without a new
+VHD. When enabled, ANC performs the same steps in Go: it installs certificates,
+configures repositories, and schedules the daily certificate refresh, which runs
+`aks-node-controller refresh-cloud-certificates` instead of the script. Legacy
+Mariner is not supported by the Go path.
 
-The plan is to move the initialization logic into ANC in Go to make it hotfixable
-again. That future design must safely apply updated initialization logic after
-hotfix acquisition while preserving legacy shell-based provisioning.
+For a one-off native certificate diagnostic, set `LOCATION` to the node's Azure
+region and run
+`sudo env AKS_CLOUD_LOG_CERTIFICATES=true /opt/azure/containers/aks-node-controller refresh-cloud-certificates --location "$LOCATION"`.
+This performs a real certificate refresh. Public-certificate JSON records go to
+`/var/log/azure/aks-node-controller.log` and stderr, not the shell path's
+`azure-ca-refresh` syslog tag. The environment override applies only to this
+invocation; scheduled native diagnostics use the same flag and ANC log.
+
+For scriptless nodes using early initialization, neither `init-aks-cloud.sh` nor
+the Go path is hotfixable for that initial run: both run from the VHD before hotfix
+acquisition, and the marker is not version-aware. Fixes to early initialization
+require rebuilding the VHD and provisioning from the rebuilt image; a hotfix does
+not rerun initialization after a successful early initialization. Rerunning it
+with the hotfixed ANC after acquisition is left to a follow-up change.
 
 ### Validating and normalizing AKSNodeConfig
 
@@ -301,7 +315,8 @@ the steps below in order, and stops at the first failed step.
 | Disable and stop containerd | yes | no |
 | Remove VHD build leftovers (`buildArtifactPaths`, and boot-loader copies of the systemd NvPCR anchor) | yes | no |
 | Empty `/etc/machine-id` in place | yes | yes |
-| Remove per-node outputs (`provision.complete`, `provision.json`, AKSNodeConfig, `nbc-cmd.sh`, boothook scripts) | yes | yes |
+| Remove per-node outputs (`provision.complete`, `provision.json`, AKSNodeConfig, `nbc-cmd.sh`, boothook scripts, `enabled_features.sh`) | yes | yes |
+| Remove the certificate refresh schedule, which has this VM's location: the `aks-node-controller refresh-cloud-certificates` cron entry, and the `azure-ca-refresh` systemd units on Flatcar and ACL | yes | yes |
 | ACL only: restore the UKI `firstboot.addon.efi` and create `/boot/flatcar/first_boot`, so clones run Ignition | yes | yes |
 | `waagent -force -deprovision+user` | yes | no |
 | Install the downloaded WALinuxAgent | yes | no |
