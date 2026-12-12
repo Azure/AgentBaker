@@ -11,8 +11,9 @@ holdWALinuxAgent() {
 }
 
 dnf_makecache() {
-    retries=10
-    dnf_makecache_output=/tmp/dnf-makecache.out
+    local retries=10
+    local dnf_makecache_output=/tmp/dnf-makecache.out
+    local i
     for i in $(seq 1 $retries); do
         ! (dnf makecache -y 2>&1 | tee $dnf_makecache_output | grep -E "^([WE]:.*)|([eE]rr.*)$") && \
         cat $dnf_makecache_output && break || \
