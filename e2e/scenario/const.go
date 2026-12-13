@@ -4,6 +4,8 @@ const (
 	buildIDTagKey    = "buildID"
 	keepVMTagKey     = "KEEP_VM"
 	defaultNamespace = "default"
+	// Opt-out tag that the CloudGov_GCPreReq_Lix and CloudGov_GCPreReq_Win policies check.
+	skipGuestConfigTagKey = "skip-cloudgov-VM_SI_Deploy_GuestConfig_Extension"
 )
 
 // The e2e cluster is deliberately created on a NON-default service CIDR, so that

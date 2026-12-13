@@ -421,6 +421,12 @@ func (s *Scenario) updateTags(ctx context.Context, vm *armcompute.VirtualMachine
 		vm.Tags[buildIDTagKey] = &config.Config.BuildID
 	}
 
+	// The CloudGov_VM_GC_Extension policy on the Microsoft management group deploys the
+	// GuestConfiguration extension to standalone VMs about 10 minutes after creation. It is
+	// not part of AKS node provisioning, adds load during tests, and fails to install on
+	// arm64 ("Expected architectures include only x86_64"), which fails ValidateWaagentLog.
+	vm.Tags[skipGuestConfigTagKey] = to.Ptr("true")
+
 	owner, err := getLoggedInAzUser(ctx)
 	if err != nil {
 		owner, err = getLocalUsername()
