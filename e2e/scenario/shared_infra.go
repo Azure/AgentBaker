@@ -22,6 +22,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/msi/armmsi"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v10"
 	"github.com/google/uuid"
+	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 const (
@@ -313,8 +314,46 @@ func reapplyFailedSubnet(ctx context.Context, rg, vnetName, subnetName string, s
 	})
 }
 
+// getSettledSharedResource re-reads a shared resource while another operation provisions it.
+// Concurrent E2E runs recreate the shared resources after their RG is deleted. Failing on a
+// resource that another run is still creating would fail every scenario in that location,
+// because CachedEnsureSharedInfra keeps the error for the whole run.
+func getSettledSharedResource[T any](ctx context.Context, name string, get func(context.Context) (T, *armnetwork.ProvisioningState, error)) (T, error) {
+	var resource T
+	var lastState armnetwork.ProvisioningState
+	err := wait.PollUntilContextCancel(ctx, config.Config.DefaultPollInterval, true, func(ctx context.Context) (bool, error) {
+		var state *armnetwork.ProvisioningState
+		var err error
+		resource, state, err = get(ctx)
+		if err != nil {
+			return false, err
+		}
+		inProgress := state != nil && slices.ContainsFunc([]armnetwork.ProvisioningState{
+			armnetwork.ProvisioningStateCreating, armnetwork.ProvisioningStateUpdating, armnetwork.ProvisioningStateDeleting,
+		}, func(s armnetwork.ProvisioningState) bool { return strings.EqualFold(string(*state), string(s)) })
+		if !inProgress {
+			return true, nil
+		}
+		if *state != lastState {
+			logging.Logf(ctx, "%s is in state %s; waiting for the other operation to finish", name, *state)
+			lastState = *state
+		}
+		return false, nil
+	})
+	if err != nil && lastState != "" && ctx.Err() != nil {
+		return resource, fmt.Errorf("waiting for %s in state %s: %w", name, lastState, err)
+	}
+	return resource, err
+}
+
 func ensureSharedBastion(ctx context.Context, rg, location string) (string, error) {
-	existing, err := config.Azure.BastionHosts.Get(ctx, rg, SharedBastionName, nil)
+	existing, err := getSettledSharedResource(ctx, "shared bastion "+SharedBastionName, func(ctx context.Context) (armnetwork.BastionHostsClientGetResponse, *armnetwork.ProvisioningState, error) {
+		resp, err := config.Azure.BastionHosts.Get(ctx, rg, SharedBastionName, nil)
+		if err != nil || resp.Properties == nil {
+			return resp, nil, err
+		}
+		return resp, resp.Properties.ProvisioningState, nil
+	})
 	if err != nil && !isNotFoundError(err) {
 		return "", fmt.Errorf("checking shared bastion: %w", err)
 	}
@@ -422,7 +461,13 @@ const (
 // The firewall is shared across all clusters in the RG, so its rules persist beyond the lifetime
 // of any single cluster. Reconcile CSE and CVM validation destinations and the NTP network rule.
 func ensureSharedFirewall(ctx context.Context, rg, location string) (string, error) {
-	existing, err := config.Azure.AzureFirewall.Get(ctx, rg, SharedFirewallName, nil)
+	existing, err := getSettledSharedResource(ctx, "shared firewall "+SharedFirewallName, func(ctx context.Context) (armnetwork.AzureFirewallsClientGetResponse, *armnetwork.ProvisioningState, error) {
+		resp, err := config.Azure.AzureFirewall.Get(ctx, rg, SharedFirewallName, nil)
+		if err != nil || resp.Properties == nil {
+			return resp, nil, err
+		}
+		return resp, resp.Properties.ProvisioningState, nil
+	})
 	if err == nil {
 		failed := existing.Properties != nil && isFailedProvisioningState(existing.Properties.ProvisioningState)
 		// Fast path: rules already match current config.

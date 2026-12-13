@@ -367,23 +367,27 @@ func TestEnsureSharedBastionRecreatesFailedBastion(t *testing.T) {
 
 	for _, tt := range []struct {
 		name      string
-		state     string
-		dnsName   string
+		states    []string // returned by successive GETs; Succeeded includes the DNS name
 		wantCalls []string
-		wantErr   string
+		wantDNS   string
 	}{
-		{name: "reuse succeeded", state: "Succeeded", dnsName: "bastion.example", wantCalls: []string{"GET bastion"}},
+		{name: "reuse succeeded", states: []string{"Succeeded"}, wantCalls: []string{"GET bastion"}, wantDNS: "bastion.example"},
 		{
-			name: "recreate failed", state: "Failed",
-			wantCalls: []string{"GET bastion", "DELETE bastion", "PUT pip", "PUT bastion"},
+			name: "recreate failed", states: []string{"Failed"},
+			wantCalls: []string{"GET bastion", "DELETE bastion", "PUT pip", "PUT bastion"}, wantDNS: "new.bastion.example",
 		},
 		{
-			name: "in-progress bastion reports its state", state: "Updating",
-			wantCalls: []string{"GET bastion"}, wantErr: "exists in state Updating but has no DNS name",
+			name: "wait for bastion that another run is creating", states: []string{"Updating", "Updating", "Succeeded"},
+			wantCalls: []string{"GET bastion", "GET bastion", "GET bastion"}, wantDNS: "bastion.example",
+		},
+		{
+			name: "recreate bastion that failed while another run created it", states: []string{"Updating", "Failed"},
+			wantCalls: []string{"GET bastion", "GET bastion", "DELETE bastion", "PUT pip", "PUT bastion"}, wantDNS: "new.bastion.example",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls []string
+			gets := 0
 			deleted := false
 			responder := azureTestPolicy(func(req *http.Request) *http.Response {
 				resource := "bastion"
@@ -395,9 +399,11 @@ func TestEnsureSharedBastionRecreatesFailedBastion(t *testing.T) {
 				calls = append(calls, req.Method+" "+resource)
 				switch {
 				case req.Method == http.MethodGet:
-					body := fmt.Sprintf(`{"properties":{"provisioningState":%q,"enableIpConnect":true}}`, tt.state)
-					if tt.dnsName != "" {
-						body = fmt.Sprintf(`{"properties":{"provisioningState":%q,"enableIpConnect":true,"dnsName":%q}}`, tt.state, tt.dnsName)
+					state := tt.states[min(gets, len(tt.states)-1)]
+					gets++
+					body := fmt.Sprintf(`{"properties":{"provisioningState":%q,"enableIpConnect":true}}`, state)
+					if state == "Succeeded" {
+						body = fmt.Sprintf(`{"properties":{"provisioningState":%q,"enableIpConnect":true,"dnsName":"bastion.example"}}`, state)
 					}
 					return gcResponse(req, http.StatusOK, body)
 				case req.Method == http.MethodDelete:
@@ -421,18 +427,44 @@ func TestEnsureSharedBastionRecreatesFailedBastion(t *testing.T) {
 
 			dnsName, err := ensureSharedBastion(logging.WithLogger(t.Context(), t), "rg", "westus3")
 			require.Equal(t, tt.wantCalls, calls)
-			if tt.wantErr != "" {
-				require.ErrorContains(t, err, tt.wantErr)
-				return
-			}
 			require.NoError(t, err)
-			if tt.state == "Failed" {
-				require.Equal(t, "new.bastion.example", dnsName)
-			} else {
-				require.Equal(t, tt.dnsName, dnsName)
-			}
+			require.Equal(t, tt.wantDNS, dnsName)
 		})
 	}
+}
+
+func TestEnsureSharedFirewallWaitsForInProgressFirewall(t *testing.T) {
+	originalConfig, originalAzure := config.Config, config.Azure
+	t.Cleanup(func() { config.Config, config.Azure = originalConfig, originalAzure })
+	config.Config = &config.Configuration{SubscriptionID: "test", DefaultPollInterval: time.Millisecond}
+	ctx := logging.WithLogger(t.Context(), t)
+
+	fw := getFirewall(ctx, "westus3", "subnet-id", "/subscriptions/test/resourceGroups/rg/providers/Microsoft.Network/publicIPAddresses/pip")
+	gets := 0
+	responder := azureTestPolicy(func(req *http.Request) *http.Response {
+		require.Equal(t, http.MethodGet, req.Method, "an in-progress firewall must not be updated")
+		require.True(t, strings.HasSuffix(req.URL.Path, "/azureFirewalls/"+SharedFirewallName), req.URL.Path)
+		gets++
+		// Another run is still creating the firewall, so it has no private IP yet.
+		fw.Properties.ProvisioningState = to.Ptr(armnetwork.ProvisioningStateUpdating)
+		fw.Properties.IPConfigurations[0].Properties.PrivateIPAddress = nil
+		if gets == 3 {
+			fw.Properties.ProvisioningState = to.Ptr(armnetwork.ProvisioningStateSucceeded)
+			fw.Properties.IPConfigurations[0].Properties.PrivateIPAddress = to.Ptr("10.0.1.4")
+		}
+		body, err := json.Marshal(fw)
+		require.NoError(t, err)
+		return gcResponse(req, http.StatusOK, string(body))
+	})
+	opts := &arm.ClientOptions{ClientOptions: policy.ClientOptions{PerCallPolicies: []policy.Policy{responder}}}
+	client, err := armnetwork.NewAzureFirewallsClient("test", nil, opts)
+	require.NoError(t, err)
+	config.Azure = &config.AzureClient{AzureFirewall: client}
+
+	ip, err := ensureSharedFirewall(ctx, "rg", "westus3")
+	require.NoError(t, err)
+	require.Equal(t, "10.0.1.4", ip)
+	require.Equal(t, 3, gets)
 }
 
 func TestEnsureSubnetReappliesFailedSubnet(t *testing.T) {
