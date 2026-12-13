@@ -619,6 +619,21 @@ testAuditDNotPresent() {
   echo "$test:Finish"
 }
 
+# kubelet starts After=containerd.service and exits if the CRI is not ready yet.
+# Only Type=notify makes systemd wait until containerd reports ready.
+testContainerdServiceTypeNotify() {
+  local test="testContainerdServiceTypeNotify"
+  echo "$test:Start"
+  local service_type
+  service_type=$(systemctl show -p Type --value containerd.service)
+  if [ "$service_type" = "notify" ]; then
+    echo "$test: containerd.service has Type=notify, as expected"
+  else
+    err $test "containerd.service has Type=${service_type}, expected notify"
+  fi
+  echo "$test:Finish"
+}
+
 testArtifactStreamingPackagesCleanedUp() {
   local test="testArtifactStreamingPackagesCleanedUp"
   echo "$test:Start"
@@ -3096,6 +3111,10 @@ testImagesCompleted
 testPodSandboxImagePinned
 testChrony $OS_SKU
 testAuditDNotPresent
+# Flatcar and ACL get containerd.service from their sysext, not from AgentBaker.
+if [ "$OS_SKU" != "Flatcar" ] && [ "$OS_SKU" != "AzureContainerLinux" ]; then
+  testContainerdServiceTypeNotify
+fi
 testFips $OS_VERSION $ENABLE_FIPS
 testLSMBPF $OS_SKU $OS_VERSION
 testCloudInit $OS_SKU

@@ -219,41 +219,21 @@ func validateKubeletDiskAfterReboot(ctx context.Context, s *Scenario, temporary 
 	return nil
 }
 
-// Kubelet can start before the containerd CRI is ready after a reboot, exit within
-// a second and stay "activating" for RestartSec=2. Require the same kubelet
-// process to stay active across consecutive checks so that a short-lived kubelet
-// process does not pass the wait.
-const waitForKubeletAfterRebootScript = `set -eux
+func waitForKubeletAfterReboot(ctx context.Context, s *Scenario) error {
+	_, err := execScriptOnVMForScenarioValidateExitCode(
+		ctx,
+		s,
+		`set -eux
 attempt=0
-stable=0
-last_pid=""
 while [ "${attempt}" -lt 60 ]; do
     if systemctl is-active --quiet kubelet; then
-        pid="$(systemctl show -p MainPID --value kubelet)"
-        if [ "${pid}" = "${last_pid}" ]; then
-            stable=$((stable + 1))
-        else
-            stable=1
-            last_pid="${pid}"
-        fi
-        if [ "${stable}" -ge 5 ]; then
-            exit 0
-        fi
-    else
-        stable=0
-        last_pid=""
+        exit 0
     fi
     attempt=$((attempt + 1))
     sleep 2
 done
 systemctl --no-pager -n 20 status kubelet || true
-exit 1`
-
-func waitForKubeletAfterReboot(ctx context.Context, s *Scenario) error {
-	_, err := execScriptOnVMForScenarioValidateExitCode(
-		ctx,
-		s,
-		waitForKubeletAfterRebootScript,
+exit 1`,
 		0,
 		"kubelet did not become active within 2 minutes after reboot",
 	)
