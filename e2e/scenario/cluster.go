@@ -654,16 +654,15 @@ func createNewAKSClusterWithRetry(ctx context.Context, cluster *armcontainerserv
 
 		if isRetryableClusterError(err) {
 			lastErr = err
-			if isClusterCreateOperationInProgressError(err) {
-				logging.Logf(ctx, "cluster %s has an in-progress create operation; waiting for it to finish", *cluster.Name)
+			if isClusterOperationInProgressError(err) {
+				logging.Logf(ctx, "cluster %s has an in-progress operation; waiting for it to finish", *cluster.Name)
 				createdCluster, waitErr := waitUntilClusterReady(ctx, *cluster.Name, *cluster.Location)
 				if waitErr != nil {
-					return nil, fmt.Errorf("waiting for in-progress cluster creation: %w", waitErr)
+					return nil, fmt.Errorf("waiting for in-progress cluster operation: %w", waitErr)
 				}
 				if createdCluster != nil {
 					return createdCluster, nil
 				}
-				continue
 			}
 			if isResourceGroupBeingDeletedError(err) {
 				nodeResourceGroup := expectedNodeResourceGroupName(*cluster.Location, *cluster.Name)
@@ -724,12 +723,14 @@ func isResourceGroupBeingDeletedError(err error) bool {
 	return false
 }
 
-func isClusterCreateOperationInProgressError(err error) bool {
+// Runners on other branches PUT the same shared cluster concurrently. AKS rejects
+// a PUT during their create or update; match the subcode, not the message text.
+func isClusterOperationInProgressError(err error) bool {
 	var respErr *azcore.ResponseError
 	return errors.As(err, &respErr) &&
 		respErr.StatusCode == http.StatusConflict &&
 		respErr.ErrorCode == "OperationNotAllowed" &&
-		strings.Contains(err.Error(), "in progress create managed cluster operation")
+		strings.Contains(err.Error(), `"AnotherOperationInProgress"`)
 }
 
 func ensureMaintenanceConfiguration(ctx context.Context, cluster *armcontainerservice.ManagedCluster) error {
