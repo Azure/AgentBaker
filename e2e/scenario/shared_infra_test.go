@@ -1,6 +1,7 @@
 package scenario
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -378,8 +379,8 @@ func TestEnsureSharedBastionRecreatesFailedBastion(t *testing.T) {
 			wantCalls: []string{"GET bastion", "DELETE bastion", "PUT pip", "PUT bastion"},
 		},
 		{
-			name: "in-progress bastion reports its state", state: "Updating",
-			wantCalls: []string{"GET bastion"}, wantErr: "exists in state Updating but has no DNS name",
+			name: "in-progress bastion is busy even with a DNS name", state: "Updating", dnsName: "bastion.example",
+			wantCalls: []string{"GET bastion"}, wantErr: "is in state Updating: another operation is in progress",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -431,6 +432,103 @@ func TestEnsureSharedBastionRecreatesFailedBastion(t *testing.T) {
 			} else {
 				require.Equal(t, tt.dnsName, dnsName)
 			}
+		})
+	}
+}
+
+func TestEnsureSharedServiceWaitsForConcurrentCreate(t *testing.T) {
+	originalConfig, originalAzure, originalInterval := config.Config, config.Azure, sharedResourceBusyRetryInterval
+	t.Cleanup(func() {
+		config.Config, config.Azure, sharedResourceBusyRetryInterval = originalConfig, originalAzure, originalInterval
+	})
+	config.Config = &config.Configuration{SubscriptionID: "test", DefaultPollInterval: time.Millisecond}
+	sharedResourceBusyRetryInterval = time.Millisecond
+	ctx := logging.WithLogger(t.Context(), t)
+
+	firewallBody := func(state string) string {
+		fw := getFirewall(ctx, "westus3", "subnet-id", "/subscriptions/test/resourceGroups/rg/providers/Microsoft.Network/publicIPAddresses/pip")
+		fw.Properties.ProvisioningState = to.Ptr(armnetwork.ProvisioningState(state))
+		fw.Properties.IPConfigurations[0].Properties.PrivateIPAddress = to.Ptr("10.0.1.4")
+		body, err := json.Marshal(fw)
+		require.NoError(t, err)
+		return string(body)
+	}
+	const (
+		notFound = `{"error":{"code":"NotFound","message":"not found"}}`
+		conflict = `{"error":{"code":"AnotherOperationInProgress","message":"conflict"}}`
+		pip      = `{"id":"/subscriptions/test/resourceGroups/rg/providers/Microsoft.Network/publicIPAddresses/pip","properties":{"provisioningState":"Succeeded"}}`
+	)
+	type response struct {
+		call   string
+		status int
+		body   string
+	}
+
+	// Another pipeline sends its PUT first, so this run's PUT gets a 409. The next GET sees the
+	// other run's resource in progress, which must not be used even if its endpoint is set.
+	for _, tt := range []struct {
+		name      string
+		responses []response
+		ensure    func(context.Context) (string, error)
+		want      string
+	}{
+		{
+			name: "bastion",
+			responses: []response{
+				{"GET bastion", http.StatusNotFound, notFound},
+				{"PUT pip", http.StatusOK, pip},
+				{"PUT bastion", http.StatusConflict, conflict},
+				{"GET bastion", http.StatusOK, `{"properties":{"provisioningState":"Updating","enableIpConnect":true,"dnsName":"bastion.example"}}`},
+				{"GET bastion", http.StatusOK, `{"properties":{"provisioningState":"Succeeded","enableIpConnect":true,"dnsName":"bastion.example"}}`},
+			},
+			ensure: func(ctx context.Context) (string, error) { return ensureSharedBastion(ctx, "rg", "westus3") },
+			want:   "bastion.example",
+		},
+		{
+			name: "firewall",
+			responses: []response{
+				{"GET firewall", http.StatusNotFound, notFound},
+				{"PUT pip", http.StatusOK, pip},
+				{"PUT firewall", http.StatusConflict, conflict},
+				{"GET firewall", http.StatusOK, firewallBody("Updating")},
+				{"GET firewall", http.StatusOK, firewallBody("Succeeded")},
+			},
+			ensure: func(ctx context.Context) (string, error) { return ensureSharedFirewall(ctx, "rg", "westus3") },
+			want:   "10.0.1.4",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls int
+			responder := azureTestPolicy(func(req *http.Request) *http.Response {
+				resource := ""
+				switch {
+				case strings.Contains(req.URL.Path, "/publicIPAddresses/"):
+					resource = "pip"
+				case strings.HasSuffix(req.URL.Path, "/bastionHosts/"+SharedBastionName):
+					resource = "bastion"
+				case strings.HasSuffix(req.URL.Path, "/azureFirewalls/"+SharedFirewallName):
+					resource = "firewall"
+				}
+				require.Less(t, calls, len(tt.responses), "unexpected request: %s %s", req.Method, req.URL.Path)
+				resp := tt.responses[calls]
+				calls++
+				require.Equal(t, resp.call, req.Method+" "+resource)
+				return gcResponse(req, resp.status, resp.body)
+			})
+			opts := &arm.ClientOptions{ClientOptions: policy.ClientOptions{PerCallPolicies: []policy.Policy{responder}}}
+			network, err := armnetwork.NewClientFactory("test", nil, opts)
+			require.NoError(t, err)
+			config.Azure = &config.AzureClient{
+				BastionHosts: network.NewBastionHostsClient(), AzureFirewall: network.NewAzureFirewallsClient(),
+				PublicIPAddresses: network.NewPublicIPAddressesClient(),
+			}
+
+			ctx := logging.WithLogger(t.Context(), t)
+			got, err := retryWhileSharedResourceBusy(ctx, tt.name, func() (string, error) { return tt.ensure(ctx) })
+
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+			require.Equal(t, len(tt.responses), calls)
 		})
 	}
 }

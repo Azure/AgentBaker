@@ -72,7 +72,9 @@ func ensureSharedInfra(ctx context.Context, location string) (*SharedInfra, erro
 	if err := runConcurrent(ctx,
 		func(ctx context.Context) error {
 			var err error
-			bastionDNS, err = ensureSharedBastion(ctx, rg, location)
+			bastionDNS, err = retryWhileSharedResourceBusy(ctx, SharedBastionName, func() (string, error) {
+				return ensureSharedBastion(ctx, rg, location)
+			})
 			if err != nil {
 				return fmt.Errorf("ensuring shared bastion: %w", err)
 			}
@@ -80,7 +82,9 @@ func ensureSharedInfra(ctx context.Context, location string) (*SharedInfra, erro
 		},
 		func(ctx context.Context) error {
 			var err error
-			firewallIP, err = ensureSharedFirewall(ctx, rg, location)
+			firewallIP, err = retryWhileSharedResourceBusy(ctx, SharedFirewallName, func() (string, error) {
+				return ensureSharedFirewall(ctx, rg, location)
+			})
 			if err != nil {
 				return fmt.Errorf("ensuring shared firewall: %w", err)
 			}
@@ -278,6 +282,49 @@ func isFailedProvisioningState[T ~string](state *T) bool {
 	return state != nil && strings.EqualFold(string(*state), "Failed")
 }
 
+func isInProgressProvisioningState[T ~string](state *T) bool {
+	if state == nil {
+		return false
+	}
+	switch strings.ToLower(string(*state)) {
+	case "succeeded", "failed", "canceled":
+		return false
+	}
+	return true
+}
+
+var (
+	errSharedResourceBusy = errors.New("another operation is in progress")
+	// Bastion creation takes about 10 minutes and firewall creation about 6 minutes.
+	sharedResourceBusyTimeout       = 20 * time.Minute
+	sharedResourceBusyRetryInterval = 30 * time.Second
+)
+
+// retryWhileSharedResourceBusy waits for another E2E run that creates or updates the same shared
+// resource. Runs from all branches start at the same time after the shared resource group is deleted,
+// and ARM rejects the second concurrent PUT with 409 AnotherOperationInProgress.
+func retryWhileSharedResourceBusy(ctx context.Context, name string, fn func() (string, error)) (string, error) {
+	deadline := time.Now().Add(sharedResourceBusyTimeout)
+	for {
+		result, err := fn()
+		if err == nil || !isSharedResourceBusyError(err) || time.Now().After(deadline) {
+			return result, err
+		}
+		logging.Logf(ctx, "%s is busy with another operation, retrying in %s: %v", name, sharedResourceBusyRetryInterval, err)
+		select {
+		case <-time.After(sharedResourceBusyRetryInterval):
+		case <-ctx.Done():
+			return "", fmt.Errorf("waiting for %s: %w (last error: %w)", name, ctx.Err(), err)
+		}
+	}
+}
+
+func isSharedResourceBusyError(err error) bool {
+	var azErr *azcore.ResponseError
+	return errors.Is(err, errSharedResourceBusy) ||
+		errors.As(err, &azErr) && azErr.StatusCode == http.StatusConflict && azErr.ErrorCode == "AnotherOperationInProgress"
+}
+
 func provisioningStateString[T ~string](state *T) string {
 	if state == nil {
 		return "<nil>"
@@ -324,6 +371,8 @@ func ensureSharedBastion(ctx context.Context, rg, location string) (string, erro
 			props = &armnetwork.BastionHostPropertiesFormat{}
 		}
 		switch {
+		case isInProgressProvisioningState(props.ProvisioningState):
+			return "", fmt.Errorf("shared bastion %s is in state %s: %w", SharedBastionName, provisioningStateString(props.ProvisioningState), errSharedResourceBusy)
 		case isFailedProvisioningState(props.ProvisioningState):
 			// A failed Bastion does not recover in place; delete it and use the create path.
 			logging.Logf(ctx, "##vso[task.logissue type=warning;]shared bastion %s is in Failed state; deleting and recreating it", SharedBastionName)
@@ -424,6 +473,10 @@ const (
 func ensureSharedFirewall(ctx context.Context, rg, location string) (string, error) {
 	existing, err := config.Azure.AzureFirewall.Get(ctx, rg, SharedFirewallName, nil)
 	if err == nil {
+		// A firewall that another run creates is not ready for traffic and rejects a second PUT.
+		if existing.Properties != nil && isInProgressProvisioningState(existing.Properties.ProvisioningState) {
+			return "", fmt.Errorf("shared firewall %s is in state %s: %w", SharedFirewallName, provisioningStateString(existing.Properties.ProvisioningState), errSharedResourceBusy)
+		}
 		failed := existing.Properties != nil && isFailedProvisioningState(existing.Properties.ProvisioningState)
 		// Fast path: rules already match current config.
 		if !failed && firewallAppRulesUpToDate(existing.AzureFirewall) && firewallNetworkRulesUpToDate(existing.AzureFirewall) {

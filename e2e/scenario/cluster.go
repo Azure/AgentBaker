@@ -710,6 +710,10 @@ func isRetryableClusterError(err error) bool {
 	if respErr.StatusCode == 409 {
 		return true
 	}
+	// The create operation fails when another cluster create writes its subnet in the shared VNet.
+	if respErr.ErrorCode == "VirtualNetworkNotInSucceededState" {
+		return true
+	}
 	return respErr.ErrorCode == "NotFound" && strings.Contains(err.Error(), "Reconcile managed identity credential failed")
 }
 
