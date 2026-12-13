@@ -363,3 +363,34 @@ Describe 'testCronPermissions invocation'
     The output should not include "testCronPermissions: Skipping cron file check"
   End
 End
+
+Describe 'containerd.service readiness notification'
+  BeforeAll "eval \"\$(sed -n '/^testContainerdServiceTypeNotify()/,/^}/p' vhdbuilder/packer/test/linux-vhd-content-test.sh)\""
+  err() { echo "$1:Error: $2" >&2; }
+  systemctl() {
+    case "$*" in
+      'show -p Type --value containerd.service') echo "$SERVICE_TYPE" ;;
+      'show -p ActiveState --value containerd.service') echo "$ACTIVE_STATE" ;;
+      *) return 1 ;;
+    esac
+  }
+  Parameters
+    AzureLinux notify active 0 ''
+    AzureLinuxOSGuard notify active 0 ''
+    Ubuntu notify active 0 ''
+    AzureLinux simple active 1 'has Type=simple, expected notify'
+    AzureLinux notify activating 1 'is activating, expected active after READY=1'
+    AzureLinux notify failed 1 'is failed, expected active after READY=1'
+    AzureContainerLinux simple inactive 0 ''
+    Flatcar simple inactive 0 ''
+  End
+  It "checks $1 with Type=$2 and ActiveState=$3"
+    OS_SKU="$1" SERVICE_TYPE="$2" ACTIVE_STATE="$3"
+    When call testContainerdServiceTypeNotify
+    The status should equal "$4"
+    The output should include 'testContainerdServiceTypeNotify:Start'
+    if [ -n "$5" ]; then
+      The stderr should include "testContainerdServiceTypeNotify:Error: containerd.service $5"
+    fi
+  End
+End

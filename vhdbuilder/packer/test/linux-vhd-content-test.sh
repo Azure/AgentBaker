@@ -620,18 +620,30 @@ testAuditDNotPresent() {
 }
 
 # kubelet starts After=containerd.service and exits if the CRI is not ready yet.
-# Only Type=notify makes systemd wait until containerd reports ready.
+# Only Type=notify makes systemd wait until containerd reports ready. The restart
+# at the top of this script blocks until READY=1, so "active" proves that this
+# image's containerd sends it.
 testContainerdServiceTypeNotify() {
   local test="testContainerdServiceTypeNotify"
   echo "$test:Start"
-  local service_type
+  # Flatcar and ACL get containerd.service from their sysext, not from AgentBaker.
+  if [ "$OS_SKU" = "Flatcar" ] || [ "$OS_SKU" = "AzureContainerLinux" ]; then
+    echo "$test: Skipping, containerd.service comes from the sysext"
+    return 0
+  fi
+  local service_type active_state
   service_type=$(systemctl show -p Type --value containerd.service)
-  if [ "$service_type" = "notify" ]; then
-    echo "$test: containerd.service has Type=notify, as expected"
-  else
-    err $test "containerd.service has Type=${service_type}, expected notify"
+  if [ "$service_type" != "notify" ]; then
+    err "$test" "containerd.service has Type=${service_type}, expected notify"
+    return 1
+  fi
+  active_state=$(systemctl show -p ActiveState --value containerd.service)
+  if [ "$active_state" != "active" ]; then
+    err "$test" "containerd.service is ${active_state}, expected active after READY=1"
+    return 1
   fi
   echo "$test:Finish"
+  return 0
 }
 
 testArtifactStreamingPackagesCleanedUp() {
@@ -3111,10 +3123,7 @@ testImagesCompleted
 testPodSandboxImagePinned
 testChrony $OS_SKU
 testAuditDNotPresent
-# Flatcar and ACL get containerd.service from their sysext, not from AgentBaker.
-if [ "$OS_SKU" != "Flatcar" ] && [ "$OS_SKU" != "AzureContainerLinux" ]; then
-  testContainerdServiceTypeNotify
-fi
+testContainerdServiceTypeNotify
 testFips $OS_VERSION $ENABLE_FIPS
 testLSMBPF $OS_SKU $OS_VERSION
 testCloudInit $OS_SKU
