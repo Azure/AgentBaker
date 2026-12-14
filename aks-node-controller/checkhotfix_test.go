@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/Azure/agentbaker/aks-node-controller/common"
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -604,7 +605,7 @@ func TestGetIMDSJSON(t *testing.T) {
 		var compute struct {
 			ResourceID string `json:"resourceId"`
 		}
-		require.NoError(t, getIMDSJSON(context.Background(), server.URL, &compute))
+		require.NoError(t, common.GetIMDSJSON(context.Background(), server.URL, 1<<20, &compute))
 		assert.Equal(t, "true", gotHeader)
 		assert.Equal(t, "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm", compute.ResourceID)
 	})
@@ -616,7 +617,7 @@ func TestGetIMDSJSON(t *testing.T) {
 		defer server.Close()
 
 		var out map[string]any
-		err := getIMDSJSON(context.Background(), server.URL, &out)
+		err := common.GetIMDSJSON(context.Background(), server.URL, 1<<20, &out)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "500")
 	})
@@ -628,7 +629,7 @@ func TestGetIMDSJSON(t *testing.T) {
 		defer server.Close()
 
 		var out map[string]any
-		require.Error(t, getIMDSJSON(context.Background(), server.URL, &out))
+		require.Error(t, common.GetIMDSJSON(context.Background(), server.URL, 1<<20, &out))
 	})
 }
 

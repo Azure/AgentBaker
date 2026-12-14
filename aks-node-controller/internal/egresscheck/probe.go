@@ -404,20 +404,29 @@ func classifyProbeError(err error) string {
 		return "connection_closed"
 	}
 
+	var (
+		isURLErr bool
+		msg      string
+	)
 	if urlErr, ok := errors.AsType[*url.Error](err); ok {
-		if inner := urlErr.Err; inner != nil {
-			msg := strings.ToLower(inner.Error())
-			switch {
-			case strings.Contains(msg, "proxyconnect"):
-				return "proxy_connect_error"
-			case strings.Contains(msg, "tls:") || strings.Contains(msg, "x509:"):
-				return "tls_error"
-			case strings.Contains(msg, "eof"):
-				return "connection_closed"
-			}
+		isURLErr = true
+		if urlErr.Err != nil {
+			msg = strings.ToLower(urlErr.Err.Error())
 		}
-		return "connect_error"
+	} else {
+		msg = strings.ToLower(err.Error())
 	}
 
-	return "probe_error"
+	switch {
+	case strings.Contains(msg, "proxyconnect"):
+		return "proxy_connect_error"
+	case strings.Contains(msg, "tls:") || strings.Contains(msg, "x509:"):
+		return "tls_error"
+	case strings.Contains(msg, "eof"):
+		return "connection_closed"
+	case isURLErr:
+		return "connect_error"
+	default:
+		return "probe_error"
+	}
 }

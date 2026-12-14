@@ -912,6 +912,30 @@ func TestClassifyProbeErrorTLSAlert(t *testing.T) {
 	assert.Equal(t, "tls_error", classifyProbeError(tls.AlertError(40)))
 }
 
+func TestProbeTCPTLSHandshakeAlertClassifiedAsTLSError(t *testing.T) {
+	// Server rejects ClientHello during TCP TLS handshake (sending a real TLS alert
+	// wrapped by Transport.RoundTrip as a raw *net.OpError{Op: "remote error", Err: tls.alert},
+	// not *url.Error or QUIC tls.AlertError).
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	srv.TLS = &tls.Config{MaxVersion: tls.VersionTLS11}
+	srv.StartTLS()
+	defer srv.Close()
+
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+
+	p := &prober{rootCAs: pool, probeTimeout: 2 * time.Second}
+	res := p.run(t.Context(), endpointPlan{
+		azEnvironment: "AZUREPUBLICCLOUD",
+		urls:          []string{srv.URL},
+	})
+
+	assert.Equal(t, []string{srv.URL}, res.checked)
+	require.Equal(t, []string{srv.URL + ": tls_error"}, res.blocked)
+}
+
 func mustParseURL(t *testing.T, raw string) *url.URL {
 	t.Helper()
 	u, err := url.Parse(raw)

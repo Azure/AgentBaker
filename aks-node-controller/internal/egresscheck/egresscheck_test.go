@@ -168,7 +168,6 @@ func TestBuildEndpointPlan(t *testing.T) {
 		assert.True(t, plan.probeMCRData)
 		assert.Equal(t, []string{
 			"https://mcr.azure.cn",
-			"https://mcr.azk8s.cn",
 			"https://login.chinacloudapi.cn",
 			"https://management.chinacloudapi.cn",
 			"https://packages.microsoft.com",

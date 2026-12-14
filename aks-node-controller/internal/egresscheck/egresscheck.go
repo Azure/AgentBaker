@@ -7,9 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -19,18 +17,12 @@ import (
 )
 
 const (
-	defaultIMDSComputeURL = "http://169.254.169.254/metadata/instance/compute?api-version=2025-04-07&format=json"
-
 	// mcrCDNAliasHost is the public MCR CDN alias probed with mcr.microsoft.com Host and SNI.
 	mcrCDNAliasHost = "mcr-0001.mcr-msedge.net"
 	mcrCDNAliasURL  = "https://" + mcrCDNAliasHost
 	mcrPublicHost   = "mcr.microsoft.com"
 
-	imdsDialTimeout           = 1 * time.Second
-	imdsTLSHandshakeTimeout   = 1 * time.Second
-	imdsResponseHeaderTimeout = 1 * time.Second
-	imdsFetchTimeout          = 2 * time.Second
-	imdsMaxBodyBytes          = 64 * 1024
+	imdsMaxBodyBytes = 64 * 1024
 )
 
 // Config carries the pre-cleanup provisioning inputs needed by egress-check.
@@ -72,7 +64,6 @@ type cloudEndpointSpec struct {
 	canonicalEnv string
 	defaultMCR   string
 	includeCDN   bool
-	extraMCR     []string
 	loginURL     string
 	mgmtURL      string
 	tailURLs     []string
@@ -102,7 +93,6 @@ var (
 	}
 	chinaCloudSpec = cloudEndpointSpec{
 		defaultMCR: "mcr.azure.cn",
-		extraMCR:   []string{"https://mcr.azk8s.cn"},
 		loginURL:   "https://login.chinacloudapi.cn",
 		mgmtURL:    "https://management.chinacloudapi.cn",
 		tailURLs: []string{
@@ -266,43 +256,13 @@ func resolveAzEnvironment(ctx context.Context, cfg Config, imdsURL string) strin
 
 func fetchIMDSAzEnvironment(ctx context.Context, imdsURL string) (string, error) {
 	if imdsURL == "" {
-		imdsURL = defaultIMDSComputeURL
+		imdsURL = common.IMDSInstanceComputeURL
 	}
-	transport := common.NewBaseTransport(common.HTTPTransportOptions{
-		DialTimeout:           imdsDialTimeout,
-		TLSHandshakeTimeout:   imdsTLSHandshakeTimeout,
-		ResponseHeaderTimeout: imdsResponseHeaderTimeout,
-	})
-	defer transport.CloseIdleConnections()
-
-	reqCtx, cancel := context.WithTimeout(ctx, imdsFetchTimeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, imdsURL, nil)
-	if err != nil {
-		return "", fmt.Errorf("build IMDS request: %w", err)
-	}
-	req.Header.Set("Metadata", "true")
-
-	resp, err := transport.RoundTrip(req)
-	if err != nil {
-		return "", fmt.Errorf("fetch IMDS compute metadata: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("IMDS returned HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, imdsMaxBodyBytes))
-	if err != nil {
-		return "", fmt.Errorf("read IMDS response: %w", err)
-	}
-
 	var doc struct {
 		AzEnvironment string `json:"azEnvironment"`
 	}
-	if err = json.Unmarshal(body, &doc); err != nil {
-		return "", fmt.Errorf("decode IMDS response: %w", err)
+	if err := common.GetIMDSJSON(ctx, imdsURL, imdsMaxBodyBytes, &doc); err != nil {
+		return "", fmt.Errorf("fetch IMDS compute metadata: %w", err)
 	}
 	return strings.TrimSpace(doc.AzEnvironment), nil
 }
@@ -357,7 +317,6 @@ func buildEndpointPlan(azEnvironment, mcrRepositoryBase string) endpointPlan {
 		plan.urls = append(plan.urls, mcrCDNAliasURL)
 	}
 	plan.urls = append(plan.urls, "https://"+mcrBase)
-	plan.urls = append(plan.urls, spec.extraMCR...)
 	plan.urls = append(plan.urls, spec.loginURL, spec.mgmtURL)
 	plan.urls = append(plan.urls, spec.tailURLs...)
 	return plan
