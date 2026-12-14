@@ -929,8 +929,12 @@ testUbuntuArm64DualKernel() {
     return
   fi
 
-  if ! dpkg-query -W -f='${Package}\n' 2>/dev/null | grep -q 'linux-image.*azure-64k'; then
-    err "$test" "7.0 -azure-64k NVIDIA GPU kernel image is not installed"
+  # Require an actually-installed (status "ii"), versioned image package -- not a removed-but-config
+  # entry and not the unversioned linux-image-azure-64k metapackage, either of which could otherwise
+  # pass without a bootable GPU kernel on disk.
+  if ! dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 2>/dev/null \
+      | awk '$1=="ii" && $2 ~ /^linux-image-(unsigned-)?[0-9].*-azure-64k$/ {found=1} END{exit !found}'; then
+    err "$test" "no installed, versioned -azure-64k NVIDIA GPU kernel image found"
   fi
   if [ ! -x /etc/grub.d/10_azure_nvidia ]; then
     err "$test" "/etc/grub.d/10_azure_nvidia NVIDIA GRUB selector is missing or not executable"
