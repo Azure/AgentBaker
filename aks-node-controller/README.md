@@ -122,7 +122,9 @@ the Go path is hotfixable for that initial run: both run from the VHD before hot
 acquisition, and the marker is not version-aware. Fixes to early initialization
 require rebuilding the VHD and provisioning from the rebuilt image; a hotfix does
 not rerun initialization after a successful early initialization. Rerunning it
-with the hotfixed ANC after acquisition is left to a follow-up change.
+with the hotfixed ANC after acquisition is left to a follow-up change. The
+scheduled certificate refresh runs the same VHD script or binary, so fixes to it
+also need a rebuilt VHD and new or reimaged nodes.
 
 ### Validating and normalizing AKSNodeConfig
 
