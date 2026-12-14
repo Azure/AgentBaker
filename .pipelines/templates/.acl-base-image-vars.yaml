@@ -27,7 +27,18 @@
 # IMG_CUSTOMIZER_CONTAINER defaults to the pin every ACL job currently uses,
 # but is exposed as a parameter so a caller can override it (e.g. to test a
 # newer image-customizer version) without editing this file.
+#
+# MAJOR_VERSION=4.0 explicitly opts a future ACL build into the proposed
+# regular-Gen2 source contract. It does not create 4.0 jobs or change 3.0 pins.
+# SIG_SOURCE_IMAGE_VERSION_OVERRIDE must pin Control Tower's release version
+# in a PR for both architectures; empty/latest never discovers a replacement.
 parameters:
+  - name: MAJOR_VERSION
+    type: string
+    default: '3.0'
+    values:
+      - '3.0'
+      - '4.0'
   - name: ACL_BASE_IMAGE_SOURCE
     type: string
     default: acg
@@ -55,7 +66,29 @@ steps:
   - bash: echo '##vso[task.setvariable variable=IMG_CUSTOMIZER_CONTAINER]${{ parameters.IMG_CUSTOMIZER_CONTAINER }}'
     displayName: Set ACL image-customizer container
 
-  - ${{ if eq(parameters.ACL_BASE_IMAGE_SOURCE, 'acg') }}:
+  - ${{ if eq(parameters.MAJOR_VERSION, '4.0') }}:
+      - ${{ if ne(parameters.ACL_BASE_IMAGE_SOURCE, 'acg') }}:
+          - bash: |
+              echo '##vso[task.logissue type=error]ACL 4.0 preview supports the production acg source only.'
+              exit 1
+            displayName: Reject unsupported ACL 4.0 source
+      # This template runs before the job checks out the repo, so it only
+      # records the request; .builder-release-template.yaml resolves it.
+      - ${{ else }}:
+          - bash: |
+              set -euo pipefail
+              if [[ ! "${VERSION_OVERRIDE}" =~ ^4\.0\.[0-9]{10}$ ]]; then
+                echo '##vso[task.logissue type=error]ACL 4.0 requires SIG_SOURCE_IMAGE_VERSION_OVERRIDE pinned in a PR as 4.0.YYYYMMDDNN.'
+                exit 1
+              fi
+              echo "##vso[task.setvariable variable=ACL40_VERSION]${VERSION_OVERRIDE}"
+              echo '##vso[task.setvariable variable=ACL40_ARCHITECTURE]${{ parameters.VARIANT }}'
+              echo '##vso[task.setvariable variable=ACL40_RESOLVE]true'
+            env:
+              VERSION_OVERRIDE: ${{ parameters.SIG_SOURCE_IMAGE_VERSION_OVERRIDE }}
+            displayName: Request proposed ACL 4.0 base image
+
+  - ${{ if and(eq(parameters.MAJOR_VERSION, '3.0'), eq(parameters.ACL_BASE_IMAGE_SOURCE, 'acg')) }}:
       - ${{ if eq(parameters.VARIANT, 'amd64') }}:
           - bash: |
               echo '##vso[task.setvariable variable=SIG_SOURCE_GALLERY_UNIQUE_NAME]ae6ab47f-1fc9-4b67-8f82-4636119119c9-ACL'
@@ -84,7 +117,7 @@ steps:
               VERSION_OVERRIDE: ${{ parameters.SIG_SOURCE_IMAGE_VERSION_OVERRIDE }}
             displayName: Set SIG_SOURCE_IMAGE_VERSION (acg, override)
 
-  - ${{ if eq(parameters.ACL_BASE_IMAGE_SOURCE, 'acldevel') }}:
+  - ${{ if and(eq(parameters.MAJOR_VERSION, '3.0'), eq(parameters.ACL_BASE_IMAGE_SOURCE, 'acldevel')) }}:
       - ${{ if eq(parameters.VARIANT, 'amd64') }}:
           - bash: |
               echo '##vso[task.setvariable variable=SIG_SOURCE_GALLERY_UNIQUE_NAME]035db282-f1c8-4ce7-b78f-2a7265d5398c-ACLDEVEL'
@@ -113,7 +146,7 @@ steps:
               VERSION_OVERRIDE: ${{ parameters.SIG_SOURCE_IMAGE_VERSION_OVERRIDE }}
             displayName: Set SIG_SOURCE_IMAGE_VERSION (acldevel, override)
 
-  - ${{ if eq(parameters.ACL_BASE_IMAGE_SOURCE, 'aclstaging') }}:
+  - ${{ if and(eq(parameters.MAJOR_VERSION, '3.0'), eq(parameters.ACL_BASE_IMAGE_SOURCE, 'aclstaging')) }}:
       - ${{ if eq(parameters.VARIANT, 'amd64') }}:
           - bash: |
               echo '##vso[task.setvariable variable=SIG_SOURCE_GALLERY_UNIQUE_NAME]ae6ab47f-1fc9-4b67-8f82-4636119119c9-ACLSTAGING'

@@ -42,6 +42,51 @@ script, and build the target-architecture binaries. The following VHD step runs
 in the same job and reuses those files. For local builds, run `build-tools` before
 `run-packer` or `run-imagecustomizer`.
 
+# Opt-in ACL 4.0 sources
+
+The shared ACL source template defaults to `MAJOR_VERSION: '3.0'`; all existing
+jobs keep their current definitions and pins. A future regular Gen2 ACL build
+can explicitly include `.pipelines/templates/.acl-base-image-vars.yaml` with
+`MAJOR_VERSION: '4.0'`, `ACL_BASE_IMAGE_SOURCE: acg`, and `VARIANT: amd64` or
+`arm64`. This is source selection only, not AKS's 4.0 provisioning, SKU, job
+matrix or E2E onboarding. FIPS, CVM and other variant mappings come later.
+The images must be signed before this signed-source build path is used.
+
+Control Tower hands off to ACL's pipeline, which writes to the gallery. Control
+Tower's dedicated worker uses a separate app per deployment, federated only to that
+deployment's service account. Building delivers the ACL 4.0 image name.
+These and the production definitions below are decisions; deployment and consumer
+access still require verification.
+
+| Input | Value | Source and verification |
+|---|---|---|
+| Gallery | `ae6ab47f-1fc9-4b67-8f82-4636119119c9-ACL` | Current ACL source template; ACL infrastructure owners verify deployment and access. |
+| Definitions | `acl-4.0-amd64`, `acl-4.0-arm64` | Decided production names, following `acl-3.0-{amd64,arm64}`; not evidence the definitions or images exist yet. |
+| Regions | `westus2 centralus eastus westus westus3 westeurope` | ACL 3.0 production replica set; AKS owners confirm final pool regions. |
+| Policy | Explicit `4.0.YYYYMMDDNN` version pinned in a PR for both architectures | Pass the same `SIG_SOURCE_IMAGE_VERSION_OVERRIDE` to both jobs, as for 3.0; no automatic discovery or new rollback behavior. |
+| Consumer access | Existing `VHD_ARM_SERVICE_CONNECTION`, `SUBSCRIPTION_ID` or active Azure account, and `acl` sharing | Existing shared builder/settings code. Concrete consumer IDs are not checked in; AKS owners confirm each environment and ACL infrastructure owners confirm sharing. |
+
+Both definitions use Control Tower's release version `4.0.YYYYMMDDNN` unchanged.
+Pin the same version in a PR for both architecture jobs. Each existing source-template
+call passes the approved release explicitly, for example:
+
+```yaml
+MAJOR_VERSION: '4.0'
+SIG_SOURCE_IMAGE_VERSION_OVERRIDE: '4.0.2026120801'
+```
+
+Empty, `latest`, malformed or missing pins fail without discovering a replacement.
+Each build reads that exact version on both definitions in its final region;
+missing/mismatched responses and API failures stop the build without fallback.
+No listing or visibility-based selection occurs.
+The source template records the pin before checkout; `.builder-release-template.yaml`
+resolves it afterward. The same pin and definition are revalidated immediately
+before Packer starts, and publishing metadata records the definition/version.
+Final regions follow the settings script, including production's `eastus`
+override. Pools/VNets, replication and cross-tenant access still require approved
+live validation. ACL 3.0 defaults/pins are unchanged. No new 4.0 rollback is
+implemented; later rollback follows whatever the 3.0 rollback work settles.
+
 # Ubuntu BCC build
 
 Ubuntu BCC remains pinned to v0.29.0, fetched with a shallow tag clone, and built

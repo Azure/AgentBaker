@@ -28,6 +28,16 @@ steps:
       overrideBranch: ${{ parameters.overrideBranch }}
       useOverrides: ${{ parameters.useOverrides }}
 
+  # Set only by .acl-base-image-vars.yaml with MAJOR_VERSION 4.0; it needs the checkout above.
+  - task: AzureCLI@2
+    displayName: Resolve proposed ACL 4.0 base image
+    condition: and(succeeded(), eq(variables['ACL40_RESOLVE'], 'true'))
+    inputs:
+      azureSubscription: $(VHD_ARM_SERVICE_CONNECTION)
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: python3 .pipelines/scripts/resolve-acl40-source.py resolve
+
   # Bundle before downloading scanner binaries into the source tree.
   - ${{ if parameters.ENABLE_COSI_PUBLISHING }}:
     - bash: |
