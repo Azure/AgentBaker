@@ -59,6 +59,17 @@ func publicCloudCertificates(data []byte) ([]byte, error) {
 	return result.Bytes(), nil
 }
 
+// endsInsidePEMBlock reports whether data ends inside a PEM block, as a response cut short does.
+func endsInsidePEMBlock(data []byte) bool {
+	for {
+		block, rest := pem.Decode(data)
+		if block == nil {
+			return bytes.Contains(data, []byte("-----BEGIN"))
+		}
+		data = rest
+	}
+}
+
 func (c *cloudInitializer) installCertificates(ctx context.Context, platform cloudPlatform, certificates map[string][]byte) error {
 	destination, update := "/usr/local/share/ca-certificates", "update-ca-certificates"
 	switch platform.ID {

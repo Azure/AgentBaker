@@ -175,5 +175,11 @@ func (c *cloudInitializer) operationCertificate(ctx context.Context, filename st
 	if len(body) == 0 {
 		return nil, fmt.Errorf("cloud certificate %s response is empty", filename)
 	}
+	// A response without Content-Length that is cut short reads as complete. Installing it would
+	// replace a working trust anchor, so skip it like a failed download. Other payloads reach the
+	// trust store tools unchanged, as with init-aks-cloud.sh.
+	if endsInsidePEMBlock(body) {
+		return nil, fmt.Errorf("cloud certificate %s response ends inside a PEM block", filename)
+	}
 	return append(body, '\n'), nil
 }

@@ -284,6 +284,31 @@ func TestCloudCertificatePayloadsArePassedToTrustStoreTools(t *testing.T) {
 	}
 }
 
+func TestCloudCertificateRefreshKeepsAnchorWhenResponseIsCutShort(t *testing.T) {
+	complete := cloudTestCertificate(t)
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+	}{
+		{"first block", complete[:len(complete)/2]},
+		{"second block", append(append([]byte{}, complete...), complete[:len(complete)/2]...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestCloudInitializer(t, cloudTestUbuntu)
+			anchor := c.path("/usr/local/share/ca-certificates/root.crt")
+			require.NoError(t, os.MkdirAll(filepath.Dir(anchor), 0o755))
+			require.NoError(t, os.WriteFile(anchor, complete, 0o644))
+			serveCloudTestResponses(t, c, tc.payload, `{"IsOptedInForRootCerts":true}`)
+			c.run = func(*exec.Cmd) error { return nil }
+
+			require.ErrorContains(t, c.refreshCertificates(t.Context(), "westus2"), "no *.crt files")
+			got, err := os.ReadFile(anchor)
+			require.NoError(t, err)
+			require.Equal(t, complete, got, "a response cut short must not replace a working trust anchor")
+		})
+	}
+}
+
 func TestCloudCertificateOperationDownloadFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
