@@ -1,10 +1,7 @@
 name: $(Date:yyyyMMdd)$(Rev:.r)
 variables:
-  - group: "AKS Node SIG Shared Service Connections"
-  - name: SKIP_E2E_TESTS
-    value: false
-  - name: E2E_FAILED_TESTS_RETRY_COUNT
-    value: 2
+  SKIP_E2E_TESTS: false
+  E2E_FAILED_TESTS_RETRY_COUNT: 2
 
 jobs:
   - template: ./templates/e2e-template.yaml

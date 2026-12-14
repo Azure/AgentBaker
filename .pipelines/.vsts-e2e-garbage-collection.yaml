@@ -14,9 +14,6 @@ parameters:
 pool:
   name: $(POOL_NAME)
 
-variables:
-  - group: "AKS Node SIG Shared Service Connections"
-
 stages:
   - stage: e2e_gc_msft
     displayName: MSFT Tenant

@@ -1,12 +1,8 @@
 name: $(Date:yyyyMMdd)$(Rev:.r)
 variables:
-  - group: "AKS Node SIG Shared Service Connections"
-  - name: TAGS_TO_SKIP
-    value: "os=windows,gpu=true,cvm=true"
-  - name: SKIP_E2E_TESTS
-    value: false
-  - name: E2E_FAILED_TESTS_RETRY_COUNT
-    value: 0
+  TAGS_TO_SKIP: "os=windows,gpu=true,cvm=true"
+  SKIP_E2E_TESTS: false
+  E2E_FAILED_TESTS_RETRY_COUNT: 0
 schedules:
   - cron: "0 8 * * *"
     displayName: Daily midnight PST
