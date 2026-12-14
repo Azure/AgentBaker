@@ -1816,6 +1816,24 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 		Expect(nodeCustomData).To(ContainSubstring("encoding: gzip"))
 	})
 
+	It("should omit initAKSCloud from scriptless custom data when the VHD has the script", func() {
+		templateGenerator := InitializeTemplateGenerator()
+		config := newConfig(false)
+		config.ContainerService.Properties.CustomCloudEnv = &datamodel.CustomCloudEnv{
+			Name: "akscustom",
+		}
+		config.VHDHasInitAKSCloudScript = true
+
+		scriptlessConfig := *config
+		scriptlessConfig.EnableScriptlessCSECmd = true
+		Expect(templateGenerator.getLinuxNodeCustomData(&scriptlessConfig)).NotTo(ContainSubstring(initAKSCloudFilepath))
+
+		// Legacy CustomData is unchanged.
+		legacyConfig := *config
+		legacyConfig.EnableScriptlessCSECmd = false
+		Expect(templateGenerator.getLinuxNodeCustomData(&legacyConfig)).To(ContainSubstring(initAKSCloudFilepath))
+	})
+
 	It("should use scriptless custom data when pre-provisioning is enabled", func() {
 		templateGenerator := InitializeTemplateGenerator()
 		config := newConfig(true)
