@@ -44,6 +44,7 @@ func PrivateACRName(location string) string {
 type Configuration struct {
 	ACLBaseImageSigned                     bool
 	ACRSecretName                          string
+	PrePublicationValidation               bool
 	AzureContainerRegistrytargetRepository string
 	BlobContainer                          string
 	BlobStorageAccountPrefix               string
