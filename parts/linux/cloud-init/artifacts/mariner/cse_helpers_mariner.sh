@@ -11,14 +11,15 @@ holdWALinuxAgent() {
 }
 
 dnf_makecache() {
-    local retries=10
+    # Callers with their own retry loop can request a single refresh attempt.
+    local retries="${1:-10}"
     local dnf_makecache_output=/tmp/dnf-makecache.out
     local i
-    for i in $(seq 1 $retries); do
+    for i in $(seq 1 "$retries"); do
         ! (dnf makecache -y 2>&1 | tee $dnf_makecache_output | grep -E "^([WE]:.*)|([eE]rr.*)$") && \
         cat $dnf_makecache_output && break || \
         cat $dnf_makecache_output
-        if [ $i -eq $retries ]; then
+        if [ "$i" -eq "$retries" ]; then
             return 1
         else sleep 5
         fi
@@ -34,7 +35,7 @@ dnf_install() {
             return 1
         else
             sleep $wait_sleep
-            dnf_makecache
+            dnf_makecache 1
         fi
     done
     echo Executed dnf install -y \"$@\" $i times;
@@ -74,7 +75,7 @@ dnf_download() {
             return 1
         else
             sleep "$wait_sleep"
-            dnf_makecache
+            dnf_makecache 1
         fi
     done
     echo Executed dnf download --resolve --downloaddir="\"${downloadDir}\"" "$@" $i times;

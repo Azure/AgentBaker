@@ -28,13 +28,15 @@ dnf_update() {
 }
 
 tdnf_makecache() {
-    retries=10
-    tdnf_makecache_output=/tmp/tdnf-makecache.out
-    for i in $(seq 1 $retries); do
+    # Callers with their own retry loop can request a single refresh attempt.
+    local retries="${1:-10}"
+    local tdnf_makecache_output=/tmp/tdnf-makecache.out
+    local i
+    for i in $(seq 1 "$retries"); do
         ! (tdnf makecache -y 2>&1 | tee $tdnf_makecache_output | grep -E "^([WE]:.*)|([eE]rr.*)$") && \
         cat $tdnf_makecache_output && break || \
         cat $tdnf_makecache_output
-        if [ $i -eq $retries ]; then
+        if [ "$i" -eq "$retries" ]; then
             return 1
         else sleep 5
         fi
@@ -51,7 +53,7 @@ tdnf_download() {
             return 1
         else
             sleep $wait_sleep
-            tdnf_makecache
+            tdnf_makecache 1
         fi
     done
     echo Executed tdnf install -y \"$@\" $i times;
