@@ -66,7 +66,7 @@ steps:
           --version 0.0.358 \
           --path "$(Build.SourcesDirectory)/vhdbuilder"
     env:
-      ADO_ORGANIZATION: $(ADO_ORGANIZATION)
+      ADO_ORGANIZATION: $(System.CollectionUri)
 
   - task: DownloadPipelineArtifact@2
     condition: and(or(eq(variables.OS_SKU, 'CBLMariner'), eq(variables.OS_SKU, 'AzureLinux')), eq(variables.IMG_OFFER, 'cbl-mariner'))
