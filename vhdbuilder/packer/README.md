@@ -34,6 +34,24 @@ boundary. Already-capable definitions with an absent or null boundary are reused
 without a write or boundary backfill.
 An explicit boundary must be valid and at or below the current build version.
 
+# Windows ANC staging
+
+The Windows pipeline builds `aks-node-controller.exe` on the agent. Set
+`BLOB_STORAGE_NAME` for test builds. TME and production can use their existing
+`STORAGE_ACCOUNT_NAME` and `OUTPUT_STORAGE_ACCOUNT_NAME`, respectively.
+The pipeline creates `vhd-build-temp` if missing and refuses to upload to a
+public container. The pipeline identity needs Storage Blob Data Contributor
+on the account to create the container. The build VM identity
+(`AZURE_MSI_RESOURCE_STRING`) needs Storage Blob Data Reader on the container.
+Each job uploads `<BUILD_ID>/<WINDOWS_SKU>/aks-node-controller.exe` and
+deletes only its own upload on exit. The pipeline does not change account
+lifecycle policies. A seven-day expiry rule on `vhd-build-temp/` can remove
+uploads left behind if an agent stops unexpectedly.
+
+Packer passes the URL and the agent's SHA-256 to the VM. Phase 2 downloads
+the binary through AzCopy with managed identity and verifies the hash before
+installing it in `C:\aks-tools`. No transfer occurs during node provisioning.
+
 # Linux build steps
 
 The pipeline's `Build Go binaries` step runs `make -f packer.mk -j4 build-tools`

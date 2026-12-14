@@ -151,8 +151,7 @@ function Download-FileWithAzCopy
     param (
         $URL,
         $Dest,
-        # RequireMSILogin: only the new windowsDownloadRequiresAzCopy component path (via
-        # Invoke-PackageDownload) sets this - that path is explicitly MSI-only, so a failed login
+        # ANC and windowsDownloadRequiresAzCopy components require MSI, so a failed login
         # must stop the download outright. Pre-existing callers (Get-PrivatePackagesToCacheOnVHD,
         # the servercore/nanoserver base image override in Get-ContainerImages) may pass a
         # SAS-bearing URL that `azcopy copy` can still authenticate with directly even if
@@ -468,7 +467,7 @@ function Disable-WindowsUpdates
 
 function Get-ContainerImages
 {
-    Write-Log "Pulling images for windows server $windowsSKU" # The variable $windowsSKU will be "2019-containerd", "2022-containerd", ...
+    Write-Log "Pulling images for windows server $windowsSKU"
     foreach ($image in $imagesToPull)
     {
         Write-Host "* $image"
@@ -643,6 +642,27 @@ function Register-ExpandVolumeTask
     Write-Log "Registered ScheduledTask aks-expand-volume"
 }
 
+function Install-AksNodeControllerOnVHD
+{
+    if ([string]::IsNullOrWhiteSpace($env:AksNodeControllerURL) -or $env:AksNodeControllerSHA256 -notmatch '^[a-f0-9]{64}$')
+    {
+        throw "The Windows build must supply AksNodeControllerURL and AksNodeControllerSHA256."
+    }
+
+    New-Item -ItemType Directory -Path $global:aksToolsDir -Force | Out-Null
+    icacls.exe $global:aksToolsDir /inheritance:r /grant:r 'SYSTEM:(OI)(CI)(F)' 'BUILTIN\Administrators:(OI)(CI)(F)' 'BUILTIN\Users:(OI)(CI)(RX)'
+    if ($LASTEXITCODE -ne 0) { throw "icacls.exe failed on $global:aksToolsDir (exit code $LASTEXITCODE)" }
+
+    $binary = Join-Path $global:aksToolsDir "aks-node-controller.exe"
+    $download = "$binary.download"
+    Download-FileWithAzCopy -URL $env:AksNodeControllerURL -Dest $download -RequireMSILogin
+    if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $env:AksNodeControllerSHA256)
+    {
+        throw "The aks-node-controller SHA-256 does not match the build output."
+    }
+    Move-Item -LiteralPath $download -Destination $binary -Force
+}
+
 function Get-PrivatePackagesToCacheOnVHD
 {
     if (![string]::IsNullOrEmpty($env:WindowsPrivatePackagesURL))
@@ -730,12 +750,6 @@ function Install-OpenSSH
     }
 
     Write-Log "Installing OpenSSH Server"
-
-    # Somehow openssh client got added to Windows 2019 base image.
-    if ($env:WindowsSKU -Like '2019*')
-    {
-        Remove-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
-    }
 
     Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
 
@@ -1212,6 +1226,7 @@ try
             Get-ContainerImages
             Get-FilesToCacheOnVHD
             Get-PrivatePackagesToCacheOnVHD
+            Install-AksNodeControllerOnVHD
             Install-WindowsCiliumNetworking
             Install-WindowsExporterOnVHD
             # Update all the registry keys again in case the steps in between reset them. Ok, some of the steps in between do reset them. But there's a risk that the steps also need

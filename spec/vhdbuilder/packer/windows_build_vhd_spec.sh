@@ -104,10 +104,11 @@ Describe 'Windows pipeline dry-run initialization'
   End
 End
 
-Describe 'configure_windows_build_mode'
-  WINDOWS_BUILD_SCRIPT="./.pipelines/scripts/windows_build_vhd.sh"
-
-  BeforeAll "eval \"\$(sed -n '/^configure_windows_build_mode()/,/^}/p' \"${WINDOWS_BUILD_SCRIPT}\")\""
+Describe 'windows_build_vhd.sh'
+  load_build_functions() {
+    . <(sed -n '/^[a-z_]*() {$/,/^}/p' ./.pipelines/scripts/windows_build_vhd.sh)
+  }
+  BeforeAll 'load_build_functions'
 
   setup_environment() {
     BRANCH="refs/heads/main"
@@ -195,5 +196,78 @@ Describe 'configure_windows_build_mode'
     When call configure_windows_build_mode
     The status should be failure
     The output should include "Please use a branch with the format windows/vYYYYMMDD"
+  End
+
+  Describe 'Windows ANC staging'
+    setup_staging() {
+      BUILD_ID=123
+      WINDOWS_SKU=2025-gen2
+      BLOB_STORAGE_NAME=testaccount
+      AZURE_MSI_RESOURCE_STRING=/subscriptions/test/identity
+      AZ_CALLS="${SHELLSPEC_WORKDIR}/anc-az-${SHELLSPEC_EXAMPLE_NO}"
+      create_status=0
+      upload_status=0
+      unset STORAGE_ACCOUNT_NAME OUTPUT_STORAGE_ACCOUNT_NAME AKS_NODE_CONTROLLER_URL PUBLIC_ACCESS
+    }
+    BeforeEach 'setup_staging'
+
+    az() {
+      echo "$*" >> "$AZ_CALLS"
+      case "$1 $2 $3" in
+        'storage container create') return "$create_status" ;;
+        'storage container show') echo "${PUBLIC_ACCESS:-}" ;;
+        'storage blob upload') echo 'upload-etag'; return "$upload_status" ;;
+        'storage blob delete') return 0 ;;
+        *) return 1 ;;
+      esac
+    }
+
+    stage_and_clean_up() {
+      stage_aks_node_controller /dev/null && delete_staged_aks_node_controller
+    }
+
+    It 'creates private staging, publishes the digest and deletes only the uploaded version'
+      digest=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+      When call stage_and_clean_up
+      The status should be success
+      The variable AKS_NODE_CONTROLLER_SHA256 should eq "$digest"
+      The variable AKS_NODE_CONTROLLER_URL should eq "https://testaccount.blob.core.windows.net/vhd-build-temp/123/2025-gen2/aks-node-controller.exe"
+      The contents of file "$AZ_CALLS" should include 'storage container create --account-name testaccount --name vhd-build-temp --auth-mode login --public-access off'
+      The contents of file "$AZ_CALLS" should not include '--fail-on-exist'
+      The contents of file "$AZ_CALLS" should include 'storage blob upload --account-name testaccount --container-name vhd-build-temp --name 123/2025-gen2/aks-node-controller.exe'
+      The contents of file "$AZ_CALLS" should include 'storage blob delete --account-name testaccount --container-name vhd-build-temp --name 123/2025-gen2/aks-node-controller.exe --if-match upload-etag'
+    End
+
+    It 'stops before upload if the container cannot be created'
+      create_status=1
+      When call stage_aks_node_controller /dev/null
+      The status should be failure
+      The contents of file "$AZ_CALLS" should not include 'storage blob upload'
+      The variable AKS_NODE_CONTROLLER_URL should be undefined
+    End
+
+    It 'rejects a public container before upload'
+      PUBLIC_ACCESS=blob
+      When call stage_aks_node_controller /dev/null
+      The status should be failure
+      The output should include 'must be private'
+      The contents of file "$AZ_CALLS" should not include 'storage blob upload'
+      The variable AKS_NODE_CONTROLLER_URL should be undefined
+    End
+
+    It 'does not expose a download URL when the upload fails'
+      upload_status=1
+      When call stage_aks_node_controller /dev/null
+      The status should be failure
+      The variable AKS_NODE_CONTROLLER_URL should be undefined
+    End
+
+    It 'does not stage a binary without a VM identity'
+      unset AZURE_MSI_RESOURCE_STRING
+      When call stage_aks_node_controller /dev/null
+      The status should be failure
+      The output should include 'AZURE_MSI_RESOURCE_STRING'
+      The variable AKS_NODE_CONTROLLER_URL should be undefined
+    End
   End
 End

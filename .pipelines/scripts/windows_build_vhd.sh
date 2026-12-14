@@ -16,6 +16,7 @@ set +x
 # * SIG_GALLERY_NAME (will overwrite the value in the pipeline)
 # * SIG_IMAGE_NAME_PREFIX (will overwrite the value in the pipeline)
 # * SIG_IMAGE_VERSION (will overwrite the value in the pipeline)
+# * BUILD_ID
 # * WINDOWS_SKU
 # * USE_RELEASE_DATE
 #
@@ -87,6 +88,42 @@ configure_windows_build_mode() {
   echo "This is a test build triggered from the test pipeline"
   export DRY_RUN="True"
   echo "##vso[task.setvariable variable=DRY_RUN]${DRY_RUN}"
+}
+
+# WinRM is too slow for the ANC executable. Send only the blob URL and the
+# build agent's digest through Packer, not credentials or the binary.
+stage_aks_node_controller() {
+  local binary="$1" public_access
+  ANC_STORAGE_ACCOUNT="${BLOB_STORAGE_NAME:-${STORAGE_ACCOUNT_NAME:-${OUTPUT_STORAGE_ACCOUNT_NAME:-}}}"
+  if [ -z "$ANC_STORAGE_ACCOUNT" ] || [ -z "${AZURE_MSI_RESOURCE_STRING:-}" ]; then
+    echo "##vso[task.logissue type=error]Configure BLOB_STORAGE_NAME and AZURE_MSI_RESOURCE_STRING for Windows ANC staging."
+    return 1
+  fi
+
+  # Parallel SKU jobs may create the same container. An existing container keeps its access level.
+  az storage container create --account-name "$ANC_STORAGE_ACCOUNT" --name vhd-build-temp \
+    --auth-mode login --public-access off --output none --only-show-errors || return 1
+  public_access=$(az storage container show --account-name "$ANC_STORAGE_ACCOUNT" --name vhd-build-temp \
+    --auth-mode login --query properties.publicAccess -o tsv --only-show-errors) || return 1
+  if [ -n "$public_access" ]; then
+    echo "##vso[task.logissue type=error]The vhd-build-temp container must be private."
+    return 1
+  fi
+
+  AKS_NODE_CONTROLLER_SHA256=$(sha256sum "$binary") || return 1
+  AKS_NODE_CONTROLLER_SHA256="${AKS_NODE_CONTROLLER_SHA256%% *}"
+  ANC_BLOB_NAME="${BUILD_ID}/${WINDOWS_SKU}/aks-node-controller.exe"
+  ANC_BLOB_ETAG=$(az storage blob upload --account-name "$ANC_STORAGE_ACCOUNT" --container-name vhd-build-temp \
+    --name "$ANC_BLOB_NAME" --file "$binary" --overwrite false --auth-mode login \
+    --query etag -o tsv --only-show-errors) || return 1
+  export AKS_NODE_CONTROLLER_SHA256
+  export AKS_NODE_CONTROLLER_URL="https://${ANC_STORAGE_ACCOUNT}.blob.core.windows.net/vhd-build-temp/${ANC_BLOB_NAME}"
+}
+
+delete_staged_aks_node_controller() {
+  az storage blob delete --account-name "$ANC_STORAGE_ACCOUNT" --container-name vhd-build-temp \
+    --name "$ANC_BLOB_NAME" --if-match "$ANC_BLOB_ETAG" --auth-mode login --only-show-errors ||
+    echo "##vso[task.logissue type=warning]Failed to delete ${ANC_STORAGE_ACCOUNT}/vhd-build-temp/${ANC_BLOB_NAME}."
 }
 
 configure_windows_build_mode
@@ -162,6 +199,11 @@ stage_signed_windows_powershell_scripts() {
 }
 
 stage_signed_windows_powershell_scripts
+
+# Stamp aks-node-controller with the release date in the Linux format (YYYYMM.DD.0).
+IMAGE_VERSION="20${BUILD_DATE:0:4}.${BUILD_DATE:4:2}.0" make -f packer.mk build-aks-node-controller-windows
+stage_aks_node_controller aks-node-controller/bin/aks-node-controller-windows-amd64.exe
+trap delete_staged_aks_node_controller EXIT
 
 # Finally, we invoke packer to build the VHD.
 packer init ./vhdbuilder/packer/packer-plugin.pkr.hcl

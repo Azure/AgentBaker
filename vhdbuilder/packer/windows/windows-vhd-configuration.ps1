@@ -107,6 +107,10 @@ $global:SkipSignatureCheckForBinaries = @{
     # NOTE: this is okay since the binary is cleaned up during node provisioning when secure TLS bootstrapping is disabled (which is currently the default in production)
     # TODO(cameissner): remove this once the binary is properly signed
     "c:\akse-cache\aks-secure-tls-bootstrap-client\" = @("aks-secure-tls-bootstrap-client.exe");
+    # aks-node-controller.exe is built from this repo by the VHD pipeline and is not signed yet.
+    # NOTE: this is okay since nothing runs it on Windows nodes yet
+    # TODO: remove this once the binary is signed, before Windows nodes run it
+    "c:\aks-tools\"                                 = @("aks-node-controller.exe");
 }
 
 # The following items still need to be migrated into the windows_settings file.
