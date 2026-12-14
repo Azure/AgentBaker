@@ -14,6 +14,7 @@ if ! versions=$(az sig image-version list-shared \
     --gallery-unique-name "${SIG_SOURCE_GALLERY_UNIQUE_NAME:?}" \
     --gallery-image-definition "${SIG_SOURCE_IMAGE_NAME:?}" \
     --location "$location" \
+    --shared-to tenant \
     --query '[].name' --output tsv); then
     echo '##vso[task.logissue type=error]Failed to list ACL image versions.'
     exit 1
