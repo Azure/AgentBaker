@@ -235,7 +235,8 @@ func getOutBoundCmd(nbc *datamodel.NodeBootstrappingConfiguration, cloudSpecConf
 		return ""
 	}
 
-	if strings.EqualFold(nbc.OutboundType, datamodel.OutboundTypeBlock) || strings.EqualFold(nbc.OutboundType, datamodel.OutboundTypeNone) {
+	// Clusters bootstrapping from a bootstrap profile container registry (network isolated) have no outbound to MCR.
+	if cs.Properties.SecurityProfile.GetPrivateEgressContainerRegistryServer() != "" {
 		return ""
 	}
 

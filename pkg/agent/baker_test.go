@@ -1097,6 +1097,24 @@ var _ = Describe("getLinuxNodeCSECommand", func() {
 
 		vars := decodeCSEVars(cseCmd)
 		Expect(vars).To(HaveKeyWithValue("BLOCK_OUTBOUND_NETWORK", "true"))
+		Expect(vars["OUTBOUND_COMMAND"]).NotTo(BeEmpty())
+	})
+
+	It("should skip outbound check when bootstrap profile container registry server is set", func() {
+		baseConfig.ContainerService.Properties.SecurityProfile = &datamodel.SecurityProfile{
+			PrivateEgress: &datamodel.PrivateEgress{
+				Enabled:                 true,
+				ContainerRegistryServer: "myregistry.azurecr.io/aks-managed-repository",
+			},
+		}
+
+		cseCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+
+		Expect(cseCmd).NotTo(BeEmpty())
+		Expect(strings.Contains(cseCmd, "\n")).To(BeFalse())
+
+		vars := decodeCSEVars(cseCmd)
+		Expect(vars).To(HaveKeyWithValue("BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER", "myregistry.azurecr.io/aks-managed-repository"))
 		Expect(vars["OUTBOUND_COMMAND"]).To(BeEmpty())
 	})
 
