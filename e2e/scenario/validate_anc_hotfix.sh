@@ -5,7 +5,6 @@ root=/opt/azure/containers
 config="$root/aks-node-controller-hotfix.json"
 original="$root/aks-node-controller"
 hotfix="$root/aks-node-controller-hotfix"
-pre_publication_validation="${1:-false}"
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 skip() { printf 'SKIP: %s\n' "$*"; exit 0; }
@@ -61,11 +60,8 @@ if (( 10#$major != 10#$target_major ||
     skip "Target $target is not a patch upgrade for baked ANC $current"
 fi
 
-if [[ ! -x "$hotfix" ]]; then
-    [[ "$pre_publication_validation" == true ]] ||
-        fail "Baked ANC $current requires $target, but $hotfix is missing or not executable"
-    skip "Pre-publication mode: hotfix $target is missing or not executable; delivery is not verified"
-fi
+[[ -x "$hotfix" ]] ||
+    fail "Baked ANC $current requires $target, but $hotfix is missing or not executable"
 
 actual=$("$hotfix" version) || fail "Cannot read hotfix ANC version (baked ANC=$current expected=$target)"
 [[ "$actual" == "$target" ]] ||
