@@ -390,19 +390,55 @@ func addFirewallRules(
 	}
 
 	for _, route := range firewallRoutes {
-		logging.Logf(ctx, "Adding route %q to AKS route table %q", *route.Name, aksRTName)
-		poller, err := config.Azure.Routes.BeginCreateOrUpdate(ctx, nodeRG, aksRTName, *route.Name, route, nil)
-		if err != nil {
-			return fmt.Errorf("failed to start adding route %q: %w", *route.Name, err)
-		}
-		_, err = poller.PollUntilDone(ctx, config.PollUntilDoneOptions())
-		if err != nil {
-			return fmt.Errorf("failed to add route %q to AKS route table: %w", *route.Name, err)
+		if err := ensureRoute(ctx, nodeRG, aksRTName, route); err != nil {
+			return err
 		}
 	}
 
 	logging.Logf(ctx, "Successfully added firewall routes to AKS route table %q", aksRTName)
 	return nil
+}
+
+// ensureRoute creates or corrects a route. Clusters are shared between runs, so another run
+// can write the same route at the same time. Read it first: a blind PUT would supersede the
+// other run's write.
+func ensureRoute(ctx context.Context, nodeRG, routeTableName string, route armnetwork.Route) error {
+	return retryOnConflict(ctx, fmt.Sprintf("adding route %q", *route.Name), func() error {
+		existing, err := config.Azure.Routes.Get(ctx, nodeRG, routeTableName, *route.Name, nil)
+		if err != nil && !isNotFoundError(err) {
+			return fmt.Errorf("failed to get route %q: %w", *route.Name, err)
+		}
+		if err == nil && existing.Properties != nil {
+			if isWriteInProgress(existing.Properties.ProvisioningState) {
+				return fmt.Errorf("route %q is %s: %w", *route.Name, provisioningStateString(existing.Properties.ProvisioningState), errWriteInProgress)
+			}
+			succeeded := existing.Properties.ProvisioningState != nil && *existing.Properties.ProvisioningState == armnetwork.ProvisioningStateSucceeded
+			if succeeded && routeMatches(existing.Properties, route.Properties) {
+				return nil
+			}
+		}
+		logging.Logf(ctx, "Adding route %q to AKS route table %q", *route.Name, routeTableName)
+		poller, err := config.Azure.Routes.BeginCreateOrUpdate(ctx, nodeRG, routeTableName, *route.Name, route, nil)
+		if err != nil {
+			return fmt.Errorf("failed to start adding route %q: %w", *route.Name, err)
+		}
+		if _, err := poller.PollUntilDone(ctx, config.PollUntilDoneOptions()); err != nil {
+			return fmt.Errorf("failed to add route %q to AKS route table: %w", *route.Name, err)
+		}
+		return nil
+	})
+}
+
+func routeMatches(existing, desired *armnetwork.RoutePropertiesFormat) bool {
+	str := func(s *string) string {
+		if s == nil {
+			return ""
+		}
+		return *s
+	}
+	return str(existing.AddressPrefix) == str(desired.AddressPrefix) &&
+		existing.NextHopType != nil && desired.NextHopType != nil && *existing.NextHopType == *desired.NextHopType &&
+		str(existing.NextHopIPAddress) == str(desired.NextHopIPAddress)
 }
 
 func ensureFirewallRouteTable(
@@ -438,7 +474,7 @@ func ensureFirewallRouteTable(
 	logging.Logf(ctx, "AKS subnet has no route table; creating dedicated firewall route table %q", routeTableName)
 
 	var routeTableID *string
-	err := retryOn409(ctx, fmt.Sprintf("creating route table %s", routeTableName), func() error {
+	err := retryOnConflict(ctx, fmt.Sprintf("creating route table %s", routeTableName), func() error {
 		poller, err := config.Azure.RouteTables.BeginCreateOrUpdate(ctx, rg, routeTableName, armnetwork.RouteTable{
 			Location: clusterModel.Location,
 		}, nil)
@@ -931,7 +967,7 @@ func createPrivateEndpoint(ctx context.Context, nodeResourceGroup, privateEndpoi
 	}
 
 	var result armnetwork.PrivateEndpoint
-	err = retryOn409(ctx, fmt.Sprintf("creating private endpoint %s", privateEndpointName), func() error {
+	err = retryOnConflict(ctx, fmt.Sprintf("creating private endpoint %s", privateEndpointName), func() error {
 		poller, err := config.Azure.PrivateEndpointClient.BeginCreateOrUpdate(
 			ctx,
 			nodeResourceGroup,
@@ -1226,7 +1262,7 @@ func createNetworkIsolatedSecurityGroup(ctx context.Context, cluster *armcontain
 // private endpoint allocations, service endpoints, or delegations — a bare PUT
 // with only the desired fields causes Azure to return InUsePrefixCannotBeDeleted.
 func updateSubnet(ctx context.Context, cluster *armcontainerservice.ManagedCluster, desired armnetwork.Subnet, vnet VNet) error {
-	return retryOn409(ctx, fmt.Sprintf("updating subnet %s", vnet.subnetName), func() error {
+	return retryOnConflict(ctx, fmt.Sprintf("updating subnet %s", vnet.subnetName), func() error {
 		existing, err := config.Azure.Subnet.Get(ctx, vnet.resourceGroup, vnet.name, vnet.subnetName, nil)
 		if err != nil {
 			return fmt.Errorf("getting subnet %s: %w", vnet.subnetName, err)

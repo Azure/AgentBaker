@@ -476,6 +476,94 @@ func TestEnsureSubnetReappliesFailedSubnet(t *testing.T) {
 	}
 }
 
+func TestEnsureSubnetRetriesAfterSupersededCreate(t *testing.T) {
+	originalConfig, originalAzure := config.Config, config.Azure
+	t.Cleanup(func() { config.Config, config.Azure = originalConfig, originalAzure })
+	config.Config = &config.Configuration{SubscriptionID: "test", DefaultPollInterval: time.Millisecond}
+
+	const statusURL = "https://management.azure.com/subscriptions/test/providers/Microsoft.Network/locations/westus3/operations/op1"
+	gets, puts := 0, 0
+	responder := azureTestPolicy(func(req *http.Request) *http.Response {
+		if req.URL.String() == statusURL {
+			return gcResponse(req, http.StatusOK, `{"status":"Canceled","error":{"code":"Canceled","message":"Operation was canceled and superseded by operation PutSubnetOperation"}}`)
+		}
+		require.True(t, strings.HasSuffix(req.URL.Path, "/subnets/"+PESubnetName), req.URL.Path)
+		switch req.Method {
+		case http.MethodGet:
+			gets++
+			if gets == 1 {
+				return gcResponse(req, http.StatusNotFound, `{"error":{"code":"NotFound","message":"not found"}}`)
+			}
+			// The concurrent run that superseded our PUT created the subnet.
+			return gcResponse(req, http.StatusOK, `{"name":"pe","properties":{"provisioningState":"Succeeded","addressPrefix":"10.0.0.0/26"}}`)
+		case http.MethodPut:
+			puts++
+			resp := gcResponse(req, http.StatusCreated, `{"name":"pe","properties":{"provisioningState":"Updating"}}`)
+			resp.Header.Set("Azure-AsyncOperation", statusURL)
+			return resp
+		}
+		t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+		return nil
+	})
+	opts := &arm.ClientOptions{ClientOptions: policy.ClientOptions{PerCallPolicies: []policy.Policy{responder}}}
+	client, err := armnetwork.NewSubnetsClient("test", nil, opts)
+	require.NoError(t, err)
+	config.Azure = &config.AzureClient{Subnet: client}
+
+	require.NoError(t, ensureSubnet(logging.WithLogger(t.Context(), t), "rg", SharedVNetName, PESubnetName, PESubnetCIDR))
+	require.Equal(t, 2, gets)
+	require.Equal(t, 1, puts, "must not PUT again over the subnet that the other run created")
+}
+
+func TestEnsureRouteWaitsForConcurrentWriteInsteadOfSupersedingIt(t *testing.T) {
+	originalConfig, originalAzure := config.Config, config.Azure
+	t.Cleanup(func() { config.Config, config.Azure = originalConfig, originalAzure })
+	config.Config = &config.Configuration{SubscriptionID: "test", DefaultPollInterval: time.Millisecond}
+
+	const statusURL = "https://management.azure.com/subscriptions/test/providers/Microsoft.Network/locations/westus3/operations/op1"
+	const route = `"addressPrefix":"0.0.0.0/0","nextHopType":"VirtualAppliance","nextHopIpAddress":"10.0.1.4"`
+	gets, puts := 0, 0
+	responder := azureTestPolicy(func(req *http.Request) *http.Response {
+		if req.URL.String() == statusURL {
+			return gcResponse(req, http.StatusOK, `{"status":"Canceled","error":{"code":"Canceled","message":"Operation was canceled and superseded by operation PutRouteOperation"}}`)
+		}
+		require.True(t, strings.HasSuffix(req.URL.Path, "/routeTables/rt/routes/default-route-to-firewall"), req.URL.Path)
+		switch req.Method {
+		case http.MethodGet:
+			gets++
+			switch gets {
+			case 1:
+				return gcResponse(req, http.StatusNotFound, `{"error":{"code":"NotFound","message":"not found"}}`)
+			case 2:
+				return gcResponse(req, http.StatusOK, `{"properties":{"provisioningState":"Updating",`+route+`}}`)
+			}
+			return gcResponse(req, http.StatusOK, `{"properties":{"provisioningState":"Succeeded",`+route+`}}`)
+		case http.MethodPut:
+			puts++
+			resp := gcResponse(req, http.StatusCreated, `{"properties":{"provisioningState":"Updating"}}`)
+			resp.Header.Set("Azure-AsyncOperation", statusURL)
+			return resp
+		}
+		t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+		return nil
+	})
+	opts := &arm.ClientOptions{ClientOptions: policy.ClientOptions{PerCallPolicies: []policy.Policy{responder}}}
+	client, err := armnetwork.NewRoutesClient("test", nil, opts)
+	require.NoError(t, err)
+	config.Azure = &config.AzureClient{Routes: client}
+
+	require.NoError(t, ensureRoute(logging.WithLogger(t.Context(), t), "rg", "rt", armnetwork.Route{
+		Name: to.Ptr("default-route-to-firewall"),
+		Properties: &armnetwork.RoutePropertiesFormat{
+			AddressPrefix:    to.Ptr("0.0.0.0/0"),
+			NextHopType:      to.Ptr(armnetwork.RouteNextHopTypeVirtualAppliance),
+			NextHopIPAddress: to.Ptr("10.0.1.4"),
+		},
+	}))
+	require.Equal(t, 3, gets)
+	require.Equal(t, 1, puts, "must not supersede the other run's write of the same route")
+}
+
 func TestReapplyFailedSubnetRereadsAfterConflict(t *testing.T) {
 	originalConfig, originalAzure := config.Config, config.Azure
 	t.Cleanup(func() { config.Config, config.Azure = originalConfig, originalAzure })

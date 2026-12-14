@@ -57,7 +57,7 @@ func ensureSharedInfra(ctx context.Context, location string) (*SharedInfra, erro
 		return nil, fmt.Errorf("ensuring shared VNet: %w", err)
 	}
 
-	if err := ensurePESubnet(ctx, rg); err != nil {
+	if err := ensureSubnet(ctx, rg, SharedVNetName, PESubnetName, PESubnetCIDR); err != nil {
 		return nil, fmt.Errorf("ensuring PE subnet: %w", err)
 	}
 
@@ -172,85 +172,50 @@ func ensureSharedVNet(ctx context.Context, rg, location string) error {
 	return nil
 }
 
-// ensurePESubnet creates the dedicated subnet for shared private endpoints.
-func ensurePESubnet(ctx context.Context, rg string) error {
-	existing, err := config.Azure.Subnet.Get(ctx, rg, SharedVNetName, PESubnetName, nil)
-	if err == nil {
-		return reapplyFailedSubnet(ctx, rg, SharedVNetName, PESubnetName, existing.Subnet)
-	}
-	if !isNotFoundError(err) {
-		return fmt.Errorf("checking PE subnet: %w", err)
-	}
-	logging.Logf(ctx, "creating PE subnet %s", PESubnetName)
-	poller, err := config.Azure.Subnet.BeginCreateOrUpdate(ctx, rg, SharedVNetName, PESubnetName, armnetwork.Subnet{
-		Properties: &armnetwork.SubnetPropertiesFormat{
-			AddressPrefix: to.Ptr(PESubnetCIDR),
-		},
-	}, nil)
-	if err != nil {
-		return fmt.Errorf("creating PE subnet: %w", err)
-	}
-	_, err = poller.PollUntilDone(ctx, config.PollUntilDoneOptions())
-	if err != nil {
-		return fmt.Errorf("waiting for PE subnet creation: %w", err)
-	}
-	return nil
-}
-
 func ensureSubnet(ctx context.Context, rg, vnetName, subnetName, cidr string) error {
-	existing, err := config.Azure.Subnet.Get(ctx, rg, vnetName, subnetName, nil)
-	if err == nil {
-		return reapplyFailedSubnet(ctx, rg, vnetName, subnetName, existing.Subnet)
-	}
-	if !isNotFoundError(err) {
-		return fmt.Errorf("checking subnet %s: %w", subnetName, err)
-	}
-
-	return retryOn409(ctx, fmt.Sprintf("creating subnet %s", subnetName), func() error {
-		logging.Logf(ctx, "creating subnet %s (%s) in VNet %s", subnetName, cidr, vnetName)
-		poller, err := config.Azure.Subnet.BeginCreateOrUpdate(ctx, rg, vnetName, subnetName, armnetwork.Subnet{
-			Properties: &armnetwork.SubnetPropertiesFormat{
-				AddressPrefix: to.Ptr(cidr),
-			},
-		}, nil)
-		if err != nil {
-			return fmt.Errorf("creating subnet %s: %w", subnetName, err)
-		}
-		_, err = poller.PollUntilDone(ctx, config.PollUntilDoneOptions())
-		if err != nil {
-			return fmt.Errorf("waiting for subnet %s: %w", subnetName, err)
-		}
-		return nil
+	return ensureSubnetExists(ctx, rg, vnetName, subnetName, armnetwork.SubnetPropertiesFormat{
+		AddressPrefix: to.Ptr(cidr),
 	})
 }
 
 // ensureDualStackSubnet creates a subnet with both IPv4 and IPv6 address prefixes
 // for dual-stack clusters.
 func ensureDualStackSubnet(ctx context.Context, rg, vnetName, subnetName, ipv4CIDR, ipv6CIDR string) error {
-	existing, err := config.Azure.Subnet.Get(ctx, rg, vnetName, subnetName, nil)
-	if err == nil {
-		return reapplyFailedSubnet(ctx, rg, vnetName, subnetName, existing.Subnet)
-	}
-	if !isNotFoundError(err) {
-		return fmt.Errorf("checking subnet %s: %w", subnetName, err)
-	}
+	return ensureSubnetExists(ctx, rg, vnetName, subnetName, armnetwork.SubnetPropertiesFormat{
+		AddressPrefixes: []*string{to.Ptr(ipv4CIDR), to.Ptr(ipv6CIDR)},
+	})
+}
 
-	return retryOn409(ctx, fmt.Sprintf("creating dual-stack subnet %s", subnetName), func() error {
-		logging.Logf(ctx, "creating dual-stack subnet %s (%s, %s) in VNet %s", subnetName, ipv4CIDR, ipv6CIDR, vnetName)
+// ensureSubnetExists creates the subnet if it does not exist. Concurrent runs create the
+// same shared subnets, so every attempt reads the subnet again: after a conflict, the other
+// run may have created it.
+func ensureSubnetExists(ctx context.Context, rg, vnetName, subnetName string, props armnetwork.SubnetPropertiesFormat) error {
+	var existing *armnetwork.Subnet
+	err := retryOnConflict(ctx, fmt.Sprintf("ensuring subnet %s", subnetName), func() error {
+		resp, err := config.Azure.Subnet.Get(ctx, rg, vnetName, subnetName, nil)
+		if err == nil {
+			existing = &resp.Subnet
+			return nil
+		}
+		if !isNotFoundError(err) {
+			return fmt.Errorf("checking subnet %s: %w", subnetName, err)
+		}
+		logging.Logf(ctx, "creating subnet %s in VNet %s", subnetName, vnetName)
 		poller, err := config.Azure.Subnet.BeginCreateOrUpdate(ctx, rg, vnetName, subnetName, armnetwork.Subnet{
-			Properties: &armnetwork.SubnetPropertiesFormat{
-				AddressPrefixes: []*string{to.Ptr(ipv4CIDR), to.Ptr(ipv6CIDR)},
-			},
+			Properties: &props,
 		}, nil)
 		if err != nil {
-			return fmt.Errorf("creating dual-stack subnet %s: %w", subnetName, err)
+			return fmt.Errorf("creating subnet %s: %w", subnetName, err)
 		}
-		_, err = poller.PollUntilDone(ctx, config.PollUntilDoneOptions())
-		if err != nil {
-			return fmt.Errorf("waiting for dual-stack subnet %s: %w", subnetName, err)
+		if _, err := poller.PollUntilDone(ctx, config.PollUntilDoneOptions()); err != nil {
+			return fmt.Errorf("waiting for subnet %s: %w", subnetName, err)
 		}
 		return nil
 	})
+	if err != nil || existing == nil {
+		return err
+	}
+	return reapplyFailedSubnet(ctx, rg, vnetName, subnetName, *existing)
 }
 
 // ensureBastionIPConnect turns on IP connect for a bastion that predates it being set at
@@ -292,7 +257,7 @@ func reapplyFailedSubnet(ctx context.Context, rg, vnetName, subnetName string, s
 		return nil
 	}
 	logging.Logf(ctx, "##vso[task.logissue type=warning;]subnet %s is in Failed state; reapplying it", subnetName)
-	return retryOn409(ctx, fmt.Sprintf("reapplying failed subnet %s", subnetName), func() error {
+	return retryOnConflict(ctx, fmt.Sprintf("reapplying failed subnet %s", subnetName), func() error {
 		// Re-read on every attempt: after a 409, another run may have repaired the subnet or
 		// changed its attachments, and a stale body would undo that.
 		current, err := config.Azure.Subnet.Get(ctx, rg, vnetName, subnetName, nil)
@@ -799,7 +764,7 @@ func detachNodeResourceGroupReferencesFromClusterSubnet(ctx context.Context, loc
 	rg := config.ResourceGroupName(location)
 	subnetName := clusterSubnetName(clusterName)
 
-	return retryOn409(ctx, fmt.Sprintf("detaching node resource group references from subnet %s", subnetName), func() error {
+	return retryOnConflict(ctx, fmt.Sprintf("detaching node resource group references from subnet %s", subnetName), func() error {
 		subnetResp, err := config.Azure.Subnet.Get(ctx, rg, SharedVNetName, subnetName, nil)
 		if err != nil {
 			if isNotFoundError(err) {
@@ -972,17 +937,48 @@ func vnetFromSubnetID(ctx context.Context, subnetID string) (VNet, error) {
 	}, nil
 }
 
-// retryOn409 retries an Azure operation that fails with 409 Conflict due to
-// concurrent writes on the same resource (e.g., VNet subnet creates).
-func retryOn409(ctx context.Context, operation string, fn func() error) error {
+// errWriteInProgress means another operation is writing the resource; read it again later
+// instead of starting a write that would supersede the other one.
+var errWriteInProgress = errors.New("another operation is writing the resource")
+
+// isWriteInProgress reports a non-terminal ARM provisioning state (e.g., Updating).
+func isWriteInProgress[T ~string](state *T) bool {
+	if state == nil {
+		return false
+	}
+	switch strings.ToLower(string(*state)) {
+	case "succeeded", "failed", "canceled":
+		return false
+	}
+	return true
+}
+
+// isConcurrentWriteError reports a write that lost to a concurrent write on the same resource.
+// Concurrent E2E runs write the same shared resources: ARM rejects a write while another is
+// in progress (409), and a later PUT cancels an earlier in-progress PUT ("canceled and
+// superseded by operation ..."), so the earlier poller ends in the Canceled state.
+func isConcurrentWriteError(err error) bool {
+	if errors.Is(err, errWriteInProgress) {
+		return true
+	}
+	var azErr *azcore.ResponseError
+	if !errors.As(err, &azErr) {
+		return false
+	}
+	return azErr.StatusCode == http.StatusConflict ||
+		(azErr.ErrorCode == "Canceled" && strings.Contains(azErr.Error(), "superseded"))
+}
+
+// retryOnConflict retries an Azure operation that lost to a concurrent write on the same
+// resource (e.g., VNet subnet creates).
+func retryOnConflict(ctx context.Context, operation string, fn func() error) error {
 	maxRetries := 10
 	for attempt := 0; attempt < maxRetries; attempt++ {
 		err := fn()
 		if err == nil {
 			return nil
 		}
-		var azErr *azcore.ResponseError
-		if !errors.As(err, &azErr) || azErr.StatusCode != http.StatusConflict {
+		if !isConcurrentWriteError(err) {
 			return err
 		}
 		if attempt == maxRetries-1 {
@@ -990,7 +986,7 @@ func retryOn409(ctx context.Context, operation string, fn func() error) error {
 		}
 		// jittered backoff: 2-8s
 		backoff := time.Duration(2+rand.Intn(6)) * time.Second
-		logging.Logf(ctx, "%s: 409 conflict (attempt %d/%d), retrying in %s...", operation, attempt+1, maxRetries, backoff)
+		logging.Logf(ctx, "%s: concurrent write conflict (attempt %d/%d), retrying in %s: %v", operation, attempt+1, maxRetries, backoff, err)
 		select {
 		case <-time.After(backoff):
 		case <-ctx.Done():

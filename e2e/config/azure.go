@@ -548,24 +548,40 @@ func (a *AzureClient) assignBlobContributorToCurrentPrincipal(ctx context.Contex
 
 func (a *AzureClient) assignRole(ctx context.Context, scope, principalID, roleDefID string) error {
 	uid := uuid.NewSHA1(uuid.NameSpaceOID, []byte(scope+"|"+principalID+"|"+roleDefID)).String()
-	_, err := a.RoleAssignments.Create(ctx, scope, uid, armauthorization.RoleAssignmentCreateParameters{
-		Properties: &armauthorization.RoleAssignmentProperties{
-			PrincipalID:      to.Ptr(principalID),
-			RoleDefinitionID: to.Ptr(roleDefID),
-			// PrincipalType is intentionally omitted: ARM infers it from PrincipalID.
-			// Deriving it from the "idtyp" JWT claim is brittle — the claim is not present
-			// in all auth flows (e.g. some MSI / federated tokens), and passing the wrong
-			// type causes PrincipalNotFound/PrincipalTypeMismatch failures.
-		},
-	}, nil)
-	var respError *azcore.ResponseError
-	if err != nil {
-		if errors.As(err, &respError) && respError.StatusCode == http.StatusConflict && respError.ErrorCode == "RoleAssignmentExists" {
+	const maxAttempts = 5
+	for attempt := 1; ; attempt++ {
+		_, err := a.RoleAssignments.Create(ctx, scope, uid, armauthorization.RoleAssignmentCreateParameters{
+			Properties: &armauthorization.RoleAssignmentProperties{
+				PrincipalID:      to.Ptr(principalID),
+				RoleDefinitionID: to.Ptr(roleDefID),
+				// PrincipalType is intentionally omitted: ARM infers it from PrincipalID.
+				// Deriving it from the "idtyp" JWT claim is brittle — the claim is not present
+				// in all auth flows (e.g. some MSI / federated tokens), and passing the wrong
+				// type causes PrincipalNotFound/PrincipalTypeMismatch failures.
+			},
+		}, nil)
+		if err == nil {
 			return nil
+		}
+		var respError *azcore.ResponseError
+		if errors.As(err, &respError) && respError.StatusCode == http.StatusConflict {
+			switch respError.ErrorCode {
+			case "RoleAssignmentExists":
+				return nil
+			case "RoleAssignmentUpdateConflict":
+				// A concurrent call (another location or run) is writing the same assignment.
+				if attempt < maxAttempts {
+					select {
+					case <-time.After(time.Duration(attempt) * 2 * time.Second):
+						continue
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
+			}
 		}
 		return fmt.Errorf("assign role %s to principal %s at %s: %w", roleDefID, principalID, scope, err)
 	}
-	return nil
 }
 
 // getCurrentPrincipalID extracts the object ID of the identity behind the provided
