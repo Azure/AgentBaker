@@ -560,6 +560,74 @@ write_files:
                 hotfix_generate.write_hotfix_file("", "")
                 self.assertFalse(target.exists())
 
+    def test_write_hotfix_file_merges_inherited_pointers(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "hotfix.json"
+            target.write_text(json.dumps({
+                "hotfixes": {"202612.02": "202612.02.1"},
+                "scripts_version": "202612.02.1",
+                "other": "retained",
+            }))
+            with mock.patch.object(hotfix_generate, "TARGET_FILE", str(target)):
+                hotfix_generate.write_hotfix_file("202612.10.1", "")
+                self.assertEqual({
+                    "hotfixes": {
+                        "202612.02": "202612.02.1",
+                        "202612.10": "202612.10.1",
+                    },
+                    "scripts_version": "202612.02.1",
+                    "other": "retained",
+                }, json.loads(target.read_text()))
+                hotfix_generate.write_hotfix_file("", "202612.10.1")
+                updated = json.loads(target.read_text())
+                self.assertEqual("202612.02.1", updated["hotfixes"]["202612.02"])
+                self.assertEqual("202612.10.1", updated["scripts_version"])
+
+    def test_write_hotfix_file_rejects_invalid_inherited_map(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "hotfix.json"
+            target.write_text('{"hotfixes": []}')
+            with mock.patch.object(hotfix_generate, "TARGET_FILE", str(target)):
+                with self.assertRaises(hotfix_generate.GenerationError):
+                    hotfix_generate.write_hotfix_file("202612.10.1", "")
+            self.assertEqual('{"hotfixes": []}', target.read_text())
+
+    def test_main_gates_scriptless_override_by_base_and_delivery(self):
+        cases = [
+            ("202612.01.0", True, False),
+            ("202612.02.0", True, True),
+            ("202612.10.0", True, True),
+            ("202612.10.0", False, False),
+        ]
+        for base, enabled, expected_acl_only in cases:
+            with self.subTest(base=base, enabled=enabled), tempfile.TemporaryDirectory() as directory:
+                template = Path(directory) / "nodecustomdata.yml"
+                template.write_text(
+                    "{{if EnableScriptlessCSECmd}}\n{{- else }}\n"
+                    + TRADITIONAL_TEMPLATE + "{{- end }}\n"
+                )
+                args = ["hotfix_generate.py", "base"]
+                if enabled:
+                    args.append("--use-anc-for-scripts")
+                with mock.patch.object(hotfix_generate, "TEMPLATE", str(template)), \
+                     mock.patch.object(hotfix_generate.sys, "argv", args), \
+                     mock.patch.object(hotfix_generate.subprocess, "run"), \
+                     mock.patch.object(hotfix_generate, "read_base_version", return_value=base), \
+                     mock.patch.object(hotfix_generate, "resolve_baseline_ref", return_value="baseline"), \
+                     mock.patch.object(hotfix_generate, "detect_changed_varkeys", return_value={"provisionSource"}), \
+                     mock.patch.object(hotfix_generate, "write_rendered_payload"), \
+                     mock.patch.object(hotfix_generate, "path_changed", return_value=False), \
+                     mock.patch.object(hotfix_generate, "write_hotfix_file"):
+                    hotfix_generate.main()
+                updated = template.read_text()
+                generated = updated.split(hotfix_generate.SCRIPTS_BEGIN, 1)[1]
+                generated = generated.split(hotfix_generate.SCRIPTS_END, 1)[0]
+                self.assertEqual(expected_acl_only, "{{if IsACL}}" in generated)
+                self.assertIn('"provisionSource"', generated)
+                with mock.patch.object(hotfix_generate, "TEMPLATE", str(template)):
+                    hotfix_generate.update_nodecustomdata({"provisionSource"}, acl_only=expected_acl_only)
+                self.assertEqual(updated, template.read_text())
+
     def test_resolve_hotfix_versions_defaults_scripts_to_scripts_version(self):
         with mock.patch.object(
             hotfix_generate,
