@@ -342,12 +342,8 @@ if [[ ${UBUNTU_RELEASE//./} -ge 2204 && "${ENABLE_FIPS,,}" != "true" ]]; then
       add-apt-repository --remove ppa:canonical-kernel-team/ppa
     else
       apt-get update
-      # Fail loudly if the NVIDIA kernel cannot be resolved: this image is dual-kernel and must ship
-      # the GPU kernel, so a missing package has to fail the build here rather than surface later as a
-      # generic missing-kernel error in the post-install dual-kernel assertion.
-      if ! apt-get install -s "${NVIDIA_KERNEL_PACKAGE}" &> /dev/null; then
-        echo "ERROR: ARM64 image. NVIDIA kernel package ${NVIDIA_KERNEL_PACKAGE} is not available, cannot continue!" && exit 1
-      fi
+      # This image is dual-kernel and must ship the GPU kernel. The build runs under `bash -eux`, so if
+      # the package is unavailable the apt install below fails loudly with apt's real diagnostic.
       echo "ARM64 image. Installing NVIDIA kernel and its packages alongside LTS kernel"
       wait_for_apt_locks
       apt install --no-install-recommends -y "${NVIDIA_KERNEL_PACKAGE}"
