@@ -2,3 +2,4 @@
 variables:
   ACL_AMD64_IMAGE_VERSION: 'latest'
   ACL_ARM64_IMAGE_VERSION: 'latest'
+  ACL_KATA_AMD64_IMAGE_VERSION: 'latest'

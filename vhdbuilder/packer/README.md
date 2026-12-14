@@ -44,7 +44,7 @@ in the same job and reuses those files. For local builds, run `build-tools` befo
 
 # ACL base image versions
 
-ACL pipelines default both architecture versions to `latest` in
+ACL pipelines default both architecture versions and the Kata base image version to `latest` in
 [acl-image-versions.yaml](../../.pipelines/templates/acl-image-versions.yaml).
 For new builds, each job resolves its highest numeric production ACG version
 published before pipeline start and available in the final build region, including

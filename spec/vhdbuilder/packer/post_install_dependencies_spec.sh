@@ -88,3 +88,52 @@ Describe 'ACL image version stamp'
     The path "$VHD_LOGS_FILEPATH" should not be exist
   End
 End
+
+Describe 'Kata default release notes'
+  Include './parts/linux/cloud-init/artifacts/cse_helpers.sh'
+
+  setup_kata_notes() {
+    TEST_ROOT="$(mktemp -d)"
+    KATA_NOTES_MARKER="${TEST_ROOT}/notes-written"
+
+    # Only the Kata block, with a marker in place of the notes script.
+    KATA_NOTES_BLOCK="$(sed -n '/^if isAzureLinux "$OS" "$OS_VARIANT"; then$/,/^fi$/p' \
+      ./vhdbuilder/packer/post-install-dependencies.sh |
+      sed 's|/bin/bash /home/packer/write-kata-release-notes.sh|touch "${KATA_NOTES_MARKER}"|')"
+  }
+
+  cleanup_kata_notes() {
+    rm -rf "$TEST_ROOT"
+  }
+
+  kata_notes_block() {
+    eval "$KATA_NOTES_BLOCK"
+  }
+
+  BeforeEach 'setup_kata_notes'
+  AfterEach 'cleanup_kata_notes'
+
+  It 'writes the notes on an Azure Linux Kata image'
+    OS=AZURELINUX OS_VARIANT="" FEATURE_FLAGS=kata
+
+    When call kata_notes_block
+    The status should be success
+    The path "$KATA_NOTES_MARKER" should be exist
+  End
+
+  Describe 'other images'
+    Parameters
+      AZURELINUX AZURECONTAINERLINUX kata
+      AZURELINUX "" None
+      UBUNTU "" kata
+    End
+
+    It "skips the notes for OS=$1 OS_VARIANT=$2 FEATURE_FLAGS=$3"
+      OS="$1" OS_VARIANT="$2" FEATURE_FLAGS="$3"
+
+      When call kata_notes_block
+      The status should be success
+      The path "$KATA_NOTES_MARKER" should not be exist
+    End
+  End
+End
