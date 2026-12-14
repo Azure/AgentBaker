@@ -1227,8 +1227,11 @@ func runScenarioUbuntu2404GPUNPD(name, vmSize, location, k8sSystemPoolSKU string
 			GPU: true,
 		},
 		Config: Config{
-			Cluster: ClusterKubenet,
-			VHD:     config.VHDUbuntu2404Gen2Containerd,
+			// ND provisioning uses ~12 of the 17-minute VM budget, and NPD fault simulation
+			// (including 2 minutes of IB flapping events) needs ~5 more.
+			ValidationTimeout: 10 * time.Minute,
+			Cluster:           ClusterKubenet,
+			VHD:               config.VHDUbuntu2404Gen2Containerd,
 			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 				nbc.AgentPoolProfile.VMSize = vmSize
 				nbc.ConfigGPUDriverIfNeeded = true
