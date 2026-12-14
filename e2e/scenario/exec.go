@@ -44,13 +44,15 @@ func cleanupBastionTunnel(sshClient *SSHClient) {
 	}
 }
 
-func uploadSSHScript(ctx context.Context, client *ssh.Client, command string, isWindows bool) (remoteCommand string, err error) {
+// The caller's context bounds the upload. A separate short deadline would close the
+// shared transport when a Windows PowerShell start is slow and fail every concurrent operation.
+func uploadSSHScript(ctx context.Context, client *ssh.Client, command string, isWindows bool) (string, error) {
 	randBytes := make([]byte, 16)
 	if _, err := rand.Read(randBytes); err != nil {
 		return "", fmt.Errorf("generate remote script path: %w", err)
 	}
 
-	var remotePath, uploadCommand string
+	var remotePath, remoteCommand, uploadCommand string
 	if isWindows {
 		remotePath = fmt.Sprintf("c:/script_file_%x.ps1", randBytes)
 		remoteCommand = fmt.Sprintf("powershell -NoProfile -NonInteractive -File %s", remotePath)
@@ -62,18 +64,8 @@ func uploadSSHScript(ctx context.Context, client *ssh.Client, command string, is
 		uploadCommand = fmt.Sprintf("umask 077; set -C; cat > %s", remotePath)
 	}
 
-	copyCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	stop := context.AfterFunc(copyCtx, func() { _ = client.Close() })
-	defer func() {
-		stop()
-		if copyCtx.Err() != nil {
-			err = fmt.Errorf("upload script: %w", copyCtx.Err())
-		}
-	}()
-
 	var session *ssh.Session
-	err = retrySSHSessionOpen(copyCtx, func() error {
+	err := retrySSHSessionOpen(ctx, func() error {
 		var openErr error
 		session, openErr = client.NewSession()
 		return openErr
