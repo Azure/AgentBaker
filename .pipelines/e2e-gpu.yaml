@@ -4,14 +4,22 @@ parameters:
     type: string
     default: "gpu=true"
 variables:
-  TAGS_TO_RUN: ${{ parameters.tagsToRun }}
-  TAGS_TO_SKIP: "os=windows,os=azurelinux,os=azurecontainerlinux"
-  SKIP_E2E_TESTS: false
+  - group: "AKS Node SIG Shared Service Connections"
+  - name: TAGS_TO_RUN
+    value: ${{ parameters.tagsToRun }}
+  - name: TAGS_TO_SKIP
+    value: "os=windows,os=azurelinux,os=azurecontainerlinux"
+  - name: SKIP_E2E_TESTS
+    value: false
   # PRs skip quota/capacity-constrained scenarios; main and scheduled runs fail them.
-  SKIP_TESTS_WITH_SKU_CAPACITY_ISSUE: $[eq(variables['Build.Reason'], 'PullRequest')]
-  E2E_GO_TEST_TIMEOUT: "75m"
-  E2E_FAILED_TESTS_RETRY_COUNT: 2
-  DISABLE_SCRIPTLESS_COMPILATION: true
+  - name: SKIP_TESTS_WITH_SKU_CAPACITY_ISSUE
+    value: $[eq(variables['Build.Reason'], 'PullRequest')]
+  - name: E2E_GO_TEST_TIMEOUT
+    value: "75m"
+  - name: E2E_FAILED_TESTS_RETRY_COUNT
+    value: 2
+  - name: DISABLE_SCRIPTLESS_COMPILATION
+    value: true
 schedules:
   - cron: "0 9 * * *"
     displayName: Daily 1am PST

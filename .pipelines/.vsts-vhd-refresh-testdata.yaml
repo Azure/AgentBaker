@@ -22,6 +22,9 @@ trigger:
 pool:
   name: $(POOL_NAME)
 
+variables:
+  - group: "AKS Node SIG Shared Service Connections"
+
 stages:
   - stage: Generate_and_Publish_Testdata
     condition: succeeded()

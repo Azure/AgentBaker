@@ -4,13 +4,21 @@ parameters:
     type: string
     default: "gpu=true"
 variables:
-  TAGS_TO_RUN: ${{ parameters.tagsToRun }}
-  TAGS_TO_SKIP: "os=windows,os=ubuntu"
-  SKIP_E2E_TESTS: false
-  SKIP_TESTS_WITH_SKU_CAPACITY_ISSUE: true
-  E2E_GO_TEST_TIMEOUT: "75m"
-  E2E_FAILED_TESTS_RETRY_COUNT: 0
-  DISABLE_SCRIPTLESS_COMPILATION: true
+  - group: "AKS Node SIG Shared Service Connections"
+  - name: TAGS_TO_RUN
+    value: ${{ parameters.tagsToRun }}
+  - name: TAGS_TO_SKIP
+    value: "os=windows,os=ubuntu"
+  - name: SKIP_E2E_TESTS
+    value: false
+  - name: SKIP_TESTS_WITH_SKU_CAPACITY_ISSUE
+    value: true
+  - name: E2E_GO_TEST_TIMEOUT
+    value: "75m"
+  - name: E2E_FAILED_TESTS_RETRY_COUNT
+    value: 0
+  - name: DISABLE_SCRIPTLESS_COMPILATION
+    value: true
 schedules:
   - cron: "0 9 * * *"
     displayName: Daily 1am PST

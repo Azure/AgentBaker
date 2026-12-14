@@ -5,10 +5,15 @@ name: $(Date:yyyyMMdd)$(Rev:.r)
 # (--run-tags rcv1pcertmode=true) against the TME-RCV1P subscription that
 # auto-injects the opt-in VMSS tag.
 variables:
-  TAGS_TO_RUN: "rcv1pcertmode=true"
-  SKIP_E2E_TESTS: false
-  E2E_GO_TEST_TIMEOUT: "75m"
-  E2E_FAILED_TESTS_RETRY_COUNT: 0
+  - group: "AKS Node SIG Shared Service Connections"
+  - name: TAGS_TO_RUN
+    value: "rcv1pcertmode=true"
+  - name: SKIP_E2E_TESTS
+    value: false
+  - name: E2E_GO_TEST_TIMEOUT
+    value: "75m"
+  - name: E2E_FAILED_TESTS_RETRY_COUNT
+    value: 0
 trigger: none
 pr: none
 jobs:

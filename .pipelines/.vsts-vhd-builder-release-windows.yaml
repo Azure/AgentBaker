@@ -5,6 +5,7 @@ pool:
   name: $(POOL_NAME)
 
 variables:
+  - group: "AKS Node SIG Shared Service Connections"
   - name: VHD_BUILD_ID
     value: $(Build.BuildId)
   # if SIG_FOR_PRODUCTION is true, then the VHDs are deleted from the gallery before the e2e tests are run.

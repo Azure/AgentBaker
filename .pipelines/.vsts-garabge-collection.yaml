@@ -24,6 +24,9 @@ schedules:
 pool:
   name: $(POOL_NAME)
 
+variables:
+  - group: "AKS Node SIG Shared Service Connections"
+
 jobs:
 - job: gc
   displayName: Garbage Collection

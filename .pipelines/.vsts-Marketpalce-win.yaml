@@ -5,7 +5,9 @@ pool:
   vmImage: ubuntu-24.04
 
 variables:
-  CONTAINER_IMAGE: 'mcr.microsoft.com/oss/azcu/go-dev:v1.34.7'
+  - group: "AKS Node SIG Shared Service Connections"
+  - name: CONTAINER_IMAGE
+    value: 'mcr.microsoft.com/oss/azcu/go-dev:v1.34.7'
 
 stages:
   - stage: create_sku_and_publish_2019_containerd_image
