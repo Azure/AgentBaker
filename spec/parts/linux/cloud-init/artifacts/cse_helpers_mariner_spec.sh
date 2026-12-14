@@ -4,6 +4,7 @@ Describe 'Mariner and OSGuard cache retry scope'
     Include "./parts/linux/cloud-init/artifacts/azlosguard/cse_helpers_osguard.sh"
     Include "./parts/linux/cloud-init/artifacts/mariner/cse_helpers_mariner.sh"
     Include "./parts/linux/cloud-init/artifacts/mariner/cse_install_mariner.sh"
+    Include "./parts/linux/cloud-init/artifacts/cse_config_gpu.sh"
 
     # Keep the helper's fixed /tmp output path isolated from other test runs.
     tee() {
@@ -115,15 +116,24 @@ Describe 'Mariner and OSGuard cache retry scope'
             local attempts=$2
             local wait_sleep=$3
             local attempt_timeout=$4
+            local args=("$attempts" "$wait_sleep" "$attempt_timeout")
             local status=0
-            if [ "$operation" != "dnf_install" ]; then
-                "$operation" "$attempts" "$wait_sleep" "$attempt_timeout" \
-                    "${SHELLSPEC_TMPBASE}/downloads" kubelet \
-                    >"${SHELLSPEC_TMPBASE}/package-output" || status=$?
-            else
-                "$operation" "$attempts" "$wait_sleep" "$attempt_timeout" kubelet \
-                    >"${SHELLSPEC_TMPBASE}/package-output" || status=$?
-            fi
+            case "$operation" in
+                dnf_install) args+=(kubelet) ;;
+                dnf_install_amd_ama_core_package) args=(1.5.0 "${args[@]}") ;;
+                *) args+=("${SHELLSPEC_TMPBASE}/downloads" kubelet) ;;
+            esac
+
+            export -f dnf tdnf tee cat sleep
+            export package_calls cache_calls sleep_calls successful_attempt SHELLSPEC_TMPBASE
+            # A separate shell keeps errexit active despite the status capture below.
+            bash -e -c '
+                . ./parts/linux/cloud-init/artifacts/azlosguard/cse_helpers_osguard.sh >/dev/null
+                . ./parts/linux/cloud-init/artifacts/mariner/cse_helpers_mariner.sh >/dev/null
+                . ./parts/linux/cloud-init/artifacts/cse_config_gpu.sh
+                "$@"
+            ' package-retries "$operation" "${args[@]}" \
+                >"${SHELLSPEC_TMPBASE}/package-output" || status=$?
             echo "package attempts: $(wc -l < "$package_calls" | tr -d ' ')"
             echo "cache attempts: $(wc -l < "$cache_calls" | tr -d ' ')"
             awk '{total += $1} END {print "retry sleep seconds: " total+0}' "$sleep_calls"
@@ -138,15 +148,17 @@ Describe 'Mariner and OSGuard cache retry scope'
                 dnf_download 120 5 25 595
                 tdnf_download 30 1 600 29
                 tdnf_download 120 5 25 595
+                dnf_install_amd_ama_core_package 30 1 600 29
             End
 
-            It 'does not multiply the outer retry wait by cache refresh retries'
+            It 'exhausts the package retry budget under errexit without nested cache waits'
                 When call run_package_retries "$1" "$2" "$3" "$4"
 
                 The status should equal 1
                 The output line 1 should equal "package attempts: $2"
                 The output line 2 should equal "cache attempts: $(($2 - 1))"
                 The output line 3 should equal "retry sleep seconds: $5"
+                The error should include "Warning:"
             End
         End
 
@@ -155,9 +167,10 @@ Describe 'Mariner and OSGuard cache retry scope'
                 dnf_install
                 dnf_download
                 tdnf_download
+                dnf_install_amd_ama_core_package
             End
 
-            It 'can succeed on the last configured package attempt'
+            It 'can succeed on the last configured package attempt under errexit'
                 successful_attempt=3
 
                 When call run_package_retries "$1" 3 1 600
@@ -166,6 +179,7 @@ Describe 'Mariner and OSGuard cache retry scope'
                 The output line 1 should equal "package attempts: 3"
                 The output line 2 should equal "cache attempts: 2"
                 The output line 3 should equal "retry sleep seconds: 2"
+                The error should include "Warning:"
             End
         End
     End

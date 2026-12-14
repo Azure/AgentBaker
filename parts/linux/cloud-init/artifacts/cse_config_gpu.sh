@@ -311,7 +311,7 @@ dnf_install_amd_ama_core_package() {
             return 1
         else
             sleep $wait_sleep
-            dnf_makecache
+            dnf_makecache 1 || echo "Warning: dnf_makecache failed; continuing package retries" >&2
         fi
     done
     echo Executed dnf install AMD AMA core package $i times;

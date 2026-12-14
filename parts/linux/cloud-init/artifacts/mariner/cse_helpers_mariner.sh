@@ -11,7 +11,8 @@ holdWALinuxAgent() {
 }
 
 dnf_makecache() {
-    # Callers with their own retry loop can request a single refresh attempt.
+    # Standalone refreshes retain ten attempts. Package loops pass 1 so their
+    # configured wait_sleep alone controls pacing, without hidden cache backoff.
     local retries="${1:-10}"
     local dnf_makecache_output=/tmp/dnf-makecache.out
     local i
@@ -35,7 +36,7 @@ dnf_install() {
             return 1
         else
             sleep $wait_sleep
-            dnf_makecache 1
+            dnf_makecache 1 || echo "Warning: dnf_makecache failed; continuing package retries" >&2
         fi
     done
     echo Executed dnf install -y \"$@\" $i times;
@@ -75,7 +76,7 @@ dnf_download() {
             return 1
         else
             sleep "$wait_sleep"
-            dnf_makecache 1
+            dnf_makecache 1 || echo "Warning: dnf_makecache failed; continuing package retries" >&2
         fi
     done
     echo Executed dnf download --resolve --downloaddir="\"${downloadDir}\"" "$@" $i times;

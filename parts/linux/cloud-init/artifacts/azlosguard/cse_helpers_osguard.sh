@@ -28,7 +28,8 @@ dnf_update() {
 }
 
 tdnf_makecache() {
-    # Callers with their own retry loop can request a single refresh attempt.
+    # Standalone refreshes retain ten attempts. Package loops pass 1 so their
+    # configured wait_sleep alone controls pacing, without hidden cache backoff.
     local retries="${1:-10}"
     local tdnf_makecache_output=/tmp/tdnf-makecache.out
     local i
@@ -53,7 +54,7 @@ tdnf_download() {
             return 1
         else
             sleep $wait_sleep
-            tdnf_makecache 1
+            tdnf_makecache 1 || echo "Warning: tdnf_makecache failed; continuing package retries" >&2
         fi
     done
     echo Executed tdnf install -y \"$@\" $i times;
