@@ -309,6 +309,18 @@ func TestCloudCertificateRefreshKeepsAnchorWhenResponseIsCutShort(t *testing.T) 
 	}
 }
 
+func TestCloudCertificateRefreshInstallsCompleteCRLFCertificate(t *testing.T) {
+	crlf := []byte(strings.ReplaceAll(string(cloudTestCertificate(t)), "\n", "\r\n"))
+	c := newTestCloudInitializer(t, cloudTestUbuntu)
+	serveCloudTestResponses(t, c, crlf, `{"IsOptedInForRootCerts":true}`)
+	c.run = func(*exec.Cmd) error { return nil }
+
+	require.NoError(t, c.refreshCertificates(t.Context(), "westus2"))
+	got, err := os.ReadFile(c.path("/usr/local/share/ca-certificates/root.crt"))
+	require.NoError(t, err)
+	require.Equal(t, crlf, got)
+}
+
 func TestCloudCertificateOperationDownloadFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
