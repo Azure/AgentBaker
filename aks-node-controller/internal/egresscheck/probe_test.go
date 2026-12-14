@@ -1,7 +1,6 @@
 package egresscheck
 
 import (
-	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -206,6 +205,39 @@ func TestProxyFunc(t *testing.T) {
 		assert.Nil(t, got)
 	})
 
+	t.Run("leading-dot NO_PROXY matches both apex and subdomains like curl", func(t *testing.T) {
+		leadingDot := httpproxy.Config{
+			HTTPSProxy: "http://proxy.local:8443",
+			NoProxy:    ".mcr.microsoft.com, .example.org:443, 10.0.0.0/8, 127.0.0.1",
+		}
+		fn := proxyFunc(leadingDot)
+
+		for _, bypassed := range []string{
+			"https://mcr.microsoft.com",
+			"https://westus2.data.mcr.microsoft.com",
+			"https://example.org:443",
+			"https://sub.example.org:443",
+			"https://10.1.2.3",
+			"https://127.0.0.1",
+		} {
+			got, err := fn(&http.Request{URL: mustParseURL(t, bypassed)})
+			require.NoError(t, err, bypassed)
+			assert.Nil(t, got, "expected NO_PROXY bypass for %s", bypassed)
+		}
+
+		// Non-matching host and non-matching port must still use the proxy.
+		for _, proxied := range []string{
+			"https://management.azure.com",
+			"https://notmcr.microsoft.com",
+			"https://example.org:8443",
+		} {
+			got, err := fn(&http.Request{URL: mustParseURL(t, proxied)})
+			require.NoError(t, err, proxied)
+			require.NotNil(t, got, "expected proxy for %s", proxied)
+			assert.Equal(t, "proxy.local:8443", got.Host)
+		}
+	})
+
 	t.Run("evaluates NO_PROXY on req.URL CDN alias host rather than req.Host", func(t *testing.T) {
 		aliasBypass := httpproxy.Config{
 			HTTPSProxy: "http://proxy.local:8443",
@@ -355,39 +387,106 @@ func TestProbeBlockedTimeoutAndRefused(t *testing.T) {
 	})
 }
 
-func TestProbeMCRCDNAliasHostSNIAndNoProxy(t *testing.T) {
-	var gotHost, gotSNI string
-	srv, pool := newCustomTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotHost = r.Host
-		if r.TLS != nil {
-			gotSNI = r.TLS.ServerName
+func TestProbeMCRCDNAliasDirectAndSkippedWhenProxied(t *testing.T) {
+	t.Run("direct unproxied probes CDN alias with mcr.microsoft.com Host and SNI", func(t *testing.T) {
+		var gotHost, gotSNI string
+		srv, pool := newCustomTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotHost = r.Host
+			if r.TLS != nil {
+				gotSNI = r.TLS.ServerName
+			}
+			w.WriteHeader(http.StatusOK)
+		}), mcrPublicHost)
+
+		// Configure a broken proxy that is bypassed for both mcrCDNAliasHost and mcrPublicHost.
+		p := &prober{
+			rootCAs:      pool,
+			probeTimeout: 2 * time.Second,
+			dialContext:  newHostDialer(map[string]string{mcrCDNAliasHost: srv.Listener.Addr().String()}),
+			proxy: httpproxy.Config{
+				HTTPSProxy: "http://proxyuser:SUPERSECRET@127.0.0.1:1",
+				NoProxy:    mcrCDNAliasHost + "," + mcrPublicHost,
+			},
 		}
-		w.WriteHeader(http.StatusOK)
-	}), mcrPublicHost)
 
-	// Configure a broken proxy that is bypassed ONLY for mcrCDNAliasHost (not mcr.microsoft.com).
-	// If NO_PROXY were evaluated on mcr.microsoft.com, this probe would hit the broken proxy and fail.
-	p := &prober{
-		rootCAs:      pool,
-		probeTimeout: 2 * time.Second,
-		dialContext:  newHostDialer(map[string]string{mcrCDNAliasHost: srv.Listener.Addr().String()}),
-		proxy: httpproxy.Config{
-			HTTPSProxy: "http://proxyuser:SUPERSECRET@127.0.0.1:1",
-			NoProxy:    mcrCDNAliasHost,
-		},
-	}
-
-	res := p.run(t.Context(), endpointPlan{
-		azEnvironment: "AZUREPUBLICCLOUD",
-		urls:          []string{mcrCDNAliasURL},
+		res := p.run(t.Context(), endpointPlan{
+			azEnvironment: "AZUREPUBLICCLOUD",
+			urls:          []string{mcrCDNAliasURL},
+		})
+		assert.Equal(t, []string{mcrCDNAliasURL}, res.checked)
+		assert.Empty(t, res.blocked)
+		assert.Equal(t, mcrPublicHost, gotHost)
+		assert.Equal(t, mcrPublicHost, gotSNI)
 	})
-	assert.Equal(t, []string{mcrCDNAliasURL}, res.checked)
-	assert.Empty(t, res.blocked)
-	assert.Equal(t, mcrPublicHost, gotHost)
-	assert.Equal(t, mcrPublicHost, gotSNI)
+
+	t.Run("proxied node skips CDN alias while still probing mcr.microsoft.com through proxy", func(t *testing.T) {
+		originSrv, pool := newCustomTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}), mcrPublicHost)
+
+		var connectHosts atomic.Value
+		connectHosts.Store("")
+		proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodConnect {
+				prev, _ := connectHosts.Load().(string)
+				connectHosts.Store(prev + r.Host + ";")
+			}
+			newConnectProxyHandler(originSrv.Listener.Addr().String(), nil).ServeHTTP(w, r)
+		}))
+		defer proxySrv.Close()
+
+		p := &prober{
+			rootCAs:      pool,
+			probeTimeout: 2 * time.Second,
+			proxy: httpproxy.Config{
+				HTTPSProxy: proxySrv.URL,
+			},
+		}
+
+		res := p.run(t.Context(), endpointPlan{
+			azEnvironment: "AZUREPUBLICCLOUD",
+			urls:          []string{mcrCDNAliasURL, "https://" + mcrPublicHost},
+		})
+		assert.Equal(t, []string{"https://" + mcrPublicHost}, res.checked)
+		assert.Empty(t, res.blocked)
+		seen, _ := connectHosts.Load().(string)
+		assert.NotContains(t, seen, mcrCDNAliasHost, "proxy must never receive CONNECT for synthetic CDN alias")
+		assert.Contains(t, seen, mcrPublicHost+":443")
+	})
+
+	t.Run("NO_PROXY for mcr.microsoft.com alone still skips CDN alias so proxy never sees alias CONNECT", func(t *testing.T) {
+		originSrv, pool := newCustomTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}), mcrPublicHost)
+
+		var proxyCalled atomic.Bool
+		proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			proxyCalled.Store(true)
+			w.WriteHeader(http.StatusForbidden)
+		}))
+		defer proxySrv.Close()
+
+		p := &prober{
+			rootCAs:      pool,
+			probeTimeout: 2 * time.Second,
+			dialContext:  newHostDialer(map[string]string{mcrPublicHost: originSrv.Listener.Addr().String()}),
+			proxy: httpproxy.Config{
+				HTTPSProxy: proxySrv.URL,
+				NoProxy:    "." + mcrPublicHost,
+			},
+		}
+
+		res := p.run(t.Context(), endpointPlan{
+			azEnvironment: "AZUREPUBLICCLOUD",
+			urls:          []string{mcrCDNAliasURL, "https://" + mcrPublicHost},
+		})
+		assert.Equal(t, []string{"https://" + mcrPublicHost}, res.checked)
+		assert.Empty(t, res.blocked)
+		assert.False(t, proxyCalled.Load(), "proxy must not be called when mcr.microsoft.com is bypassed and CDN alias is skipped")
+	})
 }
 
-func TestProbeMCRCDNAliasThroughHTTPSConnectProxy(t *testing.T) {
+func TestProbeThroughHTTPSConnectProxy(t *testing.T) {
 	const (
 		proxySecretEscaped = "p%40ss!secret"
 		proxySecretDecoded = "p@ss!secret"
@@ -437,9 +536,9 @@ func TestProbeMCRCDNAliasThroughHTTPSConnectProxy(t *testing.T) {
 
 		res := p.run(t.Context(), endpointPlan{
 			azEnvironment: "AZUREPUBLICCLOUD",
-			urls:          []string{mcrCDNAliasURL},
+			urls:          []string{"https://" + mcrPublicHost},
 		})
-		assert.Equal(t, []string{mcrCDNAliasURL}, res.checked)
+		assert.Equal(t, []string{"https://" + mcrPublicHost}, res.checked)
 		assert.Empty(t, res.blocked)
 		assert.Equal(t, expectedAuth, gotAuth.Load())
 		assert.Equal(t, mcrPublicHost, gotHost.Load())
@@ -450,16 +549,19 @@ func TestProbeMCRCDNAliasThroughHTTPSConnectProxy(t *testing.T) {
 		name          string
 		proxyTLSCert  tls.Certificate
 		originTLSCert tls.Certificate
+		wantClass     string
 	}{
 		{
-			name:          "rejects invalid proxy cert without leaking credentials",
+			name:          "invalid proxy cert is attributed to proxy_connect_error without leaking credentials",
 			proxyTLSCert:  wrongCert,
 			originTLSCert: originCert,
+			wantClass:     "proxy_connect_error",
 		},
 		{
-			name:          "rejects invalid origin cert without leaking credentials",
+			name:          "invalid origin cert is attributed to tls_error without leaking credentials",
 			proxyTLSCert:  proxyCert,
 			originTLSCert: wrongCert,
+			wantClass:     "tls_error",
 		},
 	}
 	for _, tc := range invalidCertCases {
@@ -486,67 +588,14 @@ func TestProbeMCRCDNAliasThroughHTTPSConnectProxy(t *testing.T) {
 
 			res := p.run(t.Context(), endpointPlan{
 				azEnvironment: "AZUREPUBLICCLOUD",
-				urls:          []string{mcrCDNAliasURL},
+				urls:          []string{"https://" + mcrPublicHost},
 			})
-			require.Equal(t, []string{mcrCDNAliasURL + ": tls_error"}, res.blocked)
+			require.Equal(t, []string{"https://" + mcrPublicHost + ": " + tc.wantClass}, res.blocked)
 			assert.NotContains(t, res.blocked[0], proxySecretDecoded)
 			assert.NotContains(t, res.blocked[0], proxySecretEscaped)
 			assert.NotContains(t, res.blocked[0], "alice")
 		})
 	}
-
-	t.Run("rejects oversized CONNECT response headers", func(t *testing.T) {
-		ln, listenErr := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
-			Certificates: []tls.Certificate{proxyCert},
-			MinVersion:   tls.VersionTLS12,
-		})
-		require.NoError(t, listenErr)
-		t.Cleanup(func() { _ = ln.Close() })
-
-		go func() {
-			conn, acceptErr := ln.Accept()
-			if acceptErr != nil {
-				return
-			}
-			defer func() { _ = conn.Close() }()
-			tlsConn, ok := conn.(*tls.Conn)
-			if !ok {
-				return
-			}
-			if hsErr := tlsConn.Handshake(); hsErr != nil {
-				return
-			}
-			br := bufio.NewReader(tlsConn)
-			if _, readErr := http.ReadRequest(br); readErr != nil {
-				return
-			}
-			_, _ = tlsConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n"))
-			// Write >64 KiB of headers without terminating the header block.
-			headerLine := "X-Pad: " + strings.Repeat("a", 1024) + "\r\n"
-			for range 80 {
-				if _, wErr := tlsConn.Write([]byte(headerLine)); wErr != nil {
-					return
-				}
-			}
-			_, _ = tlsConn.Write([]byte("\r\n"))
-		}()
-
-		p := &prober{
-			rootCAs:      combinedPool,
-			probeTimeout: 2 * time.Second,
-			proxy: httpproxy.Config{
-				HTTPSProxy: "https://alice:" + proxySecretEscaped + "@" + ln.Addr().String(),
-			},
-		}
-
-		res := p.run(t.Context(), endpointPlan{
-			azEnvironment: "AZUREPUBLICCLOUD",
-			urls:          []string{mcrCDNAliasURL},
-		})
-		require.Equal(t, []string{mcrCDNAliasURL + ": proxy_connect_error"}, res.blocked)
-		assert.NotContains(t, res.blocked[0], proxySecretDecoded)
-		assert.NotContains(t, res.blocked[0], proxySecretEscaped)
-	})
 }
 
 func TestProbeMCRDataDiscoveryAndSASNonLeak(t *testing.T) {
@@ -671,7 +720,7 @@ func TestProbeMCRDataDiscoveryAndSASNonLeak(t *testing.T) {
 func TestProbeThroughHTTPProxyAndCredentialNonLeak(t *testing.T) {
 	const proxySecret = "PROXY_CREDENTIAL_NEVER_LEAK"
 
-	t.Run("failed proxy never leaks proxy credentials", func(t *testing.T) {
+	t.Run("unreachable proxy returns proxy_connect_error without leaking proxy credentials", func(t *testing.T) {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		closedAddr := ln.Addr().String()
@@ -689,12 +738,50 @@ func TestProbeThroughHTTPProxyAndCredentialNonLeak(t *testing.T) {
 			urls:          []string{"https://management.azure.com"},
 			probeMCRData:  true,
 		})
-		require.Len(t, res.blocked, 1)
-		require.Len(t, res.incomplete, 1)
+		require.Equal(t, []string{"https://management.azure.com: proxy_connect_error"}, res.blocked)
+		require.Equal(t, []string{"https://*.data.mcr.microsoft.com: proxy_connect_error"}, res.incomplete)
 		assert.NotContains(t, res.blocked[0], proxySecret)
 		assert.NotContains(t, res.blocked[0], "alice")
 		assert.NotContains(t, res.incomplete[0], proxySecret)
 		assert.NotContains(t, res.incomplete[0], "alice")
+	})
+
+	t.Run("proxy dial timeout returns proxy_connect_error without leaking credentials", func(t *testing.T) {
+		p := &prober{
+			probeTimeout: time.Second,
+			dialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+				return nil, context.DeadlineExceeded
+			},
+			proxy: httpproxy.Config{
+				HTTPSProxy: "http://alice:" + proxySecret + "@127.0.0.1:8080",
+			},
+		}
+		res := p.run(t.Context(), endpointPlan{
+			azEnvironment: "AZUREPUBLICCLOUD",
+			urls:          []string{"https://management.azure.com"},
+		})
+		require.Equal(t, []string{"https://management.azure.com: proxy_connect_error"}, res.blocked)
+		assert.NotContains(t, res.blocked[0], proxySecret)
+		assert.NotContains(t, res.blocked[0], "alice")
+	})
+
+	t.Run("proxy DNS failure returns proxy_connect_error without leaking credentials", func(t *testing.T) {
+		p := &prober{
+			probeTimeout: time.Second,
+			dialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+				return nil, &net.DNSError{Err: "no such host", Name: "proxy.invalid"}
+			},
+			proxy: httpproxy.Config{
+				HTTPSProxy: "http://alice:" + proxySecret + "@proxy.invalid:8080",
+			},
+		}
+		res := p.run(t.Context(), endpointPlan{
+			azEnvironment: "AZUREPUBLICCLOUD",
+			urls:          []string{"https://management.azure.com"},
+		})
+		require.Equal(t, []string{"https://management.azure.com: proxy_connect_error"}, res.blocked)
+		assert.NotContains(t, res.blocked[0], proxySecret)
+		assert.NotContains(t, res.blocked[0], "alice")
 	})
 
 	t.Run("non-200 HTTP proxy CONNECT reply is classified as proxy_connect_error without leaking body", func(t *testing.T) {
@@ -791,25 +878,38 @@ func TestClassifyProbeErrorEOF(t *testing.T) {
 	assert.Equal(t, "connection_closed", classifyProbeError(io.ErrUnexpectedEOF))
 }
 
-func TestClassifyProbeErrorTLSAlert(t *testing.T) {
-	assert.Equal(t, "tls_error", classifyProbeError(tls.AlertError(40)))
+func TestClassifyProbeErrorProxyConnect(t *testing.T) {
+	assert.Equal(t, "proxy_connect_error", classifyProbeError(&net.OpError{
+		Op:  "proxyconnect",
+		Net: "tcp",
+		Err: &net.DNSError{Err: "no such host", Name: "proxy.invalid"},
+	}))
+	assert.Equal(t, "proxy_connect_error", classifyProbeError(&net.OpError{
+		Op:  "proxyconnect",
+		Net: "tcp",
+		Err: context.DeadlineExceeded,
+	}))
+	assert.Equal(t, "proxy_connect_error", classifyProbeError(&net.OpError{
+		Op:  "proxyconnect",
+		Net: "tcp",
+		Err: x509.UnknownAuthorityError{},
+	}))
+	// Context cancellation still wins over proxyconnect.
+	assert.Equal(t, "canceled", classifyProbeError(&net.OpError{
+		Op:  "proxyconnect",
+		Net: "tcp",
+		Err: context.Canceled,
+	}))
 }
 
-func TestURLDialAddr(t *testing.T) {
-	cases := []struct {
-		raw  string
-		want string
-	}{
-		{"https://[::1]", "[::1]:443"},
-		{"https://[::1]:8443", "[::1]:8443"},
-		{"https://proxy.example.com", "proxy.example.com:443"},
-		{"https://proxy.example.com:8443", "proxy.example.com:8443"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.raw, func(t *testing.T) {
-			assert.Equal(t, tc.want, urlDialAddr(mustParseURL(t, tc.raw)))
-		})
-	}
+func TestNormalizeNoProxy(t *testing.T) {
+	assert.Empty(t, normalizeNoProxy(""))
+	assert.Equal(t, "mcr.microsoft.com,example.org:443,*,10.0.0.0/8,127.0.0.1", normalizeNoProxy(" .mcr.microsoft.com , ..example.org:443 , * , 10.0.0.0/8 , 127.0.0.1 "))
+	assert.Equal(t, ".", normalizeNoProxy("."))
+}
+
+func TestClassifyProbeErrorTLSAlert(t *testing.T) {
+	assert.Equal(t, "tls_error", classifyProbeError(tls.AlertError(40)))
 }
 
 func mustParseURL(t *testing.T, raw string) *url.URL {

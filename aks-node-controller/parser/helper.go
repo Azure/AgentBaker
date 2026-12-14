@@ -1111,6 +1111,37 @@ func getRepoDepotEndpoint(aksnodeconfig *aksnodeconfigv1.Configuration) string {
 	return ""
 }
 
+// EgressCheckSettings returns the typed cloud and proxy inputs derived from config
+// for egress-check, matching the values emitted by getCSEEnv without touching
+// unrelated or sensitive CSE environment variables.
+type EgressCheckSettings struct {
+	MCRRepositoryBase                       string
+	OutboundCommand                         string
+	BootstrapProfileContainerRegistryServer string
+	PreProvisionOnly                        bool
+	TargetEnvironment                       string
+	IsCustomCloud                           bool
+	Location                                string
+	HTTPProxy                               string
+	HTTPSProxy                              string
+	NoProxy                                 string
+}
+
+func ExtractEgressCheckSettings(config *aksnodeconfigv1.Configuration) EgressCheckSettings {
+	return EgressCheckSettings{
+		MCRRepositoryBase:                       getMCRRepositoryBase(config),
+		OutboundCommand:                         config.GetOutboundCommand(),
+		BootstrapProfileContainerRegistryServer: config.GetBootstrapProfileContainerRegistryServer(),
+		PreProvisionOnly:                        config.GetPreProvisionOnly(),
+		TargetEnvironment:                       getTargetEnvironment(config),
+		IsCustomCloud:                           getIsAksCustomCloud(config.GetCustomCloudConfig()),
+		Location:                                config.GetClusterConfig().GetLocation(),
+		HTTPProxy:                               config.GetHttpProxyConfig().GetHttpProxy(),
+		HTTPSProxy:                              config.GetHttpProxyConfig().GetHttpsProxy(),
+		NoProxy:                                 getStringifiedStringArray(config.GetHttpProxyConfig().GetNoProxyEntries(), ","),
+	}
+}
+
 // CloudInitializationSettings returns the same values used by the CSE command.
 func CloudInitializationSettings(config *aksnodeconfigv1.Configuration) (string, string) {
 	return config.GetClusterConfig().GetLocation(), getRepoDepotEndpoint(config)

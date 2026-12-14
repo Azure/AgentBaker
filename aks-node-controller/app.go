@@ -426,19 +426,24 @@ func loadGPUConfig(path string) (*gpu.GPUConfiguration, error) {
 }
 
 func buildCmdFromProvisionConfig(ctx context.Context, path string, gpuComponentsFilePath string) (*exec.Cmd, error) {
+	cmd, _, err := buildCmdAndEgressConfigFromProvisionConfig(ctx, path, gpuComponentsFilePath)
+	return cmd, err
+}
+
+func buildCmdAndEgressConfigFromProvisionConfig(ctx context.Context, path string, gpuComponentsFilePath string) (*exec.Cmd, *egresscheck.Config, error) {
 	inputJSON, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("open provision file %s: %w", path, err)
+		return nil, nil, fmt.Errorf("open provision file %s: %w", path, err)
 	}
 
 	config, err := nodeconfigutils.UnmarshalConfigurationV1(inputJSON)
 	if err != nil {
-		return nil, fmt.Errorf("decode provision config: %w", err)
+		return nil, nil, fmt.Errorf("decode provision config: %w", err)
 	}
 	// TODO: "v0" were a mistake. We are not going to have different logic maintaining both v0 and v1
 	// Disallow "v0" after some time (allow some time to update consumers)
 	if err = nodeconfigutils.Validate(config); err != nil {
-		return nil, fmt.Errorf("validate provision config: %w", err)
+		return nil, nil, fmt.Errorf("validate provision config: %w", err)
 	}
 
 	if config.GetVersion() == "v0" {
@@ -447,10 +452,15 @@ func buildCmdFromProvisionConfig(ctx context.Context, path string, gpuComponents
 
 	gpuConfig, err := loadGPUConfig(gpuComponentsFilePath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load GPU config: %w", err)
+		return nil, nil, fmt.Errorf("failed to load GPU config: %w", err)
 	}
 
-	return parser.BuildCSECmd(ctx, config, gpuConfig)
+	cmd, err := parser.BuildCSECmd(ctx, config, gpuConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	egressCfg := configFromProvisionConfig(config)
+	return cmd, &egressCfg, nil
 }
 
 func buildCmdFromNBCCmd(ctx context.Context, path string) (*exec.Cmd, error) {
@@ -804,7 +814,7 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 	return provisionResult, err
 }
 
-func (a *App) buildProvisionCmd(ctx context.Context, flags ProvisionFlags) (*exec.Cmd, map[string]string, error) {
+func (a *App) buildProvisionCmd(ctx context.Context, flags ProvisionFlags) (*exec.Cmd, *egresscheck.Config, error) {
 	// If NBC command is provided, we prioritize it over the aks node config for provisioning.
 	switch {
 	case flags.NBCCmd != "":
@@ -815,23 +825,24 @@ func (a *App) buildProvisionCmd(ctx context.Context, flags ProvisionFlags) (*exe
 		cseEnv, readErr := readNBCCmdEnvVars(flags.NBCCmd)
 		if readErr != nil {
 			slog.Warn("could not read nbc-cmd for egress-check config", "path", flags.NBCCmd, "error", readErr)
+			return cmd, nil, nil
 		}
-		return cmd, cseEnv, nil
+		if len(cseEnv) == 0 {
+			return cmd, nil, nil
+		}
+		cfg := configFromCSEEnv(cseEnv)
+		return cmd, &cfg, nil
 	case flags.ProvisionConfig != "":
-		cmd, err := buildCmdFromProvisionConfig(ctx, flags.ProvisionConfig, a.getGPUComponentsFilePath())
-		if err != nil {
-			return nil, nil, err
-		}
-		return cmd, envSliceToMap(cmd.Env), nil
+		return buildCmdAndEgressConfigFromProvisionConfig(ctx, flags.ProvisionConfig, a.getGPUComponentsFilePath())
 	default:
 		return nil, nil, errors.New("--provision-config or --nbc-cmd is required")
 	}
 }
 
-func (a *App) provision(ctx context.Context, flags ProvisionFlags) (*ProvisionResult, map[string]string, error) {
+func (a *App) provision(ctx context.Context, flags ProvisionFlags) (*ProvisionResult, *egresscheck.Config, error) {
 	provisionResult := &ProvisionResult{}
 
-	cmd, cseEnv, err := a.buildProvisionCmd(ctx, flags)
+	cmd, egressCfg, err := a.buildProvisionCmd(ctx, flags)
 	if err != nil {
 		provisionResult.ExitCode = strconv.Itoa(240)
 		provisionResult.Error = err.Error()
@@ -858,7 +869,7 @@ func (a *App) provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 	provisionResult.ExitCode = strconv.Itoa(exitCode)
 	provisionResult.Error = fmt.Sprintf("%v", err)
 	provisionResult.Output = strings.Join([]string{stdoutBuf.String(), stderrBuf.String()}, "\n")
-	return provisionResult, cseEnv, err
+	return provisionResult, egressCfg, err
 }
 
 func removeProvisioningInputs(flags ProvisionFlags) error {
@@ -959,12 +970,15 @@ func (a *App) runProvision(ctx context.Context, flags ProvisionFlags, dryRun boo
 	}
 	_, statErr := os.Stat(osCfg.ProvisionCompleteFilePath)
 	alreadyComplete := statErr == nil
-	var cseEnv map[string]string
-	provisionResult, cseEnv, provisionErr = a.provision(ctx, flags)
+	var egressCfg *egresscheck.Config
+	provisionResult, egressCfg, provisionErr = a.provision(ctx, flags)
 	if !dryRun && provisionResult.ExitCode != "240" {
 		// Launch egress-check on both success and non-zero CSE exits (such as
 		// ERR_OUTBOUND_CONN_FAIL=50), skipping pre-CSE validation failures (exit 240).
-		a.triggerEgressCheckFailOpen(ctx, cseEnv, alreadyComplete)
+		// On non-zero CSE exits, run inline before returning so the VM cannot be deleted
+		// after failure reporting before detached probes finish emitting telemetry.
+		inline := provisionErr != nil || provisionResult.ExitCode != "0"
+		a.triggerEgressCheckFailOpen(ctx, egressCfg, alreadyComplete, inline)
 	}
 	if dryRun || provisionErr != nil || provisionResult.ExitCode != "0" {
 		return provisionResult, provisionErr

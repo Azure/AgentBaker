@@ -13,30 +13,47 @@ import (
 
 const inlineFallbackTimeout = 15 * time.Second
 
-// LaunchOptions configures detached parent-to-child execution of egress-check.
+// LaunchOptions configures parent-to-child or inline execution of egress-check.
 type LaunchOptions struct {
 	// ConfigDir is where the 0600 JSON handoff file is written (e.g. /run/aks).
 	ConfigDir string
-	// EventsDir is the telemetry output directory used only when systemd-run is
-	// unavailable or fails and egress-check runs inline in the caller process.
+	// EventsDir is the telemetry output directory used when running inline
+	// (either when Inline is true or when systemd-run is unavailable or fails).
 	// Detached child processes launched via systemd-run resolve the default events
 	// directory themselves without parent-to-child --events-dir forwarding.
 	EventsDir string
+	// Inline runs the bounded probe synchronously in the caller process without
+	// writing a handoff file or calling systemd-run. Used on non-zero CSE exits so
+	// failure telemetry is emitted before provisioning failure reporting allows VM teardown.
+	Inline bool
 
 	// systemdRunPath and imdsURL override host defaults in tests.
 	systemdRunPath string
 	imdsURL        string
 }
 
-// LaunchDetached writes cfg to a mode-0600 temp file under opts.ConfigDir and spawns
-// `<self> egress-check --config-file <tmp> --delete-config` detached from the current
-// cgroup via `systemd-run --no-block --collect --quiet`. If systemd-run is unavailable
-// or fails, it removes the handoff file and runs the diagnostic inline under a bounded
-// timeout so KillMode=control-group service teardown cannot reap a background child
-// before telemetry is written or credentials are cleaned up.
+// LaunchDetached launches egress-check detached via `systemd-run --no-block --collect --quiet`
+// using a mode-0600 temp file under opts.ConfigDir. When opts.Inline is true, it skips
+// the handoff file and systemd-run and runs the bounded probe synchronously in the caller
+// process. If systemd-run is unavailable or fails, it removes the handoff file and falls
+// back to the same bounded inline execution so KillMode=control-group service teardown
+// cannot reap a background child before telemetry is written or credentials are cleaned up.
 func LaunchDetached(ctx context.Context, cfg Config, opts LaunchOptions) error {
 	if reason := cfg.skipReason(); reason != "" {
-		slog.Info("skipping detached egress-check launch", "reason", reason)
+		slog.Info("skipping egress-check launch", "reason", reason)
+		return nil
+	}
+
+	// Capture parent process proxy env into cfg so a systemd-run transient
+	// service (which inherits systemd's manager env) and inline runs see the exact same proxy config.
+	proxy := effectiveProxyConfig(cfg)
+	cfg.HTTPProxy = proxy.HTTPProxy
+	cfg.HTTPSProxy = proxy.HTTPSProxy
+	cfg.NoProxy = proxy.NoProxy
+	cfg.ProxyResolved = true
+
+	if opts.Inline {
+		runInlineBounded(ctx, cfg, opts)
 		return nil
 	}
 
@@ -48,14 +65,6 @@ func LaunchDetached(ctx context.Context, cfg Config, opts LaunchOptions) error {
 	if err != nil {
 		return fmt.Errorf("resolve executable path: %w", err)
 	}
-
-	// Capture parent process proxy env into the handoff so a systemd-run transient
-	// service (which inherits systemd's manager env) sees the exact same proxy config.
-	proxy := effectiveProxyConfig(cfg)
-	cfg.HTTPProxy = proxy.HTTPProxy
-	cfg.HTTPSProxy = proxy.HTTPSProxy
-	cfg.NoProxy = proxy.NoProxy
-	cfg.ProxyResolved = true
 
 	systemdRun := opts.systemdRunPath
 	if systemdRun == "" {
@@ -77,13 +86,17 @@ func LaunchDetached(ctx context.Context, cfg Config, opts LaunchOptions) error {
 		slog.Warn("systemd-run not found; running bounded inline egress-check fallback")
 	}
 
+	runInlineBounded(ctx, cfg, opts)
+	return nil
+}
+
+func runInlineBounded(ctx context.Context, cfg Config, opts LaunchOptions) {
 	inlineCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), inlineFallbackTimeout)
 	defer cancel()
 	runConfig(inlineCtx, cfg, Options{
 		EventsDir: opts.EventsDir,
 		imdsURL:   opts.imdsURL,
 	})
-	return nil
 }
 
 func writeConfigHandoff(dir string, cfg Config) (string, error) {

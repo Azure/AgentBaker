@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/Azure/agentbaker/aks-node-controller/internal/egresscheck"
+	"github.com/Azure/agentbaker/aks-node-controller/parser"
+	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
 	"github.com/urfave/cli/v3"
 )
 
@@ -41,28 +43,47 @@ func (a *App) egressCheckCommand() *cli.Command {
 	}
 }
 
-func (a *App) triggerEgressCheckFailOpen(ctx context.Context, cseEnv map[string]string, alreadyComplete bool) {
+func (a *App) triggerEgressCheckFailOpen(ctx context.Context, egressCfg *egresscheck.Config, alreadyComplete, inline bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("panic recovered while launching egress-check (fail-open)", "panic", r)
 		}
 	}()
-	if osCfg.EgressCheckConfigDir == "" || len(cseEnv) == 0 {
+	if osCfg.EgressCheckConfigDir == "" || egressCfg == nil {
 		return
 	}
+	cfg := *egressCfg
+	cfg.AlreadyComplete = alreadyComplete
 	launch := a.launchEgressCheck
 	if launch == nil {
 		launch = egresscheck.LaunchDetached
 	}
-	if err := launch(ctx, configFromCSEEnv(cseEnv, alreadyComplete), egresscheck.LaunchOptions{
+	if err := launch(ctx, cfg, egresscheck.LaunchOptions{
 		ConfigDir: osCfg.EgressCheckConfigDir,
 		EventsDir: osCfg.EventsDirPath,
+		Inline:    inline,
 	}); err != nil {
-		slog.Warn("failed to launch detached egress-check (fail-open)", "error", err)
+		slog.Warn("failed to launch egress-check (fail-open)", "inline", inline, "error", err)
 	}
 }
 
-func configFromCSEEnv(vars map[string]string, alreadyComplete bool) egresscheck.Config {
+func configFromProvisionConfig(cfg *aksnodeconfigv1.Configuration) egresscheck.Config {
+	s := parser.ExtractEgressCheckSettings(cfg)
+	return egresscheck.Config{
+		MCRRepositoryBase:                       s.MCRRepositoryBase,
+		OutboundCommand:                         s.OutboundCommand,
+		BootstrapProfileContainerRegistryServer: s.BootstrapProfileContainerRegistryServer,
+		PreProvisionOnly:                        s.PreProvisionOnly,
+		TargetEnvironment:                       s.TargetEnvironment,
+		IsCustomCloud:                           s.IsCustomCloud,
+		Location:                                s.Location,
+		HTTPProxy:                               s.HTTPProxy,
+		HTTPSProxy:                              s.HTTPSProxy,
+		NoProxy:                                 s.NoProxy,
+	}
+}
+
+func configFromCSEEnv(vars map[string]string) egresscheck.Config {
 	return egresscheck.Config{
 		MCRRepositoryBase:                       vars["MCR_REPOSITORY_BASE"],
 		OutboundCommand:                         vars["OUTBOUND_COMMAND"],
@@ -74,6 +95,5 @@ func configFromCSEEnv(vars map[string]string, alreadyComplete bool) egresscheck.
 		HTTPProxy:                               vars["HTTP_PROXY_URLS"],
 		HTTPSProxy:                              vars["HTTPS_PROXY_URLS"],
 		NoProxy:                                 vars["NO_PROXY_URLS"],
-		AlreadyComplete:                         alreadyComplete,
 	}
 }

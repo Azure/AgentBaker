@@ -63,6 +63,7 @@ func TestRunProvisionEgressCheckHook(t *testing.T) {
 		assert.Equal(t, "http://p:8080", gotCfg.HTTPProxy)
 		assert.Equal(t, cfgDir, gotOpts.ConfigDir)
 		assert.Equal(t, osCfg.EventsDirPath, gotOpts.EventsDir)
+		assert.False(t, gotOpts.Inline, "successful CSE must launch detached, not inline")
 		assert.NoFileExists(t, nbcPath, "removeProvisioningInputs must still delete nbc-cmd after launch")
 	})
 
@@ -90,7 +91,7 @@ func TestRunProvisionEgressCheckHook(t *testing.T) {
 		assert.True(t, gotAlreadyComplete, "alreadyComplete must be true when provision.complete exists")
 	})
 
-	t.Run("invoked on ERR_OUTBOUND_CONN_FAIL (exitCode 50)", func(t *testing.T) {
+	t.Run("invoked inline on ERR_OUTBOUND_CONN_FAIL (exitCode 50)", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("uses Unix shell commands")
 		}
@@ -101,9 +102,11 @@ func TestRunProvisionEgressCheckHook(t *testing.T) {
 
 		var called bool
 		var gotCfg egresscheck.Config
-		tt.App.launchEgressCheck = func(_ context.Context, cfg egresscheck.Config, _ egresscheck.LaunchOptions) error {
+		var gotOpts egresscheck.LaunchOptions
+		tt.App.launchEgressCheck = func(_ context.Context, cfg egresscheck.Config, opts egresscheck.LaunchOptions) error {
 			called = true
 			gotCfg = cfg
+			gotOpts = opts
 			return nil
 		}
 
@@ -111,6 +114,7 @@ func TestRunProvisionEgressCheckHook(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, "50", res.ExitCode)
 		assert.True(t, called, "launchEgressCheck must run on non-zero CSE exit (e.g. exit 50)")
+		assert.True(t, gotOpts.Inline, "non-zero CSE exit must run egress-check inline before failure reporting")
 		assert.Equal(t, "nc -vz mcr.microsoft.com 443", gotCfg.OutboundCommand)
 	})
 
@@ -195,9 +199,9 @@ func TestBuildProvisionCmdEgressCheckEnv(t *testing.T) {
 		), 0o600))
 
 		tt := NewTestApp(t, TestAppConfig{})
-		_, cseEnv, err := tt.App.buildProvisionCmd(t.Context(), ProvisionFlags{NBCCmd: nbcPath})
+		_, cfg, err := tt.App.buildProvisionCmd(t.Context(), ProvisionFlags{NBCCmd: nbcPath})
 		require.NoError(t, err)
-		cfg := configFromCSEEnv(cseEnv, true)
+		require.NotNil(t, cfg)
 		assert.Equal(t, "AzureUSGovernmentCloud", cfg.TargetEnvironment)
 		assert.Equal(t, "usgovvirginia", cfg.Location)
 		assert.Equal(t, "nc -vz mcr.microsoft.com 443", cfg.OutboundCommand)
@@ -205,35 +209,84 @@ func TestBuildProvisionCmdEgressCheckEnv(t *testing.T) {
 		assert.Equal(t, "http://p:8080", cfg.HTTPProxy)
 		assert.Equal(t, "http://u:p@proxy:8443", cfg.HTTPSProxy)
 		assert.Equal(t, "localhost,127.0.0.1", cfg.NoProxy)
-		assert.True(t, cfg.AlreadyComplete)
+		assert.False(t, cfg.AlreadyComplete)
 	})
 
-	t.Run("from ProvisionConfig JSON preserves vars matching parent os.Environ", func(t *testing.T) {
+	t.Run("from ProvisionConfig JSON matches parser BuildCSECmd and preserves parent-matching vars", func(t *testing.T) {
 		// Regression test: an inherited parent OUTBOUND_COMMAND with the same value must not
-		// be stripped from the egress-check config.
-		t.Setenv("OUTBOUND_COMMAND", "nc -vz mcr.microsoft.com 443")
+		// be stripped from the egress-check config, and every field derived from the typed
+		// protobuf config must exactly match parser.BuildCSECmd's CSE environment.
+		cases := []struct {
+			name        string
+			location    string
+			outboundCmd string
+			extra       string
+			wantEnv     string
+			wantMCR     string
+		}{
+			{
+				name:        "public cloud with proxy and bootstrap registry",
+				location:    "westus2",
+				outboundCmd: "nc -vz mcr.microsoft.com 443",
+				extra: `"outbound_command":"nc -vz mcr.microsoft.com 443",
+					"bootstrap_profile_container_registry_server":"myacr.azurecr.io",
+					"pre_provision_only":true,
+					"http_proxy_config":{"http_proxy":"http://p:8080","https_proxy":"http://p:8443","no_proxy_entries":["127.0.0.1","localhost"]}`,
+				wantEnv: "AzurePublicCloud",
+				wantMCR: "mcr.microsoft.com/",
+			},
+			{
+				name:        "china cloud",
+				location:    "chinaeast2",
+				outboundCmd: "nc -vz mcr.azure.cn 443",
+				extra:       `"outbound_command":"nc -vz mcr.azure.cn 443"`,
+				wantEnv:     "AzureChinaCloud",
+				wantMCR:     "mcr.azure.cn/",
+			},
+			{
+				name:        "usgov cloud",
+				location:    "usgovvirginia",
+				outboundCmd: "nc -vz mcr.microsoft.com 443",
+				extra:       `"outbound_command":"nc -vz mcr.microsoft.com 443"`,
+				wantEnv:     "AzureUSGovernmentCloud",
+				wantMCR:     "mcr.microsoft.com/",
+			},
+			{
+				name:        "custom cloud",
+				location:    "westus2",
+				outboundCmd: "nc -vz mcr.microsoft.com 443",
+				extra: `"custom_cloud_config":{"custom_cloud_env_name":"akscustom"},
+					"outbound_command":"nc -vz mcr.microsoft.com 443"`,
+				wantEnv: "akscustom",
+				wantMCR: "mcr.microsoft.com/",
+			},
+		}
 
-		dir := t.TempDir()
-		cfgPath := filepath.Join(dir, "aksnodeconfig.json")
-		input := `{` + requiredProvisionFields + `
-			"version":"v1",
-			"outbound_command":"nc -vz mcr.microsoft.com 443",
-			"http_proxy_config":{"http_proxy":"http://p:8080","https_proxy":"http://p:8443","no_proxy_entries":["127.0.0.1","localhost"]}
-		}`
-		require.NoError(t, os.WriteFile(cfgPath, []byte(input), 0o600))
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv("OUTBOUND_COMMAND", tc.outboundCmd)
 
-		tt := NewTestApp(t, TestAppConfig{})
-		_, cseEnv, err := tt.App.buildProvisionCmd(t.Context(), ProvisionFlags{ProvisionConfig: cfgPath})
-		require.NoError(t, err)
-		cfg := configFromCSEEnv(cseEnv, false)
-		assert.Equal(t, "AzurePublicCloud", cfg.TargetEnvironment)
-		assert.Equal(t, "westus2", cfg.Location)
-		assert.Equal(t, "mcr.microsoft.com/", cfg.MCRRepositoryBase)
-		assert.Equal(t, "nc -vz mcr.microsoft.com 443", cfg.OutboundCommand)
-		assert.Equal(t, "http://p:8080", cfg.HTTPProxy)
-		assert.Equal(t, "http://p:8443", cfg.HTTPSProxy)
-		assert.Equal(t, "127.0.0.1,localhost", cfg.NoProxy)
-		assert.False(t, cfg.AlreadyComplete)
+				dir := t.TempDir()
+				cfgPath := filepath.Join(dir, "aksnodeconfig.json")
+				input := `{"auth_config":{"subscription_id":"sub"},"api_server_config":{"api_server_name":"api"},` +
+					`"cluster_config":{"resource_group":"rg","location":"` + tc.location + `","cluster_network_config":{"vnet_name":"vnet","route_table":"rt"}},` +
+					`"version":"v1",` + tc.extra + `}`
+				require.NoError(t, os.WriteFile(cfgPath, []byte(input), 0o600))
+
+				tt := NewTestApp(t, TestAppConfig{})
+				cmd, cfg, err := tt.App.buildProvisionCmd(t.Context(), ProvisionFlags{ProvisionConfig: cfgPath})
+				require.NoError(t, err)
+				require.NotNil(t, cfg)
+
+				// Verify exact parity with the CSE env emitted by parser.BuildCSECmd.
+				fromEnv := configFromCSEEnv(envSliceToMap(cmd.Env))
+				assert.Equal(t, fromEnv, *cfg)
+				assert.Equal(t, tc.wantEnv, cfg.TargetEnvironment)
+				assert.Equal(t, tc.wantMCR, cfg.MCRRepositoryBase)
+				assert.Equal(t, tc.outboundCmd, cfg.OutboundCommand)
+				assert.False(t, cfg.AlreadyComplete)
+			})
+		}
 	})
 }
 

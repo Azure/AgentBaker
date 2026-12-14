@@ -69,6 +69,7 @@ type endpointPlan struct {
 }
 
 type cloudEndpointSpec struct {
+	canonicalEnv string
 	defaultMCR   string
 	includeCDN   bool
 	extraMCR     []string
@@ -81,7 +82,6 @@ type cloudEndpointSpec struct {
 var (
 	defaultTailURLs = []string{
 		"https://packages.microsoft.com",
-		"https://acs-mirror.azureedge.net/acs-mirror/healthz",
 		"https://packages.aks.azure.com/acs-mirror/healthz",
 	}
 
@@ -109,6 +109,7 @@ var (
 			"https://packages.microsoft.com",
 			"https://mirror.azk8s.cn",
 		},
+		probeMCRData: true,
 	}
 	germanCloudSpec = cloudEndpointSpec{
 		defaultMCR:   mcrPublicHost,
@@ -119,14 +120,19 @@ var (
 	}
 
 	cloudEndpointSpecs = map[string]cloudEndpointSpec{
-		"AZURECLOUD": publicCloudSpec,
-		strings.ToUpper(helpers.DefaultCloudName):       publicCloudSpec,
-		"AZUREUSGOVERNMENT":                             usGovCloudSpec,
-		strings.ToUpper(helpers.AzureUSGovernmentCloud): usGovCloudSpec,
-		strings.ToUpper(helpers.AzureChinaCloud):        chinaCloudSpec,
-		strings.ToUpper(helpers.AzureGermanCloud):       germanCloudSpec,
+		"AZURECLOUD": withCanonicalEnv(publicCloudSpec, "AZURECLOUD"),
+		strings.ToUpper(helpers.DefaultCloudName):       withCanonicalEnv(publicCloudSpec, "AZUREPUBLICCLOUD"),
+		"AZUREUSGOVERNMENT":                             withCanonicalEnv(usGovCloudSpec, "AZUREUSGOVERNMENT"),
+		strings.ToUpper(helpers.AzureUSGovernmentCloud): withCanonicalEnv(usGovCloudSpec, "AZUREUSGOVERNMENTCLOUD"),
+		strings.ToUpper(helpers.AzureChinaCloud):        withCanonicalEnv(chinaCloudSpec, "AZURECHINACLOUD"),
+		strings.ToUpper(helpers.AzureGermanCloud):       withCanonicalEnv(germanCloudSpec, "AZUREGERMANCLOUD"),
 	}
 )
+
+func withCanonicalEnv(spec cloudEndpointSpec, canonicalEnv string) cloudEndpointSpec {
+	spec.canonicalEnv = canonicalEnv
+	return spec
+}
 
 // skipReason returns a non-empty reason when egress telemetry should be skipped.
 // Matches cse_start.sh gating: skip during pre-provision bake, reruns after
@@ -338,6 +344,7 @@ func buildEndpointPlan(azEnvironment, mcrRepositoryBase string) endpointPlan {
 	if !ok {
 		return plan
 	}
+	plan.azEnvironment = spec.canonicalEnv
 
 	mcrBase := normalizeMCRRepositoryBase(mcrRepositoryBase)
 	if mcrBase == "" {

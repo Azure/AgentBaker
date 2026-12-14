@@ -127,7 +127,6 @@ func TestBuildEndpointPlan(t *testing.T) {
 			"https://login.microsoftonline.com",
 			"https://management.azure.com",
 			"https://packages.microsoft.com",
-			"https://acs-mirror.azureedge.net/acs-mirror/healthz",
 			"https://packages.aks.azure.com/acs-mirror/healthz",
 		}, plan.urls)
 	})
@@ -158,16 +157,15 @@ func TestBuildEndpointPlan(t *testing.T) {
 			"https://login.microsoftonline.us",
 			"https://management.usgovcloudapi.net",
 			"https://packages.microsoft.com",
-			"https://acs-mirror.azureedge.net/acs-mirror/healthz",
 			"https://packages.aks.azure.com/acs-mirror/healthz",
 		}, plan.urls)
 	})
 
-	t.Run("AzureChinaCloud has no duplicate mcr.azure.cn and no MCR data discovery", func(t *testing.T) {
+	t.Run("AzureChinaCloud has no duplicate mcr.azure.cn and enables MCR data discovery", func(t *testing.T) {
 		plan := buildEndpointPlan("AzureChinaCloud", "mcr.azure.cn/")
 		assert.Equal(t, "AZURECHINACLOUD", plan.azEnvironment)
 		assert.Equal(t, "mcr.azure.cn", plan.mcrBase)
-		assert.False(t, plan.probeMCRData)
+		assert.True(t, plan.probeMCRData)
 		assert.Equal(t, []string{
 			"https://mcr.azure.cn",
 			"https://mcr.azk8s.cn",
@@ -187,7 +185,6 @@ func TestBuildEndpointPlan(t *testing.T) {
 			"https://login.microsoftonline.de",
 			"https://management.microsoftazure.de",
 			"https://packages.microsoft.com",
-			"https://acs-mirror.azureedge.net/acs-mirror/healthz",
 			"https://packages.aks.azure.com/acs-mirror/healthz",
 		}, plan.urls)
 	})
@@ -459,6 +456,43 @@ func TestLaunchDetachedInlineFallbackWhenSystemdRunFails(t *testing.T) {
 	eventEntries, readErr := os.ReadDir(eventsDir)
 	require.NoError(t, readErr)
 	require.Len(t, eventEntries, 1, "inline fallback must write WALinuxAgent event before returning")
+}
+
+func TestLaunchDetachedInlineSkipsSystemdRunAndHandoffFile(t *testing.T) {
+	dir := t.TempDir()
+	configDir := filepath.Join(dir, "config")
+	eventsDir := filepath.Join(dir, "events")
+	marker := filepath.Join(dir, "systemd-run-called")
+
+	imdsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"azEnvironment":"USNatCloud"}`))
+	}))
+	defer imdsSrv.Close()
+
+	fakeSystemdRun := filepath.Join(dir, "fake-systemd-run")
+	if runtime.GOOS != "windows" {
+		script := "#!/bin/sh\necho called > " + marker + "\n"
+		require.NoError(t, os.WriteFile(fakeSystemdRun, []byte(script), 0o700))
+	}
+
+	err := LaunchDetached(t.Context(), Config{
+		OutboundCommand: "x",
+		HTTPSProxy:      "http://user:SECRET@proxy:8080",
+	}, LaunchOptions{
+		ConfigDir:      configDir,
+		EventsDir:      eventsDir,
+		Inline:         true,
+		systemdRunPath: fakeSystemdRun,
+		imdsURL:        imdsSrv.URL,
+	})
+	require.NoError(t, err)
+
+	assert.NoFileExists(t, marker, "Inline: true must never invoke systemd-run")
+	assert.NoDirExists(t, configDir, "Inline: true must never create configDir or handoff file")
+
+	eventEntries, readErr := os.ReadDir(eventsDir)
+	require.NoError(t, readErr)
+	require.Len(t, eventEntries, 1, "Inline: true must write WALinuxAgent event synchronously before returning")
 }
 
 func TestLaunchDetachedSystemdRunWithCanceledContext(t *testing.T) {

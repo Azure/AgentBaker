@@ -1,12 +1,10 @@
 package egresscheck
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -29,8 +27,7 @@ const (
 	// oss/kubernetes/pause:3.6 on MCR. A blob GET redirects to the regional data endpoint.
 	mcrDataDiscoveryPath = "/v2/oss/kubernetes/pause/blobs/sha256:7b178dc69474dd40a6471673c620079746e086c341b373fa723c09e043a5b911"
 
-	defaultProbeTimeout    = 5 * time.Second
-	maxResponseHeaderBytes = 64 << 10
+	defaultProbeTimeout = 5 * time.Second
 
 	invalidProxySentinelHost  = "invalid-proxy.invalid"
 	invalidHTTPProxySentinel  = "http://" + invalidProxySentinelHost + ":1"
@@ -74,6 +71,26 @@ func sanitizeProxyRaw(raw, sentinel string) string {
 	return raw
 }
 
+// normalizeNoProxy strips leading dots from domain entries in a comma-separated
+// NO_PROXY list so httpproxy matches both the apex domain and subdomains, matching
+// curl's NO_PROXY semantics (httpproxy treats ".example.com" as subdomain-only).
+func normalizeNoProxy(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	parts := strings.Split(raw, ",")
+	for i, part := range parts {
+		entry := strings.TrimSpace(part)
+		if strings.HasPrefix(entry, ".") {
+			if trimmed := strings.TrimLeft(entry, "."); trimmed != "" {
+				entry = trimmed
+			}
+		}
+		parts[i] = entry
+	}
+	return strings.Join(parts, ",")
+}
+
 // proxyFunc compiles one httpproxy.Config selector for outbound probes.
 // Any malformed HTTPProxy/HTTPSProxy is replaced with an internal sentinel URL so
 // NO_PROXY bypass still wins in a single pass, and a matched malformed proxy yields
@@ -81,6 +98,7 @@ func sanitizeProxyRaw(raw, sentinel string) string {
 func proxyFunc(cfg httpproxy.Config) func(*http.Request) (*url.URL, error) {
 	cfg.HTTPProxy = sanitizeProxyRaw(cfg.HTTPProxy, invalidHTTPProxySentinel)
 	cfg.HTTPSProxy = sanitizeProxyRaw(cfg.HTTPSProxy, invalidHTTPSProxySentinel)
+	cfg.NoProxy = normalizeNoProxy(cfg.NoProxy)
 	hpFn := cfg.ProxyFunc()
 
 	return func(req *http.Request) (*url.URL, error) {
@@ -120,13 +138,6 @@ func (p *prober) timeout() time.Duration {
 	return defaultProbeTimeout
 }
 
-func (p *prober) dial(ctx context.Context, network, addr string) (net.Conn, error) {
-	if p.dialContext != nil {
-		return p.dialContext(ctx, network, addr)
-	}
-	return (&net.Dialer{Timeout: p.timeout()}).DialContext(ctx, network, addr)
-}
-
 func (p *prober) newTransport(serverName string, proxyFn func(*http.Request) (*url.URL, error)) *http.Transport {
 	to := p.timeout()
 	tlsCfg := &tls.Config{
@@ -158,18 +169,43 @@ func (p *prober) newTransport(serverName string, proxyFn func(*http.Request) (*u
 	return tr
 }
 
+// shouldSkipMCRCDNAlias returns true when a proxy is active for either the CDN
+// alias host or mcr.microsoft.com. On proxied nodes, probing mcr-0001.mcr-msedge.net
+// would send CONNECT mcr-0001.mcr-msedge.net:443 to the proxy, which real containerd
+// pulls never send and allowlisting proxies reject.
+func shouldSkipMCRCDNAlias(proxyFn func(*http.Request) (*url.URL, error)) bool {
+	for _, rawURL := range []string{mcrCDNAliasURL, "https://" + mcrPublicHost} {
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			continue
+		}
+		if proxyURL, proxyErr := proxyFn(&http.Request{URL: u}); proxyErr == nil && proxyURL != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // run probes all endpoints in plan concurrently with a single attempt each.
 func (p *prober) run(ctx context.Context, plan endpointPlan) probeResult {
 	var res probeResult
 
 	proxyFn := proxyFunc(p.proxy)
-	blockedByIndex := make([]string, len(plan.urls))
+	urls := make([]string, 0, len(plan.urls))
+	for _, rawURL := range plan.urls {
+		if rawURL == mcrCDNAliasURL && shouldSkipMCRCDNAlias(proxyFn) {
+			continue
+		}
+		urls = append(urls, rawURL)
+	}
+
+	blockedByIndex := make([]string, len(urls))
 	var (
 		wg      sync.WaitGroup
 		dataRes probeResult
 	)
 
-	for i, rawURL := range plan.urls {
+	for i, rawURL := range urls {
 		wg.Go(func() {
 			if rawURL == mcrCDNAliasURL {
 				blockedByIndex[i] = p.probeEndpoint(ctx, proxyFn, rawURL, mcrPublicHost)
@@ -187,7 +223,7 @@ func (p *prober) run(ctx context.Context, plan endpointPlan) probeResult {
 
 	wg.Wait()
 
-	res.checked = append(res.checked, plan.urls...)
+	res.checked = append(res.checked, urls...)
 	for _, b := range blockedByIndex {
 		if b != "" {
 			res.blocked = append(res.blocked, b)
@@ -213,16 +249,6 @@ func (p *prober) probeEndpoint(ctx context.Context, proxyFn func(*http.Request) 
 	}
 	if hostHeader != "" {
 		req.Host = hostHeader
-		proxyURL, proxyErr := proxyFn(req)
-		if proxyErr != nil {
-			return fmt.Sprintf("%s: %s", targetURL, classifyProbeError(proxyErr))
-		}
-		if proxyURL != nil && strings.EqualFold(proxyURL.Scheme, "https") {
-			if tunnelErr := p.headViaHTTPSProxyWithSNI(reqCtx, proxyURL, req, hostHeader); tunnelErr != nil {
-				return fmt.Sprintf("%s: %s", targetURL, classifyProbeError(tunnelErr))
-			}
-			return ""
-		}
 	}
 
 	transport := p.newTransport(hostHeader, proxyFn)
@@ -234,83 +260,6 @@ func (p *prober) probeEndpoint(ctx context.Context, proxyFn func(*http.Request) 
 	}
 	_ = resp.Body.Close()
 	return ""
-}
-
-// headViaHTTPSProxyWithSNI dials an https:// proxy using the proxy's own TLS ServerName,
-// establishes a CONNECT tunnel to req.URL.Host, performs a separate inner TLS handshake
-// verified against originSNI, and executes a single HEAD request.
-func (p *prober) headViaHTTPSProxyWithSNI(ctx context.Context, proxyURL *url.URL, req *http.Request, originSNI string) error {
-	proxyAddr := urlDialAddr(proxyURL)
-	targetAddr := urlDialAddr(req.URL)
-
-	rawConn, err := p.dial(ctx, "tcp", proxyAddr)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rawConn.Close() }()
-	if dl, ok := ctx.Deadline(); ok {
-		_ = rawConn.SetDeadline(dl)
-	}
-
-	outerConn := tls.Client(rawConn, &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		RootCAs:    p.rootCAs,
-		ServerName: proxyURL.Hostname(),
-	})
-	if err = outerConn.HandshakeContext(ctx); err != nil {
-		return err
-	}
-
-	connectReq := &http.Request{
-		Method: http.MethodConnect,
-		URL:    &url.URL{Opaque: targetAddr},
-		Host:   targetAddr,
-		Header: make(http.Header),
-	}
-	if proxyURL.User != nil {
-		pass, _ := proxyURL.User.Password()
-		cred := base64.StdEncoding.EncodeToString([]byte(proxyURL.User.Username() + ":" + pass))
-		connectReq.Header.Set("Proxy-Authorization", "Basic "+cred)
-	}
-	if err = connectReq.Write(outerConn); err != nil {
-		return errProxyConnectFail
-	}
-	connectResp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(outerConn, maxResponseHeaderBytes)), connectReq)
-	if err != nil {
-		return errProxyConnectFail
-	}
-	_ = connectResp.Body.Close()
-	if connectResp.StatusCode != http.StatusOK {
-		return errProxyConnectFail
-	}
-
-	innerConn := tls.Client(outerConn, &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		RootCAs:    p.rootCAs,
-		ServerName: originSNI,
-	})
-	if err = innerConn.HandshakeContext(ctx); err != nil {
-		return err
-	}
-	defer func() { _ = innerConn.Close() }()
-
-	if err = req.Write(innerConn); err != nil {
-		return err
-	}
-	resp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(innerConn, maxResponseHeaderBytes)), req)
-	if err != nil {
-		return err
-	}
-	_ = resp.Body.Close()
-	return nil
-}
-
-func urlDialAddr(u *url.URL) string {
-	port := u.Port()
-	if port == "" {
-		port = "443"
-	}
-	return net.JoinHostPort(u.Hostname(), port)
 }
 
 // probeMCRDataEndpoint discovers the regional *.data.<mcr_base> host via a single
@@ -406,6 +355,12 @@ func classifyProbeError(err error) string {
 	}
 	if errors.Is(err, context.Canceled) {
 		return "canceled"
+	}
+	// Check net.OpError{Op: "proxyconnect"} before DNS, timeout, TLS, and syscall
+	// checks so an unreachable or misconfigured proxy is attributed to the proxy
+	// rather than every target endpoint.
+	if opErr, ok := errors.AsType[*net.OpError](err); ok && opErr.Op == "proxyconnect" {
+		return "proxy_connect_error"
 	}
 	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok {
 		if dnsErr.IsTimeout {
