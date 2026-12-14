@@ -9,7 +9,12 @@ fi
 publisher_versions="${PUBLISHER_BASE_IMAGE_VERSION_JSON:-./vhdbuilder/publisher_base_image_version.json}"
 version=
 if [ -s "$publisher_versions" ]; then
-    version=$(jq -r --arg key "${SIG_SOURCE_IMAGE_NAME:?}" '.[$key] // empty' "$publisher_versions")
+    # jq 1.5 accepts truncated input without a value; require one JSON document.
+    if ! version=$(jq -sr --arg key "${SIG_SOURCE_IMAGE_NAME:?}" \
+        'if length == 1 then .[0][$key] // empty else error("Expected one JSON document") end' "$publisher_versions"); then
+        echo '##vso[task.logissue type=error]Failed to read recorded ACL image versions.'
+        exit 1
+    fi
 fi
 
 location="${PACKER_BUILD_LOCATION:?}"

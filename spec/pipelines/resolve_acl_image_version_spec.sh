@@ -138,14 +138,26 @@ Describe 'Resolve the ACL base image version'
       The contents of file "$AZ_CALLS" should equal ''
     End
 
-    It 'fails on malformed release metadata without querying Azure'
-      printf '%s\n' '{' > "${TEST_DIR}/vhdbuilder/publisher_base_image_version.json"
+    Describe 'malformed release metadata'
+      Parameters
+        incomplete-object '{'
+        incomplete-array '['
+        incomplete-value '{"acl-3.0-amd64":'
+        multiple-documents '{}{}'
+        whitespace ' '
+      End
 
-      When call resolve_version
-      The status should be failure
-      The error should include 'parse error'
-      The output should not include 'task.setvariable'
-      The contents of file "$AZ_CALLS" should equal ''
+      It "fails on malformed release metadata ($1) without querying Azure"
+        AZ_STATUS=0
+        printf '%s\n' "$2" > "${TEST_DIR}/vhdbuilder/publisher_base_image_version.json"
+
+        When call resolve_version
+        The status should be failure
+        The error should include 'error'
+        The output should include '##vso[task.logissue type=error]Failed to read recorded ACL image versions.'
+        The output should not include 'task.setvariable'
+        The contents of file "$AZ_CALLS" should equal ''
+      End
     End
   End
 
