@@ -8,12 +8,11 @@ Describe 'Resolve the ACL base image version'
     mkdir -p "${TEST_DIR}/vhdbuilder"
     export AZ_CALLS="${TEST_DIR}/az-calls" AZ_STATUS=0 AZ_REQUIRE_TENANT=false
     : > "$AZ_CALLS"
-    export AZ_VERSIONS=$'20261202.9.9\t2026-12-02T00:00:00Z'
-    AZ_VERSIONS+=$'\n20261130.999999.0\t2026-11-30T00:00:00Z'
-    AZ_VERSIONS+=$'\n20261202.10.10\t2026-12-02T00:00:00Z'
-    AZ_VERSIONS+=$'\n20261202.10.2\t2026-12-02T00:00:00Z'
     export SYSTEM_PIPELINESTARTTIME='2026-12-03 00:00:00+00:00'
-    export SIG_SOURCE_GALLERY_UNIQUE_NAME=shared-acl-gallery
+    export AZ_VERSIONS='[{"name":"20261202.10.10","excludeFromLatest":false,"publishedDate":"2026-12-02T00:00:00Z"}]'
+    export SIG_SOURCE_GALLERY_UNIQUE_NAME=ae6ab47f-1fc9-4b67-8f82-4636119119c9-ACL
+    export ACL_RESOLVED_RELEASE_ID=00000000000001287654
+    export ACL_RESOLVED_AMD64_VERSION=20261202.10.10 ACL_RESOLVED_ARM64_VERSION=20261202.10.10
     export SIG_SOURCE_IMAGE_NAME=acl-3.0-amd64 SIG_SOURCE_IMAGE_VERSION=latest
     export PACKER_BUILD_LOCATION=westus3 CVM_PACKER_BUILD_LOCATION=westeurope FEATURE_FLAGS=None ENVIRONMENT=tme
     unset PUBLISHER_BASE_IMAGE_VERSION_JSON
@@ -36,9 +35,12 @@ Describe 'Resolve the ACL base image version'
       esac
     fi
     case " $* " in
-      *' --query [].name '*) printf '%s\n' "$AZ_VERSIONS" | cut -f1 ;;
-      *' --query [].[name, publishedDate] '*) printf '%s\n' "$AZ_VERSIONS" ;;
-      *) echo 'mock received an unexpected gallery query' >&2; return 2 ;;
+      *' --output tsv '*)
+        case "$AZ_VERSIONS" in
+          \[*) jq -r '.[] | [.name, .publishedDate] | @tsv' <<< "$AZ_VERSIONS" ;;
+          *) printf '%s\n' "$AZ_VERSIONS" ;;
+        esac ;;
+      *) printf '%s\n' "$AZ_VERSIONS" ;;
     esac
   }
 
@@ -61,13 +63,13 @@ Describe 'Resolve the ACL base image version'
       amd64 other,cvm westeurope PrOd eastus
     End
 
-    It "resolves $1 for $4 in $5 to a concrete version using numeric ordering"
+    It "validates the frozen $1 version for $4 in $5"
       SIG_SOURCE_IMAGE_NAME="acl-3.0-$1" FEATURE_FLAGS="$2" CVM_PACKER_BUILD_LOCATION="$3" ENVIRONMENT="$4"
 
       When call resolve_version
       The status should be success
       The output should include '##vso[task.setvariable variable=SIG_SOURCE_IMAGE_VERSION]20261202.10.10'
-      The output should include "shared-acl-gallery/acl-3.0-$1/20261202.10.10 in $5"
+      The output should include "acl-3.0-$1/20261202.10.10 in $5"
       The contents of file "$AZ_CALLS" should include '<list-shared>'
       The contents of file "$AZ_CALLS" should include "<acl-3.0-$1>"
       The contents of file "$AZ_CALLS" should include "<$5>"
@@ -76,27 +78,32 @@ Describe 'Resolve the ACL base image version'
 
   Describe 'pipeline start cutoff'
     Parameters
-      before 2026-12-03T00:00:00.1234566Z 20261203.1.0
-      at 2026-12-03T00:00:00.1234567+00:00 20261202.10.10
-      after 2026-12-03T00:00:00.1234568Z 20261202.10.10
+      before 2026-12-03T00:00:00.1234566Z 0
+      at 2026-12-03T00:00:00.1234567+00:00 1
+      after 2026-12-03T00:00:00.1234568Z 1
     End
 
-    It "selects the right version when a release is published $1 pipeline start"
+    It "validates the frozen version published $1 pipeline start"
       SYSTEM_PIPELINESTARTTIME='2026-12-03 01:00:00.1234567+01:00'
-      AZ_VERSIONS+=$'\n20261203.1.0\t'"$2"
+      AZ_VERSIONS='[{"name":"20261202.10.10","excludeFromLatest":false,"publishedDate":"'"$2"'"}]'
 
       When call resolve_version
-      The status should be success
-      The output should include "##vso[task.setvariable variable=SIG_SOURCE_IMAGE_VERSION]$3"
+      The status should equal "$3"
+      if [ "$3" -eq 0 ]; then
+        The output should include '##vso[task.setvariable variable=SIG_SOURCE_IMAGE_VERSION]20261202.10.10'
+      else
+        The output should include 'The frozen ACL release version was not published before pipeline start.'
+        The output should not include 'task.setvariable'
+      fi
     End
   End
 
-  It 'fails when no image was published before pipeline start'
-    AZ_VERSIONS=$'20261204.1.0\t2026-12-04T00:00:00Z'
+  It 'fails when the frozen image was published after pipeline start'
+    AZ_VERSIONS='[{"name":"20261202.10.10","excludeFromLatest":false,"publishedDate":"2026-12-04T00:00:00Z"}]'
 
     When call resolve_version
     The status should be failure
-    The output should include '##vso[task.logissue type=error]No numeric ACL image version'
+    The output should include 'The frozen ACL release version was not published before pipeline start.'
     The output should not include 'task.setvariable'
   End
 
@@ -120,7 +127,7 @@ Describe 'Resolve the ACL base image version'
   End
 
   It 'fails when an image publication date cannot be parsed'
-    AZ_VERSIONS=$'20261203.1.0\tnot-a-date'
+    AZ_VERSIONS='[{"name":"20261202.10.10","excludeFromLatest":false,"publishedDate":"not-a-date"}]'
 
     When call resolve_version
     The status should be failure
@@ -145,6 +152,16 @@ Describe 'Resolve the ACL base image version'
     The status should be success
     The output should equal ''
     The contents of file "$AZ_CALLS" should equal ''
+  End
+
+  It 'preserves latest lookup for the separate development source'
+    SIG_SOURCE_GALLERY_UNIQUE_NAME=035db282-f1c8-4ce7-b78f-2a7265d5398c-ACLDEVEL
+    SIG_SOURCE_IMAGE_NAME=acldevel ACL_RESOLVED_RELEASE_ID=
+    AZ_VERSIONS=$'0.20261202.9\t2026-12-02T00:00:00Z\n0.20261202.10\t2026-12-02T00:00:00Z'
+
+    When call resolve_version
+    The status should be success
+    The output should include '##vso[task.setvariable variable=SIG_SOURCE_IMAGE_VERSION]0.20261202.10'
   End
 
   Describe 'recorded official builds'
@@ -247,24 +264,55 @@ Describe 'Resolve the ACL base image version'
     End
   End
 
-  Describe 'unusable gallery results'
+  Describe 'a frozen release that is unavailable in the build region'
     Parameters
-      ''
-      None
-      20261202.invalid.0
+      absent '[]'
+      hidden '[{"name":"20261202.10.10","excludeFromLatest":true}]'
+      unknown-visibility '[{"name":"20261202.10.10"}]'
+      null-visibility '[{"name":"20261202.10.10","excludeFromLatest":null}]'
+      newer-only '[{"name":"20261202.10.11","excludeFromLatest":false}]'
     End
 
-    It "fails without a fallback or output variable for '$1'"
-      AZ_VERSIONS="$1"
-      if [ -n "$AZ_VERSIONS" ]; then
-        AZ_VERSIONS+=$'\t2026-12-02T00:00:00Z'
-      fi
+    It "fails without reselecting or publishing an output variable for '$1'"
+      AZ_VERSIONS="$2"
 
       When call resolve_version
       The status should be failure
-      The output should include '##vso[task.logissue type=error]No numeric ACL image version'
+      The output should include '##vso[task.logissue type=error]The frozen ACL release version is not present and explicitly unhidden'
       The output should not include 'task.setvariable'
     End
+  End
+
+  It 'does not independently select a newer release that appeared after the pair was frozen'
+    AZ_VERSIONS='[
+      {"name":"20261202.10.10","excludeFromLatest":false,"publishedDate":"2026-12-02T00:00:00Z"},
+      {"name":"20261203.99.0","excludeFromLatest":false,"publishedDate":"2026-12-04T00:00:00Z"}
+    ]'
+
+    When call resolve_version
+    The status should be success
+    The output should include '##vso[task.setvariable variable=SIG_SOURCE_IMAGE_VERSION]20261202.10.10'
+    The output should not include '20261203.99.0'
+  End
+
+  It 'fails before lookup when the resolver job supplied no release ID'
+    ACL_RESOLVED_RELEASE_ID=
+
+    When call resolve_version
+    The status should be failure
+    The output should include '##vso[task.logissue type=error]The frozen ACL release ID is missing or invalid.'
+    The output should not include 'task.setvariable'
+    The contents of file "$AZ_CALLS" should equal ''
+  End
+
+  It 'fails before lookup when the frozen architecture version is missing'
+    ACL_RESOLVED_AMD64_VERSION=
+
+    When call resolve_version
+    The status should be failure
+    The output should include '##vso[task.logissue type=error]No numeric ACL image version'
+    The output should not include 'task.setvariable'
+    The contents of file "$AZ_CALLS" should equal ''
   End
 
   It 'fails explicitly when the gallery lookup fails'
