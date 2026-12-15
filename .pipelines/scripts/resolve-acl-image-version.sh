@@ -28,18 +28,38 @@ case "${ENVIRONMENT:-}" in
 esac
 
 if [ -z "$version" ]; then
+    # Freeze publication eligibility for every job in this pipeline run.
+    if [ -z "${SYSTEM_PIPELINESTARTTIME:-}" ] ||
+        ! pipeline_start=$(date -d "$SYSTEM_PIPELINESTARTTIME" +%s%N); then
+        echo "##vso[task.logissue type=error]Invalid or missing pipeline start time: '${SYSTEM_PIPELINESTARTTIME:-}'."
+        exit 1
+    fi
+
     if ! versions=$(az sig image-version list-shared \
         --gallery-unique-name "${SIG_SOURCE_GALLERY_UNIQUE_NAME:?}" \
         --gallery-image-definition "${SIG_SOURCE_IMAGE_NAME:?}" \
         --location "$location" \
         --shared-to tenant \
-        --query '[].name' --output tsv); then
+        --query '[].[name, publishedDate]' --output tsv); then
         echo '##vso[task.logissue type=error]Failed to list ACL image versions.'
         exit 1
     fi
 
+    eligible_versions=
+    while IFS=$'\t' read -r candidate published_date; do
+        [ -n "$candidate" ] || continue
+        if [ -z "$published_date" ] ||
+            ! published_at=$(date -d "$published_date" +%s%N); then
+            echo "##vso[task.logissue type=error]Invalid ACL image publication date for ${candidate}: '${published_date}'."
+            exit 1
+        fi
+        if [ "$published_at" -lt "$pipeline_start" ]; then
+            eligible_versions+="${candidate}"$'\n'
+        fi
+    done <<< "$versions"
+
     # Publish currently excludes every ACL version from Azure's latest alias.
-    version=$(printf '%s\n' "$versions" | sort -V | tail -n 1)
+    version=$(printf '%s' "$eligible_versions" | sort -V | tail -n 1)
 fi
 
 # shellcheck disable=SC3010

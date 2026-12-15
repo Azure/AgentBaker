@@ -8,7 +8,11 @@ Describe 'Resolve the ACL base image version'
     mkdir -p "${TEST_DIR}/vhdbuilder"
     export AZ_CALLS="${TEST_DIR}/az-calls" AZ_STATUS=0 AZ_REQUIRE_TENANT=false
     : > "$AZ_CALLS"
-    export AZ_VERSIONS=$'20261202.9.9\n20261130.999999.0\n20261202.10.10\n20261202.10.2'
+    export AZ_VERSIONS=$'20261202.9.9\t2026-12-02T00:00:00Z'
+    AZ_VERSIONS+=$'\n20261130.999999.0\t2026-11-30T00:00:00Z'
+    AZ_VERSIONS+=$'\n20261202.10.10\t2026-12-02T00:00:00Z'
+    AZ_VERSIONS+=$'\n20261202.10.2\t2026-12-02T00:00:00Z'
+    export SYSTEM_PIPELINESTARTTIME='2026-12-03 00:00:00+00:00'
     export SIG_SOURCE_GALLERY_UNIQUE_NAME=shared-acl-gallery
     export SIG_SOURCE_IMAGE_NAME=acl-3.0-amd64 SIG_SOURCE_IMAGE_VERSION=latest
     export PACKER_BUILD_LOCATION=westus3 CVM_PACKER_BUILD_LOCATION=westeurope FEATURE_FLAGS=None ENVIRONMENT=tme
@@ -31,7 +35,11 @@ Describe 'Resolve the ACL base image version'
           ;;
       esac
     fi
-    printf '%s\n' "$AZ_VERSIONS"
+    case " $* " in
+      *' --query [].name '*) printf '%s\n' "$AZ_VERSIONS" | cut -f1 ;;
+      *' --query [].[name, publishedDate] '*) printf '%s\n' "$AZ_VERSIONS" ;;
+      *) echo 'mock received an unexpected gallery query' >&2; return 2 ;;
+    esac
   }
 
   resolve_version() (
@@ -66,6 +74,61 @@ Describe 'Resolve the ACL base image version'
     End
   End
 
+  Describe 'pipeline start cutoff'
+    Parameters
+      before 2026-12-03T00:00:00.1234566Z 20261203.1.0
+      at 2026-12-03T00:00:00.1234567+00:00 20261202.10.10
+      after 2026-12-03T00:00:00.1234568Z 20261202.10.10
+    End
+
+    It "selects the right version when a release is published $1 pipeline start"
+      SYSTEM_PIPELINESTARTTIME='2026-12-03 01:00:00.1234567+01:00'
+      AZ_VERSIONS+=$'\n20261203.1.0\t'"$2"
+
+      When call resolve_version
+      The status should be success
+      The output should include "##vso[task.setvariable variable=SIG_SOURCE_IMAGE_VERSION]$3"
+    End
+  End
+
+  It 'fails when no image was published before pipeline start'
+    AZ_VERSIONS=$'20261204.1.0\t2026-12-04T00:00:00Z'
+
+    When call resolve_version
+    The status should be failure
+    The output should include '##vso[task.logissue type=error]No numeric ACL image version'
+    The output should not include 'task.setvariable'
+  End
+
+  It 'fails rather than using the current time when pipeline start is missing'
+    unset SYSTEM_PIPELINESTARTTIME
+
+    When call resolve_version
+    The status should be failure
+    The output should include '##vso[task.logissue type=error]Invalid or missing pipeline start time'
+    The output should not include 'task.setvariable'
+  End
+
+  It 'fails when pipeline start cannot be parsed'
+    SYSTEM_PIPELINESTARTTIME=not-a-date
+
+    When call resolve_version
+    The status should be failure
+    The error should include 'invalid date'
+    The output should include '##vso[task.logissue type=error]Invalid or missing pipeline start time'
+    The output should not include 'task.setvariable'
+  End
+
+  It 'fails when an image publication date cannot be parsed'
+    AZ_VERSIONS=$'20261203.1.0\tnot-a-date'
+
+    When call resolve_version
+    The status should be failure
+    The error should include 'invalid date'
+    The output should include '##vso[task.logissue type=error]Invalid ACL image publication date'
+    The output should not include 'task.setvariable'
+  End
+
   It 'resolves a gallery shared with the build tenant'
     AZ_REQUIRE_TENANT=true
 
@@ -76,6 +139,7 @@ Describe 'Resolve the ACL base image version'
 
   It 'leaves an explicit pin or source override unchanged without querying Azure'
     SIG_SOURCE_IMAGE_VERSION=20261116.1258825.0 AZ_STATUS=1 ENVIRONMENT=prod
+    unset SYSTEM_PIPELINESTARTTIME
 
     When call resolve_version
     The status should be success
@@ -86,6 +150,7 @@ Describe 'Resolve the ACL base image version'
   Describe 'recorded official builds'
     setup_official() {
       export BUILD_SOURCEBRANCH=refs/heads/official/20261116
+      unset SYSTEM_PIPELINESTARTTIME
       AZ_STATUS=3
       printf '%s\n' '{"acl-3.0-amd64":"20261116.1258825.0","acl-3.0-arm64":"20261116.1258830.0"}' \
         > "${TEST_DIR}/vhdbuilder/publisher_base_image_version.json"
@@ -187,6 +252,9 @@ Describe 'Resolve the ACL base image version'
 
     It "fails without a fallback or output variable for '$1'"
       AZ_VERSIONS="$1"
+      if [ -n "$AZ_VERSIONS" ]; then
+        AZ_VERSIONS+=$'\t2026-12-02T00:00:00Z'
+      fi
 
       When call resolve_version
       The status should be failure
