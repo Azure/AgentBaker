@@ -106,6 +106,63 @@ func legacyCloudInitFuncMap(config *datamodel.NodeBootstrappingConfiguration) te
 	return funcs
 }
 
+func TestChronyTimeSyncPolicy(t *testing.T) {
+	tests := []struct {
+		name       string
+		distro     datamodel.Distro
+		outbound   string
+		custom     bool
+		prePrepare bool
+		expected   string
+	}{
+		{name: "Ubuntu", distro: datamodel.AKSUbuntuContainerd2204Gen2, expected: "ALLOW_PUBLIC_NTP=true\n"},
+		{name: "AzureLinux", distro: datamodel.AKSAzureLinuxV3Gen2, expected: "ALLOW_PUBLIC_NTP=true\n"},
+		{name: "isolated-none", distro: datamodel.AKSUbuntuContainerd2204Gen2, outbound: datamodel.OutboundTypeNone, expected: "ALLOW_PUBLIC_NTP=false\n"},
+		{name: "isolated-block", distro: datamodel.AKSAzureLinuxV3Gen2, outbound: datamodel.OutboundTypeBlock, expected: "ALLOW_PUBLIC_NTP=false\n"},
+		{name: "AGC", distro: datamodel.AKSUbuntuContainerd2204Gen2, custom: true, expected: "ALLOW_PUBLIC_NTP=false\n"},
+		{name: "PIS", distro: datamodel.AKSUbuntuContainerd2204Gen2, prePrepare: true},
+		{name: "ACL", distro: datamodel.AKSACLGen2TL},
+		{name: "Flatcar", distro: datamodel.AKSFlatcarGen2},
+	}
+	input, err := parts.Templates.ReadFile(kubernetesNodeCustomDataYaml)
+	require.NoError(t, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := newNodeCustomDataRenderConfig(tt.distro)
+			config.OutboundType = tt.outbound
+			config.PreProvisionOnly = tt.prePrepare
+			if tt.custom {
+				config.ContainerService.Properties.CustomCloudEnv = &datamodel.CustomCloudEnv{Name: "akscustom"}
+			}
+			rendered, err := RenderLinuxNodeCustomDataTemplate(input, config)
+			require.NoError(t, err)
+			var data cloudInit
+			require.NoError(t, yaml.Unmarshal([]byte(rendered), &data))
+			entries, err := buildIgnitionTarEntries(data)
+			require.NoError(t, err)
+			var policy string
+			for _, entry := range entries {
+				if entry.path == "/etc/default/aks-time-sync" {
+					policy = string(entry.contents)
+				}
+			}
+			require.Equal(t, tt.expected, policy)
+
+			config.EnableScriptlessNBCCSECmd = true
+			config.ScriptlessCSEProvisionMode = true
+			payload := InitializeTemplateGenerator().getScriptlessBoothook(config)
+			boothook, err := base64.StdEncoding.DecodeString(payload)
+			require.NoError(t, err)
+			if tt.expected == "" {
+				require.NotContains(t, string(boothook), "/etc/default/aks-time-sync")
+			} else {
+				require.Contains(t, string(boothook), fmt.Sprintf(boothookFileEntry,
+					"/etc/default/aks-time-sync", getBase64EncodedGzippedCustomScriptFromStr(tt.expected)))
+			}
+		})
+	}
+}
+
 func TestCloudInitRenderingPreservesAdditionalFields(t *testing.T) {
 	input := []byte("#cloud-config\nruncmd:\n- echo hello\nwrite_files:\n- path: /opt/example\n  append: true\n  defer: true\n  content: \"a\\tb\\n\\n\"\n")
 	output, err := RenderLinuxNodeCustomDataTemplate(input, newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2))

@@ -1,0 +1,11 @@
+[Unit]
+Description=Configure AKS time synchronization sources
+After=cloud-init.service cloud-init-network.service systemd-udev-trigger.service
+Before=chrony.service chronyd.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/azure/containers/provision_configs_chrony.sh --generate-sources
+RemainAfterExit=yes
+RuntimeDirectory=aks-time-sync
+TimeoutStartSec=40

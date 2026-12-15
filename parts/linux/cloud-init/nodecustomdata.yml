@@ -10,6 +10,14 @@ bootcmd:
   done
 
 write_files:
+{{if GetChronyTimeSyncPolicy}}
+- path: /etc/default/aks-time-sync
+  permissions: "0644"
+  {{GetCloudInitFileEncodingLine}}
+  owner: root
+  content: {{GetChronyTimeSyncPolicy | GetCloudInitFileContent}}
+{{end}}
+
 # IMPORTANT: OSGuard images have /usr/ mounted read-only (dm-verity).
 # All write_files entries must target /opt/ or /etc/ paths only.
 # If a /usr/ path is ever needed for non-OSGuard distros, guard it with:

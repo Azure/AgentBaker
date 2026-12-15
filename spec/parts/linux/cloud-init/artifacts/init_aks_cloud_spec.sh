@@ -990,7 +990,7 @@ EOF
             End
             When call verify_chrony_ntp_sync
             The output should include "waitsync 12 0 0 5"
-            The output should include "NTP synchronization confirmed through the Ubuntu NTP pools"
+            The output should include "Synchronization confirmed through the configured Chrony sources"
             The status should be success
         End
 

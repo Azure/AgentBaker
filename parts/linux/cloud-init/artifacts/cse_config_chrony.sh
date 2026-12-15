@@ -1,5 +1,208 @@
 #!/bin/bash
 
+microsoft_ntp_sources() {
+    cat <<'EOF'
+server time.windows.com iburst burst minpoll 4 maxpoll 8
+pool pool.time.windows.com iburst burst minpoll 4 maxpoll 8 maxsources 3 maxdelay 0.1
+EOF
+}
+
+find_hyperv_phc() {
+    local sysfs_dir="${1:-/sys/class/ptp}"
+    local device_dir="${2:-/dev}"
+    local clock_file
+    local clock_name
+    local device
+
+    for clock_file in "$sysfs_dir"/ptp*/clock_name; do
+        [ -r "$clock_file" ] || continue
+        IFS= read -r clock_name < "$clock_file" || continue
+        [ "$clock_name" = "hyperv" ] || continue
+        device="${clock_file%/clock_name}"
+        device="$device_dir/${device##*/}"
+        [ -c "$device" ] || continue
+
+        if [ -c "$device_dir/ptp_hyperv" ] &&
+            [ "$(readlink -f "$device_dir/ptp_hyperv")" = "$(readlink -f "$device")" ]; then
+            device="$device_dir/ptp_hyperv"
+        fi
+        printf '%s\n' "$device"
+        return 0
+    done
+    return 1
+}
+
+generate_chrony_time_sources() {
+    local source_dir="${1:-/run/aks-time-sync}"
+    local policy_file="${2:-/etc/default/aks-time-sync}"
+    local ALLOW_PUBLIC_NTP=false
+    local phc=""
+    local phc_source=""
+    local ntp_sources=""
+    local temporary_file
+
+    if [ -f "$policy_file" ]; then
+        # The root-owned policy is supplied by CustomData, before Chrony starts.
+        if ! . "$policy_file"; then
+            echo "ERROR: failed to load Chrony source policy from ${policy_file}" >&2
+            return 1
+        fi
+    else
+        echo "Chrony source policy is unavailable; public NTP sources are disabled"
+    fi
+    case "$ALLOW_PUBLIC_NTP" in
+        true|false) ;;
+        *)
+            echo "ERROR: invalid ALLOW_PUBLIC_NTP value in ${policy_file}" >&2
+            return 1
+            ;;
+    esac
+
+    if ! phc="$(find_hyperv_phc /sys/class/ptp /dev)"; then
+        # Settle pending device events, rather than delaying every PHC-less boot.
+        if ! udevadm settle --timeout=30; then
+            echo "WARNING: timed out waiting for Hyper-V PHC device initialization" >&2
+        fi
+        phc="$(find_hyperv_phc /sys/class/ptp /dev)" || phc=""
+    fi
+    if [ -n "$phc" ]; then
+        phc_source="refclock PHC ${phc} poll 3 dpoll -2 offset 0 stratum 3 delay 0.1"
+        echo "Configuring Chrony with Hyper-V PHC ${phc}"
+    else
+        echo "Hyper-V PHC is unavailable"
+    fi
+    if [ "$ALLOW_PUBLIC_NTP" = "true" ]; then
+        ntp_sources="$(microsoft_ntp_sources)" || return 1
+        echo "Configuring Chrony with Microsoft NTP sources"
+    else
+        echo "Public NTP sources are disabled by node policy"
+    fi
+
+    if ! mkdir -p "$source_dir"; then
+        echo "ERROR: failed to create Chrony source directory ${source_dir}" >&2
+        return 1
+    fi
+    if ! temporary_file="$(mktemp "${source_dir}/.sources.XXXXXX")"; then
+        echo "ERROR: failed to create temporary Chrony source configuration" >&2
+        return 1
+    fi
+    if ! printf '%s\n' "$phc_source" "$ntp_sources" > "$temporary_file" ||
+        ! chmod 0644 "$temporary_file" ||
+        ! mv -f "$temporary_file" "${source_dir}/sources.conf"; then
+        echo "ERROR: failed to write Chrony source configuration" >&2
+        rm -f "$temporary_file"
+        return 1
+    fi
+
+    if [ -z "$phc" ] && [ "$ALLOW_PUBLIC_NTP" = "false" ]; then
+        echo "ERROR: no Hyper-V PHC is available and public NTP is disabled" >&2
+        return 1
+    fi
+}
+
+install_chrony_time_sync_service() {
+    local root="${1:-}"
+    local chrony_service="chronyd"
+    local chrony_conf="${root}/etc/chrony.conf"
+    local keyfile="/etc/chrony.keys"
+    local driftfile="/var/lib/chrony/drift"
+
+    case "$OS" in
+        UBUNTU)
+            chrony_service="chrony"
+            chrony_conf="${root}/etc/chrony/chrony.conf"
+            keyfile="/etc/chrony/chrony.keys"
+            driftfile="/var/lib/chrony/chrony.drift"
+            ;;
+        MARINER|MARINERKATA|AZURELINUX|AZURELINUXKATA) ;;
+        *)
+            echo "Keeping the existing time synchronization setup for ${OS}"
+            return 0
+            ;;
+    esac
+
+    if ! mkdir -p "$(dirname "$chrony_conf")" "${root}/etc/systemd/system/${chrony_service}.service.d"; then
+        echo "ERROR: failed to create Chrony configuration directories" >&2
+        return 1
+    fi
+    if ! cat > "$chrony_conf" <<EOF
+keyfile ${keyfile}
+driftfile ${driftfile}
+logdir /var/log/chrony
+maxupdateskew 100.0
+maxclockerror 10.0
+combinelimit 50
+rtcsync
+makestep 1.0 -1
+leapsectz right/UTC
+hwtimestamp * minpoll -1 rxfilter all
+
+# refclock is not permitted in sourcedir .sources files.
+include /run/aks-time-sync/sources.conf
+EOF
+    then
+        echo "ERROR: failed to write Chrony configuration to ${chrony_conf}" >&2
+        return 1
+    fi
+    if ! cat > "${root}/etc/systemd/system/${chrony_service}.service.d/10-aks-time-sync.conf" <<'EOF'
+[Unit]
+Requires=aks-time-sync.service
+After=aks-time-sync.service
+EOF
+    then
+        echo "ERROR: failed to install Chrony time synchronization dependency" >&2
+        return 1
+    fi
+
+    # Replace the image's unbounded device wait with the bounded source detector.
+    rm -f "${root}/etc/systemd/system/chrony.service.d/wait-for-ptp-hyperv.conf" \
+        "${root}/etc/systemd/system/chronyd.service.d/wait-for-ptp-hyperv.conf"
+}
+
+configure_chrony_time_sync_service() {
+    local policy_file="${1:-/etc/default/aks-time-sync}"
+    local allow_public_ntp=false
+    local chrony_service="chronyd"
+
+    if [ "${PRE_PROVISION_ONLY:-false}" = "true" ]; then
+        echo "Deferring node time synchronization policy until real-node provisioning"
+        rm -f "$policy_file" || return "$ERR_CHRONY_CONFIG_FAIL"
+        return 0
+    fi
+    if ! mkdir -p "$(dirname "$policy_file")"; then
+        echo "ERROR: failed to create Chrony source policy directory" >&2
+        return "$ERR_CHRONY_CONFIG_FAIL"
+    fi
+    if [ "${IS_CUSTOM_CLOUD:-false}" = "true" ] || [ "${BLOCK_OUTBOUND_NETWORK:-false}" = "true" ]; then
+        printf 'ALLOW_PUBLIC_NTP=false\n' > "$policy_file" || {
+            echo "ERROR: failed to restrict Chrony source policy in ${policy_file}" >&2
+            return "$ERR_CHRONY_CONFIG_FAIL"
+        }
+    fi
+    # Older RP versions do not deliver this file. ANC can omit the legacy
+    # environment flags, so preserve an existing policy and fail closed otherwise.
+    if [ ! -f "$policy_file" ]; then
+        if [ "${IS_CUSTOM_CLOUD:-}" = "false" ] && [ "${BLOCK_OUTBOUND_NETWORK:-}" = "false" ]; then
+            allow_public_ntp=true
+        fi
+        if ! printf 'ALLOW_PUBLIC_NTP=%s\n' "$allow_public_ntp" > "$policy_file"; then
+            echo "ERROR: failed to write Chrony source policy to ${policy_file}" >&2
+            return "$ERR_CHRONY_CONFIG_FAIL"
+        fi
+    fi
+
+    if [ "$OS" = "$UBUNTU_OS_NAME" ]; then
+        chrony_service="chrony"
+    fi
+    if ! systemctl restart aks-time-sync.service || ! systemctl restart "$chrony_service"; then
+        echo "ERROR: failed to configure Chrony time synchronization service" >&2
+        return "$ERR_CHRONY_CONFIG_FAIL"
+    fi
+    if ! find_hyperv_phc /sys/class/ptp /dev >/dev/null; then
+        logs_to_events "AKS.CSE.verifyChronyServiceSync" verify_chrony_ntp_sync
+    fi
+}
+
 is_ubuntu_2604_or_later() {
     local version_major
     local version_minor
@@ -210,7 +413,7 @@ verify_chrony_ntp_sync() {
     local retry_interval_seconds=5
 
     if chronyc waitsync "$max_attempts" 0 0 "$retry_interval_seconds"; then
-        echo "NTP synchronization confirmed through the Ubuntu NTP pools"
+        echo "Synchronization confirmed through the configured Chrony sources"
         return 0
     fi
 
@@ -251,6 +454,8 @@ configure_ubuntu_cvm_time_sync() {
 configure_node_time_sync() {
     if isACL "$OS" "$OS_VARIANT"; then
         echo "Skipping chrony configuration for ACL (PTP clock baked into chronyd, no external NTP sources)"
+    elif [ -f /etc/systemd/system/aks-time-sync.service ]; then
+        logs_to_events "AKS.CSE.configureChronyService" configure_chrony_time_sync_service
     elif isMarinerOrAzureLinux "$OS"; then
         logs_to_events "AKS.CSE.configureChronyMarinerAzureLinux" configure_mariner_azurelinux_chrony || true
     elif should_configure_ubuntu_cvm_time_sync; then
@@ -275,7 +480,7 @@ configure_node_time_sync_or_report_error() {
             error_message="Chrony failed to synchronize with the configured NTP pools; exit code ${exit_code}"
             ;;
         "$ERR_CHRONY_CONFIG_FAIL")
-            error_message="TDX Chrony configuration failed with exit code ${exit_code}"
+            error_message="Chrony configuration failed with exit code ${exit_code}"
             ;;
         *)
             error_message="Unexpected Chrony configuration failure with exit code ${exit_code}"
@@ -285,3 +490,10 @@ configure_node_time_sync_or_report_error() {
     echo "$error_message" | tee -a /var/log/azure/cluster-provision-cse-output.log >&2
     return "$exit_code"
 }
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    case "${1:-}" in
+        --generate-sources) generate_chrony_time_sources /run/aks-time-sync /etc/default/aks-time-sync ;;
+        *) echo "ERROR: expected --generate-sources" >&2; exit 1 ;;
+    esac
+fi
