@@ -1,3 +1,34 @@
+function Disable-OpenSSHServer {
+    Set-Service -Name sshd -StartupType Disabled -ErrorAction Stop
+
+    # During boot the service may change state between Get-Service and the stop request.
+    $stopRequested = $false
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        $status = (Get-Service -Name sshd -ErrorAction Stop).Status
+        if ($status -eq 'Stopped') {
+            return
+        }
+        if (-not $stopRequested -and $status -in @('Running', 'Paused')) {
+            sc.exe stop sshd | Out-Null
+            $stopExitCode = $LASTEXITCODE
+            # 1061: cannot accept control yet. 1062: already inactive. Verify both on the next read.
+            if ($stopExitCode -notin @(0, 1061, 1062)) {
+                throw "sc.exe stop sshd failed (exit code $stopExitCode)"
+            }
+            if ($stopExitCode -eq 0) {
+                $stopRequested = $true
+                continue
+            }
+        }
+        Start-Sleep -Seconds 1
+    }
+
+    $status = (Get-Service -Name sshd -ErrorAction Stop).Status
+    if ($status -ne 'Stopped') {
+        throw "Timed out waiting for sshd to stop (status: $status)"
+    }
+}
+
 function Install-OpenSSH {
     [CmdletBinding()]
     Param(
@@ -11,8 +42,7 @@ function Install-OpenSSH {
     if (-not $Enabled) {
         if ($sshdService) {
             Write-Log "Stopping and disabling OpenSSH Server"
-            Set-Service -Name sshd -StartupType Disabled -ErrorAction Stop
-            Stop-Service -Name sshd -ErrorAction Stop
+            Disable-OpenSSHServer
         }
         else {
             Write-Log "OpenSSH Server is not installed; SSH access is disabled"
@@ -38,8 +68,7 @@ function Install-OpenSSH {
     }
 
     # Do not expose inherited keys while applying the live policy.
-    Set-Service -Name sshd -StartupType Disabled -ErrorAction Stop
-    Stop-Service -Name sshd -ErrorAction Stop
+    Disable-OpenSSHServer
 
     $adminpath = 'C:\ProgramData\ssh'
     $adminfile = 'administrators_authorized_keys'
