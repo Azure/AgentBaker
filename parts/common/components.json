@@ -8,8 +8,8 @@
         {
           "comment": "Windows 2022 servercore. Should have latest version and latest version -1",
           "renovateTag": "registry=https://mcr.microsoft.com, name=windows/servercore",
-          "latestVersion": "10.0.20348.5873",
-          "previousLatestVersion": "10.0.20348.5773",
+          "latestVersion": "10.0.20348.6019",
+          "previousLatestVersion": "10.0.20348.6016",
           "windowsSkuMatch": "2022-containerd*"
         },
         {
@@ -21,8 +21,8 @@
         {
           "comment": "Windows 2022 servercore for Windows 2025. Should have latest version and latest version -1",
           "renovateTag": "registry=https://mcr.microsoft.com, name=windows/servercore",
-          "latestVersion": "10.0.20348.5873",
-          "previousLatestVersion": "10.0.20348.5773",
+          "latestVersion": "10.0.20348.6019",
+          "previousLatestVersion": "10.0.20348.6016",
           "windowsSkuMatch": "2025*"
         },
         {
@@ -34,8 +34,8 @@
         {
           "comment": "Windows 2025 servercore for windows 2025. Should have latest version and latest version -1",
           "renovateTag": "registry=https://mcr.microsoft.com, name=windows/servercore",
-          "latestVersion": "10.0.26100.33828",
-          "previousLatestVersion": "10.0.26100.33674",
+          "latestVersion": "10.0.26100.34034",
+          "previousLatestVersion": "10.0.26100.34029",
           "windowsSkuMatch": "2025*"
         },
         {
@@ -65,6 +65,17 @@
           "renovateTag": "registry=https://mcr.microsoft.com, name=windows/nanoserver",
           "latestVersion": "ltsc2025",
           "windowsSkuMatch": "2025*"
+        }
+      ]
+    },
+    {
+      "downloadURL": "mcr.microsoft.com/oss/kubernetes/windows-host-process-containers-base-image:*",
+      "amd64OnlyVersions": [],
+      "multiArchVersionsV2": [],
+      "windowsVersions": [
+        {
+          "renovateTag": "registry=https://mcr.microsoft.com, name=oss/kubernetes/windows-host-process-containers-base-image",
+          "latestVersion": "v1.0.0"
         }
       ]
     },
@@ -691,7 +702,7 @@
       "multiArchVersionsV2": [
         {
           "renovateTag": "registry=https://mcr.microsoft.com, name=aks/aks-node-ca-watcher",
-          "latestVersion": "master.241021.1"
+          "latestVersion": "master.261029.1"
         }
       ],
       "windowsVersions": []
@@ -736,7 +747,7 @@
       "downloadURL": "mcr.microsoft.com/aks/aks-gpu-cuda-lts:*",
       "gpuVersion": {
         "renovateTag": "registry=https://mcr.microsoft.com, name=aks/aks-gpu-cuda-lts",
-        "latestVersion": "580.159.04-20261020182457"
+        "latestVersion": "580.196.11-20261209224623"
       }
     },
     {
@@ -901,15 +912,15 @@
             "versionsV2": [
               {
                 "renovateTag": "<DO_NOT_UPDATE>",
-                "latestVersion": "2.3.7-4"
+                "latestVersion": "2.3.7-6"
               },
               {
                 "renovateTag": "<DO_NOT_UPDATE>",
-                "latestVersion": "2.0.14-4"
+                "latestVersion": "2.0.14-6"
               },
               {
                 "renovateTag": "<DO_NOT_UPDATE>",
-                "latestVersion": "1.7.36-5"
+                "latestVersion": "1.7.36-7"
               }
             ],
             "downloadURL": "https://packages.aks.azure.com/dalec-packages/moby-containerd/${versionNoBuild}/windows/amd64/moby-containerd_${version}_amd64.zip"
@@ -926,7 +937,7 @@
             "versionsV2": [
               {
                 "renovateTag": "<DO_NOT_UPDATE>",
-                "latestVersion": "1.37.0-6"
+                "latestVersion": "1.37.0-8"
               }
             ],
             "downloadURL": "https://packages.aks.azure.com/dalec-packages/kubernetes-cri-tools/${versionNoBuild}/windows/amd64/kubernetes-cri-tools_${version}_amd64.zip"
@@ -982,7 +993,7 @@
             "versionsV2": [
               {
                 "renovateTag": "github-releases=oras-project/oras",
-                "latestVersion": "1.3.6"
+                "latestVersion": "1.4.0"
               }
             ],
             "downloadURL": "https://github.com/oras-project/oras/releases/download/v${version}/oras_${version}_linux_${CPU_ARCH}.tar.gz"
@@ -993,7 +1004,7 @@
             "versionsV2": [
               {
                 "renovateTag": "name=az-oras, repository=production, os=ubuntu, release=26.04",
-                "latestVersion": "1.3.6"
+                "latestVersion": "1.4.0"
               }
             ]
           },
@@ -1001,7 +1012,7 @@
             "versionsV2": [
               {
                 "renovateTag": "name=az-oras, repository=production, os=ubuntu, release=24.04",
-                "latestVersion": "1.3.6"
+                "latestVersion": "1.4.0"
               }
             ]
           },
@@ -1009,7 +1020,7 @@
             "versionsV2": [
               {
                 "renovateTag": "name=az-oras, repository=production, os=ubuntu, release=22.04",
-                "latestVersion": "1.3.6"
+                "latestVersion": "1.4.0"
               }
             ]
           }
@@ -1019,7 +1030,7 @@
             "versionsV2": [
               {
                 "renovateTag": "RPM_registry=https://packages.microsoft.com/azurelinux/3.0/prod/cloud-native/x86_64/repodata, name=oras, os=azurelinux, release=3.0",
-                "latestVersion": "1.3.6"
+                "latestVersion": "1.4.0"
               }
             ]
           },
@@ -1037,7 +1048,7 @@
             "versionsV2": [
               {
                 "renovateTag": "RPM_registry=https://packages.microsoft.com/azurelinux/3.0/prod/cloud-native/x86_64/repodata, name=oras, os=azurelinux, release=3.0",
-                "latestVersion": "1.3.6"
+                "latestVersion": "1.4.0"
               }
             ]
           }
