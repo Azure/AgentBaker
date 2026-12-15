@@ -71,7 +71,10 @@ disappeared or become hidden, without independently selecting another release.
 The concrete version is reused for build retries and publishing metadata.
 Official rebuilds reuse the image definition's recorded version from
 `vhdbuilder/publisher_base_image_version.json` when present. Explicit versions
-bypass both restoration and resolution. Those overrides can intentionally
+bypass both restoration and resolution in their own jobs. In release runs,
+either enabled CVM job still needs the shared production release, even when
+Trusted Launch jobs use numeric overrides or the development source. Those runs
+therefore still require MCR. Those overrides can intentionally
 depart from the common release. Hiding either member of a release makes the
 next default build select an older visible pair; its immutable MCR record stays
 unchanged. An in-progress build never switches to a different pair. Restore
