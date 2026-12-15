@@ -29,6 +29,62 @@ function Write-Log ($message) {
     $message | Timestamp | Tee-Object -FilePath $global:LogPath -Append | Write-Host
 }
 
+function Wait-NodeNetworkReady {
+    param (
+        [string]$NetworkPlugin,
+        [bool]$IsDualStackEnabled,
+        [string[]]$KubeletConfigArgs,
+        [ValidateRange(0, 120)][int]$MaxWaitTimeSeconds = 120
+    )
+
+    if ($NetworkPlugin -ne "azure" -or $IsDualStackEnabled) {
+        return
+    }
+
+    # Use the node IP persisted by provisioning, not an unrelated NIC or pod network.
+    [string]$nodeIPArgument = $KubeletConfigArgs | Where-Object { $_ -like "--node-ip=*" } | Select-Object -First 1
+    $nodeIPv4Address = ($nodeIPArgument -replace "^--node-ip=", "" -split ",")[0]
+    $parsedAddress = $null
+    if (-not [System.Net.IPAddress]::TryParse($nodeIPv4Address, [ref]$parsedAddress) -or
+        $parsedAddress.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork -or
+        $nodeIPv4Address.StartsWith("169.254.")) {
+        Write-Log "Warning: No valid persisted node IPv4 address in kubelet arguments. Skipping reboot IPv4 readiness check."
+        return
+    }
+
+    Write-Log "Waiting for node IPv4 address $nodeIPv4Address to be Preferred before network cleanup and kubelet restart."
+    $ready = $false
+    for ($attempt = 0; $attempt -le $MaxWaitTimeSeconds; $attempt++) {
+        $nodeAddress = Get-NetIPAddress -IPAddress $nodeIPv4Address -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object { $_.AddressState -eq "Preferred" } | Select-Object -First 1
+        if ($nodeAddress) {
+            $ready = $true
+            Write-Log "Node IPv4 address $nodeIPv4Address is Preferred."
+            break
+        }
+        if ($attempt -lt $MaxWaitTimeSeconds) {
+            Start-Sleep -Seconds 1
+        }
+    }
+
+    if (-not $ready) {
+        Write-Log "Warning: Timed out waiting for node IPv4 address $nodeIPv4Address after $MaxWaitTimeSeconds seconds. Continuing node reset."
+    }
+
+    # HNS may already have initialized before this startup task; waiting cannot repair its persisted state.
+    try {
+        # ManagementIP is a v1 field; v2 ProviderAddress can differ.
+        $apipaNetworks = Get-HnsNetwork -Version 1 -ErrorAction Stop | Where-Object {
+            $_.Name -in @("ext", "azure") -and $_.ManagementIP -like "169.254.*"
+        }
+        foreach ($network in $apipaNetworks) {
+            Write-Log "Warning: HNS network $($network.Name) retains APIPA ManagementIP $($network.ManagementIP). IPv4 readiness does not repair this state."
+        }
+    } catch {
+        Write-Log "Warning: Failed to inspect HNS IPv4 management addresses: $_. Continuing node reset."
+    }
+}
+
 function Register-HNSRemediatorScriptTask {
     if ($global:HNSRemediatorIntervalInMinutes -ne 0) {
         Write-Log "Creating a scheduled task to run hnsremediator.ps1"
@@ -121,6 +177,9 @@ function Restart-HnsService {
         Write-Log "Hns network has correct IPv6 address, not restarting"
     }
 }
+
+Wait-NodeNetworkReady -NetworkPlugin $global:NetworkPlugin -IsDualStackEnabled $IsDualStackEnabled `
+    -KubeletConfigArgs $Global:ClusterConfiguration.Kubernetes.Kubelet.ConfigArgs
 
 if ($IsDualStackEnabled) {
     Restart-HnsService
