@@ -6,13 +6,13 @@ import (
 	"github.com/Azure/agentbaker/e2e/components"
 	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
-	"github.com/Masterminds/semver/v3"
 	"github.com/stretchr/testify/require"
 )
 
 func TestWindowsPISBinaryCustomizationEligibility(t *testing.T) {
 	savedConfig := *config.Config
 	t.Cleanup(func() { *config.Config = savedConfig })
+	cached := components.GetExpectedPackageVersions("kubernetes-binaries", "windows", "default")
 
 	for _, vhd := range []*config.Image{config.VHDWindows2022Containerd, config.VHDWindows2025Gen2} {
 		t.Run(vhd.Name, func(t *testing.T) {
@@ -56,7 +56,8 @@ func TestWindowsPISBinaryCustomizationEligibility(t *testing.T) {
 						require.NoError(t, validateWindowsPISBinaries(t.Context(), s, &image))
 						return
 					}
-					cluster := nodeConfigTestCluster("1.36.5")
+					clusterVersion := latestSupportedWindowsTestVersion(t, image.Distro, cached)
+					cluster := nodeConfigTestCluster(clusterVersion.String())
 					versions, err := windowsPISPackageVersions(cluster, image.Distro)
 					require.NoError(t, err)
 					require.NoError(t, mutator(t.Context(), cluster, nbc))
@@ -172,15 +173,7 @@ func TestWindowsPISVersionsFromComponents(t *testing.T) {
 	}
 	for _, distro := range []datamodel.Distro{datamodel.AKSWindows2022Containerd, datamodel.AKSWindows2025Gen2} {
 		t.Run(string(distro), func(t *testing.T) {
-			var controlPlane *semver.Version
-			for _, raw := range kubernetes {
-				v, err := semver.StrictNewVersion(raw)
-				require.NoError(t, err)
-				if windowsKubernetesVersionSupported(distro, v) && (controlPlane == nil || v.GreaterThan(controlPlane)) {
-					controlPlane = v
-				}
-			}
-			require.NotNil(t, controlPlane, "components.json must list supported Windows Kubernetes releases")
+			controlPlane := latestSupportedWindowsTestVersion(t, distro, kubernetes)
 			versions, err := selectWindowsPISVersions(kubernetes, ws2022, ws2025, controlPlane.String(), distro)
 			require.NoError(t, err)
 			require.Contains(t, kubernetes, versions.baseKubernetes)
