@@ -35,13 +35,13 @@ func TestGalleryImageCleanupPropagatesErrors(t *testing.T) {
 		{name: "asynchronous deletion", status: http.StatusAccepted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			oldAzure, oldKeep := config.Azure, config.Config.KeepVM
+			oldAzure, oldKeep := config.Azure, config.Config.KeepVMSS
 			oldGallery, oldImage := CachedCreateGallery, CachedCreateGalleryImage
 			t.Cleanup(func() {
-				config.Azure, config.Config.KeepVM = oldAzure, oldKeep
+				config.Azure, config.Config.KeepVMSS = oldAzure, oldKeep
 				CachedCreateGallery, CachedCreateGalleryImage = oldGallery, oldImage
 			})
-			config.Config.KeepVM = true
+			config.Config.KeepVMSS = true
 			CachedCreateGallery = func(context.Context, CreateGalleryRequest) (armcompute.Gallery, error) {
 				return armcompute.Gallery{Name: to.Ptr("gallery")}, nil
 			}
@@ -85,10 +85,13 @@ func TestGalleryImageCleanupPropagatesErrors(t *testing.T) {
 			require.NoError(t, err)
 			config.Azure = &config.AzureClient{GalleryImageVersions: client}
 			s := &Scenario{
-				Config:  Config{VHD: &config.Image{}},
+				Config: Config{VHD: &config.Image{}},
+				Runtime: &ScenarioRuntime{VM: &ScenarioVM{VM: &armcompute.VirtualMachineScaleSetVM{
+					Properties: &armcompute.VirtualMachineScaleSetVMProperties{InstanceView: &armcompute.VirtualMachineScaleSetVMInstanceView{}},
+				}}},
 				cleanup: &scenarioCleanup{},
 			}
-			_, err = CreateSIGImageVersionFromDisk(t.Context(), s, "1.0.0", "disk-id", armcompute.HyperVGenerationV2)
+			_, err = CreateSIGImageVersionFromDisk(t.Context(), s, "1.0.0", "disk-id")
 			require.NoError(t, err)
 			err = runScenarioCleanup(t.Context(), s.cleanup)
 			if tc.wantErr != "" {

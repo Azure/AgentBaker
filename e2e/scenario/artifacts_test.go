@@ -247,10 +247,10 @@ func TestArtifactHelpersUseTheGivenArtifactName(t *testing.T) {
 	require.Error(t, writeToFile(artifactName, "../outside.log", "blocked"))
 }
 
-func TestGenerateVMNameLinuxUsesTheGivenArtifactName(t *testing.T) {
-	name := generateVMNameLinux("TestScenario_Ubuntu2204/vhd_caching")
+func TestGenerateVMSSNameLinuxUsesTheGivenArtifactName(t *testing.T) {
+	name := generateVMSSNameLinux("TestScenario_Ubuntu2204/vhd_caching")
 
-	assert.LessOrEqual(t, len(name), 57, "name %q exceeds the VM name limit", name)
+	assert.LessOrEqual(t, len(name), 57, "name %q exceeds the VMSS limit", name)
 	assert.NotContains(t, name, "_")
 	assert.NotContains(t, name, "/")
 	assert.NotContains(t, name, "Test")
@@ -258,16 +258,16 @@ func TestGenerateVMNameLinuxUsesTheGivenArtifactName(t *testing.T) {
 	assert.Contains(t, name, "scenarioubuntu2204", "name does not carry the test name")
 }
 
-func TestGenerateVMNameLinuxStartsWithDate(t *testing.T) {
+func TestGenerateVMSSNameLinuxStartsWithDate(t *testing.T) {
 	before := time.Now().Format(time.DateOnly)
-	name := generateVMNameLinux("scenario")
+	name := generateVMSSNameLinux("scenario")
 	after := time.Now().Format(time.DateOnly)
 
 	require.Regexp(t, `^\d{4}-\d{2}-\d{2}-[a-z0-9]{4}-scenario$`, name)
 	assert.Contains(t, []string{before, after}, name[:10])
 }
 
-func TestGenerateVMNameLinuxHasValidEnding(t *testing.T) {
+func TestGenerateVMSSNameLinuxHasValidEnding(t *testing.T) {
 	for _, artifactName := range []string{
 		"Ubuntu2204_A10_UpstreamDevicePlugin/attempt-1",
 		strings.Repeat("a", 40) + "-suffix",
@@ -276,7 +276,7 @@ func TestGenerateVMNameLinuxHasValidEnding(t *testing.T) {
 		"scenario.",
 	} {
 		t.Run(artifactName, func(t *testing.T) {
-			name := generateVMNameLinux(artifactName)
+			name := generateVMSSNameLinux(artifactName)
 			require.LessOrEqual(t, len(name), 57)
 			require.Regexp(t, `^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$`, name)
 		})

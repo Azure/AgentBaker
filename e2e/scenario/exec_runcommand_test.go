@@ -45,8 +45,8 @@ func TestSSHDisabledAcrossReboot(t *testing.T) {
 			restarts := 0
 			kubeletChecks, sshChecks := 0, 0
 			script := ""
-			respond := azureTestPolicy(func(req *http.Request) *http.Response {
-				require.Contains(t, req.URL.Path, "/virtualMachines/vm/")
+			respond := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
+				require.Contains(t, req.URL.Path, "/virtualMachines/0/")
 				switch req.Method {
 				case http.MethodPut:
 					var command armcompute.VirtualMachineRunCommand
@@ -95,19 +95,19 @@ func TestSSHDisabledAcrossReboot(t *testing.T) {
 				}
 			})
 			options := &arm.ClientOptions{ClientOptions: policy.ClientOptions{PerCallPolicies: []policy.Policy{respond}}}
-			runCommands, err := armcompute.NewVirtualMachineRunCommandsClient("test", nil, options)
+			runCommands, err := armcompute.NewVirtualMachineScaleSetVMRunCommandsClient("test", nil, options)
 			require.NoError(t, err)
 			previousAzure := config.Azure
-			config.Azure = &config.AzureClient{VMRunCommands: runCommands}
+			config.Azure = &config.AzureClient{VMSSVMRunCommands: runCommands}
 			t.Cleanup(func() { config.Azure = previousAzure })
 			s := &Scenario{
 				Config: Config{VHD: &config.Image{OS: config.OSUbuntu}, SkipSSHConnectivityValidation: true},
 				Runtime: &ScenarioRuntime{
-					VMName: "vm",
+					VMSSName: "vmss",
 					Cluster: &Cluster{Model: &armcontainerservice.ManagedCluster{
 						Properties: &armcontainerservice.ManagedClusterProperties{NodeResourceGroup: to.Ptr("rg")},
 					}},
-					VM: &ScenarioVM{VM: &armcompute.VirtualMachine{}},
+					VM: &ScenarioVM{VM: &armcompute.VirtualMachineScaleSetVM{InstanceID: to.Ptr("0")}},
 				},
 			}
 			synctest.Test(t, func(t *testing.T) {
@@ -138,7 +138,7 @@ func TestSSHDisabledAcrossReboot(t *testing.T) {
 
 func TestWindowsGuestValidationWithoutSSH(t *testing.T) {
 	state, exitCode, commands, deletes := "Succeeded", 0, 0, 0
-	respond := azureTestPolicy(func(req *http.Request) *http.Response {
+	respond := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
 		switch req.Method {
 		case http.MethodPut:
 			commands++
@@ -155,22 +155,22 @@ func TestWindowsGuestValidationWithoutSSH(t *testing.T) {
 			return nil
 		}
 	})
-	client, err := armcompute.NewVirtualMachineRunCommandsClient("test", nil, &arm.ClientOptions{
+	client, err := armcompute.NewVirtualMachineScaleSetVMRunCommandsClient("test", nil, &arm.ClientOptions{
 		ClientOptions: policy.ClientOptions{PerCallPolicies: []policy.Policy{respond}},
 	})
 	require.NoError(t, err)
 	previousAzure := config.Azure
-	config.Azure = &config.AzureClient{VMRunCommands: client}
+	config.Azure = &config.AzureClient{VMSSVMRunCommands: client}
 	t.Cleanup(func() { config.Azure = previousAzure })
 	s := &Scenario{
 		Config: Config{VHD: &config.Image{OS: config.OSWindows}, SkipDefaultValidation: true, SkipSSHConnectivityValidation: true},
 		Runtime: &ScenarioRuntime{
-			NBC:    &datamodel.NodeBootstrappingConfiguration{PreProvisionOnly: true},
-			VMName: "vm",
+			NBC:      &datamodel.NodeBootstrappingConfiguration{PreProvisionOnly: true},
+			VMSSName: "vmss",
 			Cluster: &Cluster{Model: &armcontainerservice.ManagedCluster{
 				Properties: &armcontainerservice.ManagedClusterProperties{NodeResourceGroup: to.Ptr("rg")},
 			}},
-			VM: &ScenarioVM{VM: &armcompute.VirtualMachine{}},
+			VM: &ScenarioVM{VM: &armcompute.VirtualMachineScaleSetVM{InstanceID: to.Ptr("0")}},
 		},
 	}
 	for _, tt := range []struct {
@@ -271,7 +271,7 @@ func TestRunCommandCleanup(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				deletePolls := 0
-				respond := azureTestPolicy(func(req *http.Request) *http.Response {
+				respond := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
 					if req.URL.Path == "/operations/run-command-delete" {
 						if tt.cancelCaller {
 							require.NoError(t, req.Context().Err(), "cleanup must not use the canceled caller context")
@@ -314,20 +314,20 @@ func TestRunCommandCleanup(t *testing.T) {
 						return nil
 					}
 				})
-				client, err := armcompute.NewVirtualMachineRunCommandsClient("test", nil, &arm.ClientOptions{
+				client, err := armcompute.NewVirtualMachineScaleSetVMRunCommandsClient("test", nil, &arm.ClientOptions{
 					ClientOptions: policy.ClientOptions{PerCallPolicies: []policy.Policy{respond}},
 				})
 				require.NoError(t, err)
 				previousAzure := config.Azure
-				config.Azure = &config.AzureClient{VMRunCommands: client}
+				config.Azure = &config.AzureClient{VMSSVMRunCommands: client}
 				t.Cleanup(func() { config.Azure = previousAzure })
 				s := &Scenario{
 					Runtime: &ScenarioRuntime{
-						VMName: "vm",
+						VMSSName: "vmss",
 						Cluster: &Cluster{Model: &armcontainerservice.ManagedCluster{
 							Properties: &armcontainerservice.ManagedClusterProperties{NodeResourceGroup: to.Ptr("rg")},
 						}},
-						VM: &ScenarioVM{VM: &armcompute.VirtualMachine{}},
+						VM: &ScenarioVM{VM: &armcompute.VirtualMachineScaleSetVM{InstanceID: to.Ptr("0")}},
 					},
 				}
 				command := RunCommand
