@@ -1813,6 +1813,7 @@ func getContainerServiceFuncMap(config *datamodel.NodeBootstrappingConfiguration
 			return cs.Properties.OrchestratorProfile.KubernetesConfig.BlockIptables
 		},
 		"EnableScriptlessCSECmd":       func() bool { return config.EnableScriptlessCSECmd },
+		"VHDHasInitAKSCloudScript":     func() bool { return config.VHDHasInitAKSCloudScript },
 		"GetStandardSecondaryNICCount": func() int { return config.StandardSecondaryNICCount },
 	}
 }
