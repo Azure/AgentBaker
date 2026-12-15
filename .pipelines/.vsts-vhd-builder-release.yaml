@@ -180,6 +180,7 @@ parameters:
     default: true
 
 variables:
+  - group: "AKS Node SIG Shared Service Connections"
   - template: ./templates/acl-image-versions.yaml
   - name: MODE
     value: "linuxVhdMode"
