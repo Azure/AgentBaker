@@ -116,12 +116,12 @@ func TestRegisteredCVMScenarios(t *testing.T) {
 			assert.True(t, nodeConfig.LocalDnsProfile.EnableLocalDns)
 		}
 
-		vmss := &armcompute.VirtualMachineScaleSet{}
-		s.VMConfigMutator(vmss)
+		vm := &armcompute.VirtualMachine{}
+		s.VMConfigMutator(vm)
 		assert.Equal(
 			t,
 			want.securityEncryptionType,
-			*vmss.Properties.VirtualMachineProfile.StorageProfile.OSDisk.ManagedDisk.SecurityProfile.SecurityEncryptionType,
+			*vm.Properties.StorageProfile.OSDisk.ManagedDisk.SecurityProfile.SecurityEncryptionType,
 		)
 	}
 	for name := range expected {
@@ -130,24 +130,20 @@ func TestRegisteredCVMScenarios(t *testing.T) {
 }
 
 func TestConfigureConfidentialVM(t *testing.T) {
-	osProfile := &armcompute.VirtualMachineScaleSetOSProfile{}
-	vmss := &armcompute.VirtualMachineScaleSet{
-		Properties: &armcompute.VirtualMachineScaleSetProperties{
-			VirtualMachineProfile: &armcompute.VirtualMachineScaleSetVMProfile{
-				OSProfile: osProfile,
-			},
+	osProfile := &armcompute.OSProfile{}
+	vm := &armcompute.VirtualMachine{
+		Properties: &armcompute.VirtualMachineProperties{
+			OSProfile: osProfile,
 		},
 	}
 
-	configureConfidentialVM(vmss, cvmTDXSKU, armcompute.SecurityEncryptionTypesDiskWithVMGuestState)
+	configureConfidentialVM(vm, cvmTDXSKU, armcompute.SecurityEncryptionTypesDiskWithVMGuestState)
 
-	require.NotNil(t, vmss.SKU)
-	require.NotNil(t, vmss.SKU.Name)
-	assert.Equal(t, cvmTDXSKU, *vmss.SKU.Name)
-
-	require.NotNil(t, vmss.Properties)
-	require.NotNil(t, vmss.Properties.VirtualMachineProfile)
-	profile := vmss.Properties.VirtualMachineProfile
+	require.NotNil(t, vm.Properties)
+	profile := vm.Properties
+	require.NotNil(t, profile.HardwareProfile)
+	require.NotNil(t, profile.HardwareProfile.VMSize)
+	assert.Equal(t, cvmTDXSKU, string(*profile.HardwareProfile.VMSize))
 	assert.Same(t, osProfile, profile.OSProfile)
 	require.NotNil(t, profile.SecurityProfile)
 	require.NotNil(t, profile.SecurityProfile.SecurityType)

@@ -471,7 +471,6 @@ function BasePrep {
     }
 
     Set-Explorer
-    Adjust-PageFileSize
     Logs-To-Event -TaskName "AKS.WindowsCSE.PreprovisionExtension" -TaskMessage "Start preProvisioning script"
     PREPROVISION_EXTENSION
     Adjust-DynamicPortRange

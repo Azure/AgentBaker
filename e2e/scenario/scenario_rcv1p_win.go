@@ -109,7 +109,7 @@ var _ = Register(&Scenario{
 
 // RCV1P_Windows_NotOptedIn is a negative test that validates the VM opt-in tag is required
 // for cert installation on Windows. The VM is created in the RCV1P subscription (which has
-// PlatformSettingsOverride registered) but WITHOUT the opt-in tag on the VMSS.
+// PlatformSettingsOverride registered) but WITHOUT the opt-in tag on the VM.
 // This verifies that wireserver returns IsOptedInForRootCerts=false and the provisioning
 // script correctly skips certificate download and refresh task registration.
 // This test requires RCV1P_TAGS_AUTO_INJECTED to not be true because the platform may auto-inject

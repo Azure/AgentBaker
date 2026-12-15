@@ -29,7 +29,8 @@ func TestNC96A100ManagedGPUScenario(t *testing.T) {
 	require.Empty(t, s.SkipReason)
 	require.False(t, s.SkipDefaultValidation)
 	require.NotNil(t, s.Validator)
-	require.NotNil(t, s.VMConfigMutatorWithError)
+	require.True(t, s.AKSNodeExtension)
+	require.NotNil(t, s.VMConfigMutator)
 	require.Nil(t, s.Runtime)
 
 	const vmSize = "Standard_NC96ads_A100_v4"
@@ -55,9 +56,9 @@ func TestNC96A100ManagedGPUScenario(t *testing.T) {
 	require.Empty(t, cfg.GpuConfig.GpuInstanceProfile)
 	require.Empty(t, cfg.GpuConfig.MigProfileLayout)
 
-	vmss := &armcompute.VirtualMachineScaleSet{SKU: &armcompute.SKU{}}
-	s.VMConfigMutator(vmss)
-	require.Equal(t, vmSize, *vmss.SKU.Name)
+	vm := &armcompute.VirtualMachine{}
+	s.VMConfigMutator(vm)
+	require.Equal(t, vmSize, string(*vm.Properties.HardwareProfile.VMSize))
 }
 
 func TestCreateVMExtensionLinuxAKSNodeTiming(t *testing.T) {
@@ -75,16 +76,12 @@ func TestCreateVMExtensionLinuxAKSNodeTiming(t *testing.T) {
 	require.NoError(t, command.Run(t.Context(), []string{command.Name}))
 
 	start := time.Now()
-	first, err := createVMExtensionLinuxAKSNode(t.Context(), nil)
+	first := createVMExtensionLinuxAKSNode(t.Context(), config.Config.DefaultLocation)
 	firstDuration := time.Since(start)
-	require.NoError(t, err)
-	require.NotNil(t, first)
 
 	start = time.Now()
-	second, err := createVMExtensionLinuxAKSNode(t.Context(), nil)
+	second := createVMExtensionLinuxAKSNode(t.Context(), config.Config.DefaultLocation)
 	secondDuration := time.Since(start)
-	require.NoError(t, err)
-	require.NotNil(t, second)
 
 	require.NotNil(t, first.Properties)
 	require.NotNil(t, second.Properties)

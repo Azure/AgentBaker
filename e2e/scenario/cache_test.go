@@ -140,7 +140,7 @@ func TestVMSizeSKUReusesRegionalCatalogue(t *testing.T) {
 	calls := 0
 	client, err := armcompute.NewResourceSKUsClient("test", nil, &arm.ClientOptions{
 		ClientOptions: policy.ClientOptions{PerCallPolicies: []policy.Policy{
-			vmssCreationTestPolicy(func(req *http.Request) *http.Response {
+			azureTestPolicy(func(req *http.Request) *http.Response {
 				calls++
 				assert.Equal(t, http.MethodGet, req.Method)
 				assert.Equal(t, strings.ToLower(req.URL.Query().Get("$filter")), req.URL.Query().Get("$filter"))

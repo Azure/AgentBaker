@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
 	"github.com/Masterminds/semver/v3"
@@ -23,10 +22,6 @@ func validateAndNormalize(cfg *aksnodeconfigv1.Configuration) error {
 	if err := validateCustomLinuxOSConfig(cfg.GetCustomLinuxOsConfig()); err != nil {
 		return err
 	}
-	if err := validateContainerdConfig(cfg.GetContainerdConfig()); err != nil {
-		return err
-	}
-
 	kubelet := cfg.GetKubeletConfig()
 	if kubelet == nil {
 		return nil
@@ -71,20 +66,20 @@ func validateAndNormalize(cfg *aksnodeconfigv1.Configuration) error {
 	return nil
 }
 
-func validateContainerdConfig(cfg *aksnodeconfigv1.ContainerdConfig) error {
-	if cfg != nil && cfg.ImagePullProgressTimeout != nil {
-		duration, err := time.ParseDuration(cfg.GetImagePullProgressTimeout())
-		if err != nil {
-			return fmt.Errorf("containerd_config.image_pull_progress_timeout: %w", err)
-		}
-		if duration < 0 {
-			return fmt.Errorf("containerd_config.image_pull_progress_timeout must not be negative")
+func validateCustomLinuxOSConfig(osConfig *aksnodeconfigv1.CustomLinuxOsConfig) error {
+	sysctls := osConfig.GetSysctlConfig()
+	for _, field := range []struct {
+		name, value string
+	}{
+		{"net_ipv4_ip_local_port_range", sysctls.GetNetIpv4IpLocalPortRange()},
+		{"net_ipv4_ip_local_reserved_ports", sysctls.GetNetIpv4IpLocalReservedPorts()},
+		{"net_ipv4_tcp_rmem", sysctls.GetNetIpv4TcpRmem()},
+		{"net_ipv4_tcp_wmem", sysctls.GetNetIpv4TcpWmem()},
+	} {
+		if strings.ContainsAny(field.value, "\r\n") {
+			return fmt.Errorf("custom_linux_os_config.sysctl_config.%s must not contain CR or LF", field.name)
 		}
 	}
-	return nil
-}
-
-func validateCustomLinuxOSConfig(osConfig *aksnodeconfigv1.CustomLinuxOsConfig) error {
 	for _, field := range []struct {
 		name, value string
 		allowed     []string

@@ -227,15 +227,21 @@ func TestSysctlSettingsRoundTrip(t *testing.T) {
 			name: "custom settings",
 			json: `{"sysctlConfig": {
 				"fsInotifyMaxUserInstances": 2048,
-				"netIpv4TcpFinTimeout": 30,
+				"netIpv4TcpFinTimeout": 3,
+				"netCoreRmemMax": 8388608,
 				"netIpv4TcpRmem": "4096 131072 6291456",
+				"netIpv4TcpWmem": "4096 65536 8388608",
+				"netCoreBpfJitLimit": "4294967296",
 				"netIpv4IpLocalReservedPorts": "30000-31000,32000",
 				"netIpv4TcpRetries2": 12
 			}}`,
 			want: map[string]string{
 				"fs.inotify.max_user_instances":    "2048",
-				"net.ipv4.tcp_fin_timeout":         "30",
+				"net.ipv4.tcp_fin_timeout":         "3",
+				"net.core.rmem_max":                "8388608",
 				"net.ipv4.tcp_rmem":                "4096 131072 6291456",
+				"net.ipv4.tcp_wmem":                "4096 65536 8388608",
+				"net.core.bpf_jit_limit":           "4294967296",
 				"net.ipv4.ip_local_reserved_ports": "30000-31000,32000",
 				"net.ipv4.tcp_retries2":            "12",
 			},
@@ -245,12 +251,14 @@ func TestSysctlSettingsRoundTrip(t *testing.T) {
 			json: `{"sysctlConfig": {
 				"fsInotifyMaxUserInstances": 0,
 				"netIpv4TcpFinTimeout": 0,
-				"netIpv4TcpRetries2": 0
+				"netIpv4TcpRetries2": 0,
+				"netCoreBpfJitLimit": "0"
 			}}`,
 			want: map[string]string{
 				"fs.inotify.max_user_instances": "0",
 				"net.ipv4.tcp_fin_timeout":      "0",
 				"net.ipv4.tcp_retries2":         "0",
+				"net.core.bpf_jit_limit":        "0",
 			},
 		},
 		{
@@ -605,6 +613,105 @@ func assertContainerdImagePullTemplate(t *testing.T, settings *aksnodeconfigv1.C
 		baseline, err := containerdConfigFromAKSNodeConfig(cfg, noGPU, version)
 		require.NoError(t, err)
 		require.Equal(t, baseline, rendered)
+	}
+}
+
+func TestContainerdTransferTemplates(t *testing.T) {
+	const header = `[plugins."io.containerd.transfer.v1.local"]`
+	for _, version := range []string{"1.7.22", "2.3.7"} {
+		for _, noGPU := range []bool{false, true} {
+			for _, kata := range []bool{false, true} {
+				for _, streaming := range []bool{false, true} {
+					if kata && streaming {
+						continue
+					}
+					t.Run(fmt.Sprintf("%s/noGPU=%t/kata=%t/streaming=%t", version, noGPU, kata, streaming), func(t *testing.T) {
+						cfg := &aksnodeconfigv1.Configuration{
+							KubernetesVersion:       "1.34.0",
+							GpuConfig:               &aksnodeconfigv1.GpuConfig{EnableNvidia: new(true)},
+							IsKata:                  kata,
+							EnableArtifactStreaming: streaming,
+						}
+						baseline, err := containerdConfigFromAKSNodeConfig(cfg, noGPU, version)
+						require.NoError(t, err)
+						require.NotContains(t, baseline, header)
+						for _, tc := range []struct {
+							name     string
+							transfer *aksnodeconfigv1.TransferConfig
+							want     string
+						}{
+							{"absent", nil, ""},
+							{"empty", &aksnodeconfigv1.TransferConfig{}, "\n" + header},
+							{"downloads only", &aksnodeconfigv1.TransferConfig{
+								MaxConcurrentDownloads: new(int32(1)),
+							}, "\n" + header + "\n  max_concurrent_downloads = 1"},
+							{"explicit zero and false", &aksnodeconfigv1.TransferConfig{
+								MaxConcurrentDownloads:      new(int32(0)),
+								ConcurrentLayerFetchBuffer:  new(int64(0)),
+								MaxConcurrentUploadedLayers: new(int32(0)),
+								CheckPlatformSupported:      new(false),
+								ConfigPath:                  new(""),
+								MaxConcurrentUnpacks:        new(int32(0)),
+							}, "\n" + header + `
+  max_concurrent_downloads = 0
+  concurrent_layer_fetch_buffer = 0
+  max_concurrent_uploaded_layers = 0
+  check_platform_supported = false
+  config_path = ""
+  max_concurrent_unpacks = 0`},
+							{"full", &aksnodeconfigv1.TransferConfig{
+								MaxConcurrentDownloads:      new(int32(3)),
+								ConcurrentLayerFetchBuffer:  new(int64(1048576)),
+								MaxConcurrentUploadedLayers: new(int32(2)),
+								CheckPlatformSupported:      new(true),
+								ConfigPath:                  new("/etc/containerd/certs.d"),
+								MaxConcurrentUnpacks:        new(int32(3)),
+								UnpackConfig: []*aksnodeconfigv1.UnpackConfiguration{
+									{
+										Platform: "linux/amd64", Snapshotter: "overlayfs", Differ: "walking",
+										ConfigType: "application/vnd.oci.image.config.v1+json",
+										LayerTypes: []string{
+											"application/vnd.oci.image.layer.v1.tar",
+											"application/vnd.oci.image.layer.v1.tar+gzip",
+											"application/vnd.oci.image.layer.v1.tar+zstd",
+											"application/vnd.docker.image.rootfs.diff.tar",
+											"application/vnd.docker.image.rootfs.diff.tar.gzip",
+										},
+										Optional: new(false),
+									},
+									{Platform: "linux/arm64", Snapshotter: "overlayfs", Optional: new(true)},
+								},
+							}, "\n" + header + `
+  max_concurrent_downloads = 3
+  concurrent_layer_fetch_buffer = 1048576
+  max_concurrent_uploaded_layers = 2
+  check_platform_supported = true
+  config_path = "/etc/containerd/certs.d"
+  max_concurrent_unpacks = 3
+  [[plugins."io.containerd.transfer.v1.local".unpack_config]]
+    platform = "linux/amd64"
+    snapshotter = "overlayfs"
+    differ = "walking"
+    config_type = "application/vnd.oci.image.config.v1+json"
+    layer_types = ["application/vnd.oci.image.layer.v1.tar", "application/vnd.oci.image.layer.v1.tar+gzip", "application/vnd.oci.image.layer.v1.tar+zstd", "application/vnd.docker.image.rootfs.diff.tar", "application/vnd.docker.image.rootfs.diff.tar.gzip"]
+    optional = false
+  [[plugins."io.containerd.transfer.v1.local".unpack_config]]
+    platform = "linux/arm64"
+    snapshotter = "overlayfs"
+    optional = true`},
+						} {
+							t.Run(tc.name, func(t *testing.T) {
+								cfg.ContainerdConfig = &aksnodeconfigv1.ContainerdConfig{TransferConfig: tc.transfer}
+								rendered, err := containerdConfigFromAKSNodeConfig(cfg, noGPU, version)
+								require.NoError(t, err)
+								require.Equal(t, strings.Replace(baseline, "\n[metrics]", tc.want+"\n[metrics]", 1), rendered)
+								require.NotContains(t, rendered, "use_local_image_pull")
+							})
+						}
+					})
+				}
+			}
+		}
 	}
 }
 
@@ -2784,6 +2891,45 @@ func Test_shouldEnableHostsPlugin(t *testing.T) {
 	}
 }
 
+func Test_shouldEnableLocalDnsLivePatching(t *testing.T) {
+	tests := []struct {
+		name          string
+		aksnodeconfig *aksnodeconfigv1.Configuration
+		want          string
+	}{
+		{name: "nil config", aksnodeconfig: nil, want: "false"},
+		{name: "nil LocalDnsProfile", aksnodeconfig: &aksnodeconfigv1.Configuration{}, want: "false"},
+		{
+			name: "LocalDns disabled, live patching enabled",
+			aksnodeconfig: &aksnodeconfigv1.Configuration{
+				LocalDnsProfile: &aksnodeconfigv1.LocalDnsProfile{EnableLocalDns: false, EnableLivePatching: true},
+			},
+			want: "false",
+		},
+		{
+			name: "LocalDns enabled, live patching not set",
+			aksnodeconfig: &aksnodeconfigv1.Configuration{
+				LocalDnsProfile: &aksnodeconfigv1.LocalDnsProfile{EnableLocalDns: true},
+			},
+			want: "false",
+		},
+		{
+			name: "LocalDns and live patching enabled",
+			aksnodeconfig: &aksnodeconfigv1.Configuration{
+				LocalDnsProfile: &aksnodeconfigv1.LocalDnsProfile{EnableLocalDns: true, EnableLivePatching: true},
+			},
+			want: "true",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := shouldEnableLocalDnsLivePatching(tt.aksnodeconfig); got != tt.want {
+				t.Errorf("shouldEnableLocalDnsLivePatching() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func Test_getLocalDnsCpuLimitInPercentage(t *testing.T) {
 	type args struct {
 		aksnodeconfig *aksnodeconfigv1.Configuration
@@ -2827,8 +2973,8 @@ func Test_getLocalDnsCpuLimitInPercentage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := getLocalDnsCpuLimitInPercentage(tt.args.aksnodeconfig); got != tt.want {
-				t.Errorf("getLocalDnsCpuLimitInPercentage() = %v, want %v", got, tt.want)
+			if got := GetLocalDnsCpuLimitInPercentage(tt.args.aksnodeconfig); got != tt.want {
+				t.Errorf("GetLocalDnsCpuLimitInPercentage() = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -2878,8 +3024,8 @@ func Test_getLocalDnsMemoryLimitInMb(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := getLocalDnsMemoryLimitInMb(tt.args.aksnodeconfig); got != tt.want {
-				t.Errorf("getLocalDnsMemoryLimitInMb() = %v, want %v", got, tt.want)
+			if got := GetLocalDnsMemoryLimitInMb(tt.args.aksnodeconfig); got != tt.want {
+				t.Errorf("GetLocalDnsMemoryLimitInMb() = %v, want %v", got, tt.want)
 			}
 		})
 	}

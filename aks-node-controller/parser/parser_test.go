@@ -84,6 +84,9 @@ echo "containerd containerd.io %s test"
 			cfg := &aksnodeconfigv1.Configuration{ContainerdConfig: &aksnodeconfigv1.ContainerdConfig{
 				ImagePullWithSyncFs:      new(false),
 				ImagePullProgressTimeout: new("0s"),
+				TransferConfig: &aksnodeconfigv1.TransferConfig{
+					MaxConcurrentDownloads: new(int32(1)),
+				},
 			}}
 			cmd, err := BuildCSECmd(context.Background(), cfg, nil)
 			require.NoError(t, err)
@@ -93,6 +96,7 @@ echo "containerd containerd.io %s test"
 				require.NoError(t, err)
 				require.Contains(t, string(content), "image_pull_with_sync_fs = false")
 				require.Contains(t, string(content), `image_pull_progress_timeout = "0s"`)
+				require.Contains(t, string(content), "[plugins.\"io.containerd.transfer.v1.local\"]\n  max_concurrent_downloads = 1\n[metrics]")
 			}
 			require.NotContains(t, env, "ANC_CONFIGURE_CONTAINERD_BINARY")
 			require.NotContains(t, env, "CONTAINERD_IMAGE_PULL_WITH_SYNC_FS")
@@ -343,12 +347,14 @@ oom_score = -999
 					EnableLocalDns:                      true,
 					EnableHostsPlugin:                   true,
 					HostsPluginRefreshIntervalInSeconds: new(int32(30)),
+					EnableLivePatching:                  true,
 				}
 			},
 			validator: func(cmd *exec.Cmd) {
 				vars := environToMap(cmd.Env)
 				assert.Equal(t, "true", vars["SHOULD_ENABLE_LOCALDNS"])
 				assert.Equal(t, "true", vars["SHOULD_ENABLE_HOSTS_PLUGIN"])
+				assert.Equal(t, "true", vars["SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING"])
 				assert.Equal(t, "30", vars["LOCALDNS_HOSTS_PLUGIN_REFRESH_INTERVAL_IN_SECONDS"])
 			},
 		},
@@ -366,6 +372,7 @@ oom_score = -999
 				vars := environToMap(cmd.Env)
 				assert.Equal(t, "true", vars["SHOULD_ENABLE_LOCALDNS"])
 				assert.Equal(t, "false", vars["SHOULD_ENABLE_HOSTS_PLUGIN"])
+				assert.Equal(t, "false", vars["SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING"])
 			},
 		},
 	}

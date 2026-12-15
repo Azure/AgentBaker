@@ -65,6 +65,27 @@ Describe 'configure_windows_build_mode'
     The output should be present
   End
 
+  It 'retains the builder SIG for TME release-candidate builds from a release branch'
+    BRANCH="refs/heads/windows/v20261116"
+    ENVIRONMENT="tme"
+    GENERATE_PUBLISHING_INFO="True"
+    When call configure_windows_build_mode
+    The status should be success
+    The variable IS_RELEASE_PIPELINE should eq "True"
+    The variable SIG_FOR_PRODUCTION should eq "False"
+    The variable DRY_RUN should eq "False"
+    The output should include "Retaining the builder SIG image"
+  End
+
+  It 'rejects a TME release-candidate build from a non-release branch when IS_RELEASE_PIPELINE is set'
+    IS_RELEASE_PIPELINE="True"
+    ENVIRONMENT="tme"
+    GENERATE_PUBLISHING_INFO="True"
+    When call configure_windows_build_mode
+    The status should be failure
+    The output should include "Please use a branch with the format windows/vYYYYMMDD"
+  End
+
   It 'rejects a non-dry-run release build from a non-release branch'
     IS_RELEASE_PIPELINE="True"
     When call configure_windows_build_mode

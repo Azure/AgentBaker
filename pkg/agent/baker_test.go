@@ -852,6 +852,14 @@ var _ = Describe("getLinuxNodeCSECommand", func() {
 		Expect(legacyCmd).NotTo(ContainSubstring("/run/aks/init-aks-cloud.done"))
 	})
 
+	It("should render Azure Linux 3 Kata as a VHD in the NBC command", func() {
+		baseConfig.AgentPoolProfile.Distro = datamodel.AKSAzureLinuxV3Gen2Kata
+
+		cseCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+
+		Expect(decodeCSEVars(cseCmd)["IS_VHD"]).To(Equal("true"))
+	})
+
 	It("should safely preserve proxy values for older VHD scripts in scriptless mode", func() {
 		tempDir, err := os.MkdirTemp("", "agentbaker-proxy-test")
 		Expect(err).NotTo(HaveOccurred())
@@ -1090,6 +1098,24 @@ var _ = Describe("getLinuxNodeCSECommand", func() {
 		vars := decodeCSEVars(cseCmd)
 		Expect(vars).To(HaveKeyWithValue("BLOCK_OUTBOUND_NETWORK", "true"))
 		Expect(vars["OUTBOUND_COMMAND"]).To(BeEmpty())
+	})
+
+	It("should probe mcr.microsoft.com in the outbound check for public cloud", func() {
+		cseCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+
+		vars := decodeCSEVars(cseCmd)
+		Expect(vars["OUTBOUND_COMMAND"]).To(Equal("curl -v --insecure --proxy-insecure https://mcr.microsoft.com/v2/"))
+	})
+
+	It("should probe mcr.azure.cn in the outbound check for Azure China", func() {
+		cloudSpec := *baseConfig.CloudSpecConfig
+		cloudSpec.CloudName = datamodel.AzureChinaCloud
+		baseConfig.CloudSpecConfig = &cloudSpec
+
+		cseCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+
+		vars := decodeCSEVars(cseCmd)
+		Expect(vars["OUTBOUND_COMMAND"]).To(Equal("curl -v --insecure --proxy-insecure https://mcr.azure.cn/v2/"))
 	})
 
 	It("should handle private egress configuration", func() {
