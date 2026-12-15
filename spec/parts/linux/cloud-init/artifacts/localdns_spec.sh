@@ -2001,6 +2001,60 @@ EOF
             When call start_localdns_watchdog
             The status should be success
         End
+
+        run_watchdog_once() {
+            NOTIFY_SOCKET=/run/systemd/notify
+            WATCHDOG_USEC=60000000
+            SYSTEMD_NOTIFY_FLAGS=()
+            localdns_ready() { return 0; }
+            systemd-notify() { echo "NOTIFY $*"; }
+            # Metrics are exported after both queries, just before the watchdog sleeps.
+            export_resource_metrics() { exit 0; }
+            start_localdns_watchdog
+        }
+
+        It 'logs both diagnostic streams and the exit code only for the failed listener'
+            dig() {
+                case "$5" in
+                    @169.254.10.10) echo "healthy reply" ;;
+                    @169.254.10.11)
+                        echo ";; communications error: timed out"
+                        echo ";; no servers could be reached" >&2
+                        return 9
+                        ;;
+                esac
+            }
+            When run run_watchdog_once
+            The status should be success
+            The output should include "Health check failed: DNS query to 169.254.10.11 failed. dig exit code 9: ;; communications error: timed out ;; no servers could be reached"
+            The output should not include "healthy reply"
+            The output should not include "NOTIFY WATCHDOG=1"
+            The stderr should be blank
+        End
+
+        It 'still checks the cluster listener when the node query fails without diagnostics'
+            dig() {
+                if [ "$5" = "@169.254.10.10" ]; then return 1; fi
+                echo "connection refused" >&2
+                return 9
+            }
+            When run run_watchdog_once
+            The status should be success
+            The output should include "DNS query to 169.254.10.10 failed. dig exit code 1"
+            The output should include "DNS query to 169.254.10.11 failed. dig exit code 9: connection refused"
+            The output should not include "NOTIFY WATCHDOG=1"
+            The stderr should be blank
+        End
+
+        It 'keeps successful queries quiet and renews the watchdog'
+            dig() { echo "healthy reply"; echo "warning" >&2; }
+            When run run_watchdog_once
+            The status should be success
+            The output should include "NOTIFY WATCHDOG=1"
+            The output should not include "healthy reply"
+            The output should not include "warning"
+            The stderr should be blank
+        End
     End
 
 # This section tests the systemd notifications against a PID 1 that is too busy to acknowledge them.

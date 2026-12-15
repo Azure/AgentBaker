@@ -1283,6 +1283,7 @@ stop_watchdog_sleep() {
 }
 
 start_localdns_watchdog() {
+    local listener_ip dig_output dig_status
     if [ -n "${NOTIFY_SOCKET:-}" ] && [ -n "${WATCHDOG_USEC:-}" ]; then
         # Health check at 20% of WATCHDOG_USEC; this means that we should check.
         # five times in every watchdog interval, and thus need to fail five checks to get restarted.
@@ -1303,14 +1304,16 @@ start_localdns_watchdog() {
                 echo "Health check failed: HTTP ready endpoint not responding."
                 health_check_passed=false
             fi
-            if ! dig +short +timeout=${DNS_HEALTH_CHECK_TIMEOUT} +tries=${DNS_HEALTH_CHECK_TRIES} health-check.localdns.local @${LOCALDNS_NODE_LISTENER_IP} >/dev/null 2>&1; then
-                echo "Health check failed: DNS query to ${LOCALDNS_NODE_LISTENER_IP} failed."
-                health_check_passed=false
-            fi
-            if ! dig +short +timeout=${DNS_HEALTH_CHECK_TIMEOUT} +tries=${DNS_HEALTH_CHECK_TRIES} health-check.localdns.local @${LOCALDNS_CLUSTER_LISTENER_IP} >/dev/null 2>&1; then
-                echo "Health check failed: DNS query to ${LOCALDNS_CLUSTER_LISTENER_IP} failed."
-                health_check_passed=false
-            fi
+            for listener_ip in "${LOCALDNS_NODE_LISTENER_IP}" "${LOCALDNS_CLUSTER_LISTENER_IP}"; do
+                # dig can report errors on either stream. Keep each failure in one journal entry.
+                dig_output=$(dig +short "+timeout=${DNS_HEALTH_CHECK_TIMEOUT}" "+tries=${DNS_HEALTH_CHECK_TRIES}" \
+                    health-check.localdns.local "@${listener_ip}" 2>&1) || {
+                    dig_status=$?
+                    dig_output=${dig_output//$'\n'/ }
+                    echo "Health check failed: DNS query to ${listener_ip} failed. dig exit code ${dig_status}${dig_output:+: $dig_output}"
+                    health_check_passed=false
+                }
+            done
 
             if [ "$health_check_passed" = true ]; then
                 systemd-notify "${SYSTEMD_NOTIFY_FLAGS[@]}" WATCHDOG=1
