@@ -17,6 +17,7 @@ import (
 	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/e2e/logging"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v8"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -115,8 +116,8 @@ func cosiUpdateAMD64Scenario() *Scenario {
 			Cluster:               ClusterKubenet,
 			VHD:                   config.VHDACLGen2TL,
 			WaitForSSHAfterReboot: 5 * time.Minute,
-			VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-				aclVMSecurityProfile(vm, config.Config.ACLBaseImageSigned)
+			VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+				vmss.Properties = aclVMSSSecurityProfile(vmss.Properties, config.Config.ACLBaseImageSigned)
 			},
 			Validator: func(ctx context.Context, s *Scenario) error {
 				return validateACLCOSIUpdate(ctx, s, info.CosiURL, info.MetadataSHA384)
@@ -167,9 +168,9 @@ func cosiUpdateARM64Scenario() *Scenario {
 				nbc.AgentPoolProfile.VMSize = "Standard_D2pds_v6"
 				nbc.IsARM64 = true
 			},
-			VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-				aclVMSecurityProfile(vm, config.Config.ACLBaseImageSigned)
-				setVMSize(vm, "Standard_D2pds_v6")
+			VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+				vmss.Properties = aclVMSSSecurityProfile(vmss.Properties, config.Config.ACLBaseImageSigned)
+				vmss.SKU.Name = to.Ptr("Standard_D2pds_v6")
 			},
 			Validator: func(ctx context.Context, s *Scenario) error {
 				return validateACLCOSIUpdate(ctx, s, info.CosiURL, info.MetadataSHA384)
@@ -217,8 +218,8 @@ func cosiUpdateAMD64FIPSScenario() *Scenario {
 				// LocalDNS isn't currently supported on FIPS-enabled VHDs; mirror ACLGen2FIPSTL.
 				nbc.AgentPoolProfile.LocalDNSProfile = nil
 			},
-			VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-				aclVMSecurityProfile(vm, config.Config.ACLBaseImageSigned)
+			VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+				vmss.Properties = aclVMSSSecurityProfile(vmss.Properties, config.Config.ACLBaseImageSigned)
 			},
 			Validator: func(ctx context.Context, s *Scenario) error {
 				return validateACLCOSIUpdate(ctx, s, info.CosiURL, info.MetadataSHA384)
@@ -271,9 +272,9 @@ func cosiUpdateARM64FIPSScenario() *Scenario {
 				// LocalDNS isn't currently supported on FIPS-enabled VHDs; mirror ACLGen2FIPSTL.
 				nbc.AgentPoolProfile.LocalDNSProfile = nil
 			},
-			VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-				aclVMSecurityProfile(vm, config.Config.ACLBaseImageSigned)
-				setVMSize(vm, "Standard_D2pds_v6")
+			VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+				vmss.Properties = aclVMSSSecurityProfile(vmss.Properties, config.Config.ACLBaseImageSigned)
+				vmss.SKU.Name = to.Ptr("Standard_D2pds_v6")
 			},
 			Validator: func(ctx context.Context, s *Scenario) error {
 				return validateACLCOSIUpdate(ctx, s, info.CosiURL, info.MetadataSHA384)

@@ -15,14 +15,14 @@ func init() {
 	tests := []struct {
 		name            string
 		vhd             *config.Image
-		vmConfigMutator func(*armcompute.VirtualMachine)
+		vmConfigMutator func(*armcompute.VirtualMachineScaleSet)
 	}{
 		{name: "Ubuntu2204", vhd: config.VHDUbuntu2204Gen2Containerd},
 		{name: "Ubuntu2404", vhd: config.VHDUbuntu2404Gen2Containerd},
 		{name: "Ubuntu2604Minimal", vhd: config.VHDUbuntu2604MinimalGen2Containerd},
 		{name: "AzureLinuxV3", vhd: config.VHDAzureLinuxV3Gen2},
-		{name: "ACL", vhd: config.VHDACLGen2TL, vmConfigMutator: func(vm *armcompute.VirtualMachine) {
-			aclVMSecurityProfile(vm, config.Config.ACLBaseImageSigned)
+		{name: "ACL", vhd: config.VHDACLGen2TL, vmConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+			vmss.Properties = aclVMSSSecurityProfile(vmss.Properties, config.Config.ACLBaseImageSigned)
 		}},
 	}
 

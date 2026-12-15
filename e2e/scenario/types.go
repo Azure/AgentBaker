@@ -103,14 +103,15 @@ type ScenarioRuntime struct {
 	Kube                      *Kubeclient // per-test client with independent rate limiter
 	VM                        *ScenarioVM
 	VMSize                    string
-	VMName                    string
+	VMSSName                  string
 	EnableScriptlessNBCCSECmd bool
 	CSETimingReport           *CSETimingReport // eagerly extracted before GA can sweep events
 }
 
 type ScenarioVM struct {
 	KubeName  string
-	VM        *armcompute.VirtualMachine
+	VMSS      *armcompute.VirtualMachineScaleSet
+	VM        *armcompute.VirtualMachineScaleSetVM
 	PrivateIP string
 	SSHClient *SSHClient
 }
@@ -165,11 +166,12 @@ type Config struct {
 	// AKSNodeConfigMutatorWithError runs after AKSNodeConfigMutator when configuration can fail.
 	AKSNodeConfigMutatorWithError func(context.Context, *Cluster, *aksnodeconfigv1.Configuration) error
 
-	// VMConfigMutator is a function which mutates the base VM model according to the scenario's requirements.
-	VMConfigMutator func(*armcompute.VirtualMachine)
+	// VMConfigMutator is a function which mutates the base VMSS model according to the scenario's requirements
+	VMConfigMutator func(*armcompute.VirtualMachineScaleSet)
 
-	// AKSNodeExtension creates the Compute.AKS.Linux.AKSNode VM extension after the CSE.
-	AKSNodeExtension bool
+	// VMConfigMutatorWithError is used when preparing the VMSS model can fail.
+	// It runs after VMConfigMutator.
+	VMConfigMutatorWithError func(context.Context, *armcompute.VirtualMachineScaleSet) error
 
 	// CustomDataWriteFiles injects additional cloud-init write_files entries into rendered customData.
 	// This is for e2e-only validation scenarios.
@@ -223,7 +225,7 @@ type Config struct {
 	// bake and before image capture.
 	PISCustomizationScript func(context.Context, *Scenario) error
 
-	// ExpectedError, when set, indicates that VM creation is expected to fail with an error containing this substring.
+	// ExpectedError, when set, indicates that VMSS creation is expected to fail with an error containing this substring.
 	// The assertion is performed during the scenario run.
 	ExpectedError string
 
@@ -243,9 +245,9 @@ type Config struct {
 	SkipOnCapacityError bool
 }
 
-// PrepareVMModel mutates the input VirtualMachine based on the scenario's VMConfigMutator, if configured.
-// This method will also use the scenario's configured VHD selector to modify the input VM to reference the correct VHD resource.
-func (s *Scenario) PrepareVMModel(ctx context.Context, vm *armcompute.VirtualMachine) error {
+// PrepareVMSSModel mutates the input VirtualMachineScaleSet based on the scenario's VMConfigMutator, if configured.
+// This method will also use the scenario's configured VHD selector to modify the input VMSS to reference the correct VHD resource.
+func (s *Scenario) PrepareVMSSModel(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
 	if s.VHD == nil {
 		return fmt.Errorf("scenario VHD is nil")
 	}
@@ -253,21 +255,29 @@ func (s *Scenario) PrepareVMModel(ctx context.Context, vm *armcompute.VirtualMac
 	if err != nil {
 		return fmt.Errorf("prepare VHD: %w", err)
 	}
-	if vm == nil {
-		return fmt.Errorf("input virtual machine is nil")
+	if vmss == nil {
+		return fmt.Errorf("input virtual machine scale set is nil")
 	}
-	if vm.Properties == nil {
-		return fmt.Errorf("input virtual machine properties are nil")
+	if vmss.Properties == nil {
+		return fmt.Errorf("input virtual machine scale set properties are nil")
 	}
 
 	if s.VMConfigMutator != nil {
-		s.VMConfigMutator(vm)
+		s.VMConfigMutator(vmss)
+	}
+	if s.VMConfigMutatorWithError != nil {
+		if err := s.VMConfigMutatorWithError(ctx, vmss); err != nil {
+			return fmt.Errorf("mutate VMSS model: %w", err)
+		}
 	}
 
-	if vm.Properties.StorageProfile == nil {
-		vm.Properties.StorageProfile = &armcompute.StorageProfile{}
+	if vmss.Properties.VirtualMachineProfile == nil {
+		vmss.Properties.VirtualMachineProfile = &armcompute.VirtualMachineScaleSetVMProfile{}
 	}
-	vm.Properties.StorageProfile.ImageReference = imageReference
+	if vmss.Properties.VirtualMachineProfile.StorageProfile == nil {
+		vmss.Properties.VirtualMachineProfile.StorageProfile = &armcompute.VirtualMachineScaleSetStorageProfile{}
+	}
+	vmss.Properties.VirtualMachineProfile.StorageProfile.ImageReference = imageReference
 	if s.Runtime == nil {
 		s.Runtime = &ScenarioRuntime{}
 	}
@@ -275,13 +285,13 @@ func (s *Scenario) PrepareVMModel(ctx context.Context, vm *armcompute.VirtualMac
 
 	// Override OS disk size if the VHD requires a non-default size.
 	if s.VHD.OSDiskSizeGB > 0 {
-		osDisk := vm.Properties.StorageProfile.OSDisk
+		osDisk := vmss.Properties.VirtualMachineProfile.StorageProfile.OSDisk
 		if osDisk != nil {
 			osDisk.DiskSizeGB = to.Ptr(s.VHD.OSDiskSizeGB)
 		}
 	}
 
-	s.updateTags(ctx, vm)
+	s.updateTags(ctx, vmss)
 	return nil
 }
 
@@ -407,18 +417,18 @@ func (s *Scenario) GetTLSBootstrapToken() string {
 	return ""
 }
 
-func (s *Scenario) updateTags(ctx context.Context, vm *armcompute.VirtualMachine) {
-	if vm.Tags == nil {
-		vm.Tags = map[string]*string{}
+func (s *Scenario) updateTags(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) {
+	if vmss.Tags == nil {
+		vmss.Tags = map[string]*string{}
 	}
 
-	// don't clean up the VM in other tests
-	if config.Config.KeepVM {
-		vm.Tags[keepVMTagKey] = to.Ptr("true")
+	// don't clean up VMSS in other tests
+	if config.Config.KeepVMSS {
+		vmss.Tags["KEEP_VMSS"] = to.Ptr("true")
 	}
 
 	if config.Config.BuildID != "" {
-		vm.Tags[buildIDTagKey] = &config.Config.BuildID
+		vmss.Tags[buildIDTagKey] = &config.Config.BuildID
 	}
 
 	owner, err := getLoggedInAzUser(ctx)
@@ -428,7 +438,7 @@ func (s *Scenario) updateTags(ctx context.Context, vm *armcompute.VirtualMachine
 			owner = "unknown"
 		}
 	}
-	vm.Tags["owner"] = to.Ptr(owner)
+	vmss.Tags["owner"] = to.Ptr(owner)
 }
 
 func getLoggedInAzUser(ctx context.Context) (string, error) {

@@ -61,6 +61,7 @@ type observedCVMModel struct {
 	SKU                    string                             `json:"sku"`
 	ImageReference         *armcompute.ImageReference         `json:"imageReference,omitempty"`
 	ExpectedImageID        string                             `json:"expectedImageId"`
+	InstanceImageReference *armcompute.ImageReference         `json:"instanceImageReference,omitempty"`
 	SecurityType           armcompute.SecurityTypes           `json:"securityType"`
 	SecureBootEnabled      bool                               `json:"secureBootEnabled"`
 	VTPMEnabled            bool                               `json:"vTPMEnabled"`
@@ -74,13 +75,13 @@ func validateCVM(platform cvmPlatform, securityEncryptionType armcompute.Securit
 		var checks []cvmCheck
 		var validationErrors []error
 
-		vm, err := readCVMModel(ctx, s)
+		err := refreshCVMModel(ctx, s)
 		if err == nil {
 			var modelChecks []cvmCheck
-			modelChecks, err = validateObservedCVMModel(s, vm, platform, securityEncryptionType)
+			modelChecks, err = validateObservedCVMModel(s, platform, securityEncryptionType)
 			checks = append(checks, modelChecks...)
 		} else {
-			check := newCVMCheck("vm.observedModel", "fresh VM read", err.Error(), false, "cvm/cvm-checks.json", "")
+			check := newCVMCheck("vmss.observedModel", "fresh VMSS and VM-instance reads", err.Error(), false, "cvm/cvm-checks.json", "")
 			check.Status = cvmStatusUnableToVerify
 			checks = append(checks, check)
 		}
@@ -126,15 +127,29 @@ func validateCVM(platform cvmPlatform, securityEncryptionType armcompute.Securit
 	}
 }
 
-// readCVMModel reads the VM from ARM rather than trusting the creation request.
-func readCVMModel(ctx context.Context, s *Scenario) (*armcompute.VirtualMachine, error) {
+func refreshCVMModel(ctx context.Context, s *Scenario) error {
+	if s == nil || s.Runtime == nil || s.Runtime.VM == nil || s.Runtime.VM.VM == nil ||
+		s.Runtime.VM.VM.InstanceID == nil || s.Runtime.Cluster == nil || s.Runtime.Cluster.Model == nil ||
+		s.Runtime.Cluster.Model.Properties == nil || s.Runtime.Cluster.Model.Properties.NodeResourceGroup == nil {
+		return errors.New("refresh CVM model requires a VM instance and node resource group")
+	}
+	if config.Azure == nil || config.Azure.VMSS == nil || config.Azure.VMSSVM == nil {
+		return errors.New("refresh CVM model requires Azure compute clients")
+	}
 	readCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	resp, err := config.Azure.VMs.Get(readCtx, *s.Runtime.Cluster.Model.Properties.NodeResourceGroup, s.Runtime.VMName, nil)
+	resourceGroup := *s.Runtime.Cluster.Model.Properties.NodeResourceGroup
+	vmss, err := config.Azure.VMSS.Get(readCtx, resourceGroup, s.Runtime.VMSSName, nil)
 	if err != nil {
-		return nil, fmt.Errorf("read fresh CVM VM model: %w", err)
+		return fmt.Errorf("read fresh CVM VMSS model: %w", err)
 	}
-	return &resp.VirtualMachine, nil
+	vm, err := config.Azure.VMSSVM.Get(readCtx, resourceGroup, s.Runtime.VMSSName, *s.Runtime.VM.VM.InstanceID, nil)
+	if err != nil {
+		return fmt.Errorf("read fresh CVM VM instance: %w", err)
+	}
+	s.Runtime.VM.VMSS = &vmss.VirtualMachineScaleSet
+	s.Runtime.VM.VM = &vm.VirtualMachineScaleSetVM
+	return nil
 }
 
 func cvmAttestationObserved(err error) string {
@@ -180,17 +195,23 @@ func writeFailedCVMAttestationSummary(s *Scenario, verifiedSummary *cvmAttestati
 	return nil
 }
 
-func validateObservedCVMModel(s *Scenario, vm *armcompute.VirtualMachine, platform cvmPlatform, securityEncryptionType armcompute.SecurityEncryptionTypes) ([]cvmCheck, error) {
-	const evidencePath = "cvm/vm-model.json"
-	model := readObservedCVMModel(vm)
+func validateObservedCVMModel(s *Scenario, platform cvmPlatform, securityEncryptionType armcompute.SecurityEncryptionTypes) ([]cvmCheck, error) {
+	const evidencePath = "cvm/vmss-model.json"
+	if s == nil || s.Runtime == nil || s.Runtime.VM == nil || s.Runtime.VM.VMSS == nil {
+		return nil, errors.New("CVM validation requires the observed VMSS model")
+	}
+	model := readObservedCVMModel(s.Runtime.VM.VMSS)
 	model.ExpectedImageID = string(s.Runtime.ResolvedVHD)
+	if vm := s.Runtime.VM.VM; vm != nil && vm.Properties != nil && vm.Properties.StorageProfile != nil {
+		model.InstanceImageReference = vm.Properties.StorageProfile.ImageReference
+	}
 
 	modelJSON, err := json.MarshalIndent(model, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("serialize observed CVM VM model: %w", err)
+		return nil, fmt.Errorf("serialize observed CVM VMSS model: %w", err)
 	}
 	if err = writeToFile(s.artifactName, evidencePath, string(modelJSON)+"\n"); err != nil {
-		return nil, fmt.Errorf("write observed CVM VM model: %w", err)
+		return nil, fmt.Errorf("write observed CVM VMSS model: %w", err)
 	}
 	diskJSON, err := json.MarshalIndent(map[string]any{
 		"securityEncryptionType": model.SecurityEncryptionType,
@@ -215,19 +236,21 @@ func validateObservedCVMModel(s *Scenario, vm *armcompute.VirtualMachine, platfo
 		expectedSKU = cvmTDXSKU
 	}
 	checks := []cvmCheck{
-		newCVMCheck("vm.location", cvmLocation, model.Location, strings.EqualFold(model.Location, cvmLocation), evidencePath, "/location"),
-		newCVMCheck("vm.sku", expectedSKU, model.SKU, model.SKU == expectedSKU, evidencePath, "/sku"),
-		newCVMCheck("vm.imageReference", model.ExpectedImageID, model.ImageReference,
+		newCVMCheck("vmss.location", cvmLocation, model.Location, strings.EqualFold(model.Location, cvmLocation), evidencePath, "/location"),
+		newCVMCheck("vmss.sku", expectedSKU, model.SKU, model.SKU == expectedSKU, evidencePath, "/sku"),
+		newCVMCheck("vmss.imageReference", model.ExpectedImageID, model.ImageReference,
 			cvmImageMatches(model.ExpectedImageID, model.ImageReference), evidencePath, "/imageReference"),
+		newCVMCheck("vm.imageReference", model.ExpectedImageID, model.InstanceImageReference,
+			cvmImageMatches(model.ExpectedImageID, model.InstanceImageReference), evidencePath, "/instanceImageReference"),
 		newCVMCheck(
-			"vm.securityType", armcompute.SecurityTypesConfidentialVM, model.SecurityType,
+			"vmss.securityType", armcompute.SecurityTypesConfidentialVM, model.SecurityType,
 			model.SecurityType == armcompute.SecurityTypesConfidentialVM, evidencePath, "/securityType",
 		),
-		newCVMCheck("vm.secureBoot", true, model.SecureBootEnabled, model.SecureBootEnabled, evidencePath, "/secureBootEnabled"),
-		newCVMCheck("vm.vTPM", true, model.VTPMEnabled, model.VTPMEnabled, evidencePath, "/vTPMEnabled"),
-		newCVMCheck("vm.encryptionAtHost", true, model.EncryptionAtHost, model.EncryptionAtHost, evidencePath, "/encryptionAtHost"),
+		newCVMCheck("vmss.secureBoot", true, model.SecureBootEnabled, model.SecureBootEnabled, evidencePath, "/secureBootEnabled"),
+		newCVMCheck("vmss.vTPM", true, model.VTPMEnabled, model.VTPMEnabled, evidencePath, "/vTPMEnabled"),
+		newCVMCheck("vmss.encryptionAtHost", true, model.EncryptionAtHost, model.EncryptionAtHost, evidencePath, "/encryptionAtHost"),
 		newCVMCheck(
-			"vm.osDiskSecurity", securityEncryptionType, model.SecurityEncryptionType,
+			"vmss.osDiskSecurity", securityEncryptionType, model.SecurityEncryptionType,
 			model.SecurityEncryptionType == securityEncryptionType, "cvm/disk-security.json", "/securityEncryptionType",
 		),
 	}
@@ -239,15 +262,15 @@ func cvmImageMatches(expected string, observed *armcompute.ImageReference) bool 
 		observed != nil && strings.EqualFold(expected, stringValue(observed.ID))
 }
 
-func readObservedCVMModel(vm *armcompute.VirtualMachine) observedCVMModel {
-	model := observedCVMModel{Location: stringValue(vm.Location)}
-	if vm.Properties == nil {
+func readObservedCVMModel(vmss *armcompute.VirtualMachineScaleSet) observedCVMModel {
+	model := observedCVMModel{Location: stringValue(vmss.Location)}
+	if vmss.SKU != nil {
+		model.SKU = stringValue(vmss.SKU.Name)
+	}
+	if vmss.Properties == nil || vmss.Properties.VirtualMachineProfile == nil {
 		return model
 	}
-	profile := vm.Properties
-	if profile.HardwareProfile != nil {
-		model.SKU = string(enumValue(profile.HardwareProfile.VMSize))
-	}
+	profile := vmss.Properties.VirtualMachineProfile
 	if profile.SecurityProfile != nil {
 		model.SecurityType = enumValue(profile.SecurityProfile.SecurityType)
 		model.EncryptionAtHost = boolValue(profile.SecurityProfile.EncryptionAtHost)
