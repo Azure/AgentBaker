@@ -17,6 +17,7 @@ configureUbuntuBuildSnapshot() {
     22.04|24.04|26.04) ;;
     *) return 0 ;;
   esac
+  # shellcheck disable=SC3010
   if [[ ! "$timestamp" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
     echo "Invalid Ubuntu build snapshot timestamp: $timestamp" >&2
     return 1
@@ -71,6 +72,11 @@ if isMarinerOrAzureLinux "$OS" || isACL "$OS" "$OS_VARIANT"; then
   chmod 755 /opt
   chmod 755 /opt/azure
   chmod 644 ${VHD_LOGS_FILEPATH}
+fi
+
+if isUbuntu "$OS" && [ -n "${VHD_BUILD_TIMESTAMP}" ]; then
+  configureUbuntuBuildSnapshot "$OS_VERSION" "$VHD_BUILD_TIMESTAMP" || exit 1
+  apt_get_update || exit 1
 fi
 
 installJq || echo "WARNING: jq installation failed, VHD Build benchmarks will not be available for this build."
@@ -166,10 +172,6 @@ else
     set +x
     attachUA
     set -x
-  fi
-
-  if isUbuntu "$OS" && [ -n "${VHD_BUILD_TIMESTAMP}" ]; then
-    configureUbuntuBuildSnapshot "$OS_VERSION" "$VHD_BUILD_TIMESTAMP" || exit 1
   fi
 
   # Run apt get update to refresh repo list

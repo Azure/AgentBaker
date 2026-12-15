@@ -164,6 +164,85 @@ EOF
   End
 End
 
+Describe 'snapshot initialization before build dependencies'
+  setup_initialization() {
+    OS=UBUNTU
+    OS_VERSION=26.04
+    VHD_BUILD_TIMESTAMP=20261201T000000Z
+    MINIMAL_IMAGE=true
+    SNAPSHOT_STATUS=0
+    UPDATE_STATUS=0
+  }
+  BeforeEach 'setup_initialization'
+
+  isUbuntu() { [ "$1" = UBUNTU ]; }
+  isMinimalImage() { [ "$MINIMAL_IMAGE" = true ]; }
+  configureUbuntuBuildSnapshot() { echo "snapshot $1 $2"; return "$SNAPSHOT_STATUS"; }
+  apt_get_update() { echo apt-update; return "$UPDATE_STATUS"; }
+  installJq() { echo install-jq; }
+  installMinimalBuildDeps() { echo install-minimal-deps; }
+  capture_benchmark() { :; }
+  copyPackerFiles() { :; }
+
+  run_initialization() {
+    eval "$(sed -n '/^if isUbuntu .* && \[ -n/,/^# Update rsyslog configuration/p' './vhdbuilder/packer/pre-install-dependencies.sh')"
+  }
+
+  Describe 'pinned Ubuntu builds'
+    Parameters
+      '22.04' 'false'
+      '24.04' 'false'
+      '26.04' 'false'
+      '26.04' 'true'
+    End
+
+    It "refreshes snapshot metadata before installing dependencies on $1 (minimal=$2)"
+      OS_VERSION="$1"
+      MINIMAL_IMAGE="$2"
+      expected="snapshot $1 $VHD_BUILD_TIMESTAMP
+apt-update
+install-jq"
+      if [ "$MINIMAL_IMAGE" = true ]; then
+        expected="${expected}
+install-minimal-deps"
+      fi
+      When run run_initialization
+      The status should be success
+      The output should equal "$expected"
+    End
+  End
+
+  It 'does not initialize a snapshot when no timestamp is set'
+    VHD_BUILD_TIMESTAMP=''
+    When run run_initialization
+    The status should be success
+    The output should equal "install-jq
+install-minimal-deps"
+  End
+
+  It 'does not initialize an Ubuntu snapshot for other distributions'
+    OS=AZURELINUX
+    When run run_initialization
+    The status should be success
+    The output should equal 'install-jq'
+  End
+
+  It 'stops before installing dependencies when snapshot configuration fails'
+    SNAPSHOT_STATUS=1
+    When run run_initialization
+    The status should be failure
+    The output should equal "snapshot $OS_VERSION $VHD_BUILD_TIMESTAMP"
+  End
+
+  It 'stops before installing dependencies when the metadata refresh fails'
+    UPDATE_STATUS=1
+    When run run_initialization
+    The status should be failure
+    The output should equal "snapshot $OS_VERSION $VHD_BUILD_TIMESTAMP
+apt-update"
+  End
+End
+
 Describe 'installAzureLinuxArm64DualKernel'
   BeforeAll "eval \"\$(sed -n '/^installAzureLinuxArm64DualKernel()/,/^}/p' './vhdbuilder/packer/pre-install-dependencies.sh')\""
 
