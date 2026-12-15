@@ -67,7 +67,7 @@ fi
 
 # shellcheck disable=SC3010
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo '##vso[task.logissue type=error]No numeric ACL image version is available in the build region.'
+    echo "##vso[task.logissue type=error]No numeric ACL image version for ${SIG_SOURCE_IMAGE_NAME} in ${location}: '${version}' (possible saved source: ${publisher_versions})."
     exit 1
 fi
 
