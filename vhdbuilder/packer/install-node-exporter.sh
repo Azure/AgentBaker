@@ -21,18 +21,18 @@ installNodeExporter() {
         fullPackageVersion=$(getLatestDebPackageVersion "${pkg}" "${version}") || fullPackageVersion=""
         if [ -z "${fullPackageVersion}" ]; then
             echo "[node-exporter] Failed to find valid ${pkg} version for ${version}"
-            exit "$ERR_APT_INSTALL_TIMEOUT"
+            exit 1
         fi
         logResolvedPackageVersion "${pkg}" "${version}" "${fullPackageVersion}"
-        apt_get_install 30 1 600 "${pkg}=${fullPackageVersion}" || exit "$ERR_APT_INSTALL_TIMEOUT"
+        apt_get_install 30 1 600 "${pkg}=${fullPackageVersion}" || exit 1
     elif isAzureLinux; then
         fullPackageVersion=$(getLatestRPMPackageVersion "${pkg}" "${version}") || fullPackageVersion=""
         if [ -z "${fullPackageVersion}" ]; then
             echo "[node-exporter] Failed to find valid ${pkg} version for ${version}"
-            exit "$ERR_APT_INSTALL_TIMEOUT"
+            exit 1
         fi
         logResolvedPackageVersion "${pkg}" "${version}" "${fullPackageVersion}"
-        dnf_install 30 1 600 "${pkg}-${fullPackageVersion}" || exit "$ERR_APT_INSTALL_TIMEOUT"
+        dnf_install 30 1 600 "${pkg}-${fullPackageVersion}" || exit 1
     else
         echo "[node-exporter] Unsupported OS for node-exporter install"
         return 1

@@ -3,8 +3,9 @@ package scenario
 import (
 	"context"
 	"fmt"
-	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
 	"time"
+
+	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
 
 	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/e2e/logging"
@@ -54,7 +55,7 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name:        "Ubuntu2404_TemporaryKubeletDisk",
 	Description: "Validates kubelet directory permissions on an Ubuntu 24.04 x64 Temporary disk before and after reboot",
-	SkipIf:      skipTemporaryKubeletDiskOnMainBuiltImage,
+	SkipIf:      skipTemporaryKubeletDiskOnDefaultBranchImage,
 	Config: Config{
 		Cluster:               ClusterKubenet,
 		VHD:                   config.VHDUbuntu2404Gen2Containerd,
@@ -72,7 +73,7 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name:        "Ubuntu2404_ARM64_TemporaryKubeletDisk",
 	Description: "Validates kubelet directory permissions on an Ubuntu 24.04 ARM64 Temporary disk before and after reboot",
-	SkipIf:      skipTemporaryKubeletDiskOnMainBuiltImage,
+	SkipIf:      skipTemporaryKubeletDiskOnDefaultBranchImage,
 	Config: Config{
 		Cluster:               ClusterKubenet,
 		VHD:                   config.VHDUbuntu2404ArmContainerd,
@@ -131,7 +132,7 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name:        "AzureLinuxV3_TemporaryKubeletDisk",
 	Description: "Validates kubelet directory permissions on an Azure Linux 3 x64 Temporary disk before and after reboot",
-	SkipIf:      skipTemporaryKubeletDiskOnMainBuiltImage,
+	SkipIf:      skipTemporaryKubeletDiskOnDefaultBranchImage,
 	Config: Config{
 		Cluster:               ClusterKubenet,
 		VHD:                   config.VHDAzureLinuxV3Gen2,
@@ -149,7 +150,7 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name:        "AzureLinuxV3_ARM64_TemporaryKubeletDisk",
 	Description: "Validates kubelet directory permissions on an Azure Linux 3 ARM64 Temporary disk before and after reboot",
-	SkipIf:      skipTemporaryKubeletDiskOnMainBuiltImage,
+	SkipIf:      skipTemporaryKubeletDiskOnDefaultBranchImage,
 	Config: Config{
 		Cluster:               ClusterKubenet,
 		VHD:                   config.VHDAzureLinuxV3Gen2Arm64,
@@ -169,10 +170,10 @@ var _ = Register(&Scenario{
 	},
 })
 
-func skipTemporaryKubeletDiskOnMainBuiltImage(context.Context) string {
-	if laneResolvedMainBuiltImage() {
+func skipTemporaryKubeletDiskOnDefaultBranchImage(context.Context) string {
+	if laneResolvedDefaultBranchImage() {
 		return fmt.Sprintf(
-			"this lane resolved a main-built image (%s=%s), which predates the kubelet disk permission fix baked into the VHD; run against the PR's VHD build to exercise it",
+			"this lane selected a default-branch image (%s=%s), which may predate the kubelet disk permission fix baked into the VHD; run against the PR's VHD build to exercise it",
 			config.Config.SIGVersionTagName,
 			config.Config.SIGVersionTagValue,
 		)

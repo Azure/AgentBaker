@@ -13,6 +13,7 @@ source /home/packer/provision_source_benchmarks.sh
 source /home/packer/provision_source_distro.sh
 source /home/packer/tool_installs.sh
 source /home/packer/tool_installs_distro.sh
+enablePackerFailureReporting
 
 CPU_ARCH=$(getCPUArch)  #amd64 or arm64
 VHD_LOGS_FILEPATH=/opt/azure/vhd-install.complete
@@ -27,6 +28,9 @@ else
   DISK_SIZE_GB=30
 fi
 capture_benchmark "${SCRIPT_NAME}_source_packer_files_and_declare_variables"
+
+# Repeat after the reboot, so the check uses the kernel that the image boots.
+configureVulnerableKernelModuleDenyRules || exit 1
 
 if [ $OS = $UBUNTU_OS_NAME ]; then
   # We do not purge extra kernels from the Ubuntu 24.04 ARM images, since those images must dual-boot for NVIDIA GB.

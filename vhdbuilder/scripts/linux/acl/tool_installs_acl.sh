@@ -26,7 +26,7 @@ disableNtpAndTimesyncdInstallChrony() {
     systemctl disable systemd-timesyncd || exit 1
     systemctl mask systemd-timesyncd || exit 1
 
-    systemctlEnableAndStart chronyd 30 || exit $ERR_SYSTEMCTL_START_FAIL
+    systemctlEnableAndStart chronyd 30 || exit 1
 }
 
 enableTridentACLAgent() {

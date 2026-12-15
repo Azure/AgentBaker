@@ -962,6 +962,30 @@ func ValidateFileHasContent(ctx context.Context, s *Scenario, fileName string, c
 	return fmt.Errorf("expected file %s to have contents %q, but it does not. It had contents %s", fileName, contents, actualContents)
 }
 
+func ValidateKubeletEventBurst(ctx context.Context, s *Scenario, expected int32) error {
+	content, err := getFileContent(ctx, s, "/etc/default/kubeletconfig.json")
+	if err != nil {
+		return fmt.Errorf("read kubelet configuration: %w", err)
+	}
+	return validateKubeletEventBurst(content, expected)
+}
+
+func validateKubeletEventBurst(content string, expected int32) error {
+	var config struct {
+		EventBurst *int32 `json:"eventBurst"`
+	}
+	if err := json.Unmarshal([]byte(content), &config); err != nil {
+		return fmt.Errorf("decode kubelet configuration: %w", err)
+	}
+	if config.EventBurst == nil {
+		return fmt.Errorf("kubelet configuration is missing eventBurst")
+	}
+	if *config.EventBurst != expected {
+		return fmt.Errorf("expected kubelet eventBurst %d, got %d", expected, *config.EventBurst)
+	}
+	return nil
+}
+
 func ValidateReportReadyRan(ctx context.Context, s *Scenario) error {
 	return ValidateFileHasContent(
 		ctx,
@@ -1450,16 +1474,44 @@ func ValidateWindowsExporter(ctx context.Context, s *Scenario) error {
 		"  if ($metricsContent -match \"(?m)^$([regex]::Escape($metricName))(?:\\{|\\s)\") { Write-Output \"$metricName 1\" }",
 		"}",
 	}
-	validationResult, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, strings.Join(command, "\n"), 0,
-		fmt.Sprintf("aks-windows-exporter validation failed on %s", s.Runtime.VM.PrivateIP))
+	err = waitForWindowsExporter(ctx, 10*time.Second, 2*time.Minute, func(ctx context.Context) (string, error) {
+		result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, strings.Join(command, "\n"), 0,
+			fmt.Sprintf("aks-windows-exporter validation failed on %s", s.Runtime.VM.PrivateIP))
+		if err != nil {
+			return "", err
+		}
+		return result.stdout, nil
+	})
 	if err != nil {
 		return err
 	}
 
-	if err := validateWindowsExporterMetrics(validationResult.stdout); err != nil {
-		return fmt.Errorf("windows-exporter scrape did not satisfy the metrics contract: %w\nmetric summary:\n%s", err, validationResult.stdout)
-	}
 	logging.Logf(ctx, "aks-windows-exporter validation succeeded on %s: service is Running/Automatic and %s satisfies the metrics contract", s.Runtime.VM.PrivateIP, metricsURL)
+	return nil
+}
+
+func waitForWindowsExporter(ctx context.Context, interval, timeout time.Duration, scrape func(context.Context) (string, error)) error {
+	var lastErr error
+	err := wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		metrics, err := scrape(ctx)
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if err == nil {
+			if metricsErr := validateWindowsExporterMetrics(metrics); metricsErr != nil {
+				err = fmt.Errorf("windows-exporter scrape did not satisfy the metrics contract: %w\nmetric summary:\n%s", metricsErr, metrics)
+			}
+		}
+		if err != nil {
+			lastErr = err
+			logging.Logf(ctx, "aks-windows-exporter is not ready; retrying every %s for up to %s: %v", interval, timeout, err)
+			return false, nil
+		}
+		return true, nil
+	})
+	if err != nil {
+		return fmt.Errorf("waiting for aks-windows-exporter validation: %w", errors.Join(err, lastErr))
+	}
 	return nil
 }
 
@@ -3796,7 +3848,51 @@ fi`)
 	return nil
 }
 
-// ValidateSSHServiceDisabled validates that SSH services and sockets are disabled and stopped on the node
+func ValidateSSHDisabledAcrossReboot(ctx context.Context, s *Scenario) error {
+	if err := ValidateSSHServiceDisabled(ctx, s); err != nil {
+		return err
+	}
+	before, err := RunCommand(ctx, s, "cat /proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return fmt.Errorf("read boot ID before SSH-disabled reboot: %w", err)
+	}
+	bootID := strings.TrimSpace(lo.FromPtr(before.Output))
+	bootIDPattern := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	if !bootIDPattern.MatchString(bootID) {
+		return fmt.Errorf("invalid boot ID before SSH-disabled reboot: %q", bootID)
+	}
+	if _, err := RunCommand(ctx, s, fmt.Sprintf(rebootSSHDisabledNodeScript, bootID)); err != nil {
+		return fmt.Errorf("schedule SSH-disabled VM reboot: %w", err)
+	}
+	err = wait.PollUntilContextTimeout(ctx, 15*time.Second, 10*time.Minute, true, func(ctx context.Context) (bool, error) {
+		after, err := RunCommand(ctx, s, "cat /proc/sys/kernel/random/boot_id")
+		if err != nil {
+			logging.Logf(ctx, "waiting for VM agent after SSH-disabled reboot: %v", err)
+			return false, nil
+		}
+		afterID := strings.TrimSpace(lo.FromPtr(after.Output))
+		if !bootIDPattern.MatchString(afterID) {
+			return false, fmt.Errorf("invalid boot ID after SSH-disabled reboot: %q", afterID)
+		}
+		return afterID != bootID, nil
+	})
+	if err != nil {
+		return fmt.Errorf("wait for SSH-disabled VM reboot: %w", err)
+	}
+	err = wait.PollUntilContextTimeout(ctx, 15*time.Second, 10*time.Minute, true, func(ctx context.Context) (bool, error) {
+		if _, err := RunCommand(ctx, s, "systemctl is-active --quiet kubelet"); err != nil {
+			logging.Logf(ctx, "waiting for kubelet after SSH-disabled reboot: %v", err)
+			return false, nil
+		}
+		return true, nil
+	})
+	if err != nil {
+		return fmt.Errorf("wait for kubelet to become active after SSH-disabled reboot: %w", err)
+	}
+	return ValidateSSHServiceDisabled(ctx, s)
+}
+
+// ValidateSSHServiceDisabled checks persistent SSH blocking, inactivity and listeners.
 func ValidateSSHServiceDisabled(ctx context.Context, s *Scenario) error {
 	command := validateSSHServiceDisabledScript
 	if s.IsWindows() {

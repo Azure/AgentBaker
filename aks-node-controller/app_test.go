@@ -438,6 +438,18 @@ func TestApp_Run(t *testing.T) {
 		assert.Equal(t, 1, exitCode)
 	})
 
+	t.Run("generalize rejects unexpected arguments", func(t *testing.T) {
+		tt := NewTestApp(t, TestAppConfig{})
+		logCap := installLogCapturer(t)
+		exitCode := tt.App.Run(context.Background(), []string{"aks-node-controller", generalizeCommand, "--keep-agent", "extra"})
+		assert.Equal(t, 1, exitCode)
+		records := logCap.getRecords()
+		require.NotEmpty(t, records)
+		last := records[len(records)-1]
+		assert.Equal(t, slog.LevelError, last.Level)
+		assert.Contains(t, last.Attrs["error"], "unexpected generalize arguments: extra")
+	})
+
 	t.Run("download-hotfix returns success when VHD version already matches target", func(t *testing.T) {
 		tt := NewTestApp(t, TestAppConfig{})
 		origVersion := Version
@@ -948,7 +960,7 @@ func TestParseEnvVarsFromNBCCmdContent(t *testing.T) {
 		got := parseEnvVarsFromNBCCmdContent(content)
 		assert.Equal(t, "azureuser", got["ADMINUSER"])
 		assert.Equal(t, "1.33.7", got["KUBERNETES_VERSION"])
-		assert.Equal(t, "", got["MOBY_VERSION"])
+		assert.Empty(t, got["MOBY_VERSION"])
 	})
 
 	t.Run("quoted values", func(t *testing.T) {
@@ -997,7 +1009,7 @@ func TestParseEnvVarsFromNBCCmdContent(t *testing.T) {
 		got := parseEnvVarsFromNBCCmdContent(content)
 		assert.Equal(t, "/var/log/azure/cluster-provision-cse-output.log", got["PROVISION_OUTPUT"])
 		assert.Equal(t, "azureuser", got["ADMINUSER"])
-		assert.Equal(t, "", got["MOBY_VERSION"])
+		assert.Empty(t, got["MOBY_VERSION"])
 		assert.Equal(t, "72f988bf-86f1-41af-91ab-2d7cd011db47", got["TENANT_ID"])
 		assert.Equal(t, "1.33.7", got["KUBERNETES_VERSION"])
 		assert.Equal(t, "vmss", got["VM_TYPE"])

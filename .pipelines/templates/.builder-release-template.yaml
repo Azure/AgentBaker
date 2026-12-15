@@ -36,25 +36,39 @@ steps:
         tar --exclude='./.git' \
             -czf "$(Build.ArtifactStagingDirectory)/agentbaker-sources.tar.gz" .
         ls -lh "$(Build.ArtifactStagingDirectory)/agentbaker-sources.tar.gz"
-      condition: and(succeeded(), eq(variables.ENVIRONMENT, 'tme'), eq(variables.GENERATE_PUBLISHING_INFO, 'True'), eq(variables['OS_SKU'], 'AzureContainerLinux'))
+        echo "##vso[task.setvariable variable=SOURCE_BUNDLE_ARTIFACT;isOutput=true]agentbaker-sources-${{ parameters.artifactName }}-stage$(System.StageAttempt)-job$(System.JobAttempt)"
+      name: bundleCOSISource
+      condition: and(succeeded(), eq(variables.GENERATE_PUBLISHING_INFO, 'True'), eq(variables['OS_SKU'], 'AzureContainerLinux'))
       displayName: Bundle source for COSI convert
 
     - task: PublishPipelineArtifact@1
-      condition: and(succeeded(), eq(variables.ENVIRONMENT, 'tme'), eq(variables.GENERATE_PUBLISHING_INFO, 'True'), eq(variables['OS_SKU'], 'AzureContainerLinux'))
+      condition: and(succeeded(), eq(variables.GENERATE_PUBLISHING_INFO, 'True'), eq(variables['OS_SKU'], 'AzureContainerLinux'))
       displayName: Publish source bundle for COSI convert
       inputs:
-        artifactName: agentbaker-sources-${{ parameters.artifactName }}
+        artifactName: $(bundleCOSISource.SOURCE_BUNDLE_ARTIFACT)
         targetPath: $(Build.ArtifactStagingDirectory)/agentbaker-sources.tar.gz
 
-  - task: UniversalPackages@0
+  - task: AzureCLI@2
     displayName: Download CIS scanner
-    condition: False # TODO: re-enable once MSI-based package feed pulls are enabled
+    condition: and(eq(variables.SKIP_SCANNING, 'false'), eq(variables.SKIP_CIS, 'false'))
     inputs:
-      command: download
-      vstsFeed: AzCoreLinux-Compliance
-      vstsFeedPackage: cisassessor
-      vstsPackageVersion: '0.0.249'
-      downloadDirectory: vhdbuilder/
+      azureSubscription: $(MSFT_ADO_SERVICE_CONNECTION)
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -euo pipefail
+        token=$(az account get-access-token \
+          --resource 499b84ac-1321-427f-aa17-267ca6975798 \
+          --query accessToken --output tsv)
+
+        AZURE_DEVOPS_EXT_PAT="$token" az artifacts universal download \
+          --organization "$ADO_ORGANIZATION" \
+          --feed AzCoreLinux-Compliance \
+          --name cisassessor \
+          --version 0.0.358 \
+          --path "$(Build.SourcesDirectory)/vhdbuilder"
+    env:
+      ADO_ORGANIZATION: $(System.CollectionUri)
 
   - task: DownloadPipelineArtifact@2
     condition: and(or(eq(variables.OS_SKU, 'CBLMariner'), eq(variables.OS_SKU, 'AzureLinux')), eq(variables.IMG_OFFER, 'cbl-mariner'))
@@ -172,8 +186,10 @@ steps:
       if [[ "${ENABLE_TRUSTED_LAUNCH}" == "True" ]]; then SKU_NAME="${SKU_NAME}TL"; fi && \
       if [[ ${OS_SKU} != "CBLMariner" && ${OS_SKU} != "AzureLinux" && ${OS_SKU} != "AzureLinuxOSGuard" && ${OS_SKU} != "Flatcar" && ${OS_SKU} != "AzureContainerLinux" ]]; then SKU_NAME="${SKU_NAME}containerd"; fi && \
       SKU_NAME=$(echo ${SKU_NAME} | tr -d '.') && \
-      echo "##vso[task.setvariable variable=SKU_NAME]$SKU_NAME"
+      echo "##vso[task.setvariable variable=SKU_NAME]$SKU_NAME" && \
+      echo "##vso[task.setvariable variable=SKU_NAME;isOutput=true]$SKU_NAME"
       echo "Set SKU_NAME to $SKU_NAME"
+    name: setSkuName
     displayName: Set SKU Name
 
   - bash: make -f packer.mk -j4 build-tools
@@ -200,6 +216,16 @@ steps:
         echo "##vso[task.setvariable variable=RUN_PREFETCH_OPTIMIZATION]False"
       fi
     displayName: Determine Prefetch Optimization compatibility
+
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: $(VHD_ARM_SERVICE_CONNECTION)
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: bash .pipelines/scripts/resolve-acl-image-version.sh
+    condition: and(succeeded(), eq(variables.OS_SKU, 'AzureContainerLinux'))
+    displayName: Resolve ACL base image version
+    retryCountOnTaskFailure: 3
 
   - task: AzureCLI@2
     inputs:
@@ -279,18 +305,51 @@ steps:
     condition: always()
     displayName: Set Post-Build Variables
 
+  # Packer tags candidates at creation. If a build path misses the tag, hide the
+  # version before failing the job; repairing it must not mask that failure.
+  - task: AzureCLI@2
+    inputs:
+      azureSubscription: $(VHD_ARM_SERVICE_CONNECTION)
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -euo pipefail
+        shopt -s nocasematch
+        version_id_re='^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.Compute/galleries/([^/]+)/images/([^/]+)/versions/([^/]+)$'
+        if [[ ! "${MANAGED_SIG_ID:-}" =~ ${version_id_re} ]]; then
+          echo "##vso[task.logissue type=error]MANAGED_SIG_ID isn't a gallery image version ID, so the candidate image can't be hidden from other E2E runs."
+          exit 1
+        fi
+        version_args=(--subscription "${BASH_REMATCH[1]}" --resource-group "${BASH_REMATCH[2]}" --gallery-name "${BASH_REMATCH[3]}"
+          --gallery-image-definition "${BASH_REMATCH[4]}" --gallery-image-version "${BASH_REMATCH[5]}" --only-show-errors)
+        hidden="$(az sig image-version show "${version_args[@]}" --query 'tags."abe2e-ignore"' --output tsv)"
+        if [ "${hidden}" != "true" ]; then
+          echo "##vso[task.logissue type=error]${MANAGED_SIG_ID} was created without abe2e-ignore=true. Hiding it before failing the job; check the candidate Packer template."
+          az sig image-version update "${version_args[@]}" --set tags.abe2e-ignore=true --force-string --output none
+          hidden="$(az sig image-version show "${version_args[@]}" --query 'tags."abe2e-ignore"' --output tsv)"
+          if [ "${hidden}" != "true" ]; then
+            echo "##vso[task.logissue type=error]${MANAGED_SIG_ID} still has no abe2e-ignore=true tag after repair, so other E2E runs can still pick it."
+            exit 1
+          fi
+          echo "Hidden ${MANAGED_SIG_ID} after a missed creation tag; this job still fails."
+          exit 1
+        fi
+        echo "Verified ${MANAGED_SIG_ID} was created with abe2e-ignore=true"
+    condition: and(succeeded(), eq(variables.ACL_CANDIDATE_IMAGE, 'true'))
+    displayName: Verify candidate image was tagged at creation
+
   - ${{ if parameters.ENABLE_COSI_PUBLISHING }}:
     - bash: |
         echo "##vso[task.setvariable variable=CAPTURED_SIG_VERSION;isOutput=true]${CAPTURED_SIG_VERSION}"
       name: exportCapturedSigVersion
       displayName: Export Captured SIG Version for COSI convert
-      condition: and(succeeded(), eq(variables.ENVIRONMENT, 'tme'), eq(variables.GENERATE_PUBLISHING_INFO, 'True'), eq(variables['OS_SKU'], 'AzureContainerLinux'))
+      condition: and(succeeded(), eq(variables.GENERATE_PUBLISHING_INFO, 'True'), eq(variables['OS_SKU'], 'AzureContainerLinux'))
 
     - bash: |
         echo "##vso[task.setvariable variable=IMAGE_VERSION;isOutput=true]${IMAGE_VERSION}"
       name: exportImageVersion
       displayName: Export Image Version for COSI convert
-      condition: and(succeeded(), eq(variables.ENVIRONMENT, 'tme'), eq(variables.GENERATE_PUBLISHING_INFO, 'True'), eq(variables['OS_SKU'], 'AzureContainerLinux'))
+      condition: and(succeeded(), eq(variables.GENERATE_PUBLISHING_INFO, 'True'), eq(variables['OS_SKU'], 'AzureContainerLinux'))
 
   - task: AzureCLI@2
     inputs:
@@ -354,7 +413,7 @@ steps:
       PACKER_VNET_RESOURCE_GROUP_NAME: $(PACKER_VNET_RESOURCE_GROUP_NAME)
       PACKER_VNET_NAME: $(PACKER_VNET_NAME)
       SKIP_SCANNING: $(SKIP_SCANNING)
-      SKIP_CIS: "true" # TODO - re-enable once we can use MSI-based package feed pulls for cisassesor
+      SKIP_CIS: $(SKIP_CIS)
       DRY_RUN: $(DRY_RUN)
 
   - task: AzureCLI@2
@@ -462,7 +521,7 @@ steps:
       TargetFolder: '$(Build.ArtifactStagingDirectory)'
 
   - task: CopyFiles@2
-    condition: and(ne(variables.ENVIRONMENT, 'tme'), eq(variables.OS_SKU, 'Ubuntu'), in(variables.OS_VERSION, '22.04', '24.04'), in(variables.FEATURE_FLAGS, 'None', 'cvm', 'NVIDIA_GB'))
+    condition: and(ne(variables.SKIP_CIS, 'false'), eq(variables.OS_SKU, 'Ubuntu'), in(variables.OS_VERSION, '22.04', '24.04'), in(variables.FEATURE_FLAGS, 'None', 'cvm', 'NVIDIA_GB'))
     displayName: Copy CIS Reports
     inputs:
       SourceFolder: '$(System.DefaultWorkingDirectory)'
@@ -531,7 +590,8 @@ steps:
       )
     displayName: Copy to Immutable Storage Container
 
-  # The COSI convert jobs read the ACL VHD from the immutable container.
+  # Match TME's staging flow; other environments export to the final container.
+  # Prefetch already promotes its VHD, so only handle non-prefetched builds.
   - ${{ if parameters.ENABLE_COSI_PUBLISHING }}:
     - task: AzureCLI@2
       inputs:
@@ -547,7 +607,11 @@ steps:
           succeeded(),
           eq(variables.ENVIRONMENT, 'tme'),
           eq(variables.GENERATE_PUBLISHING_INFO, 'True'),
-          eq(variables['OS_SKU'], 'AzureContainerLinux')
+          eq(variables['OS_SKU'], 'AzureContainerLinux'),
+          or(
+            eq(variables.RUN_PREFETCH_OPTIMIZATION, 'False'),
+            eq(variables.PREFETCH_COMPATIBLE, 'False')
+          )
         )
       displayName: Copy ACL VHD to Immutable Storage Container
 
@@ -555,7 +619,7 @@ steps:
         echo "##vso[task.setvariable variable=DESTINATION_STORAGE_CONTAINER;isOutput=true]${DESTINATION_STORAGE_CONTAINER}"
       name: exportDestinationStorageContainer
       displayName: Export Destination Storage Container for COSI convert
-      condition: and(succeeded(), eq(variables.ENVIRONMENT, 'tme'), eq(variables.GENERATE_PUBLISHING_INFO, 'True'), eq(variables['OS_SKU'], 'AzureContainerLinux'))
+      condition: and(succeeded(), eq(variables.GENERATE_PUBLISHING_INFO, 'True'), eq(variables['OS_SKU'], 'AzureContainerLinux'))
 
   - task: AzureCLI@2
     inputs:
