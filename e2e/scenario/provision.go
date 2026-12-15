@@ -1147,7 +1147,10 @@ func waitForSSHConnectivity(
 			logging.Logf(ctx, "SSH reconnect failed, will retry: %v", err)
 			return false, nil
 		}
-		err := check(ctx, s)
+		// Leave time to reconnect if the old connection stalled across a reboot.
+		probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err := check(probeCtx, s)
+		cancel()
 		if err == nil {
 			elapsed := time.Since(startTime)
 			logging.Logf(ctx, "SSH connectivity established after %s", elapsed)
@@ -1201,10 +1204,6 @@ func sshConnectivityError(parentErr, pollErr, lastSSHError error, elapsed time.D
 
 // attemptSSHConnection performs a single SSH connectivity check
 func attemptSSHConnection(ctx context.Context, s *Scenario) error {
-	// Bound the probe so a connection that stalled across a reboot is detected and redialed.
-	// Windows probes start PowerShell twice and can take more than 10s under load.
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	var connectionResult *podExecResult
 	var err error
 	connectionResult, err = runSSHCommand(ctx, s.Runtime.VM.SSHClient, "echo 'SSH_CONNECTION_OK'", s.IsWindows())

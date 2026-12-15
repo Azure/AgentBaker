@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -136,7 +135,16 @@ func TestRunSSHCommandToleratesSlowWindowsUpload(t *testing.T) {
 		require.NoError(t, err)
 		signer, err := ssh.NewSignerFromKey(hostKey)
 		require.NoError(t, err)
-		clientConn, serverConn := newBufferedConnPair()
+		// Both SSH peers write their version first. Relay between two unbuffered
+		// pipes so neither write waits for the other peer to read.
+		clientConn, a := net.Pipe()
+		serverConn, b := net.Pipe()
+		relay := func(dst, src net.Conn) {
+			defer dst.Close()
+			_, _ = io.Copy(dst, src)
+		}
+		go relay(a, b)
+		go relay(b, a)
 		serverDone := make(chan struct{})
 		go func() {
 			defer close(serverDone)
@@ -194,59 +202,3 @@ func TestRunSSHCommandToleratesSlowWindowsUpload(t *testing.T) {
 		assert.Equal(t, "SSH_CONNECTION_OK", result.stdout)
 	})
 }
-
-// newBufferedConnPair returns an in-memory connection pair for synctest.
-// net.Pipe is unbuffered, and both SSH peers send their version string before reading.
-func newBufferedConnPair() (net.Conn, net.Conn) {
-	aToB := make(chan []byte, 1024)
-	bToA := make(chan []byte, 1024)
-	a := &bufferedConn{in: bToA, out: aToB, closed: make(chan struct{})}
-	b := &bufferedConn{in: aToB, out: bToA, closed: make(chan struct{})}
-	a.peer, b.peer = b, a
-	return a, b
-}
-
-type bufferedConn struct {
-	in, out   chan []byte
-	pending   []byte
-	closed    chan struct{}
-	closeOnce sync.Once
-	peer      *bufferedConn
-}
-
-func (c *bufferedConn) Read(p []byte) (int, error) {
-	if len(c.pending) == 0 {
-		select {
-		case c.pending = <-c.in:
-		case <-c.closed:
-			return 0, net.ErrClosed
-		case <-c.peer.closed:
-			return 0, io.EOF
-		}
-	}
-	n := copy(p, c.pending)
-	c.pending = c.pending[n:]
-	return n, nil
-}
-
-func (c *bufferedConn) Write(p []byte) (int, error) {
-	select {
-	case c.out <- append([]byte(nil), p...):
-		return len(p), nil
-	case <-c.closed:
-		return 0, net.ErrClosed
-	case <-c.peer.closed:
-		return 0, io.ErrClosedPipe
-	}
-}
-
-func (c *bufferedConn) Close() error {
-	c.closeOnce.Do(func() { close(c.closed) })
-	return nil
-}
-
-func (c *bufferedConn) LocalAddr() net.Addr              { return &net.UnixAddr{Name: "local", Net: "pipe"} }
-func (c *bufferedConn) RemoteAddr() net.Addr             { return &net.UnixAddr{Name: "remote", Net: "pipe"} }
-func (c *bufferedConn) SetDeadline(time.Time) error      { return nil }
-func (c *bufferedConn) SetReadDeadline(time.Time) error  { return nil }
-func (c *bufferedConn) SetWriteDeadline(time.Time) error { return nil }
