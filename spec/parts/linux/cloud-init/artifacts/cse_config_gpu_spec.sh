@@ -1306,6 +1306,7 @@ EXPECTED
         End
     End
     Describe 'startNvidiaManagedExpServices'
+        isARM64() { echo 0; }
         logs_to_events() {
             echo "logs_to_events $1"
             eval "$2"
@@ -1334,6 +1335,41 @@ EXPECTED
         }
 
         BeforeEach 'MIG_NODE="false"; ENABLE_MANAGED_GPU_EXPERIENCE="true"; ENABLE_MANAGED_GPU_EXPERIENCE_DRA="false"'
+
+        Describe 'device-plugin CDI configuration'
+            tee() {
+                case "$1" in
+                    */nvidia-device-plugin.service.d/10-device-plugin-config.conf)
+                        DEVICE_PLUGIN_CONFIG="$(cat)"
+                        ;;
+                    *) cat > /dev/null ;;
+                esac
+            }
+
+            Parameters
+                false Mixed ''
+                true Mixed ' --mig-strategy mixed'
+                true Single ' --mig-strategy single'
+                true None ' --mig-strategy single'
+                true '' ' --mig-strategy single'
+                true unexpected ' --mig-strategy single'
+            End
+
+            It "uses CDI with the host driver root for MIG_NODE=$1 and NVIDIA_MIG_STRATEGY='$2'"
+                MIG_NODE=$1
+                NVIDIA_MIG_STRATEGY=$2
+
+                When call startNvidiaManagedExpServices
+
+                The status should be success
+                The variable DEVICE_PLUGIN_CONFIG should equal "[Service]
+ExecStart=
+ExecStart=/usr/bin/nvidia-device-plugin --device-list-strategy=cdi-cri --driver-root-ctr-path=/$3"
+                The variable DEVICE_PLUGIN_CONFIG should not include '--pass-device-specs'
+                The output should include 'systemctl daemon-reload'
+                The output should include 'systemctlEnableAndStart nvidia-device-plugin 30'
+            End
+        End
 
         It 'starts the device-plugin blocking but dcgm and dcgm-exporter off the critical path'
             When call startNvidiaManagedExpServices
