@@ -1816,22 +1816,62 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 		Expect(nodeCustomData).To(ContainSubstring("encoding: gzip"))
 	})
 
-	It("should omit initAKSCloud from scriptless custom data when the VHD has the script", func() {
-		templateGenerator := InitializeTemplateGenerator()
-		config := newConfig(false)
-		config.ContainerService.Properties.CustomCloudEnv = &datamodel.CustomCloudEnv{
-			Name: "akscustom",
+	It("should drop only the scriptless initAKSCloud copy when the VHD has the script", func() {
+		released, err := parts.Templates.ReadFile(kubernetesNodeCustomDataYaml)
+		Expect(err).NotTo(HaveOccurred())
+		template := string(released)
+		// An init-aks-cloud.sh hotfix adds the traditional entry, which ignores VHDHasInitAKSCloudScript, to the
+		// scriptless section (hotfix/hotfix_generate.py). Hotfix branches already have it, so compare counts.
+		blockStart := strings.Index(template, "{{if IsAKSCustomCloud}}\n- path: {{GetInitAKSCloudFilepath}}")
+		Expect(blockStart).To(BeNumerically(">=", 0))
+		block := template[blockStart:]
+		block = block[:strings.Index(block, "{{end}}\n")+len("{{end}}\n")]
+		scriptlessStart := strings.Index(template, "{{if EnableScriptlessCSECmd}}\n")
+		Expect(scriptlessStart).To(BeNumerically(">=", 0))
+		scriptlessStart += len("{{if EnableScriptlessCSECmd}}\n")
+		hotfixed := template[:scriptlessStart] + block + template[scriptlessStart:]
+
+		initAKSCloudEntries := func(tmpl string, scriptless, vhdHasScript bool) []string {
+			config := newConfig(false)
+			config.ContainerService.Properties.CustomCloudEnv = &datamodel.CustomCloudEnv{
+				Name: "akscustom",
+			}
+			config.EnableScriptlessCSECmd = scriptless
+			config.VHDHasInitAKSCloudScript = vhdHasScript
+			rendered, err := RenderLinuxNodeCustomDataTemplate([]byte(tmpl), config)
+			Expect(err).NotTo(HaveOccurred())
+			var payload struct {
+				WriteFiles []struct {
+					Path    string `yaml:"path"`
+					Content string `yaml:"content"`
+				} `yaml:"write_files"`
+			}
+			Expect(yaml.Unmarshal([]byte(rendered), &payload)).To(Succeed())
+			var contents []string
+			for _, file := range payload.WriteFiles {
+				if file.Path == initAKSCloudFilepath {
+					contents = append(contents, file.Content)
+				}
+			}
+			return contents
 		}
-		config.VHDHasInitAKSCloudScript = true
 
-		scriptlessConfig := *config
-		scriptlessConfig.EnableScriptlessCSECmd = true
-		Expect(templateGenerator.getLinuxNodeCustomData(&scriptlessConfig)).NotTo(ContainSubstring(initAKSCloudFilepath))
+		for _, variant := range []string{template, hotfixed} {
+			withCopy := initAKSCloudEntries(variant, true, false)
+			withoutCopy := initAKSCloudEntries(variant, true, true)
+			Expect(withCopy).NotTo(BeEmpty())
+			Expect(withoutCopy).To(HaveLen(len(withCopy) - 1))
+			for _, content := range append(withCopy, withoutCopy...) {
+				Expect(content).NotTo(BeEmpty())
+				Expect(content).To(Equal(withCopy[0]))
+			}
 
-		// Legacy CustomData is unchanged.
-		legacyConfig := *config
-		legacyConfig.EnableScriptlessCSECmd = false
-		Expect(templateGenerator.getLinuxNodeCustomData(&legacyConfig)).To(ContainSubstring(initAKSCloudFilepath))
+			// Legacy CustomData is unchanged.
+			legacy := initAKSCloudEntries(variant, false, false)
+			Expect(legacy).To(HaveLen(1))
+			Expect(initAKSCloudEntries(variant, false, true)).To(Equal(legacy))
+		}
+		Expect(initAKSCloudEntries(hotfixed, true, true)).NotTo(BeEmpty())
 	})
 
 	It("should use scriptless custom data when pre-provisioning is enabled", func() {

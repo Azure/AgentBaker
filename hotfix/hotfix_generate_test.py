@@ -493,19 +493,26 @@ write_files:
 
     def test_update_nodecustomdata_injects_init_aks_cloud_for_vhds_with_the_script(self):
         # Scriptless custom data omits its copy on VHDs with the script, so a hotfix
-        # must inject the traditional block to reach them.
+        # must inject the traditional block to reach them. pkg/agent renders the
+        # template with this block for both VHDHasInitAKSCloudScript values.
         repository = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as temp_dir:
             template = Path(temp_dir) / "nodecustomdata.yml"
             template.write_text((repository / hotfix_generate.TEMPLATE).read_text())
             with mock.patch.object(hotfix_generate, "TEMPLATE", str(template)):
                 hotfix_generate.update_nodecustomdata(set())
+                lines = template.read_text().splitlines(keepends=True)
                 hotfix_generate.update_nodecustomdata({"initAKSCloud"})
             updated = template.read_text()
-        self.assertIn(hotfix_generate.SCRIPTS_BEGIN, updated)
+        _, outer_else, end = hotfix_generate.find_block_boundaries(lines)
+        traditional = next(
+            "".join(block).strip()
+            for keys, block in hotfix_generate.parse_write_files_blocks(lines[outer_else + 1:end])
+            if keys == {"initAKSCloud"}
+        )
         generated = updated.split(hotfix_generate.SCRIPTS_BEGIN, 1)[1]
         generated = generated.split(hotfix_generate.SCRIPTS_END, 1)[0]
-        self.assertIn('"initAKSCloud"', generated)
+        self.assertEqual(traditional, generated.strip())
         self.assertNotIn("VHDHasInitAKSCloudScript", generated)
 
     def test_update_nodecustomdata_keeps_differently_defined_blocks(self):
