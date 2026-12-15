@@ -43,10 +43,13 @@ The pipeline creates `vhd-build-temp` if missing and refuses to upload to a
 public container. The pipeline identity needs Storage Blob Data Contributor
 on the account to create the container. The build VM identity
 (`AZURE_MSI_RESOURCE_STRING`) needs Storage Blob Data Reader on the container.
-Each job uploads `<BUILD_ID>/<WINDOWS_SKU>/aks-node-controller.exe` and
-deletes only its own upload on exit. The pipeline does not change account
-lifecycle policies. A seven-day expiry rule on `vhd-build-temp/` can remove
-uploads left behind if an agent stops unexpectedly.
+Each job uploads `<BUILD_ID>/<WINDOWS_SKU>/<SYSTEM_JOBID>/aks-node-controller.exe`.
+Azure Pipelines assigns a new `System.JobId` to each job attempt, so retries
+do not overwrite earlier uploads.
+
+Configure a lifecycle rule on each staging account to delete block blobs
+with the prefix `vhd-build-temp/` seven days after their last modification.
+The pipeline does not delete uploads or manage the account policy.
 
 Packer passes the URL and the agent's SHA-256 to the VM. Phase 2 downloads
 the binary through AzCopy with managed identity and verifies the hash before

@@ -202,6 +202,7 @@ Describe 'windows_build_vhd.sh'
     setup_staging() {
       BUILD_ID=123
       WINDOWS_SKU=2025-gen2
+      SYSTEM_JOBID=first-job
       BLOB_STORAGE_NAME=testaccount
       AZURE_MSI_RESOURCE_STRING=/subscriptions/test/identity
       AZ_CALLS="${SHELLSPEC_WORKDIR}/anc-az-${SHELLSPEC_EXAMPLE_NO}"
@@ -216,26 +217,31 @@ Describe 'windows_build_vhd.sh'
       case "$1 $2 $3" in
         'storage container create') return "$create_status" ;;
         'storage container show') echo "${PUBLIC_ACCESS:-}" ;;
-        'storage blob upload') echo 'upload-etag'; return "$upload_status" ;;
-        'storage blob delete') return 0 ;;
+        'storage blob upload') return "$upload_status" ;;
         *) return 1 ;;
       esac
     }
 
-    stage_and_clean_up() {
-      stage_aks_node_controller /dev/null && delete_staged_aks_node_controller
-    }
-
-    It 'creates private staging, publishes the digest and deletes only the uploaded version'
+    It 'creates private staging and publishes the digest and download URL'
       digest=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-      When call stage_and_clean_up
+      When call stage_aks_node_controller /dev/null
       The status should be success
       The variable AKS_NODE_CONTROLLER_SHA256 should eq "$digest"
-      The variable AKS_NODE_CONTROLLER_URL should eq "https://testaccount.blob.core.windows.net/vhd-build-temp/123/2025-gen2/aks-node-controller.exe"
+      The variable AKS_NODE_CONTROLLER_URL should eq "https://testaccount.blob.core.windows.net/vhd-build-temp/123/2025-gen2/first-job/aks-node-controller.exe"
       The contents of file "$AZ_CALLS" should include 'storage container create --account-name testaccount --name vhd-build-temp --auth-mode login --public-access off'
       The contents of file "$AZ_CALLS" should not include '--fail-on-exist'
-      The contents of file "$AZ_CALLS" should include 'storage blob upload --account-name testaccount --container-name vhd-build-temp --name 123/2025-gen2/aks-node-controller.exe'
-      The contents of file "$AZ_CALLS" should include 'storage blob delete --account-name testaccount --container-name vhd-build-temp --name 123/2025-gen2/aks-node-controller.exe --if-match upload-etag'
+      The contents of file "$AZ_CALLS" should include 'storage blob upload --account-name testaccount --container-name vhd-build-temp --name 123/2025-gen2/first-job/aks-node-controller.exe'
+      The contents of file "$AZ_CALLS" should include '--overwrite false'
+    End
+
+    It 'stages a retry of the same build and SKU without replacing the first upload'
+      stage_aks_node_controller /dev/null
+      SYSTEM_JOBID=retry-job
+      When call stage_aks_node_controller /dev/null
+      The status should be success
+      The contents of file "$AZ_CALLS" should include '--name 123/2025-gen2/first-job/aks-node-controller.exe'
+      The contents of file "$AZ_CALLS" should include '--name 123/2025-gen2/retry-job/aks-node-controller.exe'
+      The variable AKS_NODE_CONTROLLER_URL should eq "https://testaccount.blob.core.windows.net/vhd-build-temp/123/2025-gen2/retry-job/aks-node-controller.exe"
     End
 
     It 'stops before upload if the container cannot be created'
