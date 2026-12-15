@@ -2,6 +2,8 @@ package scenario
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
@@ -248,11 +250,10 @@ var fullInstallCSEThresholdsAzureLinuxV3 = CSETimingThresholds{
 	},
 }
 
-// cachedKubeletNBCMutator sets a kubelet version that the VHD caches, so CSE installs the cached debs instead
-// of downloading them from PMC. A hardcoded version leaves the VHD cache after Renovate bumps it.
-func cachedKubeletNBCMutator(ubuntuRelease string) func(context.Context, *Cluster, *datamodel.NodeBootstrappingConfiguration) error {
-	return func(_ context.Context, _ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
-		version, err := components.GetCachedUbuntuKubeletVersion(ubuntuRelease)
+// Select package versions from the manifest instead of pinning a patch that Renovate can rotate out.
+func cachedKubeletNBCMutator(distro, release string) func(context.Context, *Cluster, *datamodel.NodeBootstrappingConfiguration) error {
+	return func(_ context.Context, cluster *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
+		version, err := components.GetCachedKubernetesVersion(distro, release, *cluster.Model.Properties.CurrentKubernetesVersion)
 		if err != nil {
 			return err
 		}
@@ -262,9 +263,9 @@ func cachedKubeletNBCMutator(ubuntuRelease string) func(context.Context, *Cluste
 	}
 }
 
-func cachedKubeletAKSNodeConfigMutator(ubuntuRelease string) func(context.Context, *Cluster, *aksnodeconfigv1.Configuration) error {
-	return func(_ context.Context, _ *Cluster, cfg *aksnodeconfigv1.Configuration) error {
-		version, err := components.GetCachedUbuntuKubeletVersion(ubuntuRelease)
+func cachedKubeletAKSNodeConfigMutator(distro, release string) func(context.Context, *Cluster, *aksnodeconfigv1.Configuration) error {
+	return func(_ context.Context, cluster *Cluster, cfg *aksnodeconfigv1.Configuration) error {
+		version, err := components.GetCachedKubernetesVersion(distro, release, *cluster.Model.Properties.CurrentKubernetesVersion)
 		if err != nil {
 			return err
 		}
@@ -274,19 +275,51 @@ func cachedKubeletAKSNodeConfigMutator(ubuntuRelease string) func(context.Contex
 	}
 }
 
+func validateCachedKubePackageTimings(ctx context.Context, s *Scenario, thresholds CSETimingThresholds, extractionTask string) error {
+	report, err := ValidateCSETimings(ctx, s, thresholds)
+	if err != nil {
+		return err
+	}
+	provisionLog, err := getFileContent(ctx, s, "/var/log/azure/cluster-provision.log")
+	if err != nil {
+		return err
+	}
+	if err := validateCachedKubePackagePath(report, provisionLog, extractionTask); err != nil {
+		return fmt.Errorf("Kubernetes %s requires a VHD with cached kubelet/kubectl packages: %w", s.GetK8sVersion(), err)
+	}
+	return nil
+}
+
+func validateCachedKubePackagePath(report *CSETimingReport, provisionLog, extractionTask string) error {
+	if report.GetTask("AKS.CSE.configureKubeletAndKubectl.installKubeletKubectlFromPkg") == nil {
+		return fmt.Errorf("installKubeletKubectlFromPkg did not run")
+	}
+	for _, packageName := range []string{"kubelet", "kubectl"} {
+		for _, format := range []string{"deb", "rpm"} {
+			if strings.Contains(provisionLog, "Did not find cached "+format+" file, downloading "+packageName+" version ") {
+				return fmt.Errorf("%s was downloaded from PMC instead of using the VHD package cache", packageName)
+			}
+		}
+		taskName := "AKS.CSE.install" + packageName + "." + extractionTask
+		if report.GetTask(taskName) == nil {
+			return fmt.Errorf("%s did not run; package extraction was expected instead of a binary fallback", taskName)
+		}
+	}
+	return nil
+}
+
 var _ = Register(&Scenario{
 	Name: "Ubuntu2204_PreinstalledBinaries_PMCInstall",
 	Description: "Validates CSE timing on the golden image (cached) path where binaries are pre-installed on VHD. " +
 		"Forces the PMC deb package install path (installKubeletKubectlFromPkg → extractDebBinaryFromFile) " +
-		"by clearing CustomKubeBinaryURL and setting ShouldEnforceKubePMCInstall with a VHD-cached kubelet version. " +
-		"This catches regressions like apt lock contention when task ordering changes.",
+		"with a shared cached kubelet/kubectl version and rejects PMC downloads.",
 	Config: Config{
 		Cluster:                         ClusterKubenet,
 		VHD:                             config.VHDUbuntu2204Gen2Containerd,
 		EagerCSETimingExtraction:        true,
 		SkipDefaultValidation:           true,
-		BootstrapConfigMutatorWithError: cachedKubeletNBCMutator("r2204"),
-		AKSNodeConfigMutatorWithError:   cachedKubeletAKSNodeConfigMutator("r2204"),
+		BootstrapConfigMutatorWithError: cachedKubeletNBCMutator("ubuntu", "r2204"),
+		AKSNodeConfigMutatorWithError:   cachedKubeletAKSNodeConfigMutator("ubuntu", "r2204"),
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			if vmss.Tags == nil {
 				vmss.Tags = map[string]*string{}
@@ -297,8 +330,7 @@ var _ = Register(&Scenario{
 			vmss.Tags["ShouldEnforceKubePMCInstall"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			_, err := ValidateCSETimings(ctx, s, cachedCSEThresholds)
-			return err
+			return validateCachedKubePackageTimings(ctx, s, cachedCSEThresholds, "extractDebBinaryFromFile")
 		},
 	},
 })
@@ -330,14 +362,14 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name: "Ubuntu2404_PreinstalledBinaries_PMCInstall",
 	Description: "Validates CSE timing on the golden image (cached) path for Ubuntu 24.04. " +
-		"Forces the PMC deb package install path by clearing CustomKubeBinaryURL and setting ShouldEnforceKubePMCInstall.",
+		"Forces cached kubelet/kubectl deb extraction and rejects PMC downloads.",
 	Config: Config{
 		Cluster:                         ClusterKubenet,
 		VHD:                             config.VHDUbuntu2404Gen2Containerd,
 		EagerCSETimingExtraction:        true,
 		SkipDefaultValidation:           true,
-		BootstrapConfigMutatorWithError: cachedKubeletNBCMutator("r2404"),
-		AKSNodeConfigMutatorWithError:   cachedKubeletAKSNodeConfigMutator("r2404"),
+		BootstrapConfigMutatorWithError: cachedKubeletNBCMutator("ubuntu", "r2404"),
+		AKSNodeConfigMutatorWithError:   cachedKubeletAKSNodeConfigMutator("ubuntu", "r2404"),
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			if vmss.Tags == nil {
 				vmss.Tags = map[string]*string{}
@@ -345,8 +377,7 @@ var _ = Register(&Scenario{
 			vmss.Tags["ShouldEnforceKubePMCInstall"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			_, err := ValidateCSETimings(ctx, s, cachedCSEThresholdsUbuntu2404)
-			return err
+			return validateCachedKubePackageTimings(ctx, s, cachedCSEThresholdsUbuntu2404, "extractDebBinaryFromFile")
 		},
 	},
 })
@@ -378,14 +409,14 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name: "Ubuntu2604Minimal_PreinstalledBinaries_PMCInstall",
 	Description: "Validates CSE timing on the golden image (cached) path for Ubuntu 26.04 minimal. " +
-		"Forces the PMC deb package install path by clearing CustomKubeBinaryURL and setting ShouldEnforceKubePMCInstall.",
+		"Forces cached kubelet/kubectl deb extraction and rejects PMC downloads.",
 	Config: Config{
 		Cluster:                         ClusterLatestKubernetesVersionKubenet,
 		VHD:                             config.VHDUbuntu2604MinimalGen2Containerd,
 		EagerCSETimingExtraction:        true,
 		SkipDefaultValidation:           true,
-		BootstrapConfigMutatorWithError: cachedKubeletNBCMutator("r2604"),
-		AKSNodeConfigMutatorWithError:   cachedKubeletAKSNodeConfigMutator("r2604"),
+		BootstrapConfigMutatorWithError: cachedKubeletNBCMutator("ubuntu", "r2604"),
+		AKSNodeConfigMutatorWithError:   cachedKubeletAKSNodeConfigMutator("ubuntu", "r2604"),
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			if vmss.Tags == nil {
 				vmss.Tags = map[string]*string{}
@@ -393,8 +424,7 @@ var _ = Register(&Scenario{
 			vmss.Tags["ShouldEnforceKubePMCInstall"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			_, err := ValidateCSETimings(ctx, s, cachedCSEThresholdsUbuntu2604Minimal)
-			return err
+			return validateCachedKubePackageTimings(ctx, s, cachedCSEThresholdsUbuntu2604Minimal, "extractDebBinaryFromFile")
 		},
 	},
 })
@@ -426,15 +456,22 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name: "AzureLinuxV3_PreinstalledBinaries",
 	Description: "Validates CSE timing on the golden image (cached) path for Azure Linux V3. " +
-		"Azure Linux uses RPM packages — no apt lock contention, but different install paths.",
+		"Forces cached kubelet/kubectl RPM extraction and rejects PMC downloads.",
 	Config: Config{
-		Cluster:                  ClusterKubenet,
-		VHD:                      config.VHDAzureLinuxV3Gen2,
-		EagerCSETimingExtraction: true,
-		SkipDefaultValidation:    true,
+		Cluster:                         ClusterKubenet,
+		VHD:                             config.VHDAzureLinuxV3Gen2,
+		EagerCSETimingExtraction:        true,
+		SkipDefaultValidation:           true,
+		BootstrapConfigMutatorWithError: cachedKubeletNBCMutator("azurelinux", "v3.0"),
+		AKSNodeConfigMutatorWithError:   cachedKubeletAKSNodeConfigMutator("azurelinux", "v3.0"),
+		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+			if vmss.Tags == nil {
+				vmss.Tags = map[string]*string{}
+			}
+			vmss.Tags["ShouldEnforceKubePMCInstall"] = to.Ptr("true")
+		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			_, err := ValidateCSETimings(ctx, s, cachedCSEThresholdsAzureLinuxV3)
-			return err
+			return validateCachedKubePackageTimings(ctx, s, cachedCSEThresholdsAzureLinuxV3, "extractBinaryFromRPM")
 		},
 	},
 })

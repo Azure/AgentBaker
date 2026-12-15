@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/e2e/toolkit"
+	"github.com/Masterminds/semver/v3"
 	"github.com/tidwall/gjson"
 )
 
@@ -28,21 +30,48 @@ func GetKubeletVersionByMinorVersion(minorVersion string) string {
 	return rightVersion
 }
 
-// GetCachedUbuntuKubeletVersion returns a kubelet version that Ubuntu VHDs of ubuntuRelease (for example "r2204") cache.
-// It uses the oldest listed Kubernetes minor, so kubelet is not newer than the E2E cluster, and its
-// previousLatestVersion, which both the current VHD and the VHD built before the last Renovate bump cache.
-func GetCachedUbuntuKubeletVersion(ubuntuRelease string) (string, error) {
-	_, filename, _, _ := runtime.Caller(0)
-	componentsPath := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(filename))), "parts", "common", "components.json")
-	jsonBytes, err := os.ReadFile(componentsPath)
+// GetCachedKubernetesVersion selects the oldest compatible version shared by the kubelet and kubectl
+// packages in components.json. Preferring older patches tolerates a VHD built before the latest bump,
+// but scenarios must still verify that the selected packages were cached on the actual VHD.
+func GetCachedKubernetesVersion(distro, release, controlPlaneVersion string) (string, error) {
+	version, err := selectCachedKubernetesVersion(
+		GetExpectedPackageVersions("kubelet", distro, release),
+		GetExpectedPackageVersions("kubectl", distro, release),
+		controlPlaneVersion,
+	)
 	if err != nil {
-		return "", fmt.Errorf("read %s: %w", componentsPath, err)
-	}
-	version := gjson.GetBytes(jsonBytes, fmt.Sprintf(`Packages.#(name=="kubelet").downloadURIs.ubuntu.%s.versionsV2.0.previousLatestVersion`, ubuntuRelease)).String()
-	if version == "" {
-		return "", fmt.Errorf("%s: no cached kubelet version for ubuntu %s", componentsPath, ubuntuRelease)
+		return "", fmt.Errorf("components.json %s/%s: %w", distro, release, err)
 	}
 	return version, nil
+}
+
+func selectCachedKubernetesVersion(kubeletVersions, kubectlVersions []string, controlPlaneVersion string) (string, error) {
+	controlPlane, err := semver.NewVersion(controlPlaneVersion)
+	if err != nil {
+		return "", fmt.Errorf("parse control plane version %q: %w", controlPlaneVersion, err)
+	}
+	var oldest *semver.Version
+	for _, raw := range kubeletVersions {
+		if !slices.Contains(kubectlVersions, raw) {
+			continue
+		}
+		version, err := semver.NewVersion(raw)
+		if err != nil {
+			return "", fmt.Errorf("parse cached Kubernetes version %q: %w", raw, err)
+		}
+		// kubectl supports only one minor of skew; kubelet must not be newer than the control plane.
+		if version.Prerelease() != "" || version.Major() != controlPlane.Major() ||
+			version.Minor() > controlPlane.Minor() || controlPlane.Minor()-version.Minor() > 1 {
+			continue
+		}
+		if oldest == nil || version.LessThan(oldest) {
+			oldest = version
+		}
+	}
+	if oldest == nil {
+		return "", fmt.Errorf("no shared cached kubelet/kubectl version compatible with control plane %s", controlPlaneVersion)
+	}
+	return oldest.String(), nil
 }
 
 func GetExpectedPackageVersions(packageName, distro, release string) []string {
