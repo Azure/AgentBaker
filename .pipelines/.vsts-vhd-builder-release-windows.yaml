@@ -7,9 +7,6 @@ pool:
 variables:
   - name: VHD_BUILD_ID
     value: $(Build.BuildId)
-  # if SIG_FOR_PRODUCTION is true, then the VHDs are deleted from the gallery before the e2e tests are run.
-  - name: SIG_FOR_PRODUCTION
-    value: ${{ parameters.SIG_FOR_PRODUCTION }}
   - name: skipExtensionCheck
     ${{ if eq(variables.SKIP_EXTENSION_CHECK, '') }}:
       value: false
@@ -17,10 +14,6 @@ variables:
       value: ${{ variables.SKIP_EXTENSION_CHECK }}
 
 parameters:
-  - name: SIG_FOR_PRODUCTION
-    displayName: Build a production VHD
-    type: boolean
-    default: False
   - name: build2022containerd
     displayName: Build 2022 containerd
     type: boolean
@@ -78,14 +71,15 @@ parameters:
 # Use variable group "ab-windows-ame-tenant" and link it to the pipeline "AKS Windows VHD Build - PR check-in gate"
 # Use variable group "ab-windows-ms-tenant" and link it to the pipeline "[TEST All VHDs] AKS Windows VHD Build - Msft Tenant"
 # The TME build definition also uses this YAML, with tenant-specific pipeline variables.
+# Configure SIG_FOR_PRODUCTION as an ADO pipeline variable. Missing or false values
+# select test signing and force dry-run mode; an explicit dryrun request still wins.
 
 stages:
   - template: ./templates/.build-and-test-windows-vhds-template.yaml
     parameters:
       allowProductionSigning: true
-      sigForProduction: ${{ parameters.SIG_FOR_PRODUCTION }}
       vhddebug: ${{ parameters.vhddebug }}
-      dryrun: ${{ or(parameters.dryrun, not(parameters.SIG_FOR_PRODUCTION)) }}
+      dryrun: ${{ parameters.dryrun }}
       buildVmSize: ${{ parameters.buildVmSize }}
       build2022containerd: ${{ parameters.build2022containerd }}
       build2022containerdgen2: ${{ parameters.build2022containerdgen2 }}

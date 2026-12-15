@@ -76,12 +76,17 @@ Describe 'Signing queue artifact outputs' {
     }
 
     It 'queues <Mode> and emits matching definition/run IDs with the original commit and ZIP name' -ForEach @(
-        @{ Mode = 'production'; Reason = 'Manual'; Production = 'True'; Expected = 491013 }
-        @{ Mode = 'test-mode release'; Reason = 'Manual'; Production = 'False'; Expected = 491023 }
-        @{ Mode = 'PR'; Reason = 'PullRequest'; Production = 'True'; Expected = 491023 }
+        @{ Mode = 'production'; Reason = 'Manual'; Production = 'True'; DryRun = 'False'; Expected = 491013 }
+        @{ Mode = 'lowercase production variable'; Reason = 'Manual'; Production = 'true'; DryRun = 'False'; Expected = 491013 }
+        @{ Mode = 'test-mode release'; Reason = 'Manual'; Production = 'False'; DryRun = 'False'; Expected = 491023 }
+        @{ Mode = 'missing production variable'; Reason = 'Manual'; Production = ''; DryRun = 'False'; Expected = 491023 }
+        @{ Mode = 'unresolved production variable'; Reason = 'Manual'; Production = '$(SIG_FOR_PRODUCTION)'; DryRun = 'False'; Expected = 491023 }
+        @{ Mode = 'explicit dry run'; Reason = 'Manual'; Production = 'True'; DryRun = 'True'; Expected = 491023 }
+        @{ Mode = 'PR'; Reason = 'PullRequest'; Production = 'True'; DryRun = 'False'; Expected = 491023 }
     ) {
         $env:BUILD_REASON = $Reason
         $env:SIG_FOR_PRODUCTION = $Production
+        $env:DRY_RUN = $DryRun
         $output = Invoke-Expression $script:queueScript 6>&1 | Out-String
 
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {

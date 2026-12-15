@@ -70,6 +70,32 @@ Describe 'stage_signed_windows_powershell_scripts'
   End
 End
 
+Describe 'Windows pipeline dry-run initialization'
+  BeforeAll 'load_initialization_script'
+
+  load_initialization_script() {
+    INITIALIZATION_SCRIPT=$(awk '/^  - bash: \|$/ { capture = 1; next } /^    displayName: Set DRY_RUN and MODE variables$/ { exit } capture { sub(/^      /, ""); print }' .pipelines/templates/.builder-release-template-windows.yaml)
+  }
+
+  Parameters
+    'True' 'False' 'False'
+    'true' 'False' 'False'
+    'True' 'True' 'True'
+    'False' 'False' 'True'
+    '' 'False' 'True'
+    '$(SIG_FOR_PRODUCTION)' 'False' 'True'
+  End
+
+  It 'uses the runtime production variable without overriding an explicit dry run'
+    SIG_FOR_PRODUCTION="$1"
+    REQUESTED_DRY_RUN="$2"
+    When call eval "$INITIALIZATION_SCRIPT"
+    The status should be success
+    The output should include "##vso[task.setvariable variable=DRY_RUN]$3"
+    The output should include '##vso[task.setvariable variable=MODE]windowsVhdMode'
+  End
+End
+
 Describe 'configure_windows_build_mode'
   WINDOWS_BUILD_SCRIPT="./.pipelines/scripts/windows_build_vhd.sh"
 

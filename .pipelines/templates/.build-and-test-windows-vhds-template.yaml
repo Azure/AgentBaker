@@ -57,9 +57,6 @@ parameters:
   - name: allowProductionSigning
     type: boolean
     default: false
-  - name: sigForProduction
-    type: boolean
-    default: false
 stages:
   - stage: Package
     displayName: "Sign and package Windows CSE"
@@ -142,7 +139,7 @@ stages:
           SYSTEM_ACCESSTOKEN: $(System.AccessToken)
           CSE_FILE_NAME: ${{ parameters.cseFileName }}
           ALLOW_PRODUCTION_SIGNING: ${{ parameters.allowProductionSigning }}
-          SIG_FOR_PRODUCTION: ${{ parameters.sigForProduction }}
+          SIG_FOR_PRODUCTION: $(SIG_FOR_PRODUCTION)
           DRY_RUN: ${{ parameters.dryrun }}
           ENVIRONMENT: $(ENVIRONMENT)
           GENERATE_PUBLISHING_INFO: $(GENERATE_PUBLISHING_INFO)

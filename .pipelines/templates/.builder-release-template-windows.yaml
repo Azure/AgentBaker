@@ -67,9 +67,16 @@ parameters:
 
 steps:
   - bash: |
-      echo "##vso[task.setvariable variable=DRY_RUN]${{ parameters.dryrun }}"
+      dry_run="$REQUESTED_DRY_RUN"
+      if [ "${SIG_FOR_PRODUCTION,,}" != "true" ]; then
+        dry_run="True"
+      fi
+      echo "##vso[task.setvariable variable=DRY_RUN]$dry_run"
       echo "##vso[task.setvariable variable=MODE]windowsVhdMode"
     displayName: Set DRY_RUN and MODE variables
+    env:
+      REQUESTED_DRY_RUN: ${{ parameters.dryrun }}
+      SIG_FOR_PRODUCTION: $(SIG_FOR_PRODUCTION)
 
   - template: ./.template-override-components-json.yaml
     parameters:
