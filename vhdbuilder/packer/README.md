@@ -48,7 +48,7 @@ ACL pipelines default both architecture versions to `latest` in
 [acl-image-versions.yaml](../../.pipelines/templates/acl-image-versions.yaml).
 For new builds, one job freezes both architecture versions from the newest
 eligible release record in
-`mcr.microsoft.com/azurelinux/3.0/image/azure-container-linux`.
+`mcr.microsoft.com/azurelinux/3.0/azure-container-linux/release`.
 It follows tag-list pagination and orders `release-<20 ASCII digits>` tags
 descending. The ID is the publisher's build ID padded with leading zeroes, not
 an image version or completion time. Each immutable OCI record names the two
