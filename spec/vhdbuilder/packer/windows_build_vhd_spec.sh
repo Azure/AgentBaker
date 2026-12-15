@@ -83,6 +83,7 @@ Describe 'Windows pipeline dry-run initialization'
     'True' 'True' 'True'
     'False' 'False' 'True'
     '' 'False' 'True'
+    # shellcheck disable=SC2288,SC2016
     '$(SIG_FOR_PRODUCTION)' 'False' 'True'
   End
 
