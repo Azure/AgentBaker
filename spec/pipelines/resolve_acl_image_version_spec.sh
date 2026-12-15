@@ -210,11 +210,17 @@ Describe 'Resolve the ACL base image version'
         incomplete-value '{"acl-3.0-amd64":'
         multiple-documents '{}{}'
         whitespace ' '
+        empty-file ''
+        null-document 'null'
+        null-entry '{"acl-3.0-amd64":null}'
+        false-entry '{"acl-3.0-amd64":false}'
+        numeric-entry '{"acl-3.0-amd64":42}'
+        empty-entry '{"acl-3.0-amd64":""}'
       End
 
       It "fails on malformed release metadata ($1) without querying Azure"
         AZ_STATUS=0
-        printf '%s\n' "$2" > "${TEST_DIR}/vhdbuilder/publisher_base_image_version.json"
+        printf '%s' "$2" > "${TEST_DIR}/vhdbuilder/publisher_base_image_version.json"
 
         When call resolve_version
         The status should be failure
@@ -229,8 +235,6 @@ Describe 'Resolve the ACL base image version'
   Describe 'release metadata without a version for this image'
     Parameters
       missing '{}'
-      null '{"acl-3.0-amd64":null}'
-      empty '{"acl-3.0-amd64":""}'
     End
 
     It "resolves latest for a $1 entry"

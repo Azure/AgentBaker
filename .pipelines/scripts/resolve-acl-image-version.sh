@@ -8,10 +8,13 @@ fi
 # Official branches record base versions by gallery image definition.
 publisher_versions="${PUBLISHER_BASE_IMAGE_VERSION_JSON:-./vhdbuilder/publisher_base_image_version.json}"
 version=
-if [ -s "$publisher_versions" ]; then
-    # jq 1.5 accepts truncated input without a value; require one JSON document.
+if [ -e "$publisher_versions" ]; then
+    # jq 1.5 accepts truncated input without a value; require one JSON object.
     if ! version=$(jq -sr --arg key "${SIG_SOURCE_IMAGE_NAME:?}" \
-        'if length == 1 then .[0][$key] // empty else error("Expected one JSON document") end' "$publisher_versions"); then
+        'if length != 1 or (.[0] | type) != "object" then error("Expected one JSON object")
+         elif (.[0] | has($key)) then
+             .[0][$key] | if type == "string" and . != "" then . else error("Expected a nonempty version string") end
+         else empty end' "$publisher_versions"); then
         echo '##vso[task.logissue type=error]Failed to read recorded ACL image versions.'
         exit 1
     fi
