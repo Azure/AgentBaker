@@ -57,6 +57,7 @@ root = "{{.KubeletConfig.GetContainerDataDir}}"{{- end}}
   {{- end}}
   [plugins."io.containerd.grpc.v1.cri".registry.headers]
     X-Meta-Source-Client = ["azure/aks"]
+{{- template "containerd-transferConfig" . }}
 [metrics]
   address = "0.0.0.0:10257"
 {{- if .GetEnableArtifactStreaming }}

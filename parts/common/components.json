@@ -8,8 +8,8 @@
         {
           "comment": "Windows 2022 servercore. Should have latest version and latest version -1",
           "renovateTag": "registry=https://mcr.microsoft.com, name=windows/servercore",
-          "latestVersion": "10.0.20348.5873",
-          "previousLatestVersion": "10.0.20348.5773",
+          "latestVersion": "10.0.20348.6019",
+          "previousLatestVersion": "10.0.20348.6016",
           "windowsSkuMatch": "2022-containerd*"
         },
         {
@@ -21,8 +21,8 @@
         {
           "comment": "Windows 2022 servercore for Windows 2025. Should have latest version and latest version -1",
           "renovateTag": "registry=https://mcr.microsoft.com, name=windows/servercore",
-          "latestVersion": "10.0.20348.5873",
-          "previousLatestVersion": "10.0.20348.5773",
+          "latestVersion": "10.0.20348.6019",
+          "previousLatestVersion": "10.0.20348.6016",
           "windowsSkuMatch": "2025*"
         },
         {
@@ -34,8 +34,8 @@
         {
           "comment": "Windows 2025 servercore for windows 2025. Should have latest version and latest version -1",
           "renovateTag": "registry=https://mcr.microsoft.com, name=windows/servercore",
-          "latestVersion": "10.0.26100.33828",
-          "previousLatestVersion": "10.0.26100.33674",
+          "latestVersion": "10.0.26100.34034",
+          "previousLatestVersion": "10.0.26100.34029",
           "windowsSkuMatch": "2025*"
         },
         {
@@ -291,7 +291,7 @@
         },
         {
           "renovateTag": "registry=https://mcr.microsoft.com, name=containernetworking/azure-ipam",
-          "latestVersion": "v0.3.0",
+          "latestVersion": "v0.3.1-0",
           "containerImagePrefetch": {
             "latestVersion": {
               "binaries": [
@@ -302,7 +302,7 @@
         },
         {
           "renovateTag": "registry=https://mcr.microsoft.com, name=containernetworking/azure-ipam",
-          "latestVersion": "v0.4.0-0",
+          "latestVersion": "v0.4.5-0",
           "containerImagePrefetch": {
             "latestVersion": {
               "binaries": [
@@ -361,8 +361,8 @@
       "multiArchVersionsV2": [
         {
           "renovateTag": "registry=https://mcr.microsoft.com, name=containernetworking/cilium/cilium-distroless",
-          "latestVersion": "v1.19.8-261006",
-          "previousLatestVersion": "v1.19.6-260811",
+          "latestVersion": "v1.19.11-261121",
+          "previousLatestVersion": "v1.19.8-261006",
           "containerImagePrefetch": {
             "latestVersion": {
               "binaries": [
@@ -373,7 +373,7 @@
         },
         {
           "renovateTag": "registry=https://mcr.microsoft.com, name=containernetworking/cilium/cilium-distroless",
-          "latestVersion": "v1.20.2-261006",
+          "latestVersion": "v1.20.5-261123",
           "containerImagePrefetch": {
             "latestVersion": {
               "binaries": [
@@ -391,8 +391,8 @@
       "multiArchVersionsV2": [
         {
           "renovateTag": "registry=https://mcr.microsoft.com, name=containernetworking/cilium/cilium-distroless-init",
-          "latestVersion": "v1.19.8-261006",
-          "previousLatestVersion": "v1.19.6-260811",
+          "latestVersion": "v1.19.11-261121",
+          "previousLatestVersion": "v1.19.8-261006",
           "containerImagePrefetch": {
             "latestVersion": {
               "binaries": [
@@ -403,7 +403,7 @@
         },
         {
           "renovateTag": "registry=https://mcr.microsoft.com, name=containernetworking/cilium/cilium-distroless-init",
-          "latestVersion": "v1.20.2-261006",
+          "latestVersion": "v1.20.5-261123",
           "containerImagePrefetch": {
             "latestVersion": {
               "binaries": [
@@ -432,7 +432,7 @@
       "multiArchVersionsV2": [
         {
           "renovateTag": "registry=https://mcr.microsoft.com, name=oss/v2/kubernetes-csi/secrets-store/driver",
-          "latestVersion": "v1.5.7-9"
+          "latestVersion": "v1.5.7-13"
         }
       ]
     },
@@ -442,7 +442,7 @@
       "multiArchVersionsV2": [
         {
           "renovateTag": "registry=https://mcr.microsoft.com, name=oss/v2/azure/secrets-store/provider-azure",
-          "latestVersion": "v1.8.2-19"
+          "latestVersion": "v1.8.2-23"
         }
       ]
     },
@@ -481,7 +481,7 @@
       "amd64OnlyVersions": [],
       "multiArchVersionsV2": [
         {
-          "renovateTag": "registry=https://mcr.microsoft.com, name=oss/kubernetes/kube-state-metrics",
+          "renovateTag": "registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kube-state-metrics",
           "latestVersion": "v2.15.0-4"
         }
       ],
@@ -747,7 +747,7 @@
       "downloadURL": "mcr.microsoft.com/aks/aks-gpu-cuda-lts:*",
       "gpuVersion": {
         "renovateTag": "registry=https://mcr.microsoft.com, name=aks/aks-gpu-cuda-lts",
-        "latestVersion": "580.159.04-20261020182457"
+        "latestVersion": "580.196.11-20261209224623"
       }
     },
     {

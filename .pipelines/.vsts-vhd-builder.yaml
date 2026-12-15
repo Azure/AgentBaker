@@ -13,6 +13,7 @@ pr:
     - vhdbuilder/packer
     - vhdbuilder/scripts/linux
     - .pipelines/.vsts-vhd-builder.yaml
+    - .pipelines/scripts/resolve-acl-image-version.sh
     - .pipelines/templates/acl-image-versions.yaml
     - .pipelines/templates/.builder-release-template.yaml
     - .pipelines/templates/.template-override-components-json.yaml
@@ -49,8 +50,9 @@ parameters:
       - acldevel
       - aclstaging
   # The Run pipeline form marks a string parameter whose default is "" as required,
-  # so these default to a single space. Leave the space to keep the pinned versions
-  # for acg and acldevel; aclstaging has no pins and needs a version. Values are
+  # so these default to a single space. Leave the space for acg to reuse a saved
+  # version or resolve latest to a number before Packer; acldevel keeps its pins.
+  # aclstaging has no pins and needs a version. Values are
   # trimmed where they're used.
   - name: ACL_BASE_IMAGE_VERSION
     displayName: ACL base image version override - shared fallback
@@ -66,6 +68,7 @@ parameters:
     default: " "
 
 variables:
+  - group: "AKS Node SIG Shared Service Connections"
   - template: ./templates/acl-image-versions.yaml
   - name: MODE
     value: "linuxVhdMode"

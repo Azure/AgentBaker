@@ -253,6 +253,7 @@ replace_azurednsip_in_corefile() {
     UPSTREAM_VNET_DNS_SERVERS=$(awk '/^nameserver/ {print $2}' "$RESOLV_CONF" | paste -sd' ')
     if [ -z "${UPSTREAM_VNET_DNS_SERVERS}" ] || [ "$UPSTREAM_VNET_DNS_SERVERS" = '""' ]; then
         echo "No Upstream VNET DNS servers found in $RESOLV_CONF."
+        localdns_emit_runtime_failure startup "No upstream DNS servers found in ${RESOLV_CONF}."
         return 1
     fi
     echo "Found upstream VNET DNS servers: ${UPSTREAM_VNET_DNS_SERVERS}"
@@ -479,22 +480,7 @@ localdns_emit_lps_event() {
     local outcome="$1"
     local message="$2"
     local level="${3:-Informational}"
-    local timestamp
-    local event_json
-
-    timestamp="$(date +"%F %T.%3N")"
-    if ! event_json="$(jq -n \
-            --arg Timestamp "${timestamp}" \
-            --arg OperationId "${timestamp}" \
-            --arg Version "1.23" \
-            --arg TaskName "AKS.LivePatching.localDNS.${outcome}" \
-            --arg EventLevel "${level}" \
-            --arg Message "path=bootstrap ${message}" \
-            --arg EventPid "0" \
-            --arg EventTid "0" \
-            '{Timestamp: $Timestamp, OperationId: $OperationId, Version: $Version, TaskName: $TaskName, EventLevel: $EventLevel, Message: $Message, EventPid: $EventPid, EventTid: $EventTid}')" ||
-        ! mkdir -p "${LOCALDNS_EVENTS_DIR}" ||
-        ! printf '%s\n' "${event_json}" > "${LOCALDNS_EVENTS_DIR%/}/$(date +%s%N)${BASHPID}.json"; then
+    if ! localdns_write_guest_agent_event "AKS.LivePatching.localDNS.${outcome}" "$level" "path=bootstrap ${message}"; then
         echo "WARNING: Failed to write the localDNS ${outcome} event to ${LOCALDNS_EVENTS_DIR}."
     fi
 }
@@ -678,12 +664,19 @@ verify_network_dropin_dir() {
 # Initialize network variables that may not be set during restarts or cleanup traps.
 # This function can be called both during startup and in cleanup functions to ensure variables are available.
 initialize_network_variables() {
+    local alternate_nameserver
     # Determine the default route interface if not already set.
     # This will typically be eth0.
     if [ -z "${DEFAULT_ROUTE_INTERFACE:-}" ]; then
         DEFAULT_ROUTE_INTERFACE="$(ip -j route get "${AZURE_DNS_IP}" 2>/dev/null | jq -r 'if type == "array" and length > 0 then .[0].dev else empty end')"
         if ! verify_default_route_interface; then
             echo "Failed to determine default route interface during variable initialization."
+            alternate_nameserver=unavailable
+            if [ -n "${FIRST_DNS_SERVER:-}" ] && [ "${FIRST_DNS_SERVER}" != "${LOCALDNS_NODE_LISTENER_IP}" ]; then
+                alternate_nameserver=present
+            fi
+            localdns_emit_runtime_failure startup \
+                "Unable to determine the default route interface. alternate_nameserver=${alternate_nameserver}"
             return 1
         fi
     fi
@@ -694,6 +687,7 @@ initialize_network_variables() {
         NETWORK_FILE="$(networkctl --json=short status "${DEFAULT_ROUTE_INTERFACE}" 2>/dev/null | jq -r '.NetworkFile')"
         if ! verify_network_file; then
             echo "Failed to determine network file during variable initialization."
+            localdns_emit_runtime_failure startup "Failed to determine network file during variable initialization."
             return 1
         fi
     fi
@@ -1283,6 +1277,8 @@ stop_watchdog_sleep() {
 }
 
 start_localdns_watchdog() {
+    local failed_checks failed_diagnostics previous_failed_checks=""
+    local listener_ip dig_output dig_status failure_message
     if [ -n "${NOTIFY_SOCKET:-}" ] && [ -n "${WATCHDOG_USEC:-}" ]; then
         # Health check at 20% of WATCHDOG_USEC; this means that we should check.
         # five times in every watchdog interval, and thus need to fail five checks to get restarted.
@@ -1298,24 +1294,36 @@ start_localdns_watchdog() {
 
         # If health check failed 5 consecutive times or failed 10 times in a 10 minute sliding window, watchdog restarts the systemd unit.
         while true; do
-            health_check_passed=true
+            failed_checks=""
+            failed_diagnostics=""
             if ! localdns_ready; then
-                echo "Health check failed: HTTP ready endpoint not responding."
-                health_check_passed=false
+                failure_message="Health check failed: HTTP ready endpoint not responding."
+                echo "$failure_message"
+                failed_checks+="http "
+                failed_diagnostics+="${failure_message} "
             fi
-            if ! dig +short +timeout=${DNS_HEALTH_CHECK_TIMEOUT} +tries=${DNS_HEALTH_CHECK_TRIES} health-check.localdns.local @${LOCALDNS_NODE_LISTENER_IP} >/dev/null 2>&1; then
-                echo "Health check failed: DNS query to ${LOCALDNS_NODE_LISTENER_IP} failed."
-                health_check_passed=false
-            fi
-            if ! dig +short +timeout=${DNS_HEALTH_CHECK_TIMEOUT} +tries=${DNS_HEALTH_CHECK_TRIES} health-check.localdns.local @${LOCALDNS_CLUSTER_LISTENER_IP} >/dev/null 2>&1; then
-                echo "Health check failed: DNS query to ${LOCALDNS_CLUSTER_LISTENER_IP} failed."
-                health_check_passed=false
-            fi
+            for listener_ip in "${LOCALDNS_NODE_LISTENER_IP}" "${LOCALDNS_CLUSTER_LISTENER_IP}"; do
+                # dig can report errors on either stream. Keep each failure in one journal entry.
+                dig_output=$(dig +short "+timeout=${DNS_HEALTH_CHECK_TIMEOUT}" "+tries=${DNS_HEALTH_CHECK_TRIES}" \
+                    health-check.localdns.local "@${listener_ip}" 2>&1) || {
+                    dig_status=$?
+                    dig_output=${dig_output//$'\n'/ }
+                    failure_message="Health check failed: DNS query to ${listener_ip} failed. dig exit code ${dig_status}"
+                    echo "${failure_message}${dig_output:+: $dig_output}"
+                    failed_checks+="${listener_ip} "
+                    failed_diagnostics+="${failure_message}${dig_output:+: ${dig_output:0:1024}} "
+                }
+            done
 
-            if [ "$health_check_passed" = true ]; then
+            if [ -z "$failed_checks" ]; then
+                previous_failed_checks=""
                 systemd-notify "${SYSTEMD_NOTIFY_FLAGS[@]}" WATCHDOG=1
             else
                 echo "localdns health check failed - will be restarted if failures persist."
+                if [ "$failed_checks" != "$previous_failed_checks" ]; then
+                    localdns_emit_runtime_failure watchdog "${failed_diagnostics% }"
+                    previous_failed_checks="$failed_checks"
+                fi
 
                 current_time=$(date +%s)
                 # If this is the first failure or window has expired, start a new window
@@ -1466,6 +1474,7 @@ cleanup_iptables_and_dns || exit $ERR_LOCALDNS_FAIL
 # it just cleans up and exits, so systemd-resolved can complete the update asynchronously.
 if ! wait_for_localdns_removed_from_resolv_conf 5; then
     echo "Error: DNS configuration was not refreshed within timeout."
+    localdns_emit_runtime_failure startup "DNS configuration was not refreshed within timeout."
     exit $ERR_LOCALDNS_FAIL
 fi
 
@@ -1537,12 +1546,14 @@ fi
 # Start localdns.
 if ! start_localdns; then
     abandon_lps_localdns_patch "did not start"
+    localdns_emit_runtime_failure startup "CoreDNS did not start."
     exit $ERR_LOCALDNS_FAIL
 fi
 
 # Wait to direct traffic to localdns until it's ready.
 if ! wait_for_localdns_ready 60 60; then
     abandon_lps_localdns_patch "did not become ready"
+    localdns_emit_runtime_failure startup "CoreDNS did not become ready."
     exit $ERR_LOCALDNS_FAIL
 fi
 

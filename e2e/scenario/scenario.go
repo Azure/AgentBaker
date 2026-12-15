@@ -3472,7 +3472,10 @@ var _ = Register(&Scenario{
 })
 
 var _ = Register(runScenarioUbuntu2404GPUNPD("Ubuntu2404_GPU_H100", "Standard_ND96isr_H100_v5", "uaenorth", ""))
-var _ = Register(runScenarioUbuntu2404GPUNPD("Ubuntu2404_GPU_A100", "Standard_ND96asr_v4", "southcentralus", ""))
+
+// Use West Europe after Compute rejected ND96asr_v4 in South Central US (build 195675916).
+// Keep E4ds_v6 for the system pool; D2ds_v5 was rejected in build 195619784.
+var _ = Register(runScenarioUbuntu2404GPUNPD("Ubuntu2404_GPU_A100", "Standard_ND96asr_v4", "westeurope", "Standard_E4ds_v6"))
 
 var _ = Register(&Scenario{
 	Name:        "AzureLinux3_PMC_Install",

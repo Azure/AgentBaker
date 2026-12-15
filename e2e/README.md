@@ -288,8 +288,10 @@ The four ACL Trusted Launch variants accept `ACL_BASE_IMAGE_SOURCE` (`acg`,
 over the existing shared `ACL_BASE_IMAGE_VERSION` fallback. Use separate values
 when the selected architectures have different gallery versions. The overrides
 default to a single space, because the Run pipeline form treats an empty default
-as required; leave that space in all three to keep the pinned versions. Values
-are trimmed. Both the PR and release pipelines expose these parameters.
+as required; leave that space in all three to use the source defaults. For new
+`acg` builds, this selects the latest image in the build region. To reproduce a
+previous build, pass its numeric gallery version explicitly. Values are trimmed.
+Both the PR and release pipelines expose these parameters.
 The production ACG source is the default. Secure Boot stays enabled for signed sources;
 selecting `acldevel` disables Secure Boot only for ACL test VMs. Older base images
 without `trident-acl-agent` still build; images containing the agent enable its
@@ -304,7 +306,7 @@ ESRP-signed prod build staged in the `aclstaging` gallery's
 `acl-3.0-candidate-amd64` and `acl-3.0-candidate-arm64` definitions before ACL
 publishes it. Candidates have no pinned versions, so set the version overrides;
 an ACL build job fails without one. The release pipeline's two CVM builds follow
-`acg` and `aclstaging` runs too, and keep the ACG pin for `acldevel` runs. ACL
+`acg` and `aclstaging` runs too, and use ACG defaults for `acldevel` runs. ACL
 candidate jobs do not publish: the pipelines set `GENERATE_PUBLISHING_INFO`
 to `False`, and the release pipeline leaves out the COSI jobs, which upload to PMC.
 Disable non-ACL jobs for candidate-only runs; OSGuard otherwise retains its
@@ -628,12 +630,12 @@ shutdown to clean up resources. Old VMs are deleted on startup unless created wi
 In Azure DevOps runs (`TF_BUILD=True`), setup checks `deletion_due_time` on both shared
 `abe2e-{location}` resource groups and the selected clusters' node resource groups. An existing
 UTC Saturday deadline stays unchanged, even if it has expired, falls within the suite, or has a
-time other than 08:00. Repeated runs do not postpone Saturday expiry.
+time other than 14:00. Repeated runs do not postpone Saturday expiry.
 
-For missing or non-Saturday deadlines, setup selects the first Saturday at **08:00 UTC** at or
+For missing or non-Saturday deadlines, setup selects the first Saturday at **14:00 UTC** at or
 after the suite-and-cleanup window and any existing deadline. This is outside normal weekday
-office hours in the US, New Zealand, and Australia. Updates are best-effort and preserve unrelated
-tags. The external garbage collector can delete expired groups later, including during office
+office hours in the US, New Zealand, and Australia, and after the daily scheduled E2E runs.
+Updates are best-effort and preserve unrelated tags. The external garbage collector can delete expired groups later, including during office
 hours or an active test run.
 
 Outside Azure DevOps, setup does not renew GC deadlines on shared or node resource groups.
