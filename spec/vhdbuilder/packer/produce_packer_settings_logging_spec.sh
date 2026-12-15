@@ -82,6 +82,7 @@ Describe 'Packer settings source logging'
 
     pinned_settings() (
       set -e
+      # shellcheck disable=SC2016 # Match the literal variable reference in the source.
       eval "$(sed -n '/^if \[ -f "${PUBLISHER_BASE_IMAGE_VERSION_JSON}" \]/,/^fi$/p' "$SCRIPT_PATH")"
       log_settings
     )
