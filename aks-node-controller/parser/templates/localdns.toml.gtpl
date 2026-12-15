@@ -75,7 +75,9 @@ health-check.localdns.local:53 {
         {{- end }}
         servfail 0
     }
+    {{- if not $.FIPSEnabled}}
     loadbalance
+    {{- end}}
     loop
     nsid localdns
     prometheus :9253
@@ -156,7 +158,9 @@ health-check.localdns.local:53 {
         {{- end }}
         servfail 0
     }
+    {{- if not $.FIPSEnabled}}
     loadbalance
+    {{- end}}
     loop
     nsid localdns-pod
     prometheus :9253
