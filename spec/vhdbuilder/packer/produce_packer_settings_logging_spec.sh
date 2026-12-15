@@ -69,4 +69,30 @@ Describe 'Packer settings source logging'
       The output should not include test-only-token
     End
   End
+
+  Describe 'publisher image pins'
+    Parameters
+      minimal 26.04.202612130
+      minimal-arm64 26.04.202612130
+      server-cvm 26.04.202612110
+      22_04-lts 22.04.202510230
+      server 24.04.202510010
+      unlisted-sku latest
+    End
+
+    pinned_settings() (
+      set -e
+      eval "$(sed -n '/^if \[ -f "${PUBLISHER_BASE_IMAGE_VERSION_JSON}" \]/,/^fi$/p' "$SCRIPT_PATH")"
+      log_settings
+    )
+
+    It "uses the configured version for $1 in Packer settings"
+      PUBLISHER_BASE_IMAGE_VERSION_JSON="${PWD}/vhdbuilder/publisher_base_image_version.json"
+      IMG_SKU="$1" IMG_VERSION=latest
+      When call pinned_settings
+      The status should be success
+      The output should include 'packer settings:'
+      The value "$(jq -r .img_version "${TEST_ROOT}/vhdbuilder/packer/settings.json")" should equal "$2"
+    End
+  End
 End
