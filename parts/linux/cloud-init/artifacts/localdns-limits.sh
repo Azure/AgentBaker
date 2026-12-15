@@ -4,6 +4,7 @@
 # localdns-livepatch-handler.sh (runtime). Both source this file; it only defines functions. It also
 # holds the steps both of them run on the Corefile CoreDNS serves: rendering it, exporting its
 # forward targets as metrics, and checking CoreDNS is ready (at the end of this file).
+# localdns-fallback.sh also uses the Guest Agent event writer below.
 #
 # corefileVersion, the RP's hash of a pool's LocalDNS profile, covers the CPU and memory limits as
 # well as the Corefile, so version X is only applied once localdns.slice runs with X's limits too.
@@ -43,6 +44,38 @@ LOCALDNS_NODE_LISTENER_IP="${LOCALDNS_NODE_LISTENER_IP:-169.254.10.10}"
 # Written by CSE (cse_config_localdns.sh) from the provisioning LocalDNS profile; localdns.service loads
 # it as its EnvironmentFile.
 LOCALDNS_ENVIRONMENT_FILE="${LOCALDNS_ENVIRONMENT_FILE:-/etc/localdns/environment}"
+
+# Write a complete event before publishing it to the Guest Agent's event directory.
+localdns_write_guest_agent_event() {
+    local task="$1" level="$2" message="$3"
+    local events_dir="${LOCALDNS_EVENTS_DIR:-/var/log/azure/Microsoft.Azure.Extensions.CustomScript/events}"
+    local timestamp event_json event_file temporary_file
+
+    timestamp="$(date +"%F %T.%3N")" || return 1
+    event_json="$(jq -cn \
+        --arg timestamp "$timestamp" --arg task "$task" --arg level "$level" --arg message "$message" \
+        '{Timestamp:$timestamp,OperationId:$timestamp,Version:"1.23",TaskName:$task,EventLevel:$level,Message:$message,EventPid:"0",EventTid:"0"}')" || return 1
+    event_file="${events_dir%/}/$(date +%s%N)${BASHPID}.json"
+    mkdir -p "$events_dir" || return 1
+    # Guest Agent scans the events directory, so stage the file beside it.
+    temporary_file="$(mktemp "${events_dir%/}/../.localdns-event.XXXXXXXX")" || return 1
+    if ! printf '%s\n' "$event_json" > "$temporary_file" ||
+        ! chmod 0644 "$temporary_file" || ! ln "$temporary_file" "$event_file"; then
+        rm -f "$temporary_file" || true
+        return 1
+    fi
+    rm -f "$temporary_file" || true
+}
+
+# Keep runtime messages below the GuestAgentGenericLogs.Context1 limit of 3072 bytes.
+# Delivery is best effort so a problem with telemetry cannot change DNS service behavior.
+localdns_emit_runtime_failure() {
+    local phase="$1" message="$2"
+    local LC_ALL=C
+    if ! localdns_write_guest_agent_event "AKS.Runtime.localDNS.${phase}.Failed" Error "${message:0:3000}"; then
+        echo "WARNING: Failed to write LocalDNS ${phase} failure event." >&2 || true
+    fi
+}
 
 # Prints a CPUQuota= value (150%, 150.5%) in hundredths of a percent; max when it is empty or infinity.
 localdns_limits_parse_cpu() {

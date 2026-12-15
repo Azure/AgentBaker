@@ -1989,8 +1989,11 @@ EOF
     Describe 'start_localdns_watchdog'
         setup() {
             Include "./parts/linux/cloud-init/artifacts/localdns.sh"
+            LOCALDNS_EVENTS_DIR=$(mktemp -d)
         }
         BeforeEach 'setup'
+        cleanup() { rm -rf "$LOCALDNS_EVENTS_DIR"; }
+        AfterEach 'cleanup'
         #------------------------- start_localdns_watchdog ------------------------------------------------------------
         It 'should not do anything if NOTIFY_SOCKET and WATCHDOG_USEC are empty'
             NOTIFY_SOCKET=""
@@ -2054,6 +2057,64 @@ EOF
             The output should not include "healthy reply"
             The output should not include "warning"
             The stderr should be blank
+        End
+
+        It 'exports a repeated listener failure once and reports it again after recovery'
+            run_watchdog_sequence() (
+                NOTIFY_SOCKET=/run/systemd/notify
+                WATCHDOG_USEC=60000000
+                SYSTEMD_NOTIFY_FLAGS=()
+                ticks=0
+                localdns_ready() { return 0; }
+                dig() {
+                    case "${ticks}:${*: -1}" in
+                        0:@169.254.10.11|1:@169.254.10.11|3:@169.254.10.11)
+                            echo ';; communications error to 169.254.10.11#53: timed out' >&2
+                            return 9
+                            ;;
+                    esac
+                    return 0
+                }
+                systemd-notify() { echo "notify: $*"; }
+                sleep() { :; }
+                export_resource_metrics() {
+                    ticks=$((ticks + 1))
+                    if [ "$ticks" -eq 4 ]; then
+                        jq -sr '"watchdog_events=\(length)", (.[] | "\(.TaskName)|\(.Message)")' "$LOCALDNS_EVENTS_DIR"/*.json
+                        exit 0
+                    fi
+                }
+                start_localdns_watchdog
+            )
+            When run run_watchdog_sequence
+            The status should be success
+            The output should include 'notify: WATCHDOG=1'
+            The output should include 'watchdog_events=2'
+            The output should include 'AKS.Runtime.localDNS.watchdog.Failed|Health check failed: DNS query to 169.254.10.11 failed. dig exit code 9: ;; communications error to 169.254.10.11#53: timed out'
+        End
+    End
+
+    Describe 'LocalDNS startup failure telemetry'
+        setup() {
+            Include "./parts/linux/cloud-init/artifacts/localdns.sh"
+            LOCALDNS_EVENTS_DIR=$(mktemp -d)
+            RESOLV_CONF="$LOCALDNS_EVENTS_DIR/resolv.conf"
+            : > "$RESOLV_CONF"
+            DEFAULT_ROUTE_INTERFACE=""
+            ip() { printf '[]\n'; }
+        }
+        cleanup() { rm -rf "$LOCALDNS_EVENTS_DIR"; }
+        BeforeEach 'setup'
+        AfterEach 'cleanup'
+
+        It 'reports the missing route interface and alternate nameserver'
+            read_startup_event() {
+                initialize_network_variables || echo "startup status=$?"
+                jq -r '"\(.TaskName)|\(.Message)"' "$LOCALDNS_EVENTS_DIR"/*.json
+            }
+            When call read_startup_event
+            The output should include 'startup status=1'
+            The output should include 'AKS.Runtime.localDNS.startup.Failed|Unable to determine the default route interface. alternate_nameserver=unavailable'
         End
     End
 
