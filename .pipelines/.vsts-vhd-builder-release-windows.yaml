@@ -1,18 +1,6 @@
 name: Release_$(Date:yyyyMMdd)$(Rev:.r)_$(Build.SourceBranchName)_$(BuildID)
 trigger: none
 
-pool:
-  name: $(POOL_NAME)
-
-variables:
-  - name: VHD_BUILD_ID
-    value: $(Build.BuildId)
-  - name: skipExtensionCheck
-    ${{ if eq(variables.SKIP_EXTENSION_CHECK, '') }}:
-      value: false
-    ${{ else }}:
-      value: ${{ variables.SKIP_EXTENSION_CHECK }}
-
 parameters:
   - name: build2022containerd
     displayName: Build 2022 containerd
@@ -67,30 +55,12 @@ parameters:
     type: string
     default: master
 
-# Use variable group "ab-windows-ame-tenant" and link it to the pipeline "AKS Windows VHD Build"
-# Use variable group "ab-windows-ame-tenant" and link it to the pipeline "AKS Windows VHD Build - PR check-in gate"
-# Use variable group "ab-windows-ms-tenant" and link it to the pipeline "[TEST All VHDs] AKS Windows VHD Build - Msft Tenant"
-# The TME build definition also uses this YAML, with tenant-specific pipeline variables.
-# Configure SIG_FOR_PRODUCTION as an ADO pipeline variable. Missing or false values
-# select test signing and force dry-run mode; an explicit dryrun request still wins.
+# Compatibility entrypoint for existing ADO definitions using SIG_FOR_PRODUCTION.
+# New definitions should use .vsts-vhd-builder-test-windows.yaml or
+# .vsts-vhd-builder-prod-windows.yaml, which fix the signing mode in YAML.
 
-stages:
-  - template: ./templates/.build-and-test-windows-vhds-template.yaml
-    parameters:
-      allowProductionSigning: true
-      vhddebug: ${{ parameters.vhddebug }}
-      dryrun: ${{ parameters.dryrun }}
-      buildVmSize: ${{ parameters.buildVmSize }}
-      build2022containerd: ${{ parameters.build2022containerd }}
-      build2022containerdgen2: ${{ parameters.build2022containerdgen2 }}
-      build2025:  ${{ parameters.build2025 }}
-      build2025gen2:  ${{ parameters.build2025gen2 }}
-      build2025gen2tl:  ${{ parameters.build2025gen2tl }}
-      skipExtensionCheck: ${{ variables.skipExtensionCheck }}
-      installOpenSshServer: ${{ parameters.installOpenSshServer }}
-      overrideBranch: ${{ parameters.overrideBranch }}
-      useOverrides: ${{ parameters.useOverrides }}
-      ${{ if eq(parameters.useContainerUrlsFromJson, true) }}:
-        windowsContainerImageJsonUrl: ${{ parameters.windowsContainerImageJsonUrl }}
-      ${{ else }}:
-        windowsContainerImageJsonUrl: ""
+extends:
+  template: ./templates/.windows-vhd-build-entrypoint-template.yaml
+  parameters:
+    buildParameters: ${{ parameters }}
+    allowProductionSigning: true

@@ -1,0 +1,41 @@
+parameters:
+  - name: buildParameters
+    type: object
+  - name: allowProductionSigning
+    type: boolean
+
+pool:
+  name: $(POOL_NAME)
+
+variables:
+  - name: VHD_BUILD_ID
+    value: $(Build.BuildId)
+  - name: skipExtensionCheck
+    ${{ if eq(variables.SKIP_EXTENSION_CHECK, '') }}:
+      value: false
+    ${{ else }}:
+      value: ${{ variables.SKIP_EXTENSION_CHECK }}
+
+# Link "ab-windows-ame-tenant" to AME Windows VHD definitions and
+# "ab-windows-ms-tenant" to the Msft tenant Windows VHD definition.
+# Test entrypoints retain gallery images for E2E but cannot publish production VHDs.
+stages:
+  - template: ./.build-and-test-windows-vhds-template.yaml
+    parameters:
+      allowProductionSigning: ${{ parameters.allowProductionSigning }}
+      vhddebug: ${{ parameters.buildParameters.vhddebug }}
+      dryrun: ${{ or(parameters.buildParameters.dryrun, not(parameters.allowProductionSigning)) }}
+      buildVmSize: ${{ parameters.buildParameters.buildVmSize }}
+      build2022containerd: ${{ parameters.buildParameters.build2022containerd }}
+      build2022containerdgen2: ${{ parameters.buildParameters.build2022containerdgen2 }}
+      build2025: ${{ parameters.buildParameters.build2025 }}
+      build2025gen2: ${{ parameters.buildParameters.build2025gen2 }}
+      build2025gen2tl: ${{ parameters.buildParameters.build2025gen2tl }}
+      skipExtensionCheck: ${{ variables.skipExtensionCheck }}
+      installOpenSshServer: ${{ parameters.buildParameters.installOpenSshServer }}
+      overrideBranch: ${{ parameters.buildParameters.overrideBranch }}
+      useOverrides: ${{ parameters.buildParameters.useOverrides }}
+      ${{ if eq(parameters.buildParameters.useContainerUrlsFromJson, true) }}:
+        windowsContainerImageJsonUrl: ${{ parameters.buildParameters.windowsContainerImageJsonUrl }}
+      ${{ else }}:
+        windowsContainerImageJsonUrl: ""
