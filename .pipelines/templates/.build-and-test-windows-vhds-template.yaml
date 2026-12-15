@@ -79,13 +79,10 @@ stages:
                 [bool]$SigForProduction,
                 [bool]$DryRun,
                 [string]$SourceBranch,
-                [string]$BuildReason,
-                [string]$Environment,
-                [bool]$GeneratePublishingInfo
+                [string]$BuildReason
               )
-              $isReleaseBranch = $SourceBranch -match '^refs/heads/windows/v[0-9]{8}$'
-              $isReleaseCandidate = $SourceBranch -like 'refs/heads/*' -and $Environment -eq 'tme' -and $GeneratePublishingInfo
-              if ($AllowProductionSigning -and $SigForProduction -and -not $DryRun -and $BuildReason -ne 'PullRequest' -and ($isReleaseBranch -or $isReleaseCandidate)) {
+              $isProductionBranch = $SourceBranch -cmatch '\Arefs/heads/(main|windows/v[0-9]{8})\z'
+              if ($AllowProductionSigning -and $SigForProduction -and -not $DryRun -and $BuildReason -ne 'PullRequest' -and $isProductionBranch) {
                 return 491013
               }
               return 491023
@@ -97,7 +94,7 @@ stages:
               throw 'AgentBaker source branch and commit are required to queue signing.'
             }
             $headers = @{ Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN" }
-            $signingPipelineId = Get-WindowsSigningPipelineId -AllowProductionSigning ($env:ALLOW_PRODUCTION_SIGNING -eq 'True') -SigForProduction ($env:SIG_FOR_PRODUCTION -eq 'True') -DryRun ($env:DRY_RUN -eq 'True') -SourceBranch $env:BUILD_SOURCEBRANCH -BuildReason $env:BUILD_REASON -Environment $env:ENVIRONMENT -GeneratePublishingInfo ($env:GENERATE_PUBLISHING_INFO -eq 'True')
+            $signingPipelineId = Get-WindowsSigningPipelineId -AllowProductionSigning ($env:ALLOW_PRODUCTION_SIGNING -eq 'True') -SigForProduction ($env:SIG_FOR_PRODUCTION -eq 'True') -DryRun ($env:DRY_RUN -eq 'True') -SourceBranch $env:BUILD_SOURCEBRANCH -BuildReason $env:BUILD_REASON
             Write-Host "Selected signing pipeline $signingPipelineId for $($env:BUILD_SOURCEBRANCH)."
             $runsUri = "$($env:SYSTEM_COLLECTIONURI)$($env:SYSTEM_TEAMPROJECTID)/_apis/pipelines/$signingPipelineId/runs"
             $body = @{
@@ -141,8 +138,6 @@ stages:
           ALLOW_PRODUCTION_SIGNING: ${{ parameters.allowProductionSigning }}
           SIG_FOR_PRODUCTION: $(SIG_FOR_PRODUCTION)
           DRY_RUN: ${{ parameters.dryrun }}
-          ENVIRONMENT: $(ENVIRONMENT)
-          GENERATE_PUBLISHING_INFO: $(GENERATE_PUBLISHING_INFO)
   - template: ./.build-and-test-windows-vhd-template.yaml
     parameters:
       stageName: win_2022_v1

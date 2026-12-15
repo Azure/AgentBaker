@@ -23,10 +23,14 @@ Describe 'Get-WindowsSigningPipelineId' {
         @{ Scenario = 'the PR entry point on a release branch'; Expected = 491023; Inputs = @{ SourceBranch = 'refs/heads/windows/v20261110'; BuildReason = 'Manual' } }
         @{ Scenario = 'dry-run releases'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; DryRun = $true; SourceBranch = 'refs/heads/windows/v20261110' } }
         @{ Scenario = 'feature-branch testing'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/aatim-sign-ps1' } }
-        @{ Scenario = 'TME release candidates'; Expected = 491013; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/dev'; Environment = 'tme'; GeneratePublishingInfo = $true } }
-        @{ Scenario = 'TME testing without publishing info'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/dev'; Environment = 'tme' } }
-        @{ Scenario = 'publishing flags outside TME'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/dev'; Environment = 'test'; GeneratePublishingInfo = $true } }
-        @{ Scenario = 'manual builds of PR refs'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/pull/10206/merge'; Environment = 'tme'; GeneratePublishingInfo = $true } }
+        @{ Scenario = 'main builds'; Expected = 491013; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/main'; BuildReason = 'Manual' } }
+        @{ Scenario = 'PR builds of main'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/main'; BuildReason = 'PullRequest' } }
+        @{ Scenario = 'dry-run main builds'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; DryRun = $true; SourceBranch = 'refs/heads/main' } }
+        @{ Scenario = 'dev builds'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/dev' } }
+        @{ Scenario = 'manual builds of PR refs'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/pull/10206/merge' } }
+        @{ Scenario = 'main tags'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/tags/main' } }
+        @{ Scenario = 'differently cased main branches'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/Main' } }
+        @{ Scenario = 'main-prefixed feature branches'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/main/feature' } }
         @{ Scenario = 'malformed release branch names'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/windows/v20261110-extra' } }
     ) {
         if ($Inputs.AllowProductionSigning) {
@@ -35,8 +39,8 @@ Describe 'Get-WindowsSigningPipelineId' {
         Get-WindowsSigningPipelineId @Inputs | Should -Be $Expected
     }
 
-    It 'uses test signing for a test-mode release even when its branch and publishing flags qualify for production' {
-        Get-WindowsSigningPipelineId -AllowProductionSigning $true -SigForProduction $false -SourceBranch 'refs/heads/windows/v20261110' -Environment 'tme' -GeneratePublishingInfo $true |
+    It 'uses test signing for a test-mode release even when its branch qualifies for production' {
+        Get-WindowsSigningPipelineId -AllowProductionSigning $true -SigForProduction $false -SourceBranch 'refs/heads/windows/v20261110' |
             Should -Be 491023
     }
 }
@@ -101,6 +105,19 @@ Describe 'Signing queue artifact outputs' {
         $summaryPath = Join-Path $TestDrive 'windows-powershell-signing.md'
         Get-Content -LiteralPath $summaryPath -Raw | Should -Match "\[PowerShell signing run 123 \(pipeline $Expected\)\]\(https://example.invalid/test-project/_build/results\?buildId=123\)"
         $output | Should -Match ([regex]::Escape("##vso[task.addattachment type=Distributedtask.Core.Summary;name=Windows PowerShell signing;]$summaryPath"))
+    }
+
+    It 'uses test signing for dev even when TME publishing is enabled' {
+        $env:BUILD_SOURCEBRANCH = 'refs/heads/dev'
+        $env:ENVIRONMENT = 'tme'
+        $env:GENERATE_PUBLISHING_INFO = 'True'
+
+        $output = Invoke-Expression $script:queueScript 6>&1 | Out-String
+
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Post' -and $Uri -eq 'https://example.invalid/test-project/_apis/pipelines/491023/runs?api-version=7.1'
+        }
+        $output | Should -Match 'variable=SIGNING_PIPELINE_ID;isOutput=true\]491023'
     }
 
     It 'polls the selected pipeline until completion' {
