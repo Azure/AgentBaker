@@ -21,7 +21,8 @@
 # newer acldevel build without editing this file). Leave empty to use the
 # default: for acg, ACL_AMD64_IMAGE_VERSION / ACL_ARM64_IMAGE_VERSION from
 # acl-image-versions.yaml (callers must include that variables template); for
-# acldevel, the pin below. aclstaging has no pin, so it requires the
+# acldevel, the pin below. For acg, latest reuses a saved version or resolves to
+# a numeric version before Packer. aclstaging has no pin, so it requires the
 # override, as a gallery version such as 20261105.1246473.0.
 #
 # IMG_CUSTOMIZER_CONTAINER defaults to the pin every ACL job currently uses,
