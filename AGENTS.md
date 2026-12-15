@@ -1,63 +1,28 @@
-# Overview
+# AgentBaker
 
-AgentBaker repo has 2 main services discussed below:
+AgentBaker builds AKS node images (VHDs) and generates the data that provisions nodes.
 
-- VHD Builder
-- AgentBaker Service
+- [vhdbuilder](./vhdbuilder/): Packer builds VHDs for Ubuntu, Azure Linux/Mariner and Windows. [windows-vhd-configuration.ps1](./vhdbuilder/packer/windows/windows-vhd-configuration.ps1) configures the Windows VHD, including cached images.
+- [apiserver](./apiserver/): a Go service that generates CSE and CustomData and returns the latest Linux VHD versions.
+- [parts](./parts/): shared by the service and the VHD build. Packer configs in `vhdbuilder/packer` map and rename `parts` files per OS and version.
+- Windows: the CSE comes from [kuberneteswindowssetup.ps1.template](./parts/windows/kuberneteswindowssetup.ps1.template). The scripts in [staging/cse/windows](./staging/cse/windows/) are too large for CustomData, so each Windows VHD caches them as a zip.
 
-## VHD Builder
+## How changes reach nodes
 
-It builds VHDs using Packer for base OS: Windows, Azure Linux/Mariner and Ubuntu. For each OS there are multiple supported versions (windows 2019, 2022, ubuntu 2004, 2204 etc). The VHDs are base images for a node in an aks cluster.
+- [Pipelines](./.pipelines/) build VHDs. AgentBaker tags (`v0.YYYYMMDD.PATCH`) and Linux VHDs (`YYYYMM.DD.PATCH`) release weekly; [linux_sig_version.json](./pkg/agent/datamodel/linux_sig_version.json) maps each tag to its VHD. Windows VHDs release on Patch Tuesday.
+- The RP renders CustomData and the CSE command with the AgentBaker version vendored in its release, for all nodes, including nodes on old VHDs. That version also gives the default Linux VHD version (toggles can override it), and it reaches production only when the RP rolls out.
+- With the current RP toggles, nodes on recent Linux VHDs run the CSE scripts from the VHD, directly or through aks-node-controller (ANC), so script changes reach only new VHDs. The CSE command variables and AKSNodeConfig must still work with old VHDs. Older Linux VHDs get the RP's CSE scripts in CustomData and run them with their old binaries.
+- Windows VHD versions come from an RP toggle, so the template and the staging scripts on the VHD can be older or newer than each other.
+- CSE runs only once, on the first boot of each VM; `provision.complete` stops later runs. A change reaches an existing node only through a new or reimaged VM.
+- CSE runs `basePrep` then `nodePrep` (`BasePrep`/`NodePrep` on Windows). PIS captures an image after `basePrep` and reuses it on many VMs, so `basePrep` installs only static components (including packages selected by CustomData) and does no VM-specific work. `nodePrep` handles per-node, secret, and expiring data from live inputs.
 
-VHDs are built using [Packer](https://developer.hashicorp.com/packer/docs) in [vhdbuilder](./vhdbuilder/).
+## Rules
 
-Windows VHD is configured through [VHD](./vhdbuilder/packer/windows/windows-vhd-configuration.ps1)
-
-## AgentBaker Service
-
-[apiserver](./apiserver/) is `go` based webserver. It receives request from external client and generates CSE and CustomData to be used on the VHD when a new node is created / provisioned.
-
-windows generates its CSE package using [script](./parts/windows/kuberneteswindowssetup.ps1.template).
-
-Linux and Windows CSE use `basePrep`/`nodePrep` (`BasePrep`/`NodePrep` on Windows). PIS uses the same CSE version as its base VHD. When the base VHD changes, PIS uses a new image. `basePrep` installs static components, including packages selected by CustomData, and is skipped when `base_prep.complete` exists. `nodePrep` refreshes per-node, secret, or expiring data using live inputs, not bake-time variables. A toggle-only change may require a rebake; this existing constraint alone is not a PR regression.
-
-The webserver is also used to determine the latest version of Linux VHDs available for provisioning within AKS clusters.
-
-## Code Structure
-
-[parts](./parts/) serves both AgentBaker Service and VHD build. AgentBaker service and VHDs are coupled because of this shared component. When building VHD, packer maps and renames scripts from [parts](./parts/)  depending on the OS / versions. The mappings can be found at [packer](./vhdbuilder/packer/).
-
-Windows uses a different folder [cse](./staging/cse/windows/) for almost the same purpose. There are subtle differences as windows CSEs can be downloaded as a zip file during provisioning time due to restrictions on the file size on Windows system, while for linux based systems the cse/custom data are dropped in during provisioning time.
-
-## Deployment and Release
-
-The VHD build is triggered by Azure Devops [pipelines](.pipelines/). For release, the pipelines following the same templates for different OS versions:
-
-- [linux/ubuntu](./.pipelines/templates/.builder-release-template.yaml)
-- [windows](./.pipelines/templates/.builder-release-template-windows.yaml)
-
-you can reason the steps by following the steps defined in the pipeline.
-
-Tags of AgentBaker and corresponding Linux VHDs are released every week. Linux VHDs are built with a particular image version in the YYYYMM.DD.PATCH format. All Linux VHD versions correspond to a particular tag of the AgentBaker go module. AgentBaker go module tags follow the format v0.YYYYMMDD.PATCH. The mapping between AgentBaker tag and Linux VHD version is defined within [linux_sig_version.json](./pkg/agent/datamodel/linux_sig_version.json).
-
-Windows VHD are released separately, following windows patch tuesday schedule.
-
-## Contributing
-
-When opening a pull request against this repository, the PR's head branch must live in `Azure/AgentBaker` itself — **not in a fork**.
-
-## Guidelines
-
-### SRE Guidelines
-
-- Keep behavior consistent across supported OS versions and test affected variants.
-- Avoid regressions in functionality, VHD build time, and node provisioning time.
-- Check whether changed code runs during VHD build, provisioning, or both. For example, [windows-vhd-configuration.ps1](./vhdbuilder/packer/windows/windows-vhd-configuration.ps1) defines cached images; [configure-windows-vhd.ps1](./vhdbuilder/packer/windows/configure-windows-vhd.ps1) runs during provisioning.
+- Write simple code for long-term maintainability.
+- Do not break old VHDs, but new changes do not need to reach them. Add compatibility paths or fallbacks only for a case that occurs, and note when they can be removed.
+- Keep behavior consistent across OS versions and test affected variants. If a Linux change also applies to Windows, change Windows too or say in the PR why not.
+- Do not regress VHD build time or node provisioning time.
+- List every dependency that VHD build or provisioning downloads (binary, package, or container image) in `parts/common/components.json`, so that the VHD caches it and Renovate updates it. At CSE run time, download only from packages.aks.azure.com or other allowed sources.
+- Shell scripts: keep them portable across all supported Linux distributions. Do not rely on variables declared inside another function.
 - Use build flags only for system calls, not for OS-specific logic.
-
-### ShellScripts Guidelines
-
-- Use ShellCheck and ShellSpec.
-- Keep scripts portable across Ubuntu and Azure Linux/Mariner.
-- Source helpers before use.
-- Prefer local variables; do not rely on variables declared inside another function.
+- PR head branches must be in `Azure/AgentBaker`, not in a fork.

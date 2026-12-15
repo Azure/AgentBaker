@@ -42,7 +42,7 @@ var _ = Register(&Scenario{
 			nbc.AgentPoolProfile.VMSize = "Standard_NV6ads_A10_v5"
 			nbc.ConfigGPUDriverIfNeeded = true
 			// Don't enable the managed GPU experience - the test deploys the upstream DaemonSet.
-			// By not setting EnableManagedGPU=true or the VMSS tag, the systemd-based device plugin won't start.
+			// By not setting EnableManagedGPU=true or the VM tag, the systemd-based device plugin won't start.
 			nbc.EnableGPUDevicePluginIfNeeded = false
 			nbc.EnableNvidia = true
 		},
@@ -52,8 +52,8 @@ var _ = Register(&Scenario{
 			cfg.GpuConfig.GpuDevicePlugin = false
 			cfg.GpuConfig.EnableNvidia = to.Ptr(true)
 		},
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			vmss.SKU.Name = to.Ptr("Standard_NV6ads_A10_v5")
+		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
+			setVMSize(vm, "Standard_NV6ads_A10_v5")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			// Deployment requires a ready driver and an inactive managed plugin.

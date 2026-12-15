@@ -12,7 +12,6 @@ import (
 	"github.com/Azure/agentbaker/e2e/components"
 	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
-	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v8"
 	"github.com/stretchr/testify/require"
 )
 
@@ -59,10 +58,7 @@ func TestCredentialProviderScenariosRegisteredOnce(t *testing.T) {
 			require.NotNil(t, s.BootstrapConfigMutatorWithError)
 			require.NotNil(t, s.Validator)
 			require.False(t, s.SkipDefaultValidation, "node readiness and workload validation must run")
-			require.NotNil(t, s.VMConfigMutator)
-			vmss := &armcompute.VirtualMachineScaleSet{Tags: map[string]*string{}}
-			s.VMConfigMutator(vmss)
-			require.Empty(t, vmss.Tags, "the natural gate must not set ShouldEnforceKubePMCInstall")
+			require.Nil(t, s.VMConfigMutator, "the natural gate must not set VM tags such as ShouldEnforceKubePMCInstall")
 
 			if tc.name == "Ubuntu2204_Dalec_CredentialProvider_Kubernetes133" {
 				nbc := credentialProviderTestNBC()

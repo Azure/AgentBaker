@@ -11,6 +11,30 @@ import (
 	resourcev1 "k8s.io/api/resource/v1"
 )
 
+func TestValidateKubeletEventBurst(t *testing.T) {
+	for _, test := range []struct {
+		name, content string
+		valid         bool
+	}{
+		{"exact value", `{"eventBurst":25}`, true},
+		{"different formatting", "{\n \"eventBurst\" : 25\n}", true},
+		{"substring match", `{"eventBurst":250}`, false},
+		{"missing", `{}`, false},
+		{"null", `{"eventBurst":null}`, false},
+		{"string", `{"eventBurst":"25"}`, false},
+		{"invalid JSON", `{"eventBurst":`, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateKubeletEventBurst(test.content, 25)
+			if test.valid {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
 func TestIsKnownCVMInitrdFailure(t *testing.T) {
 	const unit = "initrd-core-tmpfiles-setup.service"
 	const missingConfig = "Failed to open 'core-writable.conf': No such file or directory"
@@ -348,4 +372,18 @@ func TestParseWindowsContentScanResult(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWaagentExtHandlerErrors(t *testing.T) {
+	const goalStateGone = "2026-12-09T01:53:29.001531Z ERROR ExtHandler ExtHandler Error fetching the goal state: [ProtocolError] Error fetching goal state\n" +
+		"Inner error: [ResourceGoneError] [HTTP Failed] [410: Gone] b'<Error/>'\n" +
+		"Traceback (most recent call last):\n"
+	const goalStateTimeout = "2026-12-09T01:53:29.001531Z ERROR ExtHandler ExtHandler Error fetching the goal state: [ProtocolError] Error fetching goal state\n" +
+		"Inner error: [HttpError] [HTTP Failed] GET ... timed out\n"
+	const certificates = "2026-12-09T01:53:29.001531Z ERROR ExtHandler ExtHandler Error fetching the goal state certificates: Cannot convert PFX to PEM\n"
+
+	require.Empty(t, waagentExtHandlerErrors("INFO ExtHandler ok\n"+goalStateGone))
+	require.Len(t, waagentExtHandlerErrors(goalStateTimeout), 1)
+	require.Len(t, waagentExtHandlerErrors(certificates), 1)
+	require.Len(t, waagentExtHandlerErrors(goalStateGone+certificates), 1)
 }

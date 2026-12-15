@@ -41,25 +41,27 @@ import (
 var (
 	//go:embed templates/kubenet-cni.json.gtpl
 	kubenetTemplateContent []byte
+	//go:embed templates/containerd_transfer_config.toml.gtpl
+	containerdTransferConfigTemplateText string
 	//go:embed  templates/containerd.toml.gtpl
 	containerdConfigTemplateText string
 	containerdConfigTemplate     = template.Must(
-		template.New("containerdconfig").Funcs(getFuncMapForContainerdConfigTemplate()).Parse(containerdConfigTemplateText),
+		template.Must(template.New("containerdconfig").Funcs(getFuncMapForContainerdConfigTemplate()).Parse(containerdTransferConfigTemplateText)).Parse(containerdConfigTemplateText),
 	)
 	//go:embed  templates/containerd_no_GPU.toml.gtpl
 	containerdConfigNoGPUTemplateText string
 	containerdConfigNoGPUTemplate     = template.Must(
-		template.New("nogpucontainerdconfig").Funcs(getFuncMapForContainerdConfigTemplate()).Parse(containerdConfigNoGPUTemplateText),
+		template.Must(template.New("nogpucontainerdconfig").Funcs(getFuncMapForContainerdConfigTemplate()).Parse(containerdTransferConfigTemplateText)).Parse(containerdConfigNoGPUTemplateText),
 	)
 	//go:embed  templates/containerd_v2.toml.gtpl
 	containerdV2ConfigTemplateText string
 	containerdV2ConfigTemplate     = template.Must(
-		template.New("containerdv2config").Funcs(getFuncMapForContainerdConfigTemplate()).Parse(containerdV2ConfigTemplateText),
+		template.Must(template.New("containerdv2config").Funcs(getFuncMapForContainerdConfigTemplate()).Parse(containerdTransferConfigTemplateText)).Parse(containerdV2ConfigTemplateText),
 	)
 	//go:embed  templates/containerd_v2_no_GPU.toml.gtpl
 	containerdV2ConfigNoGPUTemplateText string
 	containerdV2ConfigNoGPUTemplate     = template.Must(
-		template.New("nogpucontainerdv2config").Funcs(getFuncMapForContainerdConfigTemplate()).Parse(containerdV2ConfigNoGPUTemplateText),
+		template.Must(template.New("nogpucontainerdv2config").Funcs(getFuncMapForContainerdConfigTemplate()).Parse(containerdTransferConfigTemplateText)).Parse(containerdV2ConfigNoGPUTemplateText),
 	)
 
 	//go:embed templates/localdns.toml.gtpl
@@ -414,6 +416,12 @@ func getSysctlContent(s *aksnodeconfigv1.SysctlConfig) string {
 
 	if s.NetIpv4TcpRmem != nil {
 		m["net.ipv4.tcp_rmem"] = s.GetNetIpv4TcpRmem()
+	}
+	if s.NetIpv4TcpWmem != nil {
+		m["net.ipv4.tcp_wmem"] = s.GetNetIpv4TcpWmem()
+	}
+	if s.NetCoreBpfJitLimit != nil {
+		m["net.core.bpf_jit_limit"] = s.GetNetCoreBpfJitLimit()
 	}
 
 	if s.NetIpv4TcpKeepaliveTime != nil {
@@ -961,7 +969,7 @@ func getLocalDnsCorefileBase64WithHostsPlugin(aksnodeconfig *aksnodeconfigv1.Con
 		variant = "without hosts plugin"
 	}
 
-	localDnsConfig, err := generateLocalDnsCorefileFromAKSNodeConfig(aksnodeconfig, includeHostsPlugin)
+	localDnsConfig, err := GenerateLocalDnsCorefileFromAKSNodeConfig(aksnodeconfig, includeHostsPlugin)
 	if err != nil {
 		log.Printf("error getting localdns corefile (%s) from aks node config: %v", variant, err)
 		return ""
@@ -977,7 +985,9 @@ type localDnsCorefileTemplateData struct {
 
 // Corefile is created using localdns.toml.gtpl template and aksnodeconfig values.
 // includeHostsPlugin controls whether the hosts plugin block is included in the generated Corefile.
-func generateLocalDnsCorefileFromAKSNodeConfig(aksnodeconfig *aksnodeconfigv1.Configuration, includeHostsPlugin bool) (string, error) {
+// Exported so the live-patching path can re-render the Corefile from a profile delivered by
+// LPC/LPS and get output identical to what bootstrap bakes.
+func GenerateLocalDnsCorefileFromAKSNodeConfig(aksnodeconfig *aksnodeconfigv1.Configuration, includeHostsPlugin bool) (string, error) {
 	var corefileBuffer bytes.Buffer
 	templateData := localDnsCorefileTemplateData{
 		Config:             aksnodeconfig,
@@ -1028,8 +1038,15 @@ func shouldEnableHostsPlugin(aksnodeconfig *aksnodeconfigv1.Configuration) strin
 	return fmt.Sprintf("%v", shouldEnableLocalDns(aksnodeconfig) == "true" && aksnodeconfig.GetLocalDnsProfile().GetEnableHostsPlugin())
 }
 
-// getLocalDnsCpuLimitInPercentage returns CPU limit in percentage unit that will be used in localdns systemd unit.
-func getLocalDnsCpuLimitInPercentage(aksnodeconfig *aksnodeconfigv1.Configuration) string {
+// shouldEnableLocalDnsLivePatching returns true if LocalDNS is enabled and the RP live patches this
+// pool's LocalDNS config. Only then does the node take LocalDNS config from LPS or the
+// live-patching-controller instead of the one provisioning wrote.
+func shouldEnableLocalDnsLivePatching(aksnodeconfig *aksnodeconfigv1.Configuration) string {
+	return fmt.Sprintf("%v", shouldEnableLocalDns(aksnodeconfig) == "true" && aksnodeconfig.GetLocalDnsProfile().GetEnableLivePatching())
+}
+
+// GetLocalDnsCpuLimitInPercentage returns CPU limit in percentage unit that will be used in localdns systemd unit.
+func GetLocalDnsCpuLimitInPercentage(aksnodeconfig *aksnodeconfigv1.Configuration) string {
 	if shouldEnableLocalDns(aksnodeconfig) == "true" && aksnodeconfig.GetLocalDnsProfile().GetCpuLimitInMilliCores() != 0 {
 		// Convert milli-cores to percentage and return as formatted string.
 		return fmt.Sprintf("%.1f%%", float64(aksnodeconfig.GetLocalDnsProfile().GetCpuLimitInMilliCores())/10.0)
@@ -1037,8 +1054,8 @@ func getLocalDnsCpuLimitInPercentage(aksnodeconfig *aksnodeconfigv1.Configuratio
 	return defaultLocalDnsCpuLimitInPercentage
 }
 
-// getLocalDnsMemoryLimitInMb returns memory limit in MB that will be used in localdns systemd unit.
-func getLocalDnsMemoryLimitInMb(aksnodeconfig *aksnodeconfigv1.Configuration) string {
+// GetLocalDnsMemoryLimitInMb returns memory limit in MB that will be used in localdns systemd unit.
+func GetLocalDnsMemoryLimitInMb(aksnodeconfig *aksnodeconfigv1.Configuration) string {
 	if shouldEnableLocalDns(aksnodeconfig) == "true" && aksnodeconfig.GetLocalDnsProfile().GetMemoryLimitInMb() != 0 {
 		// Return memory limit as a string with "M" suffix.
 		return fmt.Sprintf("%dM", aksnodeconfig.GetLocalDnsProfile().GetMemoryLimitInMb())

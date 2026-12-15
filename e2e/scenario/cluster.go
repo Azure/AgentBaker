@@ -210,8 +210,8 @@ func prepareClusterAccess(
 		if err := configureClusterNetworking(ctx, infra, cluster, vnet, isNetworkIsolated); err != nil {
 			return err
 		}
-		if err := collectGarbageVMSS(ctx, cluster, kube); err != nil {
-			return fmt.Errorf("collecting garbage VMSS: %w", err)
+		if err := collectGarbageVMs(ctx, cluster, kube); err != nil {
+			return fmt.Errorf("collecting garbage VMs: %w", err)
 		}
 		return nil
 	}
@@ -817,79 +817,59 @@ func getClusterVNet(ctx context.Context, cluster *armcontainerservice.ManagedClu
 	return VNet{}, fmt.Errorf("no VnetSubnetID found on any agent pool profile")
 }
 
-func collectGarbageVMSS(ctx context.Context, cluster *armcontainerservice.ManagedCluster, kube *Kubeclient) error {
-	defer logging.LogStep(ctx, "collecting garbage VMSS")()
+func collectGarbageVMs(ctx context.Context, cluster *armcontainerservice.ManagedCluster, kube *Kubeclient) error {
+	defer logging.LogStep(ctx, "collecting garbage VMs")()
 	rg := *cluster.Properties.NodeResourceGroup
 
-	// Build a set of VMSS name prefixes belonging to the cluster's managed pools.
-	// AKS names managed pool VMSS as "aks-<poolname>-<hash>-vmss". We use the
-	// prefix "aks-<poolname>-" to protect these even if the aks-managed-poolName
-	// tag is missing (defense-in-depth against tag propagation races).
-	managedPoolPrefixes := make([]string, 0, len(cluster.Properties.AgentPoolProfiles))
-	for _, pool := range cluster.Properties.AgentPoolProfiles {
-		if pool.Name != nil {
-			managedPoolPrefixes = append(managedPoolPrefixes, "aks-"+*pool.Name+"-")
-		}
-	}
-
-	// Build a set of VMSS names that should be kept — exclude VMSS that are
+	// Build a set of VM names that should be kept — exclude VMs that are
 	// being deleted so their stale K8s nodes can be cleaned up in the same pass.
-	keptVMSS := map[string]struct{}{}
-	pager := config.Azure.VMSS.NewListPager(rg, nil)
+	keptVMs := map[string]struct{}{}
+	pager := config.Azure.VMs.NewListPager(rg, nil)
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
 		if err != nil {
-			return fmt.Errorf("failed to get next page of VMSS: %w", err)
+			return fmt.Errorf("failed to get next page of VMs: %w", err)
 		}
-		for _, vmss := range page.Value {
-			if _, ok := vmss.Tags["KEEP_VMSS"]; ok {
-				keptVMSS[*vmss.Name] = struct{}{}
-				continue
-			}
-			// don't delete managed pools (tag-based check)
-			if _, ok := vmss.Tags["aks-managed-poolName"]; ok {
-				keptVMSS[*vmss.Name] = struct{}{}
-				continue
-			}
-			// don't delete VMSS whose name matches a known managed pool prefix
-			// (protects against missing tags during cluster reconciliation)
-			if isManagedPoolVMSS(*vmss.Name, managedPoolPrefixes) {
-				keptVMSS[*vmss.Name] = struct{}{}
+		for _, vm := range page.Value {
+			name := strings.ToLower(*vm.Name)
+			if _, ok := vm.Tags[keepVMTagKey]; ok {
+				keptVMs[name] = struct{}{}
 				continue
 			}
 
-			// don't delete VMSS created in the last hour. They might be currently used in tests
+			// don't delete VMs created in the last hour. They might be currently used in tests
 			// extra 10 minutes is a buffer for test cleanup, clock drift and timeout adjustments
-			if config.Config.TestTimeout == 0 || time.Since(*vmss.Properties.TimeCreated) < config.Config.TestTimeout+10*time.Minute {
-				keptVMSS[*vmss.Name] = struct{}{}
+			if config.Config.TestTimeout == 0 || vm.Properties == nil || vm.Properties.TimeCreated == nil ||
+				time.Since(*vm.Properties.TimeCreated) < config.Config.TestTimeout+10*time.Minute {
+				keptVMs[name] = struct{}{}
 				continue
 			}
 
-			_, err := config.Azure.VMSS.BeginDelete(ctx, rg, *vmss.Name, &armcompute.VirtualMachineScaleSetsClientBeginDeleteOptions{
+			_, err := config.Azure.VMs.BeginDelete(ctx, rg, *vm.Name, &armcompute.VirtualMachinesClientBeginDeleteOptions{
 				ForceDeletion: to.Ptr(true),
 			})
 			if err != nil {
-				logging.Logf(ctx, "failed to delete vmss %q: %s", *vmss.Name, err)
-				// Keep in map so we don't try to delete its nodes while VMSS is still around
-				keptVMSS[*vmss.Name] = struct{}{}
+				logging.Logf(ctx, "failed to delete vm %q: %s", *vm.Name, err)
+				// Keep in map so we don't try to delete its node while the VM is still around
+				keptVMs[name] = struct{}{}
 				continue
 			}
-			logging.Logf(ctx, "deleted vmss %q (age: %v)", *vmss.ID, time.Since(*vmss.Properties.TimeCreated))
-			// Don't add to keptVMSS — nodes from this VMSS should be cleaned up
+			logging.Logf(ctx, "deleted vm %q (age: %v)", *vm.ID, time.Since(*vm.Properties.TimeCreated))
+			// Don't add to keptVMs — the node of this VM should be cleaned up
 		}
 	}
 
-	if err := collectGarbageNodes(ctx, kube, keptVMSS); err != nil {
+	if err := collectGarbageNodes(ctx, kube, keptVMs); err != nil {
 		return fmt.Errorf("failed to collect garbage K8s nodes: %w", err)
 	}
 	return nil
 }
 
-// collectGarbageNodes deletes Kubernetes Node objects whose backing VMSS no
+// collectGarbageNodes deletes Kubernetes Node objects whose backing VM no
 // longer exists. This prevents stale nodes from accumulating in the cluster
 // and overwhelming the cloud-provider-azure route controller with perpetual
 // "instance not found" failures.
-func collectGarbageNodes(ctx context.Context, kube *Kubeclient, keptVMSS map[string]struct{}) error {
+func collectGarbageNodes(ctx context.Context, kube *Kubeclient, keptVMs map[string]struct{}) error {
 	defer logging.LogStep(ctx, "collecting garbage K8s nodes")()
 
 	nodes, err := kube.Typed.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
@@ -904,13 +884,8 @@ func collectGarbageNodes(ctx context.Context, kube *Kubeclient, keptVMSS map[str
 			continue
 		}
 
-		// VMSS instance names are the VMSS name + 6-digit instance ID suffix
-		if len(node.Name) < 7 {
-			continue
-		}
-		vmssName := node.Name[:len(node.Name)-6]
-
-		if _, exists := keptVMSS[vmssName]; exists {
+		// Scenario node names are the VM computer names, which equal the VM names.
+		if _, exists := keptVMs[node.Name]; exists {
 			continue
 		}
 
@@ -924,7 +899,7 @@ func collectGarbageNodes(ctx context.Context, kube *Kubeclient, keptVMSS map[str
 			failed++
 			continue
 		}
-		logging.Logf(ctx, "deleted stale K8s node %q (VMSS %q not found)", node.Name, vmssName)
+		logging.Logf(ctx, "deleted stale K8s node %q (VM not found)", node.Name)
 		deleted++
 	}
 
@@ -932,15 +907,6 @@ func collectGarbageNodes(ctx context.Context, kube *Kubeclient, keptVMSS map[str
 		return fmt.Errorf("failed to delete any of %d stale nodes", failed)
 	}
 	return nil
-}
-
-func isManagedPoolVMSS(vmssName string, managedPoolPrefixes []string) bool {
-	for _, prefix := range managedPoolPrefixes {
-		if strings.HasPrefix(vmssName, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 // setupPrivateDNSForAPIServer adds an A record for the cluster's API server FQDN

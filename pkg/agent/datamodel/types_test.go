@@ -916,6 +916,16 @@ func TestAgentPoolProfileIsVHDDistro(t *testing.T) {
 			},
 			expected: false,
 		},
+		{
+			name:     "Azure Linux 3 Kata VHD",
+			ap:       AgentPoolProfile{Distro: AKSAzureLinuxV3Gen2Kata},
+			expected: true,
+		},
+		{
+			name:     "Azure Linux 3 Kata CC VHD",
+			ap:       AgentPoolProfile{Distro: AKSAzureLinuxV3Gen2KataCC},
+			expected: true,
+		},
 	}
 
 	for _, c := range cases {
@@ -3657,6 +3667,38 @@ func TestShouldEnableHostsPlugin(t *testing.T) {
 			actualData := tt.agentPoolProfile.ShouldEnableHostsPlugin()
 
 			assert.Equal(t, tt.expectedData, actualData)
+		})
+	}
+}
+
+func TestShouldEnableLocalDNSLivePatching(t *testing.T) {
+	tests := []struct {
+		name             string
+		agentPoolProfile *AgentPoolProfile
+		expectedData     bool
+	}{
+		{name: "AgentPoolProfile nil", agentPoolProfile: nil, expectedData: false},
+		{name: "LocalDNSProfile nil", agentPoolProfile: &AgentPoolProfile{}, expectedData: false},
+		{
+			name:             "LocalDNS disabled, live patching enabled",
+			agentPoolProfile: &AgentPoolProfile{LocalDNSProfile: &LocalDNSProfile{EnableLocalDNS: false, EnableLivePatching: true}},
+			expectedData:     false,
+		},
+		{
+			name:             "LocalDNS enabled, live patching not set",
+			agentPoolProfile: &AgentPoolProfile{LocalDNSProfile: &LocalDNSProfile{EnableLocalDNS: true}},
+			expectedData:     false,
+		},
+		{
+			name:             "LocalDNS and live patching enabled",
+			agentPoolProfile: &AgentPoolProfile{LocalDNSProfile: &LocalDNSProfile{EnableLocalDNS: true, EnableLivePatching: true}},
+			expectedData:     true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expectedData, tt.agentPoolProfile.ShouldEnableLocalDNSLivePatching())
 		})
 	}
 }

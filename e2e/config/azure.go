@@ -67,8 +67,8 @@ type AzureClient struct {
 	RouteTables               *armnetwork.RouteTablesClient
 	UserAssignedIdentities    *armmsi.UserAssignedIdentitiesClient
 	VMSS                      *armcompute.VirtualMachineScaleSetsClient
-	VMSSVM                    *armcompute.VirtualMachineScaleSetVMsClient
 	VMs                       *armcompute.VirtualMachinesClient
+	VMExtensions              *armcompute.VirtualMachineExtensionsClient
 	Images                    *armcompute.ImagesClient
 	Snapshots                 *armcompute.SnapshotsClient
 	Galleries                 *armcompute.GalleriesClient
@@ -77,7 +77,7 @@ type AzureClient struct {
 	VNet                      *armnetwork.VirtualNetworksClient
 	VirutalNetworkLinksClient *armprivatedns.VirtualNetworkLinksClient
 	ArmOptions                *arm.ClientOptions
-	VMSSVMRunCommands         *armcompute.VirtualMachineScaleSetVMRunCommandsClient
+	VMRunCommands             *armcompute.VirtualMachineRunCommandsClient
 	VMExtensionImages         *armcompute.VirtualMachineExtensionImagesClient
 	ResourceSKUs              *armcompute.ResourceSKUsClient
 }
@@ -243,14 +243,14 @@ func NewAzureClientForSubscription(subscriptionID string) (*AzureClient, error) 
 		return nil, fmt.Errorf("create vmss client: %w", err)
 	}
 
-	cloud.VMSSVM, err = armcompute.NewVirtualMachineScaleSetVMsClient(subscriptionID, credential, opts)
-	if err != nil {
-		return nil, fmt.Errorf("create vmss vm client: %w", err)
-	}
-
 	cloud.VMs, err = armcompute.NewVirtualMachinesClient(subscriptionID, credential, opts)
 	if err != nil {
 		return nil, fmt.Errorf("create vms client: %w", err)
+	}
+
+	cloud.VMExtensions, err = armcompute.NewVirtualMachineExtensionsClient(subscriptionID, credential, opts)
+	if err != nil {
+		return nil, fmt.Errorf("create vm extensions client: %w", err)
 	}
 
 	cloud.Images, err = armcompute.NewImagesClient(subscriptionID, credential, opts)
@@ -323,9 +323,9 @@ func NewAzureClientForSubscription(subscriptionID string) (*AzureClient, error) 
 		return nil, fmt.Errorf("create storage accounts client: %w", err)
 	}
 
-	cloud.VMSSVMRunCommands, err = armcompute.NewVirtualMachineScaleSetVMRunCommandsClient(subscriptionID, credential, opts)
+	cloud.VMRunCommands, err = armcompute.NewVirtualMachineRunCommandsClient(subscriptionID, credential, opts)
 	if err != nil {
-		return nil, fmt.Errorf("create vmss vm run command client: %w", err)
+		return nil, fmt.Errorf("create vm run command client: %w", err)
 	}
 
 	cloud.VMExtensionImages, err = armcompute.NewVirtualMachineExtensionImagesClient(subscriptionID, credential, opts)

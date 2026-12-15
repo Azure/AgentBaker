@@ -31,7 +31,7 @@ func (gcTestCredential) GetToken(context.Context, policy.TokenRequestOptions) (a
 	return azcore.AccessToken{Token: "e30." + payload + ".signature"}, nil
 }
 
-func gcTestAzure(t *testing.T, respond vmssCreationTestPolicy) *config.AzureClient {
+func gcTestAzure(t *testing.T, respond azureTestPolicy) *config.AzureClient {
 	t.Helper()
 	opts := &arm.ClientOptions{ClientOptions: policy.ClientOptions{PerCallPolicies: []policy.Policy{respond}}}
 	client := &config.AzureClient{Credential: gcTestCredential{}}
@@ -40,7 +40,7 @@ func gcTestAzure(t *testing.T, respond vmssCreationTestPolicy) *config.AzureClie
 	require.NoError(t, err)
 	client.Tags, err = armresources.NewTagsClient("test", nil, opts)
 	require.NoError(t, err)
-	rolePolicy := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
+	rolePolicy := azureTestPolicy(func(req *http.Request) *http.Response {
 		return gcResponse(req, http.StatusOK, `{}`)
 	})
 	client.RoleAssignments, err = armauthorization.NewRoleAssignmentsClient("test", nil,
@@ -54,7 +54,7 @@ func gcResponse(req *http.Request, status int, body string) *http.Response {
 		Body: io.NopCloser(strings.NewReader(body)), Request: req}
 }
 
-func gcRoleAssignmentPolicy(t *testing.T, scope string, assignments, names map[string]string) vmssCreationTestPolicy {
+func gcRoleAssignmentPolicy(t *testing.T, scope string, assignments, names map[string]string) azureTestPolicy {
 	t.Helper()
 	return func(req *http.Request) *http.Response {
 		require.Equal(t, http.MethodPut, req.Method)
@@ -323,7 +323,7 @@ func TestEnsureResourceGroupRestoresScopedRoles(t *testing.T) {
 			groupExists := tt.exists
 			assignments := map[string]string{}
 			names := map[string]string{}
-			respond := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
+			respond := azureTestPolicy(func(req *http.Request) *http.Response {
 				require.True(t, strings.EqualFold(scope, req.URL.Path))
 				if req.Method == http.MethodGet && !groupExists {
 					return gcResponse(req, http.StatusNotFound, `{}`)
@@ -374,7 +374,7 @@ func TestEnsureResourceGroupSurfacesRoleAssignmentErrors(t *testing.T) {
 				return gcResponse(req, http.StatusOK,
 					`{"name":"abe2e-westus3","id":"/subscriptions/test/resourceGroups/abe2e-westus3","tags":{"deletion_due_time":"2000-01-01T08:00:00Z"}}`)
 			})
-			rolePolicy := vmssCreationTestPolicy(func(req *http.Request) *http.Response {
+			rolePolicy := azureTestPolicy(func(req *http.Request) *http.Response {
 				return gcResponse(req, tt.status, `{"error":{"code":"`+tt.code+`","message":"cannot assign role"}}`)
 			})
 			var err error
@@ -391,20 +391,20 @@ func TestSaturdayDeadline(t *testing.T) {
 	for _, tt := range []struct {
 		name, earliest, want string
 	}{
-		{"Sunday", "2026-10-18T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Monday", "2026-10-19T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Tuesday", "2026-10-20T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Wednesday", "2026-10-21T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Thursday", "2026-10-22T12:00:00Z", "2026-10-24T08:00:00Z"},
-		{"Friday", "2026-10-23T23:59:59.999999999Z", "2026-10-24T08:00:00Z"},
-		{"Saturday midnight", "2026-10-24T00:00:00Z", "2026-10-24T08:00:00Z"},
-		{"before cutoff", "2026-10-24T07:59:59.999999999Z", "2026-10-24T08:00:00Z"},
-		{"at cutoff", "2026-10-24T08:00:00Z", "2026-10-24T08:00:00Z"},
-		{"after cutoff", "2026-10-24T08:00:00.000000001Z", "2026-10-31T08:00:00Z"},
-		{"Saturday end", "2026-10-24T23:59:59.999999999Z", "2026-10-31T08:00:00Z"},
-		{"local Saturday UTC Friday", "2026-10-24T01:00:00+13:00", "2026-10-24T08:00:00Z"},
-		{"local Sunday UTC Saturday", "2026-10-25T01:00:00+13:00", "2026-10-31T08:00:00Z"},
-		{"year boundary", "2026-12-31T12:00:00Z", "2027-01-02T08:00:00Z"},
+		{"Sunday", "2026-10-18T12:00:00Z", "2026-10-24T14:00:00Z"},
+		{"Monday", "2026-10-19T12:00:00Z", "2026-10-24T14:00:00Z"},
+		{"Tuesday", "2026-10-20T12:00:00Z", "2026-10-24T14:00:00Z"},
+		{"Wednesday", "2026-10-21T12:00:00Z", "2026-10-24T14:00:00Z"},
+		{"Thursday", "2026-10-22T12:00:00Z", "2026-10-24T14:00:00Z"},
+		{"Friday", "2026-10-23T23:59:59.999999999Z", "2026-10-24T14:00:00Z"},
+		{"Saturday midnight", "2026-10-24T00:00:00Z", "2026-10-24T14:00:00Z"},
+		{"before cutoff", "2026-10-24T13:59:59.999999999Z", "2026-10-24T14:00:00Z"},
+		{"at cutoff", "2026-10-24T14:00:00Z", "2026-10-24T14:00:00Z"},
+		{"after cutoff", "2026-10-24T14:00:00.000000001Z", "2026-10-31T14:00:00Z"},
+		{"Saturday end", "2026-10-24T23:59:59.999999999Z", "2026-10-31T14:00:00Z"},
+		{"local Saturday UTC Friday", "2026-10-24T01:00:00+13:00", "2026-10-24T14:00:00Z"},
+		{"local Sunday UTC Saturday", "2026-10-25T05:00:00+13:00", "2026-10-31T14:00:00Z"},
+		{"year boundary", "2026-12-31T12:00:00Z", "2027-01-02T14:00:00Z"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -429,23 +429,23 @@ func TestADOResourceGroupDeadline(t *testing.T) {
 			create               bool
 			elapsed              time.Duration
 		}{
-			{name: "missing", want: "2000-01-08T08:00:00Z"},
-			{name: "expired", existing: "1999-12-31T00:00:00Z", want: "2000-01-08T08:00:00Z"},
-			{name: "later weekday", existing: "2000-01-09T12:00:00Z", want: "2000-01-15T08:00:00Z"},
-			{name: "equal", existing: "2000-01-08T08:00:00Z", want: "2000-01-08T08:00:00Z"},
+			{name: "missing", want: "2000-01-08T14:00:00Z"},
+			{name: "expired", existing: "1999-12-31T00:00:00Z", want: "2000-01-08T14:00:00Z"},
+			{name: "later weekday", existing: "2000-01-09T12:00:00Z", want: "2000-01-15T14:00:00Z"},
+			{name: "equal", existing: "2000-01-08T14:00:00Z", want: "2000-01-08T14:00:00Z"},
 			{name: "Saturday before cutoff", existing: "2000-01-08T00:00:00Z", want: "2000-01-08T00:00:00Z"},
-			{name: "Saturday after cutoff", existing: "2000-01-08T12:00:00Z", want: "2000-01-08T12:00:00Z"},
+			{name: "Saturday after cutoff", existing: "2000-01-08T20:00:00Z", want: "2000-01-08T20:00:00Z"},
 			{name: "expired Saturday", existing: "2000-01-01T08:00:00Z", want: "2000-01-01T08:00:00Z"},
 			{name: "Saturday expires during suite", elapsed: 7*24*time.Hour + 7*time.Hour, existing: "2000-01-08T08:00:00Z", want: "2000-01-08T08:00:00Z"},
 			{name: "local Friday UTC Saturday", existing: "2000-01-07T23:00:00-02:00", want: "2000-01-07T23:00:00-02:00"},
 			{name: "local Sunday UTC Saturday", existing: "2000-01-09T01:00:00+13:00", want: "2000-01-09T01:00:00+13:00"},
-			{name: "local Saturday UTC Friday", existing: "2000-01-08T01:00:00+13:00", want: "2000-01-08T08:00:00Z"},
+			{name: "local Saturday UTC Friday", existing: "2000-01-08T01:00:00+13:00", want: "2000-01-08T14:00:00Z"},
 			{name: "later Saturday", existing: "2000-01-15T08:00:00Z", want: "2000-01-15T08:00:00Z"},
-			{name: "new shared RG", create: true, want: "2000-01-08T08:00:00Z"},
-			{name: "suite crosses into Saturday", elapsed: 6*24*time.Hour + 23*time.Hour, want: "2000-01-08T08:00:00Z"},
-			{name: "suite ends at cutoff", elapsed: 7*24*time.Hour + 6*time.Hour, want: "2000-01-08T08:00:00Z"},
-			{name: "suite crosses cutoff", elapsed: 7*24*time.Hour + 6*time.Hour + time.Nanosecond, want: "2000-01-15T08:00:00Z"},
-			{name: "suite crosses into Sunday", elapsed: 7*24*time.Hour + 23*time.Hour, want: "2000-01-15T08:00:00Z"},
+			{name: "new shared RG", create: true, want: "2000-01-08T14:00:00Z"},
+			{name: "suite crosses into Saturday", elapsed: 6*24*time.Hour + 23*time.Hour, want: "2000-01-08T14:00:00Z"},
+			{name: "suite ends at cutoff", elapsed: 7*24*time.Hour + 12*time.Hour, want: "2000-01-08T14:00:00Z"},
+			{name: "suite crosses cutoff", elapsed: 7*24*time.Hour + 12*time.Hour + time.Nanosecond, want: "2000-01-15T14:00:00Z"},
+			{name: "suite crosses into Sunday", elapsed: 7*24*time.Hour + 23*time.Hour, want: "2000-01-15T14:00:00Z"},
 		} {
 			if tt.create && !shared {
 				continue

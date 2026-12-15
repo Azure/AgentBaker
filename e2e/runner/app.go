@@ -107,8 +107,8 @@ func (a *App) run(ctx context.Context, opts runOptions) error {
 	if config.Config.TestTimeoutCluster <= 0 {
 		return &usageError{message: "--cluster-timeout must be greater than zero"}
 	}
-	if config.Config.TestTimeoutVMSS <= 0 {
-		return &usageError{message: "--vmss-timeout must be greater than zero"}
+	if config.Config.TestTimeoutVM <= 0 {
+		return &usageError{message: "--vm-timeout must be greater than zero"}
 	}
 	if config.Config.DefaultPollInterval <= 0 {
 		return &usageError{message: "--poll-interval must be greater than zero"}

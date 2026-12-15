@@ -25,28 +25,27 @@ import (
 
 func EmptyBootstrapConfigMutator(_ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) {
 }
-func EmptyVMConfigMutator(vmss *armcompute.VirtualMachineScaleSet) {}
 
 func DualStackConfigMutator(_ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) {
 	properties := configuration.ContainerService.Properties
 	properties.FeatureFlags.EnableIPv6DualStack = true
 }
 
-func DualStackVMConfigMutator(set *armcompute.VirtualMachineScaleSet) {
-	ip4Config := set.Properties.VirtualMachineProfile.NetworkProfile.NetworkInterfaceConfigurations[0].Properties.IPConfigurations[0]
+func DualStackVMConfigMutator(vm *armcompute.VirtualMachine) {
+	ip4Config := vm.Properties.NetworkProfile.NetworkInterfaceConfigurations[0].Properties.IPConfigurations[0]
 
-	ip6Config := &armcompute.VirtualMachineScaleSetIPConfiguration{
+	ip6Config := &armcompute.VirtualMachineNetworkInterfaceIPConfiguration{
 		Name: to.Ptr(fmt.Sprintf("%s_1", *ip4Config.Name)),
-		Properties: &armcompute.VirtualMachineScaleSetIPConfigurationProperties{
+		Properties: &armcompute.VirtualMachineNetworkInterfaceIPConfigurationProperties{
 			Primary:                 to.Ptr(false),
-			PrivateIPAddressVersion: to.Ptr(armcompute.IPVersionIPv6),
-			Subnet: &armcompute.APIEntityReference{
+			PrivateIPAddressVersion: to.Ptr(armcompute.IPVersionsIPv6),
+			Subnet: &armcompute.SubResource{
 				ID: ip4Config.Properties.Subnet.ID,
 			},
 		},
 	}
 
-	set.Properties.VirtualMachineProfile.NetworkProfile.NetworkInterfaceConfigurations[0].Properties.IPConfigurations = []*armcompute.VirtualMachineScaleSetIPConfiguration{
+	vm.Properties.NetworkProfile.NetworkInterfaceConfigurations[0].Properties.IPConfigurations = []*armcompute.VirtualMachineNetworkInterfaceIPConfiguration{
 		ip4Config,
 		ip6Config,
 	}
@@ -58,9 +57,8 @@ var _ = Register(&Scenario{
 	Name:        "Windows2022_AzureNetwork",
 	Description: "Windows Server 2022 Azure Network",
 	Config: Config{
-		Cluster:         ClusterAzureNetwork,
-		VHD:             config.VHDWindows2022Containerd,
-		VMConfigMutator: EmptyVMConfigMutator,
+		Cluster: ClusterAzureNetwork,
+		VHD:     config.VHDWindows2022Containerd,
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			nbc.ContainerService.Properties.LinuxProfile.SSH.PublicKeys = append(
 				nbc.ContainerService.Properties.LinuxProfile.SSH.PublicKeys,
@@ -117,7 +115,6 @@ var _ = Register(&Scenario{
 	Config: Config{
 		Cluster:                ClusterAzureNetwork,
 		VHD:                    config.VHDWindows2022ContainerdGen2,
-		VMConfigMutator:        EmptyVMConfigMutator,
 		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
@@ -184,9 +181,8 @@ var _ = Register(&Scenario{
 	Name:        "Windows2022Gen2_ContainerdCombinedPackage",
 	Description: "Tests that a combined containerd package other than the stock ones is installed as requested instead of the cached DALEC packages",
 	Config: Config{
-		Cluster:         ClusterAzureNetwork,
-		VHD:             config.VHDWindows2022ContainerdGen2,
-		VMConfigMutator: EmptyVMConfigMutator,
+		Cluster: ClusterAzureNetwork,
+		VHD:     config.VHDWindows2022ContainerdGen2,
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			nbc.ContainerService.Properties.OrchestratorProfile.KubernetesConfig.WindowsContainerdURL = combinedContainerdURL
 		},
@@ -205,9 +201,8 @@ var _ = Register(&Scenario{
 	Description: "Tests that the DALEC component packages sent by RP are installed, including one that isn't cached on the VHD",
 	SkipIf:      skipContainerdSelection,
 	Config: Config{
-		Cluster:         ClusterAzureNetwork,
-		VHD:             config.VHDWindows2022ContainerdGen2,
-		VMConfigMutator: EmptyVMConfigMutator,
+		Cluster: ClusterAzureNetwork,
+		VHD:     config.VHDWindows2022ContainerdGen2,
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			setWindowsContainerRuntimeComponentURLs(nbc, uncachedDalecContainerdURL)
 		},
@@ -231,9 +226,8 @@ var _ = Register(&Scenario{
 	Description: "Tests that a node falls back to the cached DALEC packages when a component package sent by RP doesn't exist",
 	SkipIf:      skipContainerdSelection,
 	Config: Config{
-		Cluster:         ClusterAzureNetwork,
-		VHD:             config.VHDWindows2022ContainerdGen2,
-		VMConfigMutator: EmptyVMConfigMutator,
+		Cluster: ClusterAzureNetwork,
+		VHD:     config.VHDWindows2022ContainerdGen2,
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			setWindowsContainerRuntimeComponentURLs(nbc, missingDalecContainerdURL)
 		},
@@ -255,8 +249,8 @@ var _ = Register(&Scenario{
 	Config: Config{
 		Cluster: ClusterAzureNetwork,
 		VHD:     config.VHDWindows2022ContainerdGen2,
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			vmss.Properties = addTrustedLaunchToVMSS(vmss.Properties)
+		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
+			addTrustedLaunchToVM(vm)
 		},
 		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
@@ -324,7 +318,6 @@ var _ = Register(&Scenario{
 	Config: Config{
 		Cluster:                ClusterAzureNetwork,
 		VHD:                    config.VHDWindows2025,
-		VMConfigMutator:        EmptyVMConfigMutator,
 		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
@@ -350,7 +343,6 @@ var _ = Register(&Scenario{
 	Config: Config{
 		Cluster:                ClusterAzureNetwork,
 		VHD:                    config.VHDWindows2025Gen2,
-		VMConfigMutator:        EmptyVMConfigMutator,
 		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
@@ -386,8 +378,8 @@ func init() {
 			Config: Config{
 				Cluster: ClusterAzureNetwork,
 				VHD:     tc.vhd,
-				VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-					vmss.Properties = addTrustedLaunchToVMSS(vmss.Properties)
+				VMConfigMutator: func(vm *armcompute.VirtualMachine) {
+					addTrustedLaunchToVM(vm)
 				},
 				BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 				Validator: func(ctx context.Context, s *Scenario) error {
@@ -415,7 +407,6 @@ var _ = Register(&Scenario{
 	Config: Config{
 		Cluster:               ClusterAzureNetwork,
 		VHD:                   config.VHDWindows2025Gen2,
-		VMConfigMutator:       EmptyVMConfigMutator,
 		WaitForSSHAfterReboot: 5 * time.Minute,
 		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
 			if configuration.AgentPoolProfile.AgentPoolWindowsProfile == nil {
@@ -445,7 +436,6 @@ var _ = Register(&Scenario{
 	Config: Config{
 		Cluster:               ClusterAzureNetwork,
 		VHD:                   config.VHDWindows2025Gen2,
-		VMConfigMutator:       EmptyVMConfigMutator,
 		WaitForSSHAfterReboot: 5 * time.Minute,
 		BootstrapConfigMutatorWithError: func(ctx context.Context, cluster *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
 			// The WcnAgent outbound NAT setting is written by the CSE package, so test the branch CSE
@@ -481,9 +471,8 @@ var _ = Register(&Scenario{
 		BootstrapTokenFallback: true,
 	},
 	Config: Config{
-		Cluster:         ClusterAzureNetwork,
-		VHD:             config.VHDWindows2022ContainerdGen2,
-		VMConfigMutator: EmptyVMConfigMutator,
+		Cluster: ClusterAzureNetwork,
+		VHD:     config.VHDWindows2022ContainerdGen2,
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			nbc.SecureTLSBootstrappingConfig = &datamodel.SecureTLSBootstrappingConfig{
 				Enabled:                true,
@@ -508,16 +497,13 @@ var _ = Register(&Scenario{
 
 var _ = Register(&Scenario{
 	Name:        "Windows2022_DisableKubeletServingCertificateRotationWithTags",
-	Description: "Windows Server 2022 with Containerd 2- hyperv gen 2 with kubelet serving certificate rotation disabled by VMSS tag",
+	Description: "Windows Server 2022 with Containerd 2- hyperv gen 2 with kubelet serving certificate rotation disabled by VM tag",
 	Config: Config{
 		Cluster:                ClusterAzureNetwork,
 		VHD:                    config.VHDWindows2022ContainerdGen2,
 		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			if vmss.Tags == nil {
-				vmss.Tags = map[string]*string{}
-			}
-			vmss.Tags["aks-disable-kubelet-serving-certificate-rotation"] = to.Ptr("true")
+		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
+			vm.Tags["aks-disable-kubelet-serving-certificate-rotation"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
@@ -537,16 +523,9 @@ var _ = Register(&Scenario{
 	Name:        "Windows2022_VHDCaching",
 	Description: "VHD caching preserves customer-updated Kubernetes, containerd and hcsshim binaries through NodePrep",
 	Config: Config{
-		Cluster:    ClusterAzureNetwork,
-		VHD:        config.VHDWindows2022Containerd, // gen1 is default for windows 2022
-		VHDCaching: true,
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			// If the VHD has incorrect settings (like network misconfiguration)
-			// deploying more than one VM may expose the issue.
-			// This check is not always reliable, since only one VM is created per test run in the current framework.
-			// Therefore, tests may incorrectly pass more often than they fail in these cases.
-			vmss.SKU.Capacity = to.Ptr[int64](2)
-		},
+		Cluster:                         ClusterAzureNetwork,
+		VHD:                             config.VHDWindows2022Containerd, // gen1 is default for windows 2022
+		VHDCaching:                      true,
 		BootstrapConfigMutatorWithError: windowsPISBootstrapConfigMutator(config.VHDWindows2022Containerd),
 		PISCustomizationScript:          customizeWindowsPISBinaries,
 		Validator: func(ctx context.Context, s *Scenario) error {
@@ -572,12 +551,9 @@ var _ = Register(&Scenario{
 	Name:        "Windows2025Gen2_VHDCaching",
 	Description: "Windows Server 2025 VHD caching preserves customer-updated Kubernetes, containerd and hcsshim binaries through NodePrep",
 	Config: Config{
-		Cluster:    ClusterAzureNetwork,
-		VHD:        config.VHDWindows2025Gen2,
-		VHDCaching: true,
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			vmss.SKU.Capacity = to.Ptr[int64](2)
-		},
+		Cluster:                         ClusterAzureNetwork,
+		VHD:                             config.VHDWindows2025Gen2,
+		VHDCaching:                      true,
 		BootstrapConfigMutatorWithError: windowsPISBootstrapConfigMutator(config.VHDWindows2025Gen2),
 		PISCustomizationScript:          customizeWindowsPISBinaries,
 		Validator: func(ctx context.Context, s *Scenario) error {
@@ -616,9 +592,6 @@ func newWindows2022_VHDCaching_LegacyTLSBootstrapScenario() *Scenario {
 			Cluster:    ClusterAzureNetwork,
 			VHD:        config.VHDWindows2022Containerd,
 			VHDCaching: true,
-			VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-				vmss.SKU.Capacity = to.Ptr[int64](2)
-			},
 			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 				if nbc.SecureTLSBootstrappingConfig == nil {
 					nbc.SecureTLSBootstrappingConfig = &datamodel.SecureTLSBootstrappingConfig{}
@@ -639,9 +612,8 @@ var _ = Register(&Scenario{
 	Name:        "Windows2022Gen2_k8s_133",
 	Description: "Windows Server 2022 with Containerd 2 and the restart plugin disabled - hyperv gen 2",
 	Config: Config{
-		Cluster:         ClusterAzureNetwork,
-		VHD:             config.VHDWindows2022ContainerdGen2,
-		VMConfigMutator: EmptyVMConfigMutator,
+		Cluster: ClusterAzureNetwork,
+		VHD:     config.VHDWindows2022ContainerdGen2,
 		BootstrapConfigMutator: func(_ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) {
 			// 2025 supported in 1.32+ .
 			configuration.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion = "1.33.1"
@@ -671,7 +643,6 @@ var _ = Register(&Scenario{
 	Config: Config{
 		Cluster:                ClusterAzureNetwork,
 		VHD:                    config.VHDWindows2022Containerd,
-		VMConfigMutator:        EmptyVMConfigMutator,
 		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
@@ -700,7 +671,6 @@ var _ = Register(&Scenario{
 	Config: Config{
 		Cluster:                ClusterAzureNetwork,
 		VHD:                    config.VHDWindows2025Gen2,
-		VMConfigMutator:        EmptyVMConfigMutator,
 		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
@@ -781,9 +751,8 @@ var _ = Register(&Scenario{
 		NonAnonymousACR: false,
 	},
 	Config: Config{
-		Cluster:         ClusterAzureBootstrapProfileCache,
-		VHD:             config.VHDWindows2025Gen2,
-		VMConfigMutator: EmptyVMConfigMutator,
+		Cluster: ClusterAzureBootstrapProfileCache,
+		VHD:     config.VHDWindows2025Gen2,
 		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
 			nbc.ContainerService.Properties.SecurityProfile = &datamodel.SecurityProfile{
 				PrivateEgress: &datamodel.PrivateEgress{
@@ -824,9 +793,8 @@ func newWindowsCredentialProviderScenario(name string, vhd *config.Image, minor 
 			return skipWindowsCredentialProvider(vhd)
 		},
 		Config: Config{
-			Cluster:         ClusterAzureNetwork,
-			VHD:             vhd,
-			VMConfigMutator: EmptyVMConfigMutator,
+			Cluster: ClusterAzureNetwork,
+			VHD:     vhd,
 			BootstrapConfigMutatorWithError: func(ctx context.Context, cluster *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
 				return windowsCredentialProviderMutator(ctx, cluster, nbc, minor)
 			},

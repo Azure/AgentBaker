@@ -2,6 +2,7 @@ package scenario
 
 const (
 	buildIDTagKey    = "buildID"
+	keepVMTagKey     = "KEEP_VM"
 	defaultNamespace = "default"
 )
 
@@ -27,7 +28,7 @@ const (
 )
 
 // cseExtensionName is the name given to the CustomScript (CSE) extension when it is attached to
-// the test VMSS (see createVMSSModel). It is used to locate the CSE status in a VM instance view
+// the test VM (see cseExtension). It is used to locate the CSE status in a VM instance view
 // deterministically, so exit-code classification stays correct even as scenarios attach other
 // extensions.
 const cseExtensionName = "vmssCSE"
