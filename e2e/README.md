@@ -307,7 +307,7 @@ ESRP-signed prod build staged in the `aclstaging` gallery's
 `acl-3.0-candidate-amd64` and `acl-3.0-candidate-arm64` definitions before ACL
 publishes it. Candidates have no pinned versions, so set the version overrides;
 an ACL build job fails without one. The release pipeline's two CVM builds follow
-`acg` and `aclstaging` runs too, and keep the ACG pin for `acldevel` runs. ACL
+`acg` and `aclstaging` runs too, and use ACG defaults for `acldevel` runs. ACL
 candidate jobs do not publish: the pipelines set `GENERATE_PUBLISHING_INFO`
 to `False`, and the release pipeline leaves out the COSI jobs, which upload to PMC.
 Disable non-ACL jobs for candidate-only runs; OSGuard otherwise retains its
