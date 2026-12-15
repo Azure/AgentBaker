@@ -2,6 +2,7 @@ package scenario
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -47,7 +48,8 @@ const (
 // LPS only serves the ANC hotfix map where the aks-rp
 // aks-node-controller-hotfixes toggle matches, and that toggle is scoped to deploy-env
 // staging plus a single subscription that is not the AgentBaker E2E subscription, so
-// check-hotfix here would always receive an empty config and write no pointer.
+// check-hotfix here receives no hotfix, or fails open without a cold-start pointer
+// if LPS is unavailable. Neither outcome writes a pointer.
 //
 // Seeding the pointer afterward keeps downloads deterministic. Verification of LPS-served
 // pointers remains in the aks-rp e2ev3 scenario AKSNodeControllerCheckHotfix.
@@ -98,7 +100,7 @@ func newANCHotfixFlowScenario(name, description string, vhd *config.Image) *Scen
 					// Match the check-hotfix LPS dial record by its attributes, not its message:
 					// localdns fetch-config logs the same "LPS gRPC dial" message for another component.
 					ValidateFileHasContent(ctx, s, ancLogPath, `"alpn":"aks-live-patching","component":"aksNodeController"`),
-					ValidateFileHasContent(ctx, s, ancLogPath, `"outcome":"noHotfixAvailable"`),
+					validateANCHotfixFlowCheck(ctx, s),
 					ValidateFileExcludesContent(ctx, s, ancLogPath, "check-hotfix panicked"),
 					ValidateFileHasContent(ctx, s, ancHotfixPointerPath, fmt.Sprintf(`"%s":"%s"`, hotfixBaseVersion(ancHotfixFlowBaseVersion), ancHotfixFlowTargetVersion)),
 					ValidateFileHasContent(ctx, s, ancLauncherOutput, "Found ANC hotfix config"),
@@ -128,6 +130,44 @@ func newANCHotfixFlowScenario(name, description string, vhd *config.Image) *Scen
 			},
 		},
 	}
+}
+
+func validateANCHotfixFlowCheck(ctx context.Context, s *Scenario) error {
+	content, err := getFileContent(ctx, s, ancLogPath)
+	if err != nil {
+		return err
+	}
+	return validateANCHotfixFlowCheckLog(content)
+}
+
+func validateANCHotfixFlowCheckLog(content string) error {
+	completed := false
+	for line := range strings.SplitSeq(content, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var record struct {
+			Message string `json:"msg"`
+			Outcome string `json:"outcome"`
+		}
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			return fmt.Errorf("decode ANC hotfix flow log: %w", err)
+		}
+		if !strings.HasPrefix(record.Message, "check-hotfix completed") {
+			continue
+		}
+		// This fixture tests the seeded download flow, not LPS availability.
+		switch record.Outcome {
+		case "noHotfixAvailable", "noColdStartPointer":
+			completed = true
+		default:
+			return fmt.Errorf("unexpected ANC check-hotfix result: %s", line)
+		}
+	}
+	if !completed {
+		return fmt.Errorf("ANC hotfix flow log has no completed check-hotfix result")
+	}
+	return nil
 }
 
 // ancLauncherCompletionTimeout bounds the wait for the launcher to finish. The run includes a

@@ -10,6 +10,36 @@ import (
 	"testing"
 )
 
+func TestValidateANCHotfixFlowCheckLog(t *testing.T) {
+	tests := []struct {
+		name    string
+		log     string
+		wantErr bool
+	}{
+		{name: "no hotfix available", log: `{"msg":"check-hotfix completed","outcome":"noHotfixAvailable"}`},
+		{name: "LPS timeout fails open", log: `{"msg":"LPS gRPC dial","component":"aksNodeController"}
+{"msg":"check-hotfix completed (fail-open)","outcome":"noColdStartPointer","reason":"LPS fetch failed and no cold-start pointer present: DeadlineExceeded"}
+{"msg":"downloaded ANC hotfix through authenticated repository fast path"}`},
+		{name: "failed check", log: `{"msg":"check-hotfix completed with error (fail-open)","outcome":"failed"}`, wantErr: true},
+		{name: "unexpected pointer", log: `{"msg":"check-hotfix completed","outcome":"LPSRead"}`, wantErr: true},
+		{name: "missing outcome", log: `{"msg":"check-hotfix completed"}`, wantErr: true},
+		{name: "incomplete check", log: `{"msg":"aks-node-controller check-hotfix started"}`, wantErr: true},
+		{name: "unrelated outcome", log: `{"msg":"another component","outcome":"noColdStartPointer"}`, wantErr: true},
+		{name: "empty log", wantErr: true},
+		{name: "malformed log", log: `{`, wantErr: true},
+		{name: "failure after benign result", log: `{"msg":"check-hotfix completed","outcome":"noHotfixAvailable"}
+{"msg":"check-hotfix completed with error (fail-open)","outcome":"failed"}`, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateANCHotfixFlowCheckLog(tt.log)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("validateANCHotfixFlowCheckLog() = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestCustomDataWithANCHotfixFlowFixture(t *testing.T) {
 	// Mirror the real custom data layout. Baker expands its own file writes at the boothook
 	// template's %s before #hotfix-marker, then concatenates serviceStartTemplate. On
