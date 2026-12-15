@@ -80,6 +80,20 @@ EOF
     The output should include "Using pre-CPS ACL image settings derived from $ACL_PACKER_TEMPLATE"
   End
 
+  validate_cvm_creation_tags() {
+    ./vhdbuilder/packer/build-acl-cvm.sh &&
+      jq -e '.builders[0].azure_tags.ExcludeMdeAutoProvisioning == "true"' \
+        "$CAPTURED_TEMPLATE" >/dev/null
+  }
+
+  It 'passes the MDE auto-provisioning exclusion to Packer in the derived builder VM creation tags'
+    ACL_PACKER_TEMPLATE=vhdbuilder/packer/vhd-image-builder-acl.json
+    export ACL_PACKER_TEMPLATE
+    When call validate_cvm_creation_tags
+    The status should be success
+    The output should include "Using pre-CPS ACL image settings derived from $ACL_PACKER_TEMPLATE"
+  End
+
   It 'keeps the production Packer destination generalized and uses generalized ACL CVM deployment flags'
     # These assertions intentionally match literal Packer and shell expressions.
     # shellcheck disable=SC2016
