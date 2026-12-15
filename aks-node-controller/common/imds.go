@@ -13,19 +13,14 @@ const (
 	// IMDSInstanceComputeURL returns the IMDS compute metadata document.
 	IMDSInstanceComputeURL = "http://169.254.169.254/metadata/instance/compute?api-version=2025-04-07&format=json"
 
-	// IMDS timeouts. IMDS is a link-local endpoint (169.254.169.254) that is normally
-	// near-instant, so these are tight fail-fast budgets. imdsFetchTimeout bounds a single
-	// attempt.
-	imdsDialTimeout = 1 * time.Second
-	// imdsTLSHandshakeTimeout is inert for plain-HTTP IMDS requests and remains nonzero only
-	// so the shared transport builder stays uniform and defensive for HTTPS test endpoints.
+	imdsDialTimeout           = 1 * time.Second
 	imdsTLSHandshakeTimeout   = 1 * time.Second
 	imdsResponseHeaderTimeout = 1 * time.Second
 	imdsFetchTimeout          = 2 * time.Second
 )
 
 // GetIMDSJSON performs a single unproxied IMDS GET bounded by imdsFetchTimeout, reads up to
-// maxBodyBytes from the response body, and decodes the JSON response into out.
+// maxBodyBytes, and decodes the JSON response into out.
 func GetIMDSJSON(ctx context.Context, url string, maxBodyBytes int64, out any) error {
 	reqCtx, cancel := context.WithTimeout(ctx, imdsFetchTimeout)
 	defer cancel()

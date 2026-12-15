@@ -12,14 +12,13 @@ import (
 )
 
 func TestGetIMDSJSON(t *testing.T) {
-	t.Run("sends Metadata header and decodes 200 JSON", func(t *testing.T) {
+	t.Run("200 JSON with Metadata header", func(t *testing.T) {
 		var gotHeader string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			gotHeader = r.Header.Get("Metadata")
 			_, _ = w.Write([]byte(`{"azEnvironment":"AzurePublicCloud","resourceId":"/subscriptions/sub/vm"}`))
 		}))
 		defer srv.Close()
-
 		var doc struct {
 			AzEnvironment string `json:"azEnvironment"`
 			ResourceID    string `json:"resourceId"`
@@ -30,49 +29,32 @@ func TestGetIMDSJSON(t *testing.T) {
 		assert.Equal(t, "/subscriptions/sub/vm", doc.ResourceID)
 	})
 
-	t.Run("ignores HTTP_PROXY for proxy-eligible non-loopback hosts", func(t *testing.T) {
-		var proxyHits atomic.Int32
-		proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			proxyHits.Add(1)
-			w.WriteHeader(http.StatusOK)
+	t.Run("bypasses HTTP_PROXY for non-loopback host", func(t *testing.T) {
+		var hits atomic.Int32
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
 			_, _ = w.Write([]byte(`{"azEnvironment":"ProxyCloud"}`))
 		}))
-		defer proxySrv.Close()
-
-		t.Setenv("HTTP_PROXY", proxySrv.URL)
-		t.Setenv("http_proxy", proxySrv.URL)
+		defer proxy.Close()
+		t.Setenv("HTTP_PROXY", proxy.URL)
+		t.Setenv("http_proxy", proxy.URL)
 		t.Setenv("NO_PROXY", "")
 		t.Setenv("no_proxy", "")
-
 		var doc map[string]any
-		err := GetIMDSJSON(t.Context(), "http://imds.invalid/metadata/instance/compute", 64*1024, &doc)
-		require.Error(t, err)
-		assert.Equal(t, int32(0), proxyHits.Load(), "IMDS requests must never use HTTP_PROXY")
+		require.Error(t, GetIMDSJSON(t.Context(), "http://imds.invalid/metadata/instance/compute", 64*1024, &doc))
+		assert.Zero(t, hits.Load())
 	})
 
-	t.Run("returns error on non-200 HTTP status", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}))
-		defer srv.Close()
-
+	t.Run("non-200 status and maxBodyBytes truncation", func(t *testing.T) {
+		srv503 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }))
+		defer srv503.Close()
 		var out map[string]any
-		err := GetIMDSJSON(t.Context(), srv.URL, 64*1024, &out)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "503")
-	})
+		require.ErrorContains(t, GetIMDSJSON(t.Context(), srv503.URL, 64*1024, &out), "503")
 
-	t.Run("respects maxBodyBytes cap and fails JSON decode on truncated body", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		srvBig := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"payload":"` + strings.Repeat("x", 128) + `"}`))
 		}))
-		defer srv.Close()
-
-		var out struct {
-			Payload string `json:"payload"`
-		}
-		err := GetIMDSJSON(t.Context(), srv.URL, 32, &out)
-		require.Error(t, err)
-		assert.Empty(t, out.Payload)
+		defer srvBig.Close()
+		require.Error(t, GetIMDSJSON(t.Context(), srvBig.URL, 32, &out))
 	})
 }

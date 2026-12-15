@@ -972,15 +972,13 @@ func (a *App) runProvision(ctx context.Context, flags ProvisionFlags, dryRun boo
 	alreadyComplete := statErr == nil
 	var egressCfg *egresscheck.Config
 	provisionResult, egressCfg, provisionErr = a.provision(ctx, flags)
+	failed := provisionErr != nil || provisionResult.ExitCode != "0"
 	if !dryRun && provisionResult.ExitCode != "240" {
-		// Launch egress-check on both success and non-zero CSE exits (such as
-		// ERR_OUTBOUND_CONN_FAIL=50), skipping pre-CSE validation failures (exit 240).
-		// On non-zero CSE exits, run inline before returning so the VM cannot be deleted
-		// after failure reporting before detached probes finish emitting telemetry.
-		inline := provisionErr != nil || provisionResult.ExitCode != "0"
-		a.triggerEgressCheckFailOpen(ctx, egressCfg, alreadyComplete, inline)
+		// Run egress-check detached on success, or inline (15s cap) on CSE failures
+		// so telemetry is emitted before failure reporting allows VM teardown.
+		a.triggerEgressCheckFailOpen(ctx, egressCfg, alreadyComplete, failed)
 	}
-	if dryRun || provisionErr != nil || provisionResult.ExitCode != "0" {
+	if dryRun || failed {
 		return provisionResult, provisionErr
 	}
 	// Environment comparison is the last consumer of provisioning inputs.

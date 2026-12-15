@@ -18,15 +18,10 @@ func (a *App) egressCheckCommand() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "config-file", Usage: "path to JSON egress-check config handoff file"},
 			&cli.BoolFlag{Name: "delete-config", Usage: "unlink --config-file immediately after reading"},
-			&cli.StringFlag{
-				Name:  "events-dir",
-				Value: osCfg.EventsDirPath,
-				Usage: "override WALinuxAgent events output directory",
-			},
+			&cli.StringFlag{Name: "events-dir", Value: osCfg.EventsDirPath, Usage: "override WALinuxAgent events output directory"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if extra := cmd.Args().Slice(); len(extra) > 0 {
-				// Fail-open: egress-check always exits 0, matching check-hotfix.
 				slog.Warn("ignoring unexpected egress-check arguments", "args", strings.Join(extra, " "))
 			}
 			if osCfg.EgressCheckConfigDir == "" {
@@ -58,11 +53,8 @@ func (a *App) triggerEgressCheckFailOpen(ctx context.Context, egressCfg *egressc
 	if launch == nil {
 		launch = egresscheck.LaunchDetached
 	}
-	if err := launch(ctx, cfg, egresscheck.LaunchOptions{
-		ConfigDir: osCfg.EgressCheckConfigDir,
-		EventsDir: osCfg.EventsDirPath,
-		Inline:    inline,
-	}); err != nil {
+	opts := egresscheck.LaunchOptions{ConfigDir: osCfg.EgressCheckConfigDir, EventsDir: osCfg.EventsDirPath, Inline: inline}
+	if err := launch(ctx, cfg, opts); err != nil {
 		slog.Warn("failed to launch egress-check (fail-open)", "inline", inline, "error", err)
 	}
 }

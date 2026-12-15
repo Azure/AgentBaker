@@ -17,9 +17,7 @@ const (
 	eventSchemaVersion   = 1
 )
 
-// guestAgentEvent matches the exact WALinuxAgent JSON contract emitted by cse_helpers.sh.
-// EventPid and EventTid are JSON integers (0), not strings, and Message is compact JSON
-// with no "| startTime=..." suffix.
+// guestAgentEvent matches the WALinuxAgent JSON contract (integer EventPid/EventTid, compact JSON Message).
 type guestAgentEvent struct {
 	Timestamp   string `json:"Timestamp"`
 	OperationId string `json:"OperationId"`
@@ -31,7 +29,6 @@ type guestAgentEvent struct {
 	Message     string `json:"Message"`
 }
 
-// eventMessage is the compact JSON payload encoded inside guestAgentEvent.Message.
 type eventMessage struct {
 	AzEnvironment string   `json:"AzEnvironment"`
 	Checked       []string `json:"Checked"`
@@ -41,53 +38,32 @@ type eventMessage struct {
 	SchemaVersion int      `json:"SchemaVersion"`
 }
 
-// buildEvent constructs the exact WALinuxAgent event for a probe run.
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
 func buildEvent(azEnvironment string, result probeResult, startTime, endTime time.Time) guestAgentEvent {
-	checked := result.checked
-	if checked == nil {
-		checked = []string{}
-	}
-	blocked := result.blocked
-	if blocked == nil {
-		blocked = []string{}
-	}
-	incomplete := result.incomplete
-	if incomplete == nil {
-		incomplete = []string{}
-	}
-
-	msgPayload := eventMessage{
-		AzEnvironment: azEnvironment,
-		Checked:       checked,
-		Blocked:       blocked,
-		Skipped:       len(checked) == 0,
-		Incomplete:    incomplete,
-		SchemaVersion: eventSchemaVersion,
-	}
-	//nolint:errchkjson // eventMessage holds only string, []string, bool, and int fields, so json.Marshal cannot fail.
-	msgBytes, _ := json.Marshal(msgPayload)
-
+	checked, blocked := nonNil(result.checked), nonNil(result.blocked)
+	//nolint:errchkjson // eventMessage holds only string, []string, bool, and int fields.
+	msgBytes, _ := json.Marshal(eventMessage{
+		AzEnvironment: azEnvironment, Checked: checked, Blocked: blocked,
+		Skipped: len(checked) == 0, Incomplete: nonNil(result.incomplete), SchemaVersion: eventSchemaVersion,
+	})
 	level := helpers.EventLevelInformational
 	if len(blocked) > 0 {
 		level = helpers.EventLevelError
 	}
-
 	return guestAgentEvent{
-		Timestamp:   startTime.Format(eventTimestampFormat),
-		OperationId: endTime.Format(eventTimestampFormat),
-		TaskName:    defaultTaskName,
-		Version:     eventVersion,
-		EventPid:    0,
-		EventTid:    0,
-		EventLevel:  string(level),
-		Message:     string(msgBytes),
+		Timestamp: startTime.Format(eventTimestampFormat), OperationId: endTime.Format(eventTimestampFormat),
+		TaskName: defaultTaskName, Version: eventVersion, EventLevel: string(level), Message: string(msgBytes),
 	}
 }
 
-// writeEvent atomically writes event to <eventsDir>/<unixNano><pid>.json (mode 0644).
-// The temp file is staged only in filepath.Dir(absEventsDir) — outside
-// eventsDir itself, matching cse_helpers.sh — so WALinuxAgent never observes a partial
-// or non-digit file inside eventsDir.
+// writeEvent atomically writes event to <eventsDir>/<unixNano><pid>.json (mode 0644),
+// staging strictly in filepath.Dir(absDir) so WALinuxAgent never scans a temp file.
 func writeEvent(eventsDir string, event guestAgentEvent) (string, error) {
 	absDir, err := filepath.Abs(eventsDir)
 	if err != nil {
@@ -100,43 +76,37 @@ func writeEvent(eventsDir string, event guestAgentEvent) (string, error) {
 	if err = os.MkdirAll(absDir, 0o755); err != nil {
 		return "", fmt.Errorf("create events directory %s: %w", absDir, err)
 	}
-
 	data, err := json.Marshal(event)
 	if err != nil {
 		return "", fmt.Errorf("marshal guest agent event: %w", err)
 	}
-
-	// Stage strictly in parent directory so WALinuxAgent's scanner never sees the temp file.
-	tmp, err := os.CreateTemp(stageDir, ".egress-check-*")
+	tmpPath, err := writeTempFile(stageDir, ".egress-check-*", data, 0o644)
 	if err != nil {
-		return "", fmt.Errorf("create temp event file in %s: %w", stageDir, err)
+		return "", err
 	}
-	tmpPath := tmp.Name()
-	cleanupTmp := true
-	defer func() {
-		if cleanupTmp {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err = tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return "", fmt.Errorf("write temp event file: %w", err)
-	}
-	if err = tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close()
-		return "", fmt.Errorf("chmod temp event file: %w", err)
-	}
-	if err = tmp.Close(); err != nil {
-		return "", fmt.Errorf("close temp event file: %w", err)
-	}
-
-	// Filename basename must stay digits-only for WALinuxAgent to collect it.
-	filename := fmt.Sprintf("%d%d.json", time.Now().UnixNano(), os.Getpid())
-	finalPath := filepath.Join(absDir, filename)
+	finalPath := filepath.Join(absDir, fmt.Sprintf("%d%d.json", time.Now().UnixNano(), os.Getpid()))
 	if err = os.Rename(tmpPath, finalPath); err != nil {
+		_ = os.Remove(tmpPath)
 		return "", fmt.Errorf("rename event file into place: %w", err)
 	}
-	cleanupTmp = false
 	return finalPath, nil
+}
+
+func writeTempFile(dir, pattern string, data []byte, perm os.FileMode) (string, error) {
+	tmp, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return "", fmt.Errorf("create temp file in %s: %w", dir, err)
+	}
+	tmpPath := tmp.Name()
+	if _, err = tmp.Write(data); err == nil {
+		err = tmp.Chmod(perm)
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("write temp file %s: %w", tmpPath, err)
+	}
+	return tmpPath, nil
 }
