@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/Azure/agentbaker/aks-node-controller/internal/egresscheck"
-	"github.com/Azure/agentbaker/aks-node-controller/parser"
-	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
 	"github.com/urfave/cli/v3"
 )
 
@@ -56,22 +54,6 @@ func (a *App) triggerEgressCheckFailOpen(ctx context.Context, egressCfg *egressc
 	opts := egresscheck.LaunchOptions{ConfigDir: osCfg.EgressCheckConfigDir, EventsDir: osCfg.EventsDirPath, Inline: inline}
 	if err := launch(ctx, cfg, opts); err != nil {
 		slog.Warn("failed to launch egress-check (fail-open)", "inline", inline, "error", err)
-	}
-}
-
-func configFromProvisionConfig(cfg *aksnodeconfigv1.Configuration) egresscheck.Config {
-	s := parser.ExtractEgressCheckSettings(cfg)
-	return egresscheck.Config{
-		MCRRepositoryBase:                       s.MCRRepositoryBase,
-		OutboundCommand:                         s.OutboundCommand,
-		BootstrapProfileContainerRegistryServer: s.BootstrapProfileContainerRegistryServer,
-		PreProvisionOnly:                        s.PreProvisionOnly,
-		TargetEnvironment:                       s.TargetEnvironment,
-		IsCustomCloud:                           s.IsCustomCloud,
-		Location:                                s.Location,
-		HTTPProxy:                               s.HTTPProxy,
-		HTTPSProxy:                              s.HTTPSProxy,
-		NoProxy:                                 s.NoProxy,
 	}
 }
 

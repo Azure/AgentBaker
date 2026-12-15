@@ -459,7 +459,7 @@ func buildCmdAndEgressConfigFromProvisionConfig(ctx context.Context, path string
 	if err != nil {
 		return nil, nil, err
 	}
-	egressCfg := configFromProvisionConfig(config)
+	egressCfg := parser.ExtractEgressCheckSettings(config)
 	return cmd, &egressCfg, nil
 }
 
