@@ -65,5 +65,17 @@ parameters:
 extends:
   template: ./templates/.windows-vhd-build-entrypoint-template.yaml
   parameters:
-    buildParameters: ${{ parameters }}
+    build2022containerd: ${{ parameters.build2022containerd }}
+    build2022containerdgen2: ${{ parameters.build2022containerdgen2 }}
+    build2025: ${{ parameters.build2025 }}
+    build2025gen2: ${{ parameters.build2025gen2 }}
+    build2025gen2tl: ${{ parameters.build2025gen2tl }}
+    useContainerUrlsFromJson: ${{ parameters.useContainerUrlsFromJson }}
+    windowsContainerImageJsonUrl: ${{ parameters.windowsContainerImageJsonUrl }}
+    dryrun: ${{ parameters.dryrun }}
+    vhddebug: ${{ parameters.vhddebug }}
+    installOpenSshServer: ${{ parameters.installOpenSshServer }}
+    buildVmSize: ${{ parameters.buildVmSize }}
+    useOverrides: ${{ parameters.useOverrides }}
+    overrideBranch: ${{ parameters.overrideBranch }}
     allowProductionSigning: true
