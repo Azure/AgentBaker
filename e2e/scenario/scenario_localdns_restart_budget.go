@@ -64,7 +64,7 @@ func validateLocalDNSRestartBudgetDirectives(ctx context.Context, s *Scenario) e
 // fault twice on the same node. The deferred restore in validateLocalDNSFailureAndFallback
 // is the other half, and it MUST run on every path including failures -- callers own that.
 func driveLocalDNSToTerminalFailed(ctx context.Context, s *Scenario) error {
-	_, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, localdnsTerminalFailedScript, 0,
+	_, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, localdnsTerminalFailedScript(), 0,
 		"LocalDNS did not reach terminal 'failed' after exhausting its restart budget")
 	return err
 }
@@ -108,7 +108,7 @@ check Restart                "on-failure"
 echo "OK: restart budget ships in localdns.service and resolves as expected"
 `
 
-// localdnsTerminalFailedScript spends the burst against a start that always fails and
+// localdnsTerminalFailedScript returns the script that spends the burst against a start that always fails and
 // asserts the unit lands in terminal 'failed' because the limiter refused a further start.
 //
 // Measured, and it shapes the assertion: systemd does NOT report Result=start-limit-hit
@@ -125,13 +125,14 @@ echo "OK: restart budget ships in localdns.service and resolves as expected"
 // precondition the fallback assertions run against; tearing down here would mean inducing
 // the same fault a second time on the same node. The Go caller owns the restore, and
 // must run it on every path.
-const localdnsTerminalFailedScript = `
+func localdnsTerminalFailedScript() string {
+	return `
 set -uo pipefail
 
 DROPIN="` + localdnsFaultDropIn + `"
 
 fail() { echo "FAIL: $*"; exit 1; }
-` + localdnsRestartCounterHelpers + `
+` + localdnsRestartCounterHelpers() + `
 sudo mkdir -p "$(dirname "$DROPIN")"
 printf '[Service]\nExecStart=\nExecStart=/bin/false\n' | sudo tee "$DROPIN" >/dev/null
 sudo systemctl daemon-reload
@@ -140,14 +141,14 @@ sudo systemctl reset-failed localdns.service 2>/dev/null || true
 # Restart counter: every failed run of the crash loop must count as reason="exit-code".
 # Read after reset-failed, which does not change it, and before the first faulted start.
 counter_checked=false
-if restart_counter_supported; then
+if [ "$SKIP_RESTART_COUNTER" = true ]; then
+    echo "WARNING: this lane selected a default-branch image, which may predate the restart counter; skipping restart counter checks"
+else
     exit_code_before=$(restart_counter exit-code) || {
         restart_counter_diagnostics
         fail "could not read localdns_service_restarts_total{reason=\"exit-code\"} before the crash loop"
     }
     counter_checked=true
-else
-    echo "WARNING: this VHD's localdns.sh has no restart counter; skipping restart counter checks"
 fi
 
 fault_start=$(date +%s)
@@ -220,3 +221,4 @@ fi
 
 echo "OK: localdns reached terminal 'failed' via the start limiter"
 `
+}

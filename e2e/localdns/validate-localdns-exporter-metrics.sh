@@ -434,9 +434,11 @@ echo ""
 # The startup race is fixed by https://github.com/Azure/AgentBaker/pull/10301 (startup waits
 # for a default route and upstream DNS). Once it merges, make this check strict again.
 #
-# Gate: PR e2e can run on VHDs built before this metric existed. Those nodes have no
-# export_restart_metrics in localdns.sh, so skip with a WARNING there. This is the one
-# exception to the hard-fail rule above.
+# Gate: PR e2e can run on a default-branch VHD built before this metric existed. The Go
+# caller decides from the lane's image selection and sets SKIP_RESTART_COUNTER=true there
+# (see restartCounterSkipVar in e2e/scenario). Do not probe the node for the counter here:
+# a renamed or dropped counter would then skip the check instead of failing it. This is the
+# one exception to the hard-fail rule above.
 # TODO: remove the gate once every supported VHD ships the restart counter.
 # ---------------------------------------------------------------------------
 print_restart_diagnostics() {
@@ -448,8 +450,8 @@ print_restart_diagnostics() {
 }
 
 echo "13. Validating localdns_service_restarts_total..."
-if ! grep -q 'export_restart_metrics' /opt/azure/containers/localdns/localdns.sh 2>/dev/null; then
-    echo "   ⚠️  WARNING: this VHD's localdns.sh has no export_restart_metrics — skipping restart counter checks"
+if [ "${SKIP_RESTART_COUNTER:-false}" = true ]; then
+    echo "   ⚠️  WARNING: this lane selected a default-branch image, which may predate the restart counter — skipping restart counter checks"
 else
     if ! grep -qx '# TYPE localdns_service_restarts_total counter' <<< "$METRICS"; then
         echo "   ❌ ERROR: Missing '# TYPE localdns_service_restarts_total counter'"

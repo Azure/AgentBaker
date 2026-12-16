@@ -133,7 +133,7 @@ func init() {
 // Last, the CoreDNS child (not localdns.sh) is killed once. localdns.sh never restarts
 // CoreDNS itself: the health checks fail, the WATCHDOG=1 pings stop, and systemd kills the
 // unit at WatchdogSec=60. So recovery takes up to about 100s, and the stop must count as
-// reason="watchdog", not "signal". Only runs where the counter exists (same gate).
+// reason="watchdog", not "signal". Skipped by the same gate as the other counter checks.
 //
 // The StartLimit journal check is scoped with --since to these cycles: deliberately
 // exhausting the budget is the expected outcome of driveLocalDNSToTerminalFailed, which
@@ -192,7 +192,7 @@ func validateLocalDNSLifecycle(ctx context.Context, s *Scenario) (err error) {
 // Split out from the caller so the assembled result can be measured by a size guard -- see
 // this file's doc comment for why the size matters.
 func localdnsLifecycleScript() string {
-	return localdnsRestartCounterHelpers + `
+	return localdnsRestartCounterHelpers() + `
 set -eu
 
 
@@ -238,15 +238,15 @@ test "$control_group" = "/localdns.slice/localdns.service" || {
 
 # Restart counter: planned restarts must not count, each kill -9 must count once.
 counter_checked=false
-if restart_counter_supported; then
+if [ "$SKIP_RESTART_COUNTER" = true ]; then
+    echo "WARNING: this lane selected a default-branch image, which may predate the restart counter; skipping restart counter checks"
+else
     signal_before=$(restart_counter signal) || {
         echo "FAIL: could not read localdns_service_restarts_total{reason=\"signal\"} before the restarts"
         restart_counter_diagnostics
         exit 1
     }
     counter_checked=true
-else
-    echo "WARNING: this VHD's localdns.sh has no restart counter; skipping restart counter checks"
 fi
 
 # A normal stop must complete cleanup and return success.

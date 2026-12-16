@@ -1,5 +1,7 @@
 package scenario
 
+import "fmt"
+
 // LocalDNS restart counter helpers, shared by the lifecycle and restart-budget scripts.
 //
 // localdns.sh counts unexpected unit stops in ExecStopPost (SERVICE_RESULT != success) and
@@ -7,19 +9,30 @@ package scenario
 // localdns_service_restarts_total{reason="..."}. The checks scrape the exporter rather than
 // read the state files, so they cover the whole path a real scraper sees.
 //
-// Gate: PR e2e can run on VHDs built before the counter existed. restart_counter_supported
-// keys on the node's own localdns.sh, the same file that would produce the metric, and the
-// callers skip their counter checks with a WARNING when it returns false.
-// TODO: remove the gate once every supported VHD ships the restart counter.
-//
 // Timing: systemd finishes ExecStopPost before it schedules the automatic restart, and
 // before it marks the unit 'failed'. So once a caller has seen a new MainPID, or the
 // terminal 'failed' state, the stop it caused has already been counted.
-const localdnsRestartCounterHelpers = `
-restart_counter_supported() {
-    sudo grep -q 'export_restart_metrics' /opt/azure/containers/localdns/localdns.sh 2>/dev/null
+
+// restartCounterSkipVar renders SKIP_RESTART_COUNTER for the node scripts. The callers skip
+// their counter checks with a WARNING when it is true.
+//
+// Gate: the counter ships in the VHD's localdns.sh, and PR e2e runs on the latest
+// default-branch VHD, which can predate it. The gate reads the lane's image selection
+// (laneResolvedDefaultBranchImage), not the node. Probing the node's localdns.sh would key
+// the skip on the code under test: if the counter were renamed or dropped, every check
+// would skip and e2e would stay green, even on the VHD-build lane that tests this PR's
+// own VHDs. That lane always asserts.
+// TODO: remove the gate once every supported VHD ships the restart counter.
+func restartCounterSkipVar() string {
+	return fmt.Sprintf("SKIP_RESTART_COUNTER=%t\n", laneResolvedDefaultBranchImage())
 }
 
+// localdnsRestartCounterHelpers returns the shell helpers, including SKIP_RESTART_COUNTER.
+func localdnsRestartCounterHelpers() string {
+	return restartCounterSkipVar() + localdnsRestartCounterFunctions
+}
+
+const localdnsRestartCounterFunctions = `
 # Prints localdns_service_restarts_total{reason="$1"} as served by the exporter.
 # Only exit-code, watchdog and timeout start at 0; the other reasons appear on their
 # first stop, so a missing series reads as 0. Fails when the scrape fails or the metric is absent.
