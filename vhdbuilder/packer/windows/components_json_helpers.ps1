@@ -395,7 +395,7 @@ function GetDefaultContainerDFromComponentsJson {
     )
 
     $packages = GetPackagesFromComponentsJson($componentsJsonContent)
-    $containerDPackages = $packages["c:\akse-cache\containerd\"]
+    $containerDPackages = $packages["c:\akse-cache\containerd-packages\moby-containerd\"]
     return $containerDPackages[0]
 }
 

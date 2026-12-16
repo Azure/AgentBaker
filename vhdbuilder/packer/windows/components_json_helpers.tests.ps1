@@ -1650,28 +1650,12 @@ Describe 'Tests of components-test.json ' {
         $packages["c:\akse-cache\containerd\"] | Should -Not -Contain "https://acs-mirror.azureedge.net/containerd/windows/v1.6.35-azure.1/binaries/containerd-v1.6.35-azure.1-windows-amd64.tar.gz"
     }
 
-    it 'has the right default containerd for ws2022' {
+    it 'uses the newest moby-containerd Dalec package as the default containerd' {
         $windowsSku = "2022-containerd"
 
         $containerDUrl = GetDefaultContainerDFromComponentsJson $componentsJson
 
-        $containerDUrl | Should -Be "https://acs-mirror.azureedge.net/containerd/windows/v1.6.35-azure.1/binaries/containerd-v1.6.35-azure.1-windows-amd64.tar.gz"
-    }
-
-    it 'has the right default containerd for ws23H2' {
-        $windowsSku = "23H2"
-
-        $containerDUrl = GetDefaultContainerDFromComponentsJson $componentsJson
-
-        $containerDUrl | Should -Be "https://acs-mirror.azureedge.net/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz"
-    }
-
-    it 'has the right default containerd for ws2025' {
-        $windowsSku = "2025"
-
-        $containerDUrl = GetDefaultContainerDFromComponentsJson $componentsJson
-
-        $containerDUrl | Should -Be "https://acs-mirror.azureedge.net/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz"
+        $containerDUrl | Should -Be "https://packages.aks.azure.com/dalec-packages/moby-containerd/2.3.8/windows/amd64/moby-containerd_2.3.8-1_amd64.zip"
     }
 
     it 'can get the right OCI artifacts with latest and previous versions' {
