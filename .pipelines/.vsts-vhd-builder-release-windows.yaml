@@ -1,6 +1,9 @@
 name: Release_$(Date:yyyyMMdd)$(Rev:.r)_$(Build.SourceBranchName)_$(BuildID)
 trigger: none
 
+pool:
+  name: $(POOL_NAME)
+
 parameters:
   - name: build2022containerd
     displayName: Build 2022 containerd

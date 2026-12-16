@@ -4,9 +4,6 @@ parameters:
   - name: allowProductionSigning
     type: boolean
 
-pool:
-  name: $(POOL_NAME)
-
 variables:
   - name: VHD_BUILD_ID
     value: $(Build.BuildId)
