@@ -1,6 +1,10 @@
 package scenario
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/Azure/agentbaker/e2e/config"
+)
 
 // restartCounterSkipVar renders SKIP_RESTART_COUNTER for the node scripts. The callers skip
 // their counter checks with a WARNING when it is true.
@@ -11,9 +15,12 @@ import "fmt"
 // the skip on the code under test: if the counter were renamed or dropped, every check
 // would skip and e2e would stay green, even on the VHD-build lane that tests this PR's
 // own VHDs. That lane always asserts.
+// A VHD metadata file (E2E_VHD_METADATA_FILE, used to rerun a VHD build's e2e) also selects
+// that build's VHDs, even with the default tags, so it asserts too.
 // TODO: remove the gate once every supported VHD ships the restart counter.
 func restartCounterSkipVar() string {
-	return fmt.Sprintf("SKIP_RESTART_COUNTER=%t\n", laneResolvedDefaultBranchImage())
+	skip := laneResolvedDefaultBranchImage() && config.Config.VHDMetadataFile == ""
+	return fmt.Sprintf("SKIP_RESTART_COUNTER=%t\n", skip)
 }
 
 // localdnsRestartCounterHelpers returns the LocalDNS restart counter shell helpers, shared by

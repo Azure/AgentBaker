@@ -8,7 +8,7 @@ import (
 )
 
 // The counter checks must skip only on a lane that selected a default-branch image, and
-// always run on the VHD-build lane, which tests the branch's own VHDs.
+// always run on the VHD-build lane or a metadata rerun, which test the branch's own VHDs.
 func TestRestartCounterSkipVarFollowsLaneImage(t *testing.T) {
 	savedConfig := *config.Config
 	t.Cleanup(func() { *config.Config = savedConfig })
@@ -16,7 +16,13 @@ func TestRestartCounterSkipVarFollowsLaneImage(t *testing.T) {
 
 	config.Config.SIGVersionTagName = defaults.SIGVersionTagName
 	config.Config.SIGVersionTagValue = defaults.SIGVersionTagValue
+	config.Config.VHDMetadataFile = ""
 	require.Equal(t, "SKIP_RESTART_COUNTER=true\n", restartCounterSkipVar())
+
+	// A metadata file selects the VHD build's own images, even with the default tags.
+	config.Config.VHDMetadataFile = "e2e-vhd-metadata.json"
+	require.Equal(t, "SKIP_RESTART_COUNTER=false\n", restartCounterSkipVar())
+	config.Config.VHDMetadataFile = ""
 
 	config.Config.SIGVersionTagName = "buildId"
 	config.Config.SIGVersionTagValue = "123"
