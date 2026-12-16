@@ -15,6 +15,7 @@ import (
 const (
 	testDataPath       = "testdata/"
 	artifactsRelPath   = "parts/linux/cloud-init/artifacts"
+	commonPartsRelPath = "parts/common"
 	regenerateTestData = "REGENERATE_CONTAINER_IMAGE_PREFETCH_TESTDATA"
 )
 
@@ -68,7 +69,7 @@ func resolveComponentsPath(t *testing.T) string {
 	repoBasePath, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
 	assert.NoError(t, err, "unable to determine repo root with git rev-parse")
 	basePath := strings.ReplaceAll(string(repoBasePath), "\n", "")
-	return filepath.Join(filepath.Join(basePath, artifactsRelPath), "components.json")
+	return filepath.Join(filepath.Join(basePath, commonPartsRelPath), "components.json")
 }
 
 func resolvePostfixPath(t *testing.T) string {
