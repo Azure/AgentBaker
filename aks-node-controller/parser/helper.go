@@ -733,9 +733,8 @@ func getTargetCloud(v *aksnodeconfigv1.Configuration) string {
 // "resource" parameter when acquiring an AAD token.
 //   - For AKS custom clouds (Azure Stack): sourced from
 //     CustomEnvJsonContent.resourceManagerEndpoint, which is populated by AKS RP.
-//   - For public sovereign clouds (Fairfax / Mooncake): mapped by cloud name.
-//     These endpoints are public knowledge so hardcoding is acceptable.
-//   - Default (Azure public cloud and any unknown): https://management.azure.com/.
+//   - US Government and China use their cloud-specific ARM URLs.
+//   - All other clouds, including legacy Germany, use the public ARM token resource.
 func getArmResourceEndpoint(v *aksnodeconfigv1.Configuration) string {
 	if getIsAksCustomCloud(v.GetCustomCloudConfig()) {
 		raw := v.GetCustomCloudConfig().GetCustomEnvJsonContent()
@@ -750,13 +749,11 @@ func getArmResourceEndpoint(v *aksnodeconfigv1.Configuration) string {
 		}
 		return env.ResourceManagerEndpoint
 	}
-	switch getCloudTargetEnv(v) {
-	case helpers.AzureUSGovernmentCloud:
-		return "https://management.usgovcloudapi.net/"
-	case helpers.AzureChinaCloud:
-		return "https://management.chinacloudapi.cn/"
+	endpoints, ok := helpers.LookupCloudEndpoints(getCloudTargetEnv(v))
+	if !ok || endpoints.Name == helpers.AzureGermanCloud {
+		return helpers.PublicResourceManager + "/"
 	}
-	return "https://management.azure.com/"
+	return endpoints.ResourceManager + "/"
 }
 
 func getAzureEnvironmentFilepath(v *aksnodeconfigv1.Configuration) string {

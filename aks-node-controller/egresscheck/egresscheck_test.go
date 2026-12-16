@@ -62,16 +62,19 @@ func TestResolveAzEnvironmentAndEndpointPlan(t *testing.T) {
 		"https://packages.microsoft.com", "https://packages.aks.azure.com/acs-mirror/healthz",
 	}, plan.urls)
 	assert.Equal(t, mcrPublicHost, plan.mcrBase)
+	assert.Equal(t, plan.urls, buildEndpointPlan(" AzureCloud ", mcrPublicHost).urls)
 
 	custom := buildEndpointPlan("AzureCloud", "mcr.sovcloud-azure.fr")
 	assert.Equal(t, "mcr.sovcloud-azure.fr", custom.mcrBase)
 	assert.NotContains(t, custom.urls, mcrCDNAliasURL)
 	assert.Contains(t, custom.urls, "https://mcr.sovcloud-azure.fr")
 
+	gov := buildEndpointPlan("AzureUSGovernmentCloud", mcrPublicHost)
 	assert.Equal(t, []string{
 		"https://mcr.microsoft.com", "https://login.microsoftonline.us", "https://management.usgovcloudapi.net",
 		"https://packages.microsoft.com", "https://packages.aks.azure.com/acs-mirror/healthz",
-	}, buildEndpointPlan("AzureUSGovernmentCloud", mcrPublicHost).urls)
+	}, gov.urls)
+	assert.Equal(t, gov.urls, buildEndpointPlan("azureusgovernment", mcrPublicHost).urls)
 
 	china := buildEndpointPlan("AzureChinaCloud", "mcr.azure.cn")
 	assert.Equal(t, "mcr.azure.cn", china.mcrBase)
@@ -85,7 +88,7 @@ func TestResolveAzEnvironmentAndEndpointPlan(t *testing.T) {
 		"https://packages.microsoft.com", "https://packages.aks.azure.com/acs-mirror/healthz",
 	}, buildEndpointPlan("AzureGermanCloud", mcrPublicHost).urls)
 
-	for _, env := range []string{"", "USNatCloud", "USSecCloud", "AzureBleuCloud", "akscustom"} {
+	for _, env := range []string{"", "USNatCloud", "USSecCloud", "AzureBleuCloud", "AzureGermanyCloud", "akscustom"} {
 		unknown := buildEndpointPlan(env, mcrPublicHost)
 		assert.Empty(t, unknown.urls)
 		assert.Empty(t, unknown.mcrBase)

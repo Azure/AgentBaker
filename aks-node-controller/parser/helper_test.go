@@ -1850,6 +1850,13 @@ func Test_getArmResourceEndpoint(t *testing.T) {
 			want: "https://management.usgovcloudapi.net/",
 		},
 		{
+			name: "Legacy Germany uses the public ARM token resource",
+			v: &aksnodeconfigv1.Configuration{
+				ClusterConfig: &aksnodeconfigv1.ClusterConfig{Location: "germanycentral"},
+			},
+			want: "https://management.azure.com/",
+		},
+		{
 			name: "AKS custom cloud with resourceManagerEndpoint in CustomEnvJsonContent",
 			v: &aksnodeconfigv1.Configuration{
 				CustomCloudConfig: &aksnodeconfigv1.CustomCloudConfig{

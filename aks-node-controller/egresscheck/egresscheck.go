@@ -40,34 +40,11 @@ type endpointPlan struct {
 	urls                   []string
 }
 
-type cloudEndpointSpec struct {
-	loginURL, mgmtURL string
-	includeCDN        bool
+// When IMDS is unavailable, do not probe public endpoints for these sovereign regions.
+var sovereignPrefixes = [][2]string{
+	{"usnat", "USNatCloud"}, {"ussec", "USSecCloud"}, {"bleu", "AzureBleuCloud"},
+	{"delos", "AzureGermanyCloud"}, {"singapore", "AzureSingaporeCloud"},
 }
-
-var (
-	publicCloudSpec = cloudEndpointSpec{"https://login.microsoftonline.com", "https://management.azure.com", true}
-	usGovCloudSpec  = cloudEndpointSpec{"https://login.microsoftonline.us", "https://management.usgovcloudapi.net", false}
-	cloudSpecs      = map[string]cloudEndpointSpec{
-		"AZURECLOUD": publicCloudSpec,
-		strings.ToUpper(helpers.DefaultCloudName):       publicCloudSpec,
-		"AZUREUSGOVERNMENT":                             usGovCloudSpec,
-		strings.ToUpper(helpers.AzureUSGovernmentCloud): usGovCloudSpec,
-		strings.ToUpper(helpers.AzureChinaCloud): {
-			"https://login.chinacloudapi.cn", "https://management.chinacloudapi.cn", false,
-		},
-		strings.ToUpper(helpers.AzureGermanCloud): {
-			"https://login.microsoftonline.de", "https://management.microsoftazure.de", false,
-		},
-	}
-	// Unrecognized sovereign clouds intentionally map to their own AzEnvironment with
-	// no cloudSpecs entry so buildEndpointPlan yields Skipped: true instead of falsely
-	// probing public mcr.microsoft.com when IMDS is unreachable.
-	sovereignPrefixes = [][2]string{
-		{"usnat", "USNatCloud"}, {"ussec", "USSecCloud"}, {"bleu", "AzureBleuCloud"},
-		{"delos", "AzureGermanyCloud"}, {"singapore", "AzureSingaporeCloud"},
-	}
-)
 
 // Prepare snapshots AKSNodeConfig before provisioning removes it. NBC-only nodes
 // skip the diagnostic rather than depending on the rendered shell command.
@@ -193,17 +170,16 @@ func (c *Check) resolveAzEnvironment(ctx context.Context) string {
 }
 
 func buildEndpointPlan(azEnvironment, mcrHost string) endpointPlan {
-	env := strings.ToUpper(strings.TrimSpace(azEnvironment))
-	plan := endpointPlan{azEnvironment: env}
-	spec, ok := cloudSpecs[env]
+	plan := endpointPlan{azEnvironment: strings.ToUpper(strings.TrimSpace(azEnvironment))}
+	endpoints, ok := helpers.LookupCloudEndpoints(plan.azEnvironment)
 	if !ok {
 		return plan
 	}
 	plan.mcrBase = mcrHost
-	if spec.includeCDN && mcrHost == mcrPublicHost {
+	if endpoints.Name == helpers.DefaultCloudName && mcrHost == mcrPublicHost {
 		plan.urls = append(plan.urls, mcrCDNAliasURL)
 	}
-	plan.urls = append(plan.urls, "https://"+mcrHost, spec.loginURL, spec.mgmtURL,
+	plan.urls = append(plan.urls, "https://"+mcrHost, endpoints.Login, endpoints.ResourceManager,
 		"https://packages.microsoft.com", "https://packages.aks.azure.com/acs-mirror/healthz")
 	return plan
 }
