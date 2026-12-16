@@ -12,6 +12,116 @@ BeforeAll {
     $content = $content -replace [regex]::Escape(". c:\k\windows-vhd-configuration.ps1"), ""
     $content = $content -replace '(?s)Write-OutputWithTimestamp "Starting Tests".*', ""
     Invoke-Expression $content
+    $script:addedAuthenticodeCommand = -not (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue)
+    if ($script:addedAuthenticodeCommand) {
+        function global:Get-AuthenticodeSignature {
+            [CmdletBinding()]
+            param([string]$LiteralPath)
+            throw 'Get-AuthenticodeSignature must be mocked on this host.'
+        }
+    }
+}
+
+AfterAll {
+    if ($script:addedAuthenticodeCommand) {
+        $ExecutionContext.SessionState.InvokeProvider.Item.Remove('Function:\Get-AuthenticodeSignature', $false)
+    }
+}
+
+Describe 'Test-PowerShellScriptSignaturePresence' {
+    BeforeEach {
+        $script:originalCacheDirectory = $global:cacheDir
+        $global:cacheDir = Join-Path $TestDrive 'cache'
+        $script:payloadDirectory = Join-Path $TestDrive 'payload'
+        New-Item -ItemType Directory -Path $global:cacheDir, $script:payloadDirectory -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:payloadDirectory 'helper.ps1') -Value '# script'
+        Set-Content -LiteralPath (Join-Path $script:payloadDirectory 'helper.psm1') -Value '# module'
+        $script:packageName = 'custom-cse.zip'
+        $script:packagePath = Join-Path $global:cacheDir $script:packageName
+        Compress-Archive -Path "$script:payloadDirectory/*" -DestinationPath $script:packagePath -Force
+
+        Mock Write-OutputWithTimestamp {}
+        Mock Test-Path { $true } -ParameterFilter {
+            $LiteralPath -like 'c:\k\*' -or $LiteralPath -eq 'c:\aks-tools\expand-volume.ps1'
+        }
+        Mock Get-AuthenticodeSignature {
+            [PSCustomObject]@{ SignerCertificate = [PSCustomObject]@{ Subject = 'CN=Test signing' }; Status = 'NotTrusted' }
+        }
+    }
+
+    AfterEach {
+        $global:cacheDir = $script:originalCacheDirectory
+    }
+
+    It 'checks baked scripts and both CSE script types without requiring validity (<Status>)' -ForEach @(
+        @{ Status = 'Valid' }
+        @{ Status = 'NotTrusted' }
+        @{ Status = 'HashMismatch' }
+    ) {
+        $script:signatureStatus = $Status
+        Mock Get-AuthenticodeSignature {
+            [PSCustomObject]@{ SignerCertificate = [PSCustomObject]@{ Subject = 'CN=Test signing' }; Status = $script:signatureStatus }
+        }
+
+        Test-PowerShellScriptSignaturePresence -CsePackageFileName $script:packageName
+
+        Should -Invoke Get-AuthenticodeSignature -Times 7 -Exactly
+        Should -Invoke Get-AuthenticodeSignature -Times 1 -Exactly -ParameterFilter { $LiteralPath -eq 'c:\k\windows-vhd-configuration.ps1' }
+        Should -Invoke Get-AuthenticodeSignature -Times 1 -Exactly -ParameterFilter { $LiteralPath -eq 'c:\aks-tools\expand-volume.ps1' }
+        Should -Invoke Get-AuthenticodeSignature -Times 1 -Exactly -ParameterFilter { $LiteralPath.EndsWith('helper.psm1') }
+    }
+
+    It 'rejects an unsigned baked script' {
+        Mock Get-AuthenticodeSignature {
+            [PSCustomObject]@{ SignerCertificate = $null; Status = 'NotSigned' }
+        } -ParameterFilter { $LiteralPath -eq 'c:\k\components_json_helpers.ps1' }
+
+        { Test-PowerShellScriptSignaturePresence -CsePackageFileName $script:packageName } |
+            Should -Throw '*Missing Authenticode signature*components_json_helpers.ps1'
+    }
+
+    It 'rejects an unsigned CSE <Extension> file and removes the extracted files' -ForEach @(
+        @{ Extension = '.ps1' }
+        @{ Extension = '.psm1' }
+    ) {
+        $script:unsignedExtension = $Extension
+        Mock Get-AuthenticodeSignature {
+            $script:extractDirectory = Split-Path -Parent $LiteralPath
+            [PSCustomObject]@{ SignerCertificate = $null; Status = 'NotSigned' }
+        } -ParameterFilter { $LiteralPath.EndsWith("helper$script:unsignedExtension") }
+
+        { Test-PowerShellScriptSignaturePresence -CsePackageFileName $script:packageName } |
+            Should -Throw "*Missing Authenticode signature*helper$Extension"
+        Test-Path -LiteralPath $script:extractDirectory | Should -BeFalse
+    }
+
+    It 'rejects a missing baked script' {
+        Mock Test-Path { $false } -ParameterFilter { $LiteralPath -eq 'c:\k\expand-volume.ps1' }
+
+        { Test-PowerShellScriptSignaturePresence -CsePackageFileName $script:packageName } |
+            Should -Throw '*Missing PowerShell script on VHD*expand-volume.ps1'
+    }
+
+    It 'rejects a missing cached CSE ZIP' {
+        Remove-Item -LiteralPath $script:packagePath
+
+        { Test-PowerShellScriptSignaturePresence -CsePackageFileName $script:packageName } |
+            Should -Throw '*Missing cached CSE ZIP*custom-cse.zip'
+    }
+
+    It 'rejects a cached CSE ZIP without PowerShell modules' {
+        Compress-Archive -LiteralPath (Join-Path $script:payloadDirectory 'helper.ps1') -DestinationPath $script:packagePath -Force
+
+        { Test-PowerShellScriptSignaturePresence -CsePackageFileName $script:packageName } |
+            Should -Throw '*No .psm1 files found in cached CSE ZIP*'
+    }
+
+    It 'propagates signature inspection errors' {
+        Mock Get-AuthenticodeSignature { throw 'Signature inspection failed' }
+
+        { Test-PowerShellScriptSignaturePresence -CsePackageFileName $script:packageName } |
+            Should -Throw '*Signature inspection failed*'
+    }
 }
 
 Describe 'Test-PrivatePackageSignature' {

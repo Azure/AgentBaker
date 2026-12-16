@@ -218,6 +218,7 @@ steps:
       SIG_IMAGE_VERSION: $(SIG_IMAGE_VERSION)
       ARCHITECTURE: ${{ parameters.architecture }}
       GIT_BRANCH: $(Build.SourceBranch)
+      WINDOWS_CSE_PACKAGE_FILE_NAME: ${{ parameters.csePackageFileName }}
 
   # We can upload release notes for check-in pr and sig mode to validate whether it is expected.
   # Use jq to reformat the image-bom.json file

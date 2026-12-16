@@ -8,7 +8,8 @@
 param (
     $windowsSKU,
     $skipValidateReofferUpdate,
-    $validatecontainerBaseImageFromUrl = $false
+    $validatecontainerBaseImageFromUrl = $false,
+    [string]$csePackageFileName = 'aks-windows-cse-scripts-current.zip'
 )
 
 # On a rare occasion, these functions aren't imported properly. So let's pre-define them.
@@ -122,6 +123,54 @@ function DownloadFileWithRetry {
             throw "Curl exited with '$curlExitCode' while attemping to download '$logURL' to '$Dest'. This often means VHD out of space."
         }
         throw "Curl exited with '$curlExitCode' while attemping to download '$logURL' to '$Dest'"
+    }
+}
+
+function Test-PowerShellScriptSignaturePresence {
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$CsePackageFileName
+    )
+
+    $scriptPaths = @(
+        'c:\k\windows-vhd-configuration.ps1'
+        'c:\k\components_json_helpers.ps1'
+        'c:\k\containerd_helpers.ps1'
+        'c:\k\expand-volume.ps1'
+        'c:\aks-tools\expand-volume.ps1'
+    )
+    $packagePath = Join-Path $global:cacheDir $CsePackageFileName
+    if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) {
+        throw "Missing cached CSE ZIP for PowerShell signature presence check: $packagePath"
+    }
+
+    $extractDirectory = Join-Path ([IO.Path]::GetTempPath()) "aks-script-signatures-$([Guid]::NewGuid())"
+    New-Item -ItemType Directory -Path $extractDirectory -ErrorAction Stop | Out-Null
+    try {
+        Expand-Archive -LiteralPath $packagePath -DestinationPath $extractDirectory -ErrorAction Stop
+        $cseScripts = @(Get-ChildItem -LiteralPath $extractDirectory -Recurse -File -ErrorAction Stop |
+            Where-Object Extension -In @('.ps1', '.psm1'))
+        foreach ($extension in @('.ps1', '.psm1')) {
+            if (@($cseScripts | Where-Object Extension -EQ $extension).Count -eq 0) {
+                throw "No $extension files found in cached CSE ZIP: $packagePath"
+            }
+        }
+        $scriptPaths += $cseScripts.FullName
+
+        foreach ($path in $scriptPaths) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+                throw "Missing PowerShell script on VHD: $path"
+            }
+            $signature = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
+            # Test signing certificates need not be trusted on the VHD.
+            if (-not $signature.SignerCertificate) {
+                throw "Missing Authenticode signature on PowerShell script: $path"
+            }
+        }
+        Write-OutputWithTimestamp "Signatures are present on $($scriptPaths.Count) PowerShell scripts and modules; signature validity was not checked."
+    }
+    finally {
+        Remove-Item -LiteralPath $extractDirectory -Recurse -Force -ErrorAction Stop
     }
 }
 
@@ -833,6 +882,9 @@ function Test-ValidateImageBinarySignature {
 
 
 Write-OutputWithTimestamp "Starting Tests"
+
+Write-OutputWithTimestamp "Test: PowerShellScriptSignaturePresence"
+Test-PowerShellScriptSignaturePresence -CsePackageFileName $csePackageFileName
 
 Write-OutputWithTimestamp "Test: FilesToCacheOnVHD"
 Test-FilesToCacheOnVHD
