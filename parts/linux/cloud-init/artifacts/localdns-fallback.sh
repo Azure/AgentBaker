@@ -60,8 +60,22 @@ CILIUM_SOCK="${CILIUM_SOCK:-/var/run/cilium/cilium.sock}"
 # bigger problem than DNS fallback.
 RESOLV_WAIT_SECONDS="${RESOLV_WAIT_SECONDS:-10}"
 
+# The image installs the shared LocalDNS helpers next to this script. Fallback
+# must still work when the telemetry helper is unavailable.
+LOCALDNS_LIMITS_SCRIPT="${LOCALDNS_LIMITS_SCRIPT:-/opt/azure/containers/localdns/localdns-limits.sh}"
+if [ -r "$LOCALDNS_LIMITS_SCRIPT" ]; then
+    # shellcheck source=parts/linux/cloud-init/artifacts/localdns-limits.sh
+    source "$LOCALDNS_LIMITS_SCRIPT"
+fi
+
 log() { echo "localdns-fallback: $*" >&2; }
-die() { log "$*"; exit 1; }
+die() {
+    log "$*"
+    if declare -F localdns_emit_runtime_failure >/dev/null; then
+        localdns_emit_runtime_failure fallback "$*"
+    fi
+    exit 1
+}
 
 clear_rules() {
     local hook

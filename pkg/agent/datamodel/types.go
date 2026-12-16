@@ -1826,6 +1826,15 @@ type NodeBootstrappingConfiguration struct {
 	// When EnableScriptlessCSECmd is true, the rendered CSE commands are executed directly on the node.
 	EnableScriptlessCSECmd bool `json:"EnableScriptlessCSECmd"`
 
+	// VHDHasInitAKSCloudScript reports that the node's VHD has an init-aks-cloud.sh that scriptless custom-cloud
+	// CustomData can rely on, so CustomData omits its copy and the node runs the VHD script. Like other VHD scripts,
+	// it gets later changes through new VHDs or a scripts hotfix, but a hotfix can't change a run that early
+	// initialization does before hotfix acquisition (see aks-node-controller/README.md). The caller sets it from the
+	// node image version: VHDs 202610.30.0 and later qualify. Older VHDs need the copy. Before 202607.20.0 they have
+	// only init-aks-custom-cloud.sh, and later ones lack fixes such as parsing compact JSON certificate responses.
+	// Remove the field and the copy once scriptless custom-cloud nodes no longer use older VHDs.
+	VHDHasInitAKSCloudScript bool `json:"VHDHasInitAKSCloudScript"`
+
 	// EnableScriptlessNBCCSECmd enables scriptless phase 2 in which the cse cmd generated from NBC is passed to
 	// AKS Node Controller and uses the NBC cmd to start provisioning.
 	EnableScriptlessNBCCSECmd bool `json:"EnableScriptlessNBCCSECmd"`

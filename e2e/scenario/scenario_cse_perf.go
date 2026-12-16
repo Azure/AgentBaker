@@ -272,11 +272,14 @@ var _ = Register(&Scenario{
 			cfg.KubeProxyUrl = "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.7-2"
 			cfg.KubeBinaryConfig.KubeBinaryUrl = ""
 		},
-		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
+		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+			if vmss.Tags == nil {
+				vmss.Tags = map[string]*string{}
+			}
 			// Force the PMC deb package install path even on the E2E cluster.
 			// Without this, the CSE would fall back to the URL path which doesn't exercise
 			// installDebPackageFromFile (the function that caused the regression).
-			vm.Tags["ShouldEnforceKubePMCInstall"] = to.Ptr("true")
+			vmss.Tags["ShouldEnforceKubePMCInstall"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			_, err := ValidateCSETimings(ctx, s, cachedCSEThresholds)
@@ -288,14 +291,17 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name: "Ubuntu2204_FullInstall_SkipBinaryCleanup",
 	Description: "Validates CSE timing on the full install path where all dependencies are installed from scratch. " +
-		"Uses SkipBinaryCleanup VM tag to force FULL_INSTALL_REQUIRED=true.",
+		"Uses SkipBinaryCleanup VMSS tag to force FULL_INSTALL_REQUIRED=true.",
 	Config: Config{
 		Cluster:                  ClusterKubenet,
 		VHD:                      config.VHDUbuntu2204Gen2Containerd,
 		EagerCSETimingExtraction: true,
 		SkipDefaultValidation:    true,
-		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-			vm.Tags["SkipBinaryCleanup"] = to.Ptr("true")
+		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+			if vmss.Tags == nil {
+				vmss.Tags = map[string]*string{}
+			}
+			vmss.Tags["SkipBinaryCleanup"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			_, err := ValidateCSETimings(ctx, s, fullInstallCSEThresholds)
@@ -325,8 +331,11 @@ var _ = Register(&Scenario{
 			cfg.KubeProxyUrl = "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.7-2"
 			cfg.KubeBinaryConfig.KubeBinaryUrl = ""
 		},
-		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-			vm.Tags["ShouldEnforceKubePMCInstall"] = to.Ptr("true")
+		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+			if vmss.Tags == nil {
+				vmss.Tags = map[string]*string{}
+			}
+			vmss.Tags["ShouldEnforceKubePMCInstall"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			_, err := ValidateCSETimings(ctx, s, cachedCSEThresholdsUbuntu2404)
@@ -338,14 +347,17 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name: "Ubuntu2404_FullInstall_SkipBinaryCleanup",
 	Description: "Validates CSE timing on the full install path for Ubuntu 24.04. " +
-		"Uses SkipBinaryCleanup VM tag to force FULL_INSTALL_REQUIRED=true.",
+		"Uses SkipBinaryCleanup VMSS tag to force FULL_INSTALL_REQUIRED=true.",
 	Config: Config{
 		Cluster:                  ClusterKubenet,
 		VHD:                      config.VHDUbuntu2404Gen2Containerd,
 		EagerCSETimingExtraction: true,
 		SkipDefaultValidation:    true,
-		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-			vm.Tags["SkipBinaryCleanup"] = to.Ptr("true")
+		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+			if vmss.Tags == nil {
+				vmss.Tags = map[string]*string{}
+			}
+			vmss.Tags["SkipBinaryCleanup"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			_, err := ValidateCSETimings(ctx, s, fullInstallCSEThresholdsUbuntu2404)
@@ -375,8 +387,11 @@ var _ = Register(&Scenario{
 			cfg.KubeProxyUrl = "mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.36.1-4"
 			cfg.KubeBinaryConfig.KubeBinaryUrl = ""
 		},
-		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-			vm.Tags["ShouldEnforceKubePMCInstall"] = to.Ptr("true")
+		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+			if vmss.Tags == nil {
+				vmss.Tags = map[string]*string{}
+			}
+			vmss.Tags["ShouldEnforceKubePMCInstall"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			_, err := ValidateCSETimings(ctx, s, cachedCSEThresholdsUbuntu2604Minimal)
@@ -388,14 +403,17 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name: "Ubuntu2604Minimal_FullInstall_SkipBinaryCleanup",
 	Description: "Validates CSE timing on the full install path for Ubuntu 26.04 minimal. " +
-		"Uses SkipBinaryCleanup VM tag to force FULL_INSTALL_REQUIRED=true.",
+		"Uses SkipBinaryCleanup VMSS tag to force FULL_INSTALL_REQUIRED=true.",
 	Config: Config{
 		Cluster:                  ClusterLatestKubernetesVersionKubenet,
 		VHD:                      config.VHDUbuntu2604MinimalGen2Containerd,
 		EagerCSETimingExtraction: true,
 		SkipDefaultValidation:    true,
-		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-			vm.Tags["SkipBinaryCleanup"] = to.Ptr("true")
+		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+			if vmss.Tags == nil {
+				vmss.Tags = map[string]*string{}
+			}
+			vmss.Tags["SkipBinaryCleanup"] = to.Ptr("true")
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			_, err := ValidateCSETimings(ctx, s, fullInstallCSEThresholdsUbuntu2604Minimal)

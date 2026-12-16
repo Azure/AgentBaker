@@ -347,11 +347,18 @@ func newUbuntuNvidiaDevicePluginScenario(name, description string, cluster func(
 				cfg.GpuConfig.ManagedGpuExperienceAfecEnabled = true
 				cfg.GpuConfig.EnableManagedGpu = true
 			},
-			AKSNodeExtension: true,
-			VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-				setVMSize(vm, vmSize)
+			VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
+				vmss.SKU.Name = to.Ptr(vmSize)
 				// Do not set EnableManagedGPUExperience: these scenarios verify that
 				// the managed GPU configuration activates the managed GPU path.
+
+				// Enable the AKS VM extension for GPU nodes
+				extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
+				if err != nil {
+					return fmt.Errorf("create AKS VM extension: %w", err)
+				}
+				vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
+				return nil
 			},
 			Validator: func(ctx context.Context, s *Scenario) error {
 				os := "ubuntu"
@@ -437,10 +444,20 @@ var _ = Register(&Scenario{
 			cfg.GpuConfig.EnableNvidia = to.Ptr(true)
 			cfg.GpuConfig.ManagedGpuExperienceAfecEnabled = true
 		},
-		AKSNodeExtension: true,
-		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-			setVMSize(vm, "Standard_NV6ads_A10_v5")
-			vm.Tags["EnableManagedGPUExperience"] = to.Ptr("true")
+		VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
+			vmss.SKU.Name = to.Ptr("Standard_NV6ads_A10_v5")
+			if vmss.Tags == nil {
+				vmss.Tags = map[string]*string{}
+			}
+			vmss.Tags["EnableManagedGPUExperience"] = to.Ptr("true")
+
+			// Enable the AKS VM extension for GPU nodes
+			extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
+			if err != nil {
+				return fmt.Errorf("create AKS VM extension: %w", err)
+			}
+			vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
+			return nil
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			os := "ubuntu"
@@ -520,10 +537,20 @@ var _ = Register(&Scenario{
 			cfg.GpuConfig.EnableNvidia = to.Ptr(true)
 			cfg.GpuConfig.ManagedGpuExperienceAfecEnabled = true
 		},
-		AKSNodeExtension: true,
-		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-			setVMSize(vm, "Standard_NC4as_T4_v3")
-			vm.Tags["EnableManagedGPUExperience"] = to.Ptr("true")
+		VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
+			vmss.SKU.Name = to.Ptr("Standard_NC4as_T4_v3")
+			if vmss.Tags == nil {
+				vmss.Tags = map[string]*string{}
+			}
+			vmss.Tags["EnableManagedGPUExperience"] = to.Ptr("true")
+
+			// Enable the AKS VM extension for GPU nodes
+			extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
+			if err != nil {
+				return fmt.Errorf("create AKS VM extension: %w", err)
+			}
+			vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
+			return nil
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			os := "azurelinux"
@@ -610,10 +637,17 @@ func newUbuntu2404NvidiaDevicePluginNC96Scenario() *Scenario {
 				cfg.GpuConfig.ManagedGpuExperienceAfecEnabled = true
 				cfg.GpuConfig.EnableManagedGpu = true
 			},
-			VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-				setVMSize(vm, vmSize)
+			VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+				vmss.SKU.Name = to.Ptr(vmSize)
 			},
-			AKSNodeExtension: true,
+			VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
+				extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
+				if err != nil {
+					return fmt.Errorf("create AKS VM extension: %w", err)
+				}
+				vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
+				return nil
+			},
 			Validator: func(ctx context.Context, s *Scenario) error {
 				// A successful oneshot is inactive. Check its result and output, not is-active.
 				const cdiCheck = `set -e
@@ -687,9 +721,16 @@ func newUbuntu2404NvidiaDevicePluginMIGSingleScenario(name, description, gpuInst
 				cfg.GpuConfig.EnableManagedGpu = true
 				cfg.GpuConfig.MigStrategy = "Single"
 			},
-			AKSNodeExtension: true,
-			VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-				setVMSize(vm, "Standard_NC24ads_A100_v4")
+			VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
+				vmss.SKU.Name = to.Ptr("Standard_NC24ads_A100_v4")
+
+				// Enable the AKS VM extension for GPU nodes
+				extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
+				if err != nil {
+					return fmt.Errorf("create AKS VM extension: %w", err)
+				}
+				vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
+				return nil
 			},
 			Validator: func(ctx context.Context, s *Scenario) error {
 				os := "ubuntu"
@@ -783,9 +824,15 @@ func newUbuntu2404_NvidiaDevicePluginRunning_MIG_MultiGPUScenario() *Scenario {
 				cfg.GpuConfig.EnableManagedGpu = true
 				cfg.GpuConfig.MigStrategy = "Single"
 			},
-			AKSNodeExtension: true,
-			VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-				setVMSize(vm, multiGPUA100VMSize)
+			VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
+				vmss.SKU.Name = to.Ptr(multiGPUA100VMSize)
+
+				extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
+				if err != nil {
+					return fmt.Errorf("create AKS VM extension: %w", err)
+				}
+				vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
+				return nil
 			},
 			Validator: func(ctx context.Context, s *Scenario) error {
 				devicePluginVersion, err := expectedPackageVersion("nvidia-device-plugin", "ubuntu", "r2404")
@@ -843,9 +890,16 @@ var _ = Register(&Scenario{
 			cfg.GpuConfig.EnableManagedGpu = true
 			cfg.GpuConfig.MigStrategy = "Mixed"
 		},
-		AKSNodeExtension: true,
-		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-			setVMSize(vm, "Standard_NC24ads_A100_v4")
+		VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
+			vmss.SKU.Name = to.Ptr("Standard_NC24ads_A100_v4")
+
+			// Enable the AKS VM extension for GPU nodes
+			extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
+			if err != nil {
+				return fmt.Errorf("create AKS VM extension: %w", err)
+			}
+			vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
+			return nil
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			os := "ubuntu"
@@ -903,9 +957,16 @@ var _ = Register(&Scenario{
 			cfg.GpuConfig.EnableNvidia = to.Ptr(true)
 			cfg.GpuConfig.EnableManagedGpuDra = true
 		},
-		AKSNodeExtension: true,
-		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-			setVMSize(vm, "Standard_NV6ads_A10_v5")
+		VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
+			vmss.SKU.Name = to.Ptr("Standard_NV6ads_A10_v5")
+
+			// Enable the AKS VM extension for GPU nodes
+			extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
+			if err != nil {
+				return fmt.Errorf("create AKS VM extension: %w", err)
+			}
+			vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
+			return nil
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			if err := errors.Join(
@@ -947,9 +1008,16 @@ var _ = Register(&Scenario{
 			config.GpuConfig.EnableNvidia = to.Ptr(true)
 			config.GpuConfig.EnableManagedGpuDra = true
 		},
-		AKSNodeExtension: true,
-		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-			setVMSize(vm, "Standard_NV6ads_A10_v5")
+		VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
+			vmss.SKU.Name = to.Ptr("Standard_NV6ads_A10_v5")
+
+			// Enable the AKS VM extension for GPU nodes
+			extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
+			if err != nil {
+				return fmt.Errorf("creating AKS VM extension: %w", err)
+			}
+			vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
+			return nil
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			if err := errors.Join(
@@ -995,9 +1063,15 @@ var _ = Register(&Scenario{
 			cfg.GpuConfig.GpuInstanceProfile = "MIG1g"
 			cfg.GpuConfig.MigStrategy = "Mixed"
 		},
-		AKSNodeExtension: true,
-		VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-			setVMSize(vm, "Standard_NC24ads_A100_v4")
+		VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
+			vmss.SKU.Name = to.Ptr("Standard_NC24ads_A100_v4")
+
+			extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
+			if err != nil {
+				return fmt.Errorf("create AKS VM extension: %w", err)
+			}
+			vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
+			return nil
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			if err := ValidateMIGModeEnabled(ctx, s, 1); err != nil {

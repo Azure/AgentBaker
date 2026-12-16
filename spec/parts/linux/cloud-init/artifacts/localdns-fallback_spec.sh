@@ -148,6 +148,8 @@ EOF
     Describe 'apply_rules gating'
         setup() {
             TMPD=$(mktemp -d)
+            LOCALDNS_LIMITS_SCRIPT="./parts/linux/cloud-init/artifacts/localdns-limits.sh"
+            LOCALDNS_EVENTS_DIR="$TMPD/events"
             __SOURCED__=1 . "$FALLBACK"
             RESOLV="$TMPD/resolv.conf"
             RESOLV_WAIT_SECONDS=1
@@ -182,6 +184,29 @@ EOF
             When run apply_rules
             The status should be failure
             The stderr should include "no upstream nameserver"
+        End
+
+        It 'exports the upstream timeout and preserves the fallback exit status'
+            RESOLV_WAIT_SECONDS=0
+            : > "$RESOLV"
+            read_fallback_event() {
+                (apply_rules) || echo "fallback status=$?"
+                jq -r '"\(.TaskName)|\(.Message)"' "$LOCALDNS_EVENTS_DIR"/*.json
+            }
+            When call read_fallback_event
+            The output should include 'fallback status=1'
+            The output should include 'AKS.Runtime.localDNS.fallback.Failed|no upstream nameserver'
+            The stderr should include 'no upstream nameserver'
+        End
+
+        It 'preserves the fallback exit status when telemetry cannot be written'
+            RESOLV_WAIT_SECONDS=0
+            : > "$RESOLV"
+            LOCALDNS_EVENTS_DIR="$RESOLV/events"
+            When run apply_rules
+            The status should equal 1
+            The stderr should include 'no upstream nameserver'
+            The stderr should include 'Failed to write LocalDNS fallback failure event'
         End
 
         It 'refuses when neither kube-proxy chains nor a cilium socket are found'
