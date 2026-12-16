@@ -363,6 +363,8 @@ func (a *App) runProvisionCommand(ctx context.Context, flags ProvisionFlags, dry
 		a.eventLogger.LogEvent("Provision", "Completed", helpers.EventLevelInformational, startTime, endTime)
 		slog.Info("aks-node-controller finished successfully.")
 	}
+	// Run the optional egress check after reporting the result so it cannot block VM
+	// provisioning. provision-wait waits for provision.complete, not for ANC to exit.
 	if egressCheck != nil && provisionResult.ExitCode != "240" {
 		if a.runEgressCheck != nil {
 			a.runEgressCheck(ctx, egressCheck)
