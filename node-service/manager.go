@@ -224,6 +224,9 @@ func (m *Manager) activate(ctx context.Context, comp Component, rev Revision) er
 	} else if err := atomicWrite(m.path(comp.ConfigPath), []byte(rev.Config)); err != nil {
 		return err
 	}
+	// Deliberate restarts (candidate, then restore) must not trip systemd's start
+	// rate limit, or a rollback would leave the service down with start-limit-hit.
+	_, _ = m.Run(ctx, "systemctl", "reset-failed", comp.Unit)
 	if _, err := m.Run(ctx, "systemctl", "restart", comp.Unit); err != nil {
 		return err
 	}

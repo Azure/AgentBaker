@@ -27,15 +27,6 @@ func (f *fakeRunner) run(_ context.Context, name string, args ...string) ([]byte
 	return nil, nil
 }
 
-func (f *fakeRunner) called(prefix string) bool {
-	for _, c := range f.calls {
-		if strings.HasPrefix(c, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
 func newTestManager(t *testing.T, healthy *atomic.Bool) (*Manager, *fakeRunner) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -88,8 +79,9 @@ func TestApplyCommitsHealthyConfigAndRollbackRestoresAbsentBaseline(t *testing.T
 	if got, _ := readConfig(t, m); got != settings {
 		t.Fatalf("config = %q, want %q", got, settings)
 	}
-	if !fr.called("systemctl restart node-problem-detector.service") {
-		t.Fatalf("unit not restarted: %v", fr.calls)
+	want := []string{"systemctl reset-failed node-problem-detector.service", "systemctl restart node-problem-detector.service"}
+	if len(fr.calls) < 2 || strings.Join(fr.calls[:2], "|") != strings.Join(want, "|") {
+		t.Fatalf("calls = %v, want %v (start-limit reset before restart)", fr.calls, want)
 	}
 	st, _ := m.Status(npd)
 	if st.Applied.Revision != "b" || !st.Previous.ConfigAbsent || st.Pending != nil {
