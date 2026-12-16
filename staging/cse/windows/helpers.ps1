@@ -35,6 +35,78 @@ function Wait-ForServiceRemoval
     return $false
 }
 
+function Stop-ServiceAndWait
+{
+    # Requests a stop with sc.exe and waits until the service reports Stopped. A stop is only sent
+    # while the service is Running or Paused; pending states (including StopPending) are waited out.
+    # Startup type changes and deletion stay with the caller.
+    param(
+        [Parameter(Mandatory = $true)][string]$ServiceName,
+        [Parameter(Mandatory = $true)][int]$TimeoutSeconds,
+        # Status the caller has just read, to avoid querying the service again before the first stop.
+        [string]$CurrentStatus,
+        # Treat the service disappearing (deleted or marked for deletion by a concurrent removal) as stopped.
+        [switch]$AllowMissing
+    )
+
+    # Expected sc.exe stop outcomes: 0 (queued), 1061 (mid-transition, retried once the service can
+    # accept controls), 1062 (already inactive). 1060/1072 mean the service disappeared, which is only
+    # benign when the caller allows it. Anything else (e.g. access denied) fails fast with its exit code
+    # instead of burning the whole timeout and reporting a generic timeout.
+    $expectedStopExitCodes = @(0, 1061, 1062)
+    $getServiceErrorAction = 'Stop'
+    if ($AllowMissing) {
+        $expectedStopExitCodes += @(1060, 1072)
+        $getServiceErrorAction = 'SilentlyContinue'
+    }
+
+    $status = $CurrentStatus
+    if (-not $status) {
+        $svc = Get-Service -Name $ServiceName -ErrorAction $getServiceErrorAction
+        if ($null -eq $svc) {
+            return
+        }
+        $status = $svc.Status
+    }
+
+    $stopRequested = $false
+    $stopExitCode = $null
+    $waitedSeconds = 0
+    while ($true) {
+        if ($status -eq 'Stopped') {
+            return
+        }
+
+        $checkNow = $false
+        if ($status -in @('Running', 'Paused') -and (-not $stopRequested -or $stopExitCode -eq 1061)) {
+            sc.exe stop "$ServiceName" | Out-Null
+            $stopExitCode = $LASTEXITCODE
+            if ($stopExitCode -notin $expectedStopExitCodes) {
+                throw "sc.exe stop failed for $ServiceName service (exit code $stopExitCode)"
+            }
+            $stopRequested = $true
+            # An accepted stop may already be done; check before waiting.
+            $checkNow = $stopExitCode -eq 0
+        }
+
+        if (-not $checkNow) {
+            if ($waitedSeconds -ge $TimeoutSeconds) {
+                break
+            }
+            Start-Sleep -Seconds 1
+            $waitedSeconds++
+        }
+
+        $svc = Get-Service -Name $ServiceName -ErrorAction $getServiceErrorAction
+        if ($null -eq $svc) {
+            return
+        }
+        $status = $svc.Status
+    }
+
+    throw "Timed out waiting for $ServiceName service to stop (status: $status)"
+}
+
 function Remove-ServiceIfExists
 {
     param(
@@ -73,46 +145,8 @@ function Remove-ServiceIfExists
     }
 
     if ($svc.Status -ne 'Stopped' -and $svc.Status -ne 'StopPending') {
-        # Expected sc.exe stop outcomes: 0 (queued), 1061 (mid-transition, retried below), 1062
-        # (already inactive), 1060/1072 (disappeared or marked for deletion by a concurrent
-        # removal -- benign races the rest of this function already handles). Anything else is
-        # a genuine failure (e.g. access denied) and should fail fast with its exit code rather
-        # than silently burning the 60-second poll and reporting a generic timeout.
-        $expectedStopExitCodes = @(0, 1060, 1061, 1062, 1072)
-
-        sc.exe stop "$ServiceName" | Out-Null
-        $stopExitCode = $LASTEXITCODE
-        if ($stopExitCode -notin $expectedStopExitCodes) {
-            throw "sc.exe stop failed unexpectedly for existing $ServiceName service (exit code $stopExitCode)"
-        }
-
-        for ($attempt = 0; $attempt -lt 60; $attempt++) {
-            $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-            if ($null -eq $svc -or $svc.Status -eq 'Stopped') {
-                break
-            }
-
-            # ERROR_SERVICE_CANNOT_ACCEPT_CTRL (1061): the service was mid-transition when we
-            # requested the stop. Once it clears that transient state, retry the stop instead of
-            # just waiting, otherwise a service that never received a stop request can time out.
-            if ($stopExitCode -eq 1061 -and $svc.Status -notin $pendingStatuses) {
-                sc.exe stop "$ServiceName" | Out-Null
-                $stopExitCode = $LASTEXITCODE
-                if ($stopExitCode -notin $expectedStopExitCodes) {
-                    throw "sc.exe stop failed unexpectedly for existing $ServiceName service (exit code $stopExitCode)"
-                }
-            }
-
-            Start-Sleep -Seconds 1
-        }
-
-        if ($null -ne $svc -and $svc.Status -ne 'Stopped') {
-            $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-        }
-
-        if ($null -ne $svc -and $svc.Status -ne 'Stopped') {
-            throw "Timed out waiting for existing $ServiceName service to stop"
-        }
+        # A concurrent removal can delete the service under us (1060/1072); the delete below handles that.
+        Stop-ServiceAndWait -ServiceName $ServiceName -TimeoutSeconds 60 -CurrentStatus $svc.Status -AllowMissing
     }
 
     sc.exe delete "$ServiceName"
