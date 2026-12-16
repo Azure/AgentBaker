@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -36,14 +35,6 @@ var (
 	errProxyConnectFail = errors.New("proxy connect failed")
 	mcrDataLabelRe      = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 )
-
-func effectiveProxyConfig(cfg config) httpproxy.Config {
-	return httpproxy.Config{
-		HTTPProxy:  cmp.Or(cfg.HTTPProxy, os.Getenv("http_proxy"), os.Getenv("HTTP_PROXY")),
-		HTTPSProxy: cmp.Or(cfg.HTTPSProxy, os.Getenv("https_proxy"), os.Getenv("HTTPS_PROXY")),
-		NoProxy:    cmp.Or(cfg.NoProxy, os.Getenv("no_proxy"), os.Getenv("NO_PROXY")),
-	}
-}
 
 func sanitizeProxyRaw(raw, sentinel string) string {
 	if raw == "" {

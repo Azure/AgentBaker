@@ -16,6 +16,7 @@ import (
 	"github.com/Azure/agentbaker/aks-node-controller/imds"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/http/httpproxy"
 )
 
 func TestResolveAzEnvironmentAndEndpointPlan(t *testing.T) {
@@ -29,29 +30,32 @@ func TestResolveAzEnvironmentAndEndpointPlan(t *testing.T) {
 
 	imdsFail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }))
 	defer imdsFail.Close()
-	metadata := imds.Client{BaseURL: imdsOK.URL}
+	check := Check{metadata: imds.Client{BaseURL: imdsOK.URL}, location: "usnatwest"}
 
 	// Custom cloud and AzureStack bypass IMDS.
-	assert.Equal(t, "akscustom", resolveAzEnvironment(t.Context(), config{TargetEnvironment: "akscustom", Location: "usnatwest"}, metadata))
-	assert.Equal(t, "AzureStackCloud", resolveAzEnvironment(t.Context(), config{TargetEnvironment: "AzureStackCloud"}, metadata))
+	for _, env := range []string{"akscustom", "AzureStackCloud"} {
+		check.targetEnvironment = env
+		assert.Equal(t, env, check.resolveAzEnvironment(t.Context()))
+	}
 	assert.False(t, imdsHit)
 
 	// IMDS wins when available.
-	assert.Equal(t, "AzureUSGovernmentCloud", resolveAzEnvironment(t.Context(), config{TargetEnvironment: "AzurePublicCloud", Location: "usnatwest"}, metadata))
+	check.targetEnvironment = "AzurePublicCloud"
+	assert.Equal(t, "AzureUSGovernmentCloud", check.resolveAzEnvironment(t.Context()))
 	assert.True(t, imdsHit)
 
 	// IMDS failure falls back to sovereign Location prefixes before TargetEnvironment.
-	metadata.BaseURL = imdsFail.URL
+	check.metadata.BaseURL = imdsFail.URL
 	for _, tc := range [][2]string{
 		{"usnatwest", "USNatCloud"}, {"ussecwest", "USSecCloud"},
 		{"bleufrancecentral", "AzureBleuCloud"}, {"deloscloudcentral", "AzureGermanyCloud"},
 		{"singaporecentral", "AzureSingaporeCloud"}, {"westus2", "AzurePublicCloud"},
 	} {
-		assert.Equal(t, tc[1], resolveAzEnvironment(t.Context(), config{Location: tc[0], TargetEnvironment: "AzurePublicCloud"}, metadata))
+		check.location = tc[0]
+		assert.Equal(t, tc[1], check.resolveAzEnvironment(t.Context()))
 	}
 
-	// Cloud endpoint plans and MCR_REPOSITORY_BASE normalization.
-	plan := buildEndpointPlan("AzurePublicCloud", "")
+	plan := buildEndpointPlan("AzurePublicCloud", mcrPublicHost)
 	assert.Equal(t, []string{
 		"https://mcr-0001.mcr-msedge.net", "https://mcr.microsoft.com",
 		"https://login.microsoftonline.com", "https://management.azure.com",
@@ -59,17 +63,17 @@ func TestResolveAzEnvironmentAndEndpointPlan(t *testing.T) {
 	}, plan.urls)
 	assert.Equal(t, mcrPublicHost, plan.mcrBase)
 
-	custom := buildEndpointPlan("AzureCloud", "HTTPS://Custom.MCR.Example.COM///")
-	assert.Equal(t, "custom.mcr.example.com", custom.mcrBase)
+	custom := buildEndpointPlan("AzureCloud", "mcr.sovcloud-azure.fr")
+	assert.Equal(t, "mcr.sovcloud-azure.fr", custom.mcrBase)
 	assert.NotContains(t, custom.urls, mcrCDNAliasURL)
-	assert.Contains(t, custom.urls, "https://custom.mcr.example.com")
+	assert.Contains(t, custom.urls, "https://mcr.sovcloud-azure.fr")
 
 	assert.Equal(t, []string{
 		"https://mcr.microsoft.com", "https://login.microsoftonline.us", "https://management.usgovcloudapi.net",
 		"https://packages.microsoft.com", "https://packages.aks.azure.com/acs-mirror/healthz",
-	}, buildEndpointPlan("AzureUSGovernmentCloud", "").urls)
+	}, buildEndpointPlan("AzureUSGovernmentCloud", mcrPublicHost).urls)
 
-	china := buildEndpointPlan("AzureChinaCloud", "mcr.azure.cn/")
+	china := buildEndpointPlan("AzureChinaCloud", "mcr.azure.cn")
 	assert.Equal(t, "mcr.azure.cn", china.mcrBase)
 	assert.Equal(t, []string{
 		"https://mcr.azure.cn", "https://login.chinacloudapi.cn", "https://management.chinacloudapi.cn",
@@ -79,10 +83,10 @@ func TestResolveAzEnvironmentAndEndpointPlan(t *testing.T) {
 	assert.Equal(t, []string{
 		"https://mcr.microsoft.com", "https://login.microsoftonline.de", "https://management.microsoftazure.de",
 		"https://packages.microsoft.com", "https://packages.aks.azure.com/acs-mirror/healthz",
-	}, buildEndpointPlan("AzureGermanCloud", "").urls)
+	}, buildEndpointPlan("AzureGermanCloud", mcrPublicHost).urls)
 
 	for _, env := range []string{"", "USNatCloud", "USSecCloud", "AzureBleuCloud", "akscustom"} {
-		unknown := buildEndpointPlan(env, "")
+		unknown := buildEndpointPlan(env, mcrPublicHost)
 		assert.Empty(t, unknown.urls)
 		assert.Empty(t, unknown.mcrBase)
 	}
@@ -110,13 +114,6 @@ func TestBuildEvent(t *testing.T) {
 }
 
 func TestPrepareAndRun(t *testing.T) {
-	// Skip gates.
-	assert.Empty(t, config{OutboundCommand: "x"}.skipReason())
-	assert.Equal(t, "pre_provision_only", config{OutboundCommand: "x", PreProvisionOnly: true}.skipReason())
-	assert.Equal(t, "provision_already_complete", config{OutboundCommand: "x", AlreadyComplete: true}.skipReason())
-	assert.Equal(t, "empty_outbound_command", config{}.skipReason())
-	assert.Equal(t, "bootstrap_profile_registry", config{OutboundCommand: "x", BootstrapProfileContainerRegistryServer: "acr.io"}.skipReason())
-
 	// Nil receiver, missing inputs, and non-regular files (directories, FIFOs) are fail-open no-ops without blocking.
 	var nilCheck *Check
 	assert.NotPanics(t, func() { nilCheck.Run(t.Context(), nil) })
@@ -148,15 +145,12 @@ func TestPrepareAndRun(t *testing.T) {
 	require.NoError(t, os.WriteFile(cfgPath, []byte(input), 0o600))
 	check := prepare(cfgPath, marker)
 	require.NotNil(t, check)
-	assert.Equal(t, config{
-		MCRRepositoryBase: "mcr.microsoft.eaglex.ic.gov/",
-		OutboundCommand:   "curl",
-		TargetEnvironment: "AzurePublicCloud",
-		Location:          "usnateast",
-		HTTPProxy:         "http://p:8080",
-		HTTPSProxy:        "http://p:8443",
-		NoProxy:           "127.0.0.1,localhost",
-	}, check.cfg)
+	assert.Equal(t, "usnateast", check.location)
+	assert.Equal(t, httpproxy.Config{
+		HTTPProxy:  "http://p:8080",
+		HTTPSProxy: "http://p:8443",
+		NoProxy:    "127.0.0.1,localhost",
+	}, check.proxy)
 
 	// Prepare respects platform gating (nil on non-Linux, non-nil on Linux).
 	if runtime.GOOS != "linux" {
@@ -165,36 +159,42 @@ func TestPrepareAndRun(t *testing.T) {
 		assert.NotNil(t, Prepare(cfgPath, marker))
 	}
 
-	// Pre-existing provision.complete sets AlreadyComplete=true.
+	// Do not schedule a check for a node that has already provisioned.
 	require.NoError(t, os.WriteFile(marker, nil, 0o600))
-	checkDone := prepare(cfgPath, marker)
-	require.NotNil(t, checkDone)
-	assert.True(t, checkDone.cfg.AlreadyComplete)
+	assert.Nil(t, prepare(cfgPath, marker))
 
-	// ProvisionConfig extraction across clouds and proxy settings.
+	// Missing proxy fields must stay empty even when ANC inherits proxy settings.
+	t.Setenv("HTTP_PROXY", "http://env-http:8080")
+	t.Setenv("https_proxy", "http://env-https:8443")
+	t.Setenv("NO_PROXY", "*")
 	for _, tc := range []struct {
 		loc, extra, wantEnv, wantMCR string
-		wantCustom, wantPreProv      bool
 	}{
-		{"westus2", `"outbound_command":"nc -vz mcr.microsoft.com 443","bootstrap_profile_container_registry_server":"acr.io","pre_provision_only":true,"http_proxy_config":{"http_proxy":"http://p:8080","https_proxy":"http://p:8443","no_proxy_entries":["127.0.0.1","localhost"]}`, "AzurePublicCloud", "mcr.microsoft.com/", false, true},
-		{"chinaeast2", `"outbound_command":"nc -vz mcr.azure.cn 443"`, "AzureChinaCloud", "mcr.azure.cn/", false, false},
-		{"usgovvirginia", `"outbound_command":"nc -vz mcr.microsoft.com 443"`, "AzureUSGovernmentCloud", "mcr.microsoft.com/", false, false},
-		{"germanycentral", `"outbound_command":"nc -vz mcr.microsoft.com 443"`, "AzureGermanCloud", "mcr.microsoft.com/", false, false},
-		{"usnatwest", `"outbound_command":"nc -vz x 443"`, "AzurePublicCloud", "mcr.microsoft.eaglex.ic.gov/", false, false},
-		{"ussecwest", `"outbound_command":"nc -vz x 443"`, "AzurePublicCloud", "mcr.microsoft.scloud/", false, false},
-		{"bleufrancecentral", `"outbound_command":"nc -vz x 443"`, "AzurePublicCloud", "mcr.sovcloud-azure.fr/", false, false},
-		{"deloscloudcentral", `"outbound_command":"nc -vz x 443"`, "AzurePublicCloud", "mcr.sovcloud-azure.de/", false, false},
-		{"westus2", `"custom_cloud_config":{"custom_cloud_env_name":"akscustom"},"outbound_command":"nc -vz mcr.microsoft.com 443"`, "akscustom", "mcr.microsoft.com/", true, false},
+		{"westus2", `"outbound_command":"curl","pre_provision_only":true`, "", ""},
+		{"westus2", `"outbound_command":"  "`, "", ""},
+		{"westus2", `"outbound_command":"curl","bootstrap_profile_container_registry_server":"acr.io"`, "", ""},
+		{"westus2", `"outbound_command":"curl"`, "AzurePublicCloud", "mcr.microsoft.com"},
+		{"chinaeast2", `"outbound_command":"curl"`, "AzureChinaCloud", "mcr.azure.cn"},
+		{"usgovvirginia", `"outbound_command":"curl"`, "AzureUSGovernmentCloud", "mcr.microsoft.com"},
+		{"germanycentral", `"outbound_command":"curl"`, "AzureGermanCloud", "mcr.microsoft.com"},
+		{"usnatwest", `"outbound_command":"curl"`, "AzurePublicCloud", "mcr.microsoft.eaglex.ic.gov"},
+		{"ussecwest", `"outbound_command":"curl"`, "AzurePublicCloud", "mcr.microsoft.scloud"},
+		{"bleufrancecentral", `"outbound_command":"curl"`, "AzurePublicCloud", "mcr.sovcloud-azure.fr"},
+		{"deloscloudcentral", `"outbound_command":"curl"`, "AzurePublicCloud", "mcr.sovcloud-azure.de"},
+		{"westus2", `"custom_cloud_config":{"custom_cloud_env_name":"akscustom"},"outbound_command":"curl"`, "akscustom", "mcr.microsoft.com"},
 	} {
 		p := filepath.Join(t.TempDir(), "aksnodeconfig.json")
 		input := `{"auth_config":{"subscription_id":"sub"},"api_server_config":{"api_server_name":"api"},"cluster_config":{"resource_group":"rg","location":"` + tc.loc + `","cluster_network_config":{"vnet_name":"vnet","route_table":"rt"}},"version":"v1",` + tc.extra + `}`
 		require.NoError(t, os.WriteFile(p, []byte(input), 0o600))
 		c := prepare(p, "")
+		if tc.wantEnv == "" {
+			assert.Nil(t, c, tc.extra)
+			continue
+		}
 		require.NotNil(t, c, tc.loc)
-		assert.Equal(t, tc.wantEnv, c.cfg.TargetEnvironment, tc.loc)
-		assert.Equal(t, tc.wantMCR, c.cfg.MCRRepositoryBase, tc.loc)
-		assert.Equal(t, tc.wantCustom, c.cfg.TargetEnvironment == "akscustom", tc.loc)
-		assert.Equal(t, tc.wantPreProv, c.cfg.PreProvisionOnly, tc.loc)
+		assert.Equal(t, tc.wantEnv, c.targetEnvironment, tc.loc)
+		assert.Equal(t, tc.wantMCR, c.mcrHost, tc.loc)
+		assert.Empty(t, c.proxy, tc.loc)
 	}
 
 	// Run uses the snapshot even after provisioning deletes the input file.
@@ -219,11 +219,6 @@ func TestPrepareAndRun(t *testing.T) {
 		//nolint:staticcheck // SA1012: intentionally passing nil context to trigger panic recovery in Run.
 		(&Check{}).Run(nil, logger)
 	})
-
-	// Skipped check writes no event directory.
-	skipEv := filepath.Join(dir, "skip-ev")
-	(&Check{cfg: config{OutboundCommand: "x", PreProvisionOnly: true}}).Run(t.Context(), helpers.NewEventLogger(skipEv))
-	assert.NoDirExists(t, skipEv)
 }
 
 func TestRunRespectsParentCancellation(t *testing.T) {
@@ -236,7 +231,7 @@ func TestRunRespectsParentCancellation(t *testing.T) {
 	defer imdsSrv.Close()
 
 	check := &Check{
-		cfg:      config{OutboundCommand: "curl", Location: "usnateast"},
+		location: "usnateast",
 		metadata: imds.Client{BaseURL: imdsSrv.URL},
 	}
 	eventDir := filepath.Join(t.TempDir(), "events")
