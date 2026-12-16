@@ -348,7 +348,7 @@ func (a *App) runProvisionCommand(ctx context.Context, flags ProvisionFlags, dry
 
 	var egressCheck *egresscheck.Check
 	if !dryRun {
-		egressCheck = egresscheck.Prepare(flags.ProvisionConfig, flags.NBCCmd, osCfg.ProvisionCompleteFilePath, osCfg.EventsDirPath)
+		egressCheck = egresscheck.Prepare(flags.ProvisionConfig, osCfg.ProvisionCompleteFilePath)
 	}
 	startTime := time.Now()
 	a.eventLogger.LogEvent("Provision", "Starting", helpers.EventLevelInformational, startTime, startTime)
@@ -363,11 +363,11 @@ func (a *App) runProvisionCommand(ctx context.Context, flags ProvisionFlags, dry
 		a.eventLogger.LogEvent("Provision", "Completed", helpers.EventLevelInformational, startTime, endTime)
 		slog.Info("aks-node-controller finished successfully.")
 	}
-	if !dryRun && provisionResult.ExitCode != "240" {
+	if egressCheck != nil && provisionResult.ExitCode != "240" {
 		if a.runEgressCheck != nil {
 			a.runEgressCheck(ctx, egressCheck)
 		} else {
-			egressCheck.Run(ctx)
+			egressCheck.Run(ctx, a.eventLogger)
 		}
 	}
 	return err

@@ -75,7 +75,7 @@ func getFuncMap() template.FuncMap {
 	return template.FuncMap{
 		"getInitAKSCloudFilepath": getInitAKSCloudFilepath,
 		"getIsAksCustomCloud":     getIsAksCustomCloud,
-		"getCloudLocation":        getCloudLocation,
+		"getCloudLocation":        GetCloudLocation,
 	}
 }
 
@@ -672,9 +672,10 @@ func getIsAksCustomCloud(customCloudConfig *aksnodeconfigv1.CustomCloudConfig) b
 	return strings.EqualFold(customCloudConfig.GetCustomCloudEnvName(), helpers.AksCustomCloudName)
 }
 
-func getMCRRepositoryBase(config *aksnodeconfigv1.Configuration) string {
+// GetMCRRepositoryBase returns the registry base used by CSE, including its trailing slash.
+func GetMCRRepositoryBase(config *aksnodeconfigv1.Configuration) string {
 	// Match RP's GetCloudName/GetMCRBaseUrl and the trailing slash in its cloud specs.
-	location := getCloudLocation(config)
+	location := GetCloudLocation(config)
 	switch {
 	case strings.HasPrefix(location, "china"):
 		return "mcr.azure.cn/"
@@ -691,7 +692,8 @@ func getMCRRepositoryBase(config *aksnodeconfigv1.Configuration) string {
 	}
 }
 
-func getCloudLocation(v *aksnodeconfigv1.Configuration) string {
+// GetCloudLocation normalizes the region name for cloud selection.
+func GetCloudLocation(v *aksnodeconfigv1.Configuration) string {
 	return strings.ToLower(strings.Join(strings.Fields(v.GetClusterConfig().GetLocation()), ""))
 }
 
@@ -699,7 +701,7 @@ func getCloudLocation(v *aksnodeconfigv1.Configuration) string {
 have their own data compliance regulations (China/Germany/USGov) or standard.  */
 // Azure public cloud.
 func getCloudTargetEnv(v *aksnodeconfigv1.Configuration) string {
-	loc := getCloudLocation(v)
+	loc := GetCloudLocation(v)
 	switch {
 	case strings.HasPrefix(loc, "china"):
 		return helpers.AzureChinaCloud
@@ -712,7 +714,8 @@ func getCloudTargetEnv(v *aksnodeconfigv1.Configuration) string {
 	}
 }
 
-func getTargetEnvironment(v *aksnodeconfigv1.Configuration) string {
+// GetTargetEnvironment returns the CSE target environment, including custom clouds.
+func GetTargetEnvironment(v *aksnodeconfigv1.Configuration) string {
 	if getIsAksCustomCloud(v.GetCustomCloudConfig()) {
 		return helpers.AksCustomCloudName
 	}
@@ -723,7 +726,7 @@ func getTargetCloud(v *aksnodeconfigv1.Configuration) string {
 	if getIsAksCustomCloud(v.GetCustomCloudConfig()) {
 		return helpers.AzureStackCloud
 	}
-	return getTargetEnvironment(v)
+	return GetTargetEnvironment(v)
 }
 
 // getArmResourceEndpoint returns the ARM resource endpoint to use as the IMDS
@@ -758,7 +761,7 @@ func getArmResourceEndpoint(v *aksnodeconfigv1.Configuration) string {
 
 func getAzureEnvironmentFilepath(v *aksnodeconfigv1.Configuration) string {
 	if getIsAksCustomCloud(v.GetCustomCloudConfig()) {
-		return fmt.Sprintf("/etc/kubernetes/%s.json", getTargetEnvironment(v))
+		return fmt.Sprintf("/etc/kubernetes/%s.json", GetTargetEnvironment(v))
 	}
 	return ""
 }

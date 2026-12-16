@@ -1318,63 +1318,66 @@ func TestRunProvisionCommandEgressCheckOrdering(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses Unix shell commands")
 	}
+	const validConfig = `{` + requiredProvisionFields + `"version":"v1","kubernetes_version":"1.34.0","outbound_command":"curl"}`
 	for _, tc := range []struct {
-		name, tail      string
-		dryRun, missing bool
-		wantErr         bool
-		wantCalled      bool
-		wantRetained    bool
+		name, tail, config string
+		dryRun, missing    bool
+		wantErr            bool
+		wantCalled         bool
+		wantRetained       bool
 	}{
-		{"exit 0 runs after cleanup, report, and Provision LogEvent", "true", false, false, false, true, false},
-		{"exit 50 runs after report and Provision LogEvent and preserves error", "exit 50", false, false, true, true, true},
-		{"dryRun skips", "true", true, false, false, false, true},
-		{"exit 240 validation error skips", "", false, true, true, false, false},
+		{name: "exit 0 runs after cleanup, report, and Provision LogEvent", tail: "true", config: validConfig, wantCalled: true},
+		{name: "exit 50 runs after report and Provision LogEvent and preserves error", tail: "exit 50", config: validConfig, wantErr: true, wantCalled: true, wantRetained: true},
+		{name: "NBC only skips", tail: "true"},
+		{name: "invalid config skips without blocking NBC", tail: "true", config: `{"version":"v1","outbound_command":"curl"}`},
+		{name: "dryRun skips", tail: "true", config: validConfig, dryRun: true},
+		{name: "exit 240 validation error skips", config: validConfig, missing: true, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			orig := osCfg
 			t.Cleanup(func() { osCfg = orig })
 			osCfg.ProvisionJSONFilePath = filepath.Join(t.TempDir(), "provision.json")
 			osCfg.ProvisionCompleteFilePath = filepath.Join(t.TempDir(), "provision.complete")
-			osCfg.EventsDirPath = filepath.Join(t.TempDir(), "events")
-
-			nbcPath := filepath.Join(t.TempDir(), "nbc-cmd.sh")
+			flags := ProvisionFlags{NBCCmd: filepath.Join(t.TempDir(), "nbc-cmd.sh")}
 			if !tc.missing {
-				content := `TARGET_ENVIRONMENT="AzurePublicCloud" LOCATION="westus2" OUTBOUND_COMMAND="nc -vz mcr.microsoft.com 443" ` + tc.tail + "\n"
-				require.NoError(t, os.WriteFile(nbcPath, []byte(content), 0o600))
+				content := `OUTBOUND_COMMAND="nc -vz mcr.microsoft.com 443" ` + tc.tail + "\n"
+				require.NoError(t, os.WriteFile(flags.NBCCmd, []byte(content), 0o600))
+			}
+			if tc.config != "" {
+				flags.ProvisionConfig = filepath.Join(t.TempDir(), "config.json")
+				require.NoError(t, os.WriteFile(flags.ProvisionConfig, []byte(tc.config), 0o600))
 			}
 
 			tt := NewTestApp(t, TestAppConfig{RunFunc: cmdRunner})
 			require.NoError(t, os.WriteFile(tt.App.readyReportMarkerPath, nil, 0o600))
 			var order []string
-			var gotCheck *egresscheck.Check
-			var fileExistsAtEgress bool
-			var eventsAtEgress int
 			tt.App.goalStateReporter = func(context.Context, bool, string) error {
 				order = append(order, "report")
 				return nil
 			}
 			tt.App.runEgressCheck = func(_ context.Context, check *egresscheck.Check) {
 				order = append(order, "egress")
-				gotCheck = check
-				_, err := os.Stat(nbcPath)
-				fileExistsAtEgress = err == nil
-				eventsAtEgress = len(tt.eventLogger.Events())
+				require.NotNil(t, check)
+				for _, path := range []string{flags.NBCCmd, flags.ProvisionConfig} {
+					if tc.wantRetained {
+						assert.FileExists(t, path)
+					} else {
+						assert.NoFileExists(t, path)
+					}
+				}
+				events := tt.eventLogger.Events()
+				require.GreaterOrEqual(t, len(events), 2)
+				assert.Equal(t, "AKS.AKSNodeController.Provision", events[len(events)-1].TaskName)
 			}
 
-			err := tt.App.runProvisionCommand(t.Context(), ProvisionFlags{NBCCmd: nbcPath}, tc.dryRun)
+			err := tt.App.runProvisionCommand(t.Context(), flags, tc.dryRun)
 			if tc.wantErr {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
 			}
-			if tc.wantCalled {
+			if tc.wantCalled && runtime.GOOS == "linux" {
 				assert.Equal(t, []string{"report", "egress"}, order)
-				if runtime.GOOS == "linux" {
-					assert.NotNil(t, gotCheck)
-				}
-				assert.Equal(t, tc.wantRetained, fileExistsAtEgress)
-				// Starting + final Provision event must both be written before egressCheck runs.
-				assert.Equal(t, 2, eventsAtEgress)
 			} else {
 				assert.NotContains(t, order, "egress")
 			}

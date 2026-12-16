@@ -1684,7 +1684,7 @@ func Test_getShouldConfigureHTTPProxyCA(t *testing.T) {
 	}
 }
 
-func Test_getTargetEnvironment(t *testing.T) {
+func TestGetTargetEnvironment(t *testing.T) {
 	type args struct {
 		v *aksnodeconfigv1.Configuration
 	}
@@ -1766,8 +1766,8 @@ func Test_getTargetEnvironment(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := getTargetEnvironment(tt.args.v); got != tt.want {
-				t.Errorf("getTargetEnvironment() = %v, want %v", got, tt.want)
+			if got := GetTargetEnvironment(tt.args.v); got != tt.want {
+				t.Errorf("GetTargetEnvironment() = %v, want %v", got, tt.want)
 			}
 		})
 	}

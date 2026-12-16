@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Azure/agentbaker/aks-node-controller/helpers"
+	"github.com/Azure/agentbaker/aks-node-controller/imds"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,23 +29,25 @@ func TestResolveAzEnvironmentAndEndpointPlan(t *testing.T) {
 
 	imdsFail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }))
 	defer imdsFail.Close()
+	metadata := imds.Client{BaseURL: imdsOK.URL}
 
 	// Custom cloud and AzureStack bypass IMDS.
-	assert.Equal(t, "akscustom", resolveAzEnvironment(t.Context(), config{IsCustomCloud: true, TargetEnvironment: "akscustom", Location: "usnatwest"}, imdsOK.URL))
-	assert.Equal(t, "AzureStackCloud", resolveAzEnvironment(t.Context(), config{TargetEnvironment: "AzureStackCloud"}, imdsOK.URL))
+	assert.Equal(t, "akscustom", resolveAzEnvironment(t.Context(), config{TargetEnvironment: "akscustom", Location: "usnatwest"}, metadata))
+	assert.Equal(t, "AzureStackCloud", resolveAzEnvironment(t.Context(), config{TargetEnvironment: "AzureStackCloud"}, metadata))
 	assert.False(t, imdsHit)
 
 	// IMDS wins when available.
-	assert.Equal(t, "AzureUSGovernmentCloud", resolveAzEnvironment(t.Context(), config{TargetEnvironment: "AzurePublicCloud", Location: "usnatwest"}, imdsOK.URL))
+	assert.Equal(t, "AzureUSGovernmentCloud", resolveAzEnvironment(t.Context(), config{TargetEnvironment: "AzurePublicCloud", Location: "usnatwest"}, metadata))
 	assert.True(t, imdsHit)
 
 	// IMDS failure falls back to sovereign Location prefixes before TargetEnvironment.
+	metadata.BaseURL = imdsFail.URL
 	for _, tc := range [][2]string{
-		{"usnatwest", "USNatCloud"}, {"US Nat East", "USNatCloud"}, {"ussecwest", "USSecCloud"},
+		{"usnatwest", "USNatCloud"}, {"ussecwest", "USSecCloud"},
 		{"bleufrancecentral", "AzureBleuCloud"}, {"deloscloudcentral", "AzureGermanyCloud"},
 		{"singaporecentral", "AzureSingaporeCloud"}, {"westus2", "AzurePublicCloud"},
 	} {
-		assert.Equal(t, tc[1], resolveAzEnvironment(t.Context(), config{Location: tc[0], TargetEnvironment: "AzurePublicCloud"}, imdsFail.URL))
+		assert.Equal(t, tc[1], resolveAzEnvironment(t.Context(), config{Location: tc[0], TargetEnvironment: "AzurePublicCloud"}, metadata))
 	}
 
 	// Cloud endpoint plans and MCR_REPOSITORY_BASE normalization.
@@ -69,7 +73,7 @@ func TestResolveAzEnvironmentAndEndpointPlan(t *testing.T) {
 	assert.Equal(t, "mcr.azure.cn", china.mcrBase)
 	assert.Equal(t, []string{
 		"https://mcr.azure.cn", "https://login.chinacloudapi.cn", "https://management.chinacloudapi.cn",
-		"https://packages.microsoft.com", "https://mirror.azk8s.cn",
+		"https://packages.microsoft.com", "https://packages.aks.azure.com/acs-mirror/healthz",
 	}, china.urls)
 
 	assert.Equal(t, []string{
@@ -84,41 +88,16 @@ func TestResolveAzEnvironmentAndEndpointPlan(t *testing.T) {
 	}
 }
 
-func TestBuildAndWriteEvent(t *testing.T) {
+func TestBuildEvent(t *testing.T) {
 	start := time.Date(2026, 4, 20, 12, 34, 56, 123000000, time.UTC)
 	end := start.Add(250 * time.Millisecond)
 
-	parent := t.TempDir()
-	eventsDir := filepath.Join(parent, "events")
 	ev := buildEvent("AZUREPUBLICCLOUD", probeResult{checked: []string{"https://mcr.microsoft.com"}}, start, end)
-	written, err := writeEvent(eventsDir, ev)
-	require.NoError(t, err)
-	assert.Regexp(t, `^[0-9]+\.json$`, filepath.Base(written))
+	assert.Equal(t, "AKS.CSE.egressCheck", ev.TaskName)
+	assert.Equal(t, "Informational", ev.EventLevel)
+	assert.NotContains(t, ev.Message, "| startTime=")
 
-	parentEntries, _ := os.ReadDir(parent)
-	require.Len(t, parentEntries, 1, "no stray temp files left in parent dir")
-	if runtime.GOOS != "windows" {
-		info, _ := os.Stat(written)
-		assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
-	}
-
-	rawBytes, err := os.ReadFile(written)
-	require.NoError(t, err)
-	var raw map[string]any
-	require.NoError(t, json.Unmarshal(rawBytes, &raw))
-	assert.Equal(t, "AKS.CSE.egressCheck", raw["TaskName"])
-	assert.Equal(t, "1.23", raw["Version"])
-	assert.Zero(t, raw["EventPid"])
-	assert.Zero(t, raw["EventTid"])
-	assert.Equal(t, "Informational", raw["EventLevel"])
-	assert.NotContains(t, raw["Message"], "| startTime=")
-
-	blockedPath, err := writeEvent(eventsDir, buildEvent("AZUREPUBLICCLOUD", probeResult{checked: []string{"https://mcr.microsoft.com"}, blocked: []string{"https://mcr.microsoft.com: timeout"}}, start, end))
-	require.NoError(t, err)
-	blockedBytes, err := os.ReadFile(blockedPath)
-	require.NoError(t, err)
-	var blockedEv guestAgentEvent
-	require.NoError(t, json.Unmarshal(blockedBytes, &blockedEv))
+	blockedEv := buildEvent("AZUREPUBLICCLOUD", probeResult{checked: []string{"https://mcr.microsoft.com"}, blocked: []string{"https://mcr.microsoft.com: timeout"}}, start, end)
 	assert.Equal(t, "Error", blockedEv.EventLevel)
 	var msg eventMessage
 	require.NoError(t, json.Unmarshal([]byte(blockedEv.Message), &msg))
@@ -128,26 +107,6 @@ func TestBuildAndWriteEvent(t *testing.T) {
 	//nolint:testifylint // byte-exact compact JSON wire format
 	assert.Equal(t, `{"AzEnvironment":"USNATCLOUD","Checked":[],"Blocked":[],"Skipped":true,"Incomplete":[],"SchemaVersion":1}`,
 		buildEvent("USNATCLOUD", probeResult{}, start, end).Message)
-
-	// Relative "." resolves to distinct parent; root dir rejected; read-only parent fails without staging inside eventsDir.
-	t.Chdir(eventsDir)
-	dotPath, err := writeEvent(".", ev)
-	require.NoError(t, err)
-	assert.True(t, filepath.IsAbs(dotPath))
-	_, err = writeEvent(filepath.VolumeName(parent)+string(filepath.Separator), ev)
-	require.ErrorContains(t, err, "has no distinct parent directory")
-
-	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
-		roParent := t.TempDir()
-		roEvents := filepath.Join(roParent, "events")
-		require.NoError(t, os.MkdirAll(roEvents, 0o755))
-		require.NoError(t, os.Chmod(roParent, 0o555))
-		t.Cleanup(func() { _ = os.Chmod(roParent, 0o755) })
-		_, err = writeEvent(roEvents, ev)
-		require.Error(t, err)
-		entries, _ := os.ReadDir(roEvents)
-		assert.Empty(t, entries)
-	}
 }
 
 func TestPrepareAndRun(t *testing.T) {
@@ -160,64 +119,55 @@ func TestPrepareAndRun(t *testing.T) {
 
 	// Nil receiver, missing inputs, and non-regular files (directories, FIFOs) are fail-open no-ops without blocking.
 	var nilCheck *Check
-	assert.NotPanics(t, func() { nilCheck.Run(t.Context()) })
-	assert.Nil(t, prepare("", "", "", ""))
-	assert.Nil(t, prepare(filepath.Join(t.TempDir(), "missing.json"), "", "", ""))
-	assert.Nil(t, prepare("", filepath.Join(t.TempDir(), "missing.sh"), "", ""))
+	assert.NotPanics(t, func() { nilCheck.Run(t.Context(), nil) })
+	assert.Nil(t, prepare("", ""))
+	assert.Nil(t, prepare(filepath.Join(t.TempDir(), "missing.json"), ""))
 	nonRegDir := t.TempDir()
-	assert.Nil(t, prepare(nonRegDir, "", "", ""))
-	assert.Nil(t, prepare("", nonRegDir, "", ""))
+	assert.Nil(t, prepare(nonRegDir, ""))
 	if runtime.GOOS != "windows" {
 		fifoPath := filepath.Join(nonRegDir, "input.fifo")
 		require.NoError(t, exec.CommandContext(t.Context(), "mkfifo", fifoPath).Run())
-		assert.Nil(t, prepare(fifoPath, "", "", ""))
-		assert.Nil(t, prepare("", fifoPath, "", ""))
+		assert.Nil(t, prepare(fifoPath, ""))
 	}
 
-	// NBC command parsing extracts all 10 typed fields, ignores secrets, and wins over provision-config.
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "provision.complete")
-	nbcPath := filepath.Join(dir, "nbc-cmd.sh")
-	nbcContent := `TLS_BOOTSTRAP_TOKEN="secret" MCR_REPOSITORY_BASE="mcr.azure.cn/" OUTBOUND_COMMAND="nc -vz mcr.azure.cn 443" ` +
-		`BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER="acr.io" PRE_PROVISION_ONLY="true" TARGET_ENVIRONMENT="AzureChinaCloud" ` +
-		`IS_CUSTOM_CLOUD="true" LOCATION='chinaeast2' HTTP_PROXY_URLS="http://p:8080" HTTPS_PROXY_URLS="http://p:8443" ` +
-		`NO_PROXY_URLS="127.0.0.1,localhost" /bin/true`
-	require.NoError(t, os.WriteFile(nbcPath, []byte(nbcContent), 0o600))
 	cfgPath := filepath.Join(dir, "aksnodeconfig.json")
-	require.NoError(t, os.WriteFile(cfgPath, []byte(`{invalid`), 0o600))
-
-	check := prepare(cfgPath, nbcPath, marker, filepath.Join(dir, "ev"))
+	for _, invalid := range []string{`{invalid`, `{"version":"v1","outbound_command":"curl"}`} {
+		require.NoError(t, os.WriteFile(cfgPath, []byte(invalid), 0o600))
+		assert.Nil(t, prepare(cfgPath, marker))
+	}
+	const input = `{
+		"version":"v1",
+		"auth_config":{"subscription_id":"sub"},
+		"api_server_config":{"api_server_name":"api"},
+		"cluster_config":{"resource_group":"rg","location":"US Nat East","cluster_network_config":{"vnet_name":"vnet","route_table":"rt"}},
+		"outbound_command":"curl",
+		"http_proxy_config":{"http_proxy":"http://p:8080","https_proxy":"http://p:8443","no_proxy_entries":["127.0.0.1","localhost"]}
+	}`
+	require.NoError(t, os.WriteFile(cfgPath, []byte(input), 0o600))
+	check := prepare(cfgPath, marker)
 	require.NotNil(t, check)
 	assert.Equal(t, config{
-		MCRRepositoryBase:                       "mcr.azure.cn/",
-		OutboundCommand:                         "nc -vz mcr.azure.cn 443",
-		BootstrapProfileContainerRegistryServer: "acr.io",
-		PreProvisionOnly:                        true,
-		TargetEnvironment:                       "AzureChinaCloud",
-		IsCustomCloud:                           true,
-		Location:                                "chinaeast2",
-		HTTPProxy:                               "http://p:8080",
-		HTTPSProxy:                              "http://p:8443",
-		NoProxy:                                 "127.0.0.1,localhost",
-		AlreadyComplete:                         false,
+		MCRRepositoryBase: "mcr.microsoft.eaglex.ic.gov/",
+		OutboundCommand:   "curl",
+		TargetEnvironment: "AzurePublicCloud",
+		Location:          "usnateast",
+		HTTPProxy:         "http://p:8080",
+		HTTPSProxy:        "http://p:8443",
+		NoProxy:           "127.0.0.1,localhost",
 	}, check.cfg)
 
 	// Prepare respects platform gating (nil on non-Linux, non-nil on Linux).
 	if runtime.GOOS != "linux" {
-		assert.Nil(t, Prepare("", nbcPath, marker, filepath.Join(dir, "ev")))
+		assert.Nil(t, Prepare(cfgPath, marker))
 	} else {
-		assert.NotNil(t, Prepare("", nbcPath, marker, filepath.Join(dir, "ev")))
+		assert.NotNil(t, Prepare(cfgPath, marker))
 	}
-
-	// Unquoted values, adjacent KEY=VALUE without space, and non-assignment uppercase tokens in NBC command.
-	edgeCfg := parseConfigFromNBCCmdContent(`FOO BAR="baz" LOCATION=westus2TARGET_ENVIRONMENT=AzurePublicCloud OUTBOUND_COMMAND=nc`)
-	assert.Equal(t, "westus2", edgeCfg.Location)
-	assert.Equal(t, "AzurePublicCloud", edgeCfg.TargetEnvironment)
-	assert.Equal(t, "nc", edgeCfg.OutboundCommand)
 
 	// Pre-existing provision.complete sets AlreadyComplete=true.
 	require.NoError(t, os.WriteFile(marker, nil, 0o600))
-	checkDone := prepare("", nbcPath, marker, filepath.Join(dir, "ev"))
+	checkDone := prepare(cfgPath, marker)
 	require.NotNil(t, checkDone)
 	assert.True(t, checkDone.cfg.AlreadyComplete)
 
@@ -239,83 +189,58 @@ func TestPrepareAndRun(t *testing.T) {
 		p := filepath.Join(t.TempDir(), "aksnodeconfig.json")
 		input := `{"auth_config":{"subscription_id":"sub"},"api_server_config":{"api_server_name":"api"},"cluster_config":{"resource_group":"rg","location":"` + tc.loc + `","cluster_network_config":{"vnet_name":"vnet","route_table":"rt"}},"version":"v1",` + tc.extra + `}`
 		require.NoError(t, os.WriteFile(p, []byte(input), 0o600))
-		c := prepare(p, "", "", "")
+		c := prepare(p, "")
 		require.NotNil(t, c, tc.loc)
 		assert.Equal(t, tc.wantEnv, c.cfg.TargetEnvironment, tc.loc)
 		assert.Equal(t, tc.wantMCR, c.cfg.MCRRepositoryBase, tc.loc)
-		assert.Equal(t, tc.wantCustom, c.cfg.IsCustomCloud, tc.loc)
+		assert.Equal(t, tc.wantCustom, c.cfg.TargetEnvironment == "akscustom", tc.loc)
 		assert.Equal(t, tc.wantPreProv, c.cfg.PreProvisionOnly, tc.loc)
 	}
 
-	// Malformed provision-config returns nil (fail-open).
-	assert.Nil(t, prepare(cfgPath, "", "", ""))
-
-	// Synchronous Run: writes event even after input file is deleted and parent ctx is canceled; recovers panics; skips when gated.
+	// Run uses the snapshot even after provisioning deletes the input file.
 	imdsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"azEnvironment":"USNatCloud"}`))
 	}))
 	defer imdsSrv.Close()
 
-	runNBC := filepath.Join(dir, "run-nbc.sh")
-	require.NoError(t, os.WriteFile(runNBC, []byte(`OUTBOUND_COMMAND="nc -vz mcr.microsoft.com 443" /bin/true`), 0o600))
-	runEvents := filepath.Join(dir, "run-events")
-	prepared := prepare("", runNBC, filepath.Join(dir, "no-marker"), runEvents)
-	require.NotNil(t, prepared)
-	prepared.imdsURL = imdsSrv.URL
-	require.NoError(t, os.Remove(runNBC))
+	check.metadata.BaseURL = imdsSrv.URL
+	require.NoError(t, os.Remove(cfgPath))
 
-	canceledCtx, cancel := context.WithCancel(t.Context())
-	cancel()
-	prepared.Run(canceledCtx)
-	entries, err := os.ReadDir(runEvents)
-	require.NoError(t, err)
-	require.Len(t, entries, 1)
+	logger := helpers.NewEventLogger(filepath.Join(dir, "events"))
+	check.Run(t.Context(), logger)
+	events := logger.Events()
+	require.Len(t, events, 1)
+	assert.Equal(t, "AKS.CSE.egressCheck", events[0].TaskName)
+	assert.Equal(t, "1.23", events[0].Version)
+	assert.JSONEq(t, `{"AzEnvironment":"USNATCLOUD","Checked":[],"Blocked":[],"Skipped":true,"Incomplete":[],"SchemaVersion":1}`, events[0].Message)
 
-	// Panic recovery is fail-open (context.WithoutCancel(nil) panics inside Run).
+	// Panic recovery is fail-open.
 	assert.NotPanics(t, func() {
 		//nolint:staticcheck // SA1012: intentionally passing nil context to trigger panic recovery in Run.
-		(&Check{}).Run(nil)
+		(&Check{}).Run(nil, logger)
 	})
 
 	// Skipped check writes no event directory.
 	skipEv := filepath.Join(dir, "skip-ev")
-	(&Check{cfg: config{OutboundCommand: "x", PreProvisionOnly: true}, eventsDir: skipEv, imdsURL: imdsSrv.URL}).Run(t.Context())
+	(&Check{cfg: config{OutboundCommand: "x", PreProvisionOnly: true}}).Run(t.Context(), helpers.NewEventLogger(skipEv))
 	assert.NoDirExists(t, skipEv)
 }
 
-func TestParseNBCCmdProxyVars(t *testing.T) {
-	for _, k := range []string{"http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "no_proxy", "NO_PROXY"} {
-		t.Setenv(k, "")
+func TestRunRespectsParentCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	imdsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer imdsSrv.Close()
+
+	check := &Check{
+		cfg:      config{OutboundCommand: "curl", Location: "usnateast"},
+		metadata: imds.Client{BaseURL: imdsSrv.URL},
 	}
-
-	// Legacy literal PROXY_VARS fills HTTP/HTTPS/NO_PROXY and prefers lowercase over uppercase.
-	legacy := parseConfigFromNBCCmdContent(
-		`PROXY_VARS='export HTTP_PROXY="http://upper:8080"; export http_proxy="http://proxy:8080"; ` +
-			`export HTTPS_PROXY="https://proxy:8443"; export NO_PROXY="localhost,127.0.0.1";'`,
-	)
-	assert.Equal(t, "http://proxy:8080", legacy.HTTPProxy)
-	assert.Equal(t, "https://proxy:8443", legacy.HTTPSProxy)
-	assert.Equal(t, "localhost,127.0.0.1", legacy.NoProxy)
-	eff := effectiveProxyConfig(legacy)
-	assert.Equal(t, "http://proxy:8080", eff.HTTPProxy)
-	assert.Equal(t, "https://proxy:8443", eff.HTTPSProxy)
-	assert.Equal(t, "localhost,127.0.0.1", eff.NoProxy)
-
-	// Modern shell-reference PROXY_VARS containing '$' is ignored.
-	modern := parseConfigFromNBCCmdContent(
-		`PROXY_VARS='if [ -n "${HTTP_PROXY_URLS}" ]; then export HTTP_PROXY="${HTTP_PROXY_URLS}"; ` +
-			`export HTTPS_PROXY="${HTTPS_PROXY_URLS}"; export NO_PROXY="${NO_PROXY_URLS}"; fi'`,
-	)
-	assert.Empty(t, modern.HTTPProxy)
-	assert.Empty(t, modern.HTTPSProxy)
-	assert.Empty(t, modern.NoProxy)
-
-	// Explicit *_PROXY_URLS take precedence over PROXY_VARS.
-	explicit := parseConfigFromNBCCmdContent(
-		`HTTP_PROXY_URLS="http://explicit:8080" HTTPS_PROXY_URLS="https://explicit:8443" NO_PROXY_URLS="10.0.0.0/8" ` +
-			`PROXY_VARS='export http_proxy="http://legacy:8080"; export https_proxy="https://legacy:8443"; export no_proxy="localhost";'`,
-	)
-	assert.Equal(t, "http://explicit:8080", explicit.HTTPProxy)
-	assert.Equal(t, "https://explicit:8443", explicit.HTTPSProxy)
-	assert.Equal(t, "10.0.0.0/8", explicit.NoProxy)
+	eventDir := filepath.Join(t.TempDir(), "events")
+	check.Run(ctx, helpers.NewEventLogger(eventDir))
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	assert.NoDirExists(t, eventDir)
 }
