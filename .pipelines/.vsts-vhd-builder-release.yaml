@@ -432,6 +432,7 @@ stages:
               echo '##vso[task.setvariable variable=IMG_CUSTOMIZER_CONTAINER]mcr.microsoft.com/azurelinux/imagecustomizer'
               echo '##vso[task.setvariable variable=IMG_CUSTOMIZER_VERSION]0.17.0'
               echo '##vso[task.setvariable variable=IMG_CUSTOMIZER_CONFIG]azurelocal'
+              echo '##vso[task.setvariable variable=OUTPUT_IMAGE_FORMAT]vhdx'
               echo '##vso[task.setvariable variable=BASE_IMG]mcr.microsoft.com/azurelinux/3.0/image/osguard'
               echo '##vso[task.setvariable variable=BASE_IMG_VERSION]3.0.20260107'
               echo '##vso[task.setvariable variable=IMG_SKU]azure-linux-edge-3'

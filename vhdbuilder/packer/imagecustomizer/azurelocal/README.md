@@ -151,8 +151,10 @@ To run it:
 1. Queue the pipeline from this feature branch.
 2. Set the **`buildAzureLocalEdge`** parameter to `true` (leave the other
    `buildX` SKUs off for a fast, isolated run).
-3. The built image is published as the `vhd-azurelocal-edge-*` artifact
-   (`out/azurelocal.vhd` plus `out/azurelocal/`).
+3. Download `azurelocal.vhdx.zip` from the `vhd-azurelocal-edge-*` artifact.
+   The job sets `OUTPUT_IMAGE_FORMAT=vhdx`, reports virtual capacity and file
+   sizes, and verifies the ZIP before publishing. Extract `azurelocal.vhdx`
+   from the archive. The local build still defaults to fixed VHD.
 
 Under the hood the job sets `IMG_CUSTOMIZER_CONFIG=azurelocal`, reuses the same
 OSGuard `BASE_IMG` + Image Customizer version as `azlosguard`, and sets

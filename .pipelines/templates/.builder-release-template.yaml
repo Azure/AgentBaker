@@ -127,15 +127,39 @@ steps:
       BUILD_ID: $(Build.BuildId)
       BUILD_DEFINITION_NAME: $(Build.DefinitionName)
 
-  # BUILD_ONLY (gated, default-off): publish the freshly built VHD as a pipeline
-  # artifact and skip all SIG/SFS publishing. Used by the azurelocal edge POC to
-  # validate the Image Customizer build end-to-end without touching publish paths.
+  - ${{ if eq(parameters.artifactName, 'azurelocal-edge') }}:
+    - bash: |
+        set -euo pipefail
+        docker run --rm -v "$PWD/out:/out:ro" \
+          "$IMG_CUSTOMIZER_CONTAINER:$IMG_CUSTOMIZER_VERSION" \
+          qemu-img info -f vhdx /out/azurelocal.vhdx
+        python3 - <<'PY'
+        import os
+        from pathlib import Path
+        from zipfile import ZIP_DEFLATED, ZipFile
+
+        image = Path("out/azurelocal.vhdx")
+        archive = Path(os.environ["BUILD_ARTIFACTSTAGINGDIRECTORY"]) / "azurelocal.vhdx.zip"
+        with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=6) as output:
+            output.write(image, image.name)
+        with ZipFile(archive) as packaged:
+            if packaged.testzip() is not None:
+                raise SystemExit("Azure Local VHDX ZIP integrity check failed")
+        print(f"VHDX file: {image.stat().st_size} bytes")
+        print(f"Compressed ZIP: {archive.stat().st_size} bytes")
+        PY
+      condition: and(succeeded(), eq(variables['BUILD_ONLY'], 'true'))
+      displayName: Inspect and compress Azure Local VHDX
+
   - task: PublishPipelineArtifact@1
-    condition: eq(variables['BUILD_ONLY'], 'true')
+    condition: and(succeeded(), eq(variables['BUILD_ONLY'], 'true'))
     displayName: Publish VHD artifact (build-only)
     inputs:
       artifactName: 'vhd-${{ parameters.artifactName }}-stage$(System.StageAttempt)-job$(System.JobAttempt)'
-      targetPath: '$(Build.SourcesDirectory)/out'
+      ${{ if eq(parameters.artifactName, 'azurelocal-edge') }}:
+        targetPath: '$(Build.ArtifactStagingDirectory)/azurelocal.vhdx.zip'
+      ${{ else }}:
+        targetPath: '$(Build.SourcesDirectory)/out'
 
   - bash: |
       PACKER_VNET_RESOURCE_GROUP_NAME="$(cat vhdbuilder/packer/settings.json | grep "vnet_resource_group_name" | awk -F':' '{print $2}' | awk -F'"' '{print $2}')" && \
