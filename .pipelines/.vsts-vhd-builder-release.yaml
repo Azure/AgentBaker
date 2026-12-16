@@ -57,6 +57,10 @@ parameters:
     displayName: Build Azure Local edge node image (POC, build-only VHD artifact)
     type: boolean
     default: false
+  - name: azureLocalCoreFeed
+    displayName: Azure Local Core Universal Packages source (organization/project/feed)
+    type: string
+    default: 'none'
   - name: build2004fipscontainerd
     displayName: Build 2004 FIPS containerd
     type: boolean
@@ -422,19 +426,14 @@ stages:
         timeoutInMinutes: 360
         steps:
           - bash: |
-              # POC (build-only): build the Azure Local edge node image using the
-              # same Image Customizer tool + OSGuard base as azlosguard, but with
-              # the azurelocal config. BUILD_ONLY=true makes the shared template
-              # publish the VHD as a pipeline artifact and skip all SIG/SFS steps.
+              # Build-only: use Azure Linux Core, not the AKS OSGuard image.
               echo '##vso[task.setvariable variable=BUILDER]imagecustomizer'
-              echo '##vso[task.setvariable variable=OS_SKU]AzureLinuxOSGuard'
-              echo '##vso[task.setvariable variable=OS_VERSION]OSGuardV3'
+              echo '##vso[task.setvariable variable=OS_SKU]AzureLinux'
+              echo '##vso[task.setvariable variable=OS_VERSION]V3'
               echo '##vso[task.setvariable variable=IMG_CUSTOMIZER_CONTAINER]mcr.microsoft.com/azurelinux/imagecustomizer'
               echo '##vso[task.setvariable variable=IMG_CUSTOMIZER_VERSION]0.17.0'
               echo '##vso[task.setvariable variable=IMG_CUSTOMIZER_CONFIG]azurelocal'
               echo '##vso[task.setvariable variable=OUTPUT_IMAGE_FORMAT]vhdx'
-              echo '##vso[task.setvariable variable=BASE_IMG]mcr.microsoft.com/azurelinux/3.0/image/osguard'
-              echo '##vso[task.setvariable variable=BASE_IMG_VERSION]3.0.20260107'
               echo '##vso[task.setvariable variable=IMG_SKU]azure-linux-edge-3'
               echo '##vso[task.setvariable variable=HYPERV_GENERATION]V2'
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
@@ -455,6 +454,7 @@ stages:
               useOverrides: ${{ parameters.useOverrides }}
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: azurelocal-edge
+              azureLocalCoreFeed: ${{ parameters.azureLocalCoreFeed }}
       - job: build2004fipscontainerd
         condition: eq('${{ parameters.build2004fipscontainerd }}', true)
         dependsOn: [ ]
