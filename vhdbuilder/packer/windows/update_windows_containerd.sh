@@ -48,6 +48,8 @@ find_latest() {
 			candidates+=("${major_minor}.${p}-${b}")
 		done
 	done
+	# The single-quoted script is expanded by the inner sh, not by this shell.
+	# shellcheck disable=SC2016
 	printf '%s\n' "${candidates[@]}" |
 		xargs -P 16 -I{} sh -c '
 			v="$1"
