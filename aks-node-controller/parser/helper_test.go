@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"os"
 	"reflect"
 	"regexp"
 	"strings"
@@ -599,12 +600,16 @@ func assertContainerdImagePullTemplate(t *testing.T, settings *aksnodeconfigv1.C
 	if settings != nil && settings.ImagePullWithSyncFs != nil {
 		require.Contains(t, section, fmt.Sprintf("  image_pull_with_sync_fs = %t\n", settings.GetImagePullWithSyncFs()))
 		require.Equal(t, 1, strings.Count(rendered, "image_pull_with_sync_fs"))
+	} else if isContainerdV2(version) {
+		require.Contains(t, section, "  image_pull_with_sync_fs = false\n")
 	} else {
 		require.NotContains(t, rendered, "image_pull_with_sync_fs")
 	}
 	if settings != nil && settings.ImagePullProgressTimeout != nil {
 		require.Contains(t, section, fmt.Sprintf("  image_pull_progress_timeout = %q\n", settings.GetImagePullProgressTimeout()))
 		require.Equal(t, 1, strings.Count(rendered, "image_pull_progress_timeout"))
+	} else if isContainerdV2(version) {
+		require.Contains(t, section, "  image_pull_progress_timeout = \"5m0s\"\n")
 	} else {
 		require.NotContains(t, rendered, "image_pull_progress_timeout")
 	}
@@ -634,7 +639,19 @@ func TestContainerdTransferTemplates(t *testing.T) {
 						}
 						baseline, err := containerdConfigFromAKSNodeConfig(cfg, noGPU, version)
 						require.NoError(t, err)
-						require.NotContains(t, baseline, header)
+						v2 := isContainerdV2(version) && !kata
+						defaultTransfer := "\n" + header + `
+  max_concurrent_downloads = 3
+  concurrent_layer_fetch_buffer = 0
+  max_concurrent_uploaded_layers = 3
+  check_platform_supported = false
+  config_path = ""
+  max_concurrent_unpacks = 1`
+						if v2 {
+							require.Contains(t, baseline, defaultTransfer)
+						} else {
+							require.NotContains(t, baseline, header)
+						}
 						for _, tc := range []struct {
 							name     string
 							transfer *aksnodeconfigv1.TransferConfig
@@ -704,8 +721,20 @@ func TestContainerdTransferTemplates(t *testing.T) {
 								cfg.ContainerdConfig = &aksnodeconfigv1.ContainerdConfig{TransferConfig: tc.transfer}
 								rendered, err := containerdConfigFromAKSNodeConfig(cfg, noGPU, version)
 								require.NoError(t, err)
-								require.Equal(t, strings.Replace(baseline, "\n[metrics]", tc.want+"\n[metrics]", 1), rendered)
-								require.NotContains(t, rendered, "use_local_image_pull")
+								if v2 {
+									wantTransfer := tc.want
+									switch tc.name {
+									case "absent", "empty":
+										wantTransfer = defaultTransfer
+									case "downloads only":
+										wantTransfer = strings.Replace(defaultTransfer, "max_concurrent_downloads = 3", "max_concurrent_downloads = 1", 1)
+									}
+									require.Equal(t, strings.Replace(baseline, defaultTransfer, wantTransfer, 1), rendered)
+									require.Contains(t, rendered, "use_local_image_pull = false")
+								} else {
+									require.Equal(t, strings.Replace(baseline, "\n[metrics]", tc.want+"\n[metrics]", 1), rendered)
+									require.NotContains(t, rendered, "use_local_image_pull")
+								}
 							})
 						}
 					})
@@ -889,163 +918,34 @@ func TestContainerdKataConfigMatchesNodeBootstrappingConfig(t *testing.T) {
 }
 
 func Test_getContainerdConfigV2(t *testing.T) {
-	type args struct {
-		aksnodeconfig *aksnodeconfigv1.Configuration
-		noGpu         bool
-	}
-	tests := []struct {
-		name string
-		args args
-		want string
-	}{
-		{
-			name: "Containerd v2 default config",
-			args: args{
-				aksnodeconfig: &aksnodeconfigv1.Configuration{
-					ContainerdConfig: &aksnodeconfigv1.ContainerdConfig{
-						ContainerdVersion: "2.0.0",
-					},
-				},
-			},
-			want: base64.StdEncoding.EncodeToString([]byte(`version = 2
-oom_score = -999
-[plugins."io.containerd.cri.v1.images"]
-  [plugins."io.containerd.cri.v1.images".pinned_images]
-    sandbox = ""
-  [plugins."io.containerd.cri.v1.images".registry.headers]
-    X-Meta-Source-Client = ["azure/aks"]
-[plugins."io.containerd.cri.v1.runtime".containerd]
-    default_runtime_name = "runc"
-    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc]
-      runtime_type = "io.containerd.runc.v2"
-    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc.options]
-      BinaryName = "/usr/bin/runc"
-      SystemdCgroup = true
-    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.untrusted]
-      runtime_type = "io.containerd.runc.v2"
-    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.untrusted.options]
-      BinaryName = "/usr/bin/runc"
-[metrics]
-  address = "0.0.0.0:10257"
-`)),
-		},
-		{
-			name: "Containerd v2 with GPU",
-			args: args{
-				aksnodeconfig: &aksnodeconfigv1.Configuration{
-					NeedsCgroupv2: new(true),
-					ContainerdConfig: &aksnodeconfigv1.ContainerdConfig{
-						ContainerdVersion: "2.0.1",
-					},
-					GpuConfig: &aksnodeconfigv1.GpuConfig{
-						EnableNvidia: new(true),
-					},
-				},
-				noGpu: false,
-			},
-			want: base64.StdEncoding.EncodeToString([]byte(`version = 2
-oom_score = -999
-[plugins."io.containerd.cri.v1.images"]
-  [plugins."io.containerd.cri.v1.images".pinned_images]
-    sandbox = ""
-  [plugins."io.containerd.cri.v1.images".registry.headers]
-    X-Meta-Source-Client = ["azure/aks"]
-[plugins."io.containerd.cri.v1.runtime".containerd]
-    default_runtime_name = "nvidia-container-runtime"
-    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.nvidia-container-runtime]
-      runtime_type = "io.containerd.runc.v2"
-    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.nvidia-container-runtime.options]
-      BinaryName = "/usr/bin/nvidia-container-runtime"
-      SystemdCgroup = true
-    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.untrusted]
-      runtime_type = "io.containerd.runc.v2"
-    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.untrusted.options]
-      BinaryName = "/usr/bin/nvidia-container-runtime"
-[metrics]
-  address = "0.0.0.0:10257"
-`)),
-		},
-		{
-			name: "Containerd v2 no GPU template",
-			args: args{
-				aksnodeconfig: &aksnodeconfigv1.Configuration{
-					ContainerdConfig: &aksnodeconfigv1.ContainerdConfig{
-						ContainerdVersion: "2.0.0",
-					},
-					GpuConfig: &aksnodeconfigv1.GpuConfig{
-						EnableNvidia: new(true),
-					},
-				},
-				noGpu: true,
-			},
-			want: base64.StdEncoding.EncodeToString([]byte(`version = 2
-oom_score = -999
-[plugins."io.containerd.cri.v1.images"]
-  [plugins."io.containerd.cri.v1.images".pinned_images]
-    sandbox = ""
-  [plugins."io.containerd.cri.v1.images".registry.headers]
-    X-Meta-Source-Client = ["azure/aks"]
-[plugins."io.containerd.cri.v1.runtime".containerd]
-    default_runtime_name = "runc"
-    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc]
-      runtime_type = "io.containerd.runc.v2"
-    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc.options]
-      BinaryName = "/usr/bin/runc"
-      SystemdCgroup = true
-    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.untrusted]
-      runtime_type = "io.containerd.runc.v2"
-    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.untrusted.options]
-      BinaryName = "/usr/bin/runc"
-[metrics]
-  address = "0.0.0.0:10257"
-`)),
-		},
-		{
-			name: "Containerd v1 still uses old templates",
-			args: args{
-				aksnodeconfig: &aksnodeconfigv1.Configuration{
-					NeedsCgroupv2: new(true),
-					ContainerdConfig: &aksnodeconfigv1.ContainerdConfig{
-						ContainerdVersion: "1.7.22",
-					},
-				},
-			},
-			want: base64.StdEncoding.EncodeToString([]byte(`version = 2
-oom_score = -999
-[plugins."io.containerd.grpc.v1.cri"]
-  sandbox_image = ""
-  enable_cdi = true
-  [plugins."io.containerd.grpc.v1.cri".containerd]
-    default_runtime_name = "runc"
-    [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc]
-      runtime_type = "io.containerd.runc.v2"
-    [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options]
-      BinaryName = "/usr/bin/runc"
-      SystemdCgroup = true
-    [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.untrusted]
-      runtime_type = "io.containerd.runc.v2"
-    [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.untrusted.options]
-      BinaryName = "/usr/bin/runc"
-  [plugins."io.containerd.grpc.v1.cri".registry.headers]
-    X-Meta-Source-Client = ["azure/aks"]
-[metrics]
-  address = "0.0.0.0:10257"
-`)),
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			containerdVersion := tt.args.aksnodeconfig.GetContainerdConfig().GetContainerdVersion()
-			var got string
-			if tt.args.noGpu {
-				got = getNoGPUContainerdConfigBase64(tt.args.aksnodeconfig, containerdVersion)
-			} else {
-				got = getContainerdConfigBase64(tt.args.aksnodeconfig, containerdVersion)
+	baseline, err := os.ReadFile("../../pkg/agent/testdata/containerd-v2-default.toml")
+	require.NoError(t, err)
+	for _, version := range []string{"2.0.0", "2.1.0", "2.3.7"} {
+		for _, noGPU := range []bool{false, true} {
+			for _, gpu := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/noGPU=%t/gpu=%t", version, noGPU, gpu), func(t *testing.T) {
+					config := &aksnodeconfigv1.Configuration{
+						KubernetesVersion: "1.34.0",
+						GpuConfig:         &aksnodeconfigv1.GpuConfig{EnableNvidia: new(gpu)},
+					}
+					got := getContainerdConfigBase64(config, version)
+					if noGPU {
+						got = getNoGPUContainerdConfigBase64(config, version)
+					}
+					want := string(baseline)
+					if gpu && !noGPU {
+						want = strings.NewReplacer(
+							`default_runtime_name = "runc"`, `default_runtime_name = "nvidia-container-runtime"`,
+							`.runtimes.runc`, `.runtimes.nvidia-container-runtime`,
+							`BinaryName = "/usr/bin/runc"`, `BinaryName = "/usr/bin/nvidia-container-runtime"`,
+						).Replace(want)
+					}
+					decoded, err := base64.StdEncoding.DecodeString(got)
+					require.NoError(t, err)
+					require.Equal(t, want, string(decoded))
+				})
 			}
-			if got != tt.want {
-				t.Errorf("getContainerdConfig() = %v, want %v", got, tt.want)
-			}
-		})
+		}
 	}
 }
 
@@ -1084,6 +984,46 @@ func TestACLArtifactStreamingContainerdConfig(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestContainerdV2AKSOverrides(t *testing.T) {
+	for _, noGPU := range []bool{false, true} {
+		for _, calico := range []bool{false, true} {
+			t.Run(fmt.Sprintf("noGPU=%t/calico=%t", noGPU, calico), func(t *testing.T) {
+				config := &aksnodeconfigv1.Configuration{
+					KubernetesVersion: "1.34.0",
+					KubeletConfig:     &aksnodeconfigv1.KubeletConfig{ContainerDataDir: "/mnt/containerd"},
+					KubeBinaryConfig: &aksnodeconfigv1.KubeBinaryConfig{
+						PodInfraContainerImageUrl: "mcr.microsoft.com/oss/v2/kubernetes/pause:3.10.2",
+					},
+					EnableArtifactStreaming: true,
+					NetworkConfig: &aksnodeconfigv1.NetworkConfig{
+						NetworkPlugin: aksnodeconfigv1.NetworkPlugin_NETWORK_PLUGIN_KUBENET,
+					},
+				}
+				if calico {
+					config.NetworkConfig.NetworkPolicy = aksnodeconfigv1.NetworkPolicy_NETWORK_POLICY_CALICO
+				}
+				rendered, err := containerdConfigFromAKSNodeConfig(config, noGPU, "2.3.7")
+				require.NoError(t, err)
+				for _, want := range []string{
+					`root = "/mnt/containerd"`,
+					`sandbox = "mcr.microsoft.com/oss/v2/kubernetes/pause:3.10.2"`,
+					`snapshotter = "overlaybd"`,
+					`disable_snapshot_annotations = false`,
+					`[proxy_plugins.overlaybd]`,
+					`address = "/run/overlaybd-snapshotter/overlaybd.sock"`,
+					`X-Meta-Source-Client = ["azure/aks"]`,
+					`config_path = "/etc/containerd/certs.d"`,
+					`SystemdCgroup = true`,
+					`address = "0.0.0.0:10257"`,
+				} {
+					require.Contains(t, rendered, want)
+				}
+				require.Equal(t, !calico, strings.Contains(rendered, `conf_template = "/etc/containerd/kubenet_template.conf"`))
+			})
+		}
 	}
 }
 
