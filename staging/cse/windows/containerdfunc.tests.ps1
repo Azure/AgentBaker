@@ -559,6 +559,18 @@ Describe "Containerd Functions Tests" {
     }
   }
 
+  Describe 'Install-Containerd' {
+    It 'ignores the legacy URL and installs the cached packages' {
+      Mock Install-ContainerdFromComponentPackages
+
+      Install-Containerd -ContainerdUrl "https://example.com/containerd/windows/" -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
+
+      Assert-MockCalled -CommandName 'Install-ContainerdFromComponentPackages' -Exactly -Times 1 -ParameterFilter {
+        $CNIBinDir -eq "cniBin" -and $CNIConfDir -eq "cniConf" -and $KubeDir -eq "kubeDir"
+      }
+    }
+  }
+
   Describe 'Get-ContainerdVersionFromString' {
     It "Should parse '<VersionString>' as <Expected>" -TestCases @(
       @{ VersionString = "containerd github.com/containerd/containerd v1.6.21+azure 3dce8eb055cbb6872793272b4f20ed16117344f8"; Expected = "1.6.21" }

@@ -477,6 +477,25 @@ function Install-ContainerdFromComponentPackages {
   }
 }
 
+# Compatibility wrapper for older windowscsehelper.ps1 (in CustomData), which calls Install-Containerd
+# with a legacy combined-package URL. The URL is ignored; the cached DALEC packages are installed.
+# TODO: remove once no supported CustomData still calls Install-Containerd.
+function Install-Containerd {
+  Param(
+    [Parameter(Mandatory = $false)][string]
+    $ContainerdUrl = "",
+    [Parameter(Mandatory = $true)][string]
+    $CNIBinDir,
+    [Parameter(Mandatory = $true)][string]
+    $CNIConfDir,
+    [Parameter(Mandatory = $true)][string]
+    $KubeDir
+  )
+
+  Write-Log "Install-Containerd ignores legacy ContainerdUrl '$ContainerdUrl' and installs the packages cached on the VHD"
+  Install-ContainerdFromComponentPackages -CNIBinDir $CNIBinDir -CNIConfDir $CNIConfDir -KubeDir $KubeDir
+}
+
 function Complete-ContainerdInstallation {
   Param(
     [Parameter(Mandatory = $true)][string]
