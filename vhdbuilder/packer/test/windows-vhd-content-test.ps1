@@ -9,7 +9,8 @@ param (
     $windowsSKU,
     $skipValidateReofferUpdate,
     $validatecontainerBaseImageFromUrl = $false,
-    [string]$csePackageFileName = 'aks-windows-cse-scripts-current.zip'
+    [string]$csePackageFileName = 'aks-windows-cse-scripts-current.zip',
+    [string]$signingPipelineId
 )
 
 # On a rare occasion, these functions aren't imported properly. So let's pre-define them.
@@ -126,10 +127,13 @@ function DownloadFileWithRetry {
     }
 }
 
-function Test-PowerShellScriptSignaturePresence {
+function Test-PowerShellScriptSignatures {
     param (
         [Parameter(Mandatory = $true)]
-        [string]$CsePackageFileName
+        [string]$CsePackageFileName,
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('491013', '491023')]
+        [string]$SigningPipelineId
     )
 
     $scriptPaths = @(
@@ -141,7 +145,7 @@ function Test-PowerShellScriptSignaturePresence {
     )
     $packagePath = Join-Path $global:cacheDir $CsePackageFileName
     if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) {
-        throw "Missing cached CSE ZIP for PowerShell signature presence check: $packagePath"
+        throw "Missing cached CSE ZIP for PowerShell signature check: $packagePath"
     }
 
     $extractDirectory = Join-Path ([IO.Path]::GetTempPath()) "aks-script-signatures-$([Guid]::NewGuid())"
@@ -166,8 +170,16 @@ function Test-PowerShellScriptSignaturePresence {
             if (-not $signature.SignerCertificate) {
                 throw "Missing Authenticode signature on PowerShell script: $path"
             }
+            if ($SigningPipelineId -eq '491013' -and $signature.Status -ne 'Valid') {
+                throw "Invalid production Authenticode signature on ${path}: $($signature.Status) - $($signature.StatusMessage)"
+            }
         }
-        Write-OutputWithTimestamp "Signatures are present on $($scriptPaths.Count) PowerShell scripts and modules; signature validity was not checked."
+        if ($SigningPipelineId -eq '491013') {
+            Write-OutputWithTimestamp "Validated production signatures on $($scriptPaths.Count) PowerShell scripts and modules."
+        }
+        else {
+            Write-OutputWithTimestamp "Signatures are present on $($scriptPaths.Count) PowerShell scripts and modules; test signature validity was not checked."
+        }
     }
     finally {
         Remove-Item -LiteralPath $extractDirectory -Recurse -Force -ErrorAction Stop
@@ -883,8 +895,8 @@ function Test-ValidateImageBinarySignature {
 
 Write-OutputWithTimestamp "Starting Tests"
 
-Write-OutputWithTimestamp "Test: PowerShellScriptSignaturePresence"
-Test-PowerShellScriptSignaturePresence -CsePackageFileName $csePackageFileName
+Write-OutputWithTimestamp "Test: PowerShellScriptSignatures"
+Test-PowerShellScriptSignatures -CsePackageFileName $csePackageFileName -SigningPipelineId $signingPipelineId
 
 Write-OutputWithTimestamp "Test: FilesToCacheOnVHD"
 Test-FilesToCacheOnVHD
