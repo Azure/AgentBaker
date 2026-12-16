@@ -3,9 +3,9 @@ BeforeAll {
     . "$PSScriptRoot\sshfunc.ps1"
 
     function Write-Log {}
-    function Get-Service { [CmdletBinding()] param() }
+    function Get-Service { [CmdletBinding()] param($Name) }
     function Set-Service { [CmdletBinding()] param($Name, $StartupType) }
-    function Stop-Service { [CmdletBinding()] param($Name) }
+    function sc.exe {}
     function Start-Service { [CmdletBinding()] param($Name) }
     function Restart-Service { [CmdletBinding()] param($Name) }
     function Get-WindowsCapability { [CmdletBinding()] param([switch]$Online) }
@@ -18,10 +18,17 @@ Describe 'Install-OpenSSH' {
     BeforeEach {
         $script:sshActions = @()
         $script:icaclsCallCount = 0
+        $script:sshdStatus = 'Running'
+        Mock Start-Sleep
         Mock Logs-To-Event
-        Mock Get-Service { [PSCustomObject]@{ Name = 'sshd'; Status = 'Running'; StartType = 'Automatic' } }
+        Mock Get-Service { [PSCustomObject]@{ Name = 'sshd'; Status = $script:sshdStatus } }
         Mock Set-Service { $script:sshActions += "Set:$StartupType" }
-        Mock Stop-Service { $script:sshActions += 'Stop' }
+        Mock sc.exe {
+            $args | Should -Be @('stop', 'sshd')
+            $script:sshActions += 'Stop'
+            $script:sshdStatus = 'Stopped'
+            $global:LASTEXITCODE = 0
+        }
         Mock Start-Service {
             $script:icaclsCallCount | Should -Be 4
             $script:sshActions += 'Start'
@@ -43,14 +50,83 @@ Describe 'Install-OpenSSH' {
 
     It 'disables and stops the service, including on repeated calls' {
         Install-OpenSSH -Enabled $false
-        Mock Get-Service { [PSCustomObject]@{ Name = 'sshd'; Status = 'Stopped'; StartType = 'Disabled' } }
         Install-OpenSSH -Enabled $false
 
-        $script:sshActions | Should -Be @('Set:Disabled', 'Stop', 'Set:Disabled', 'Stop')
+        $script:sshActions | Should -Be @('Set:Disabled', 'Stop', 'Set:Disabled')
         Assert-MockCalled Set-Service -Times 2 -Exactly -ParameterFilter { $Name -eq 'sshd' -and $StartupType -eq 'Disabled' }
-        Assert-MockCalled Stop-Service -Times 2 -Exactly -ParameterFilter { $Name -eq 'sshd' }
+        Assert-MockCalled sc.exe -Times 1 -Exactly
         Assert-MockCalled Add-WindowsCapability -Times 0 -Exactly
         Assert-MockCalled Clear-Content -Times 0 -Exactly
+    }
+
+    It 'waits through startup and retries a stop rejected during a transition' {
+        $script:sshdStatus = 'StartPending'
+        $script:stopAttempts = 0
+        Mock Start-Sleep { $script:sshdStatus = 'Running' }
+        Mock sc.exe {
+            $script:sshdStatus | Should -Be 'Running'
+            $script:stopAttempts++
+            if ($script:stopAttempts -eq 1) {
+                $global:LASTEXITCODE = 1061
+                return
+            }
+            $script:sshdStatus = 'Stopped'
+            $global:LASTEXITCODE = 0
+        }
+
+        Install-OpenSSH -Enabled $false
+
+        $script:stopAttempts | Should -Be 2
+        Assert-MockCalled Start-Sleep -Times 2 -Exactly
+    }
+
+    It 'handles a service that stopped between the status check and stop request' {
+        Mock sc.exe {
+            $script:sshdStatus = 'Stopped'
+            $global:LASTEXITCODE = 1062
+        }
+
+        Install-OpenSSH -Enabled $false
+
+        Assert-MockCalled sc.exe -Times 1 -Exactly
+        $script:sshActions | Should -Be @('Set:Disabled')
+    }
+
+    It 'waits for an in-flight stop before replacing keys' {
+        $script:sshdStatus = 'StopPending'
+        Mock Start-Sleep {
+            $script:sshActions | Should -Be @('Set:Disabled')
+            $script:sshdStatus = 'Stopped'
+        }
+
+        Install-OpenSSH -SSHKeys @('ssh-rsa live-key')
+
+        Assert-MockCalled sc.exe -Times 0 -Exactly
+        Assert-MockCalled Start-Sleep -Times 1 -Exactly
+        Assert-MockCalled Add-Content -Times 1 -Exactly
+    }
+
+    It 'does not proceed if an accepted stop never completes' {
+        Mock sc.exe {
+            $script:sshdStatus = 'StopPending'
+            $global:LASTEXITCODE = 0
+        }
+
+        { Install-OpenSSH -SSHKeys @('ssh-rsa live-key') } | Should -Throw '*Timed out*sshd*StopPending*'
+        Assert-MockCalled sc.exe -Times 1 -Exactly
+        $script:sshActions | Should -Be @('Set:Disabled')
+    }
+
+    It 'fails immediately on a permanent stop error when Enabled is <Enabled>' -TestCases @(
+        @{ Enabled = $true }
+        @{ Enabled = $false }
+    ) {
+        param($Enabled)
+        Mock sc.exe { $global:LASTEXITCODE = 5 }
+
+        { Install-OpenSSH -Enabled $Enabled -SSHKeys @('ssh-rsa live-key') } | Should -Throw '*sshd*exit code 5*'
+        Assert-MockCalled Start-Sleep -Times 0 -Exactly
+        $script:sshActions | Should -Be @('Set:Disabled')
     }
 
     It 'does not install SSH or change unrelated services when disabled and absent' {
@@ -65,7 +141,7 @@ Describe 'Install-OpenSSH' {
         Mock Get-Service { [PSCustomObject]@{ Name = 'sshd'; Status = 'Stopped'; StartType = 'Disabled' } }
         Install-OpenSSH -Enabled $true -SSHKeys @('ssh-rsa live-key')
 
-        $script:sshActions | Should -Be @('Set:Disabled', 'Stop', 'ClearKeys', 'AddKey', 'Set:Automatic', 'Start', 'Restart')
+        $script:sshActions | Should -Be @('Set:Disabled', 'ClearKeys', 'AddKey', 'Set:Automatic', 'Start', 'Restart')
         Assert-MockCalled Add-WindowsCapability -Times 0 -Exactly
         Assert-MockCalled Add-Content -Times 1 -Exactly -ParameterFilter {
             $LiteralPath -eq 'C:\ProgramData\ssh\administrators_authorized_keys' -and $Value -eq 'ssh-rsa live-key'
@@ -73,7 +149,7 @@ Describe 'Install-OpenSSH' {
     }
 
     It 'initializes the SSH directory and keys before starting a fresh installation' {
-        Mock Get-Service {}
+        Mock Get-Service {} -ParameterFilter { -not $Name }
         Mock Test-Path { $false }
         Install-OpenSSH -Enabled $true -SSHKeys @('ssh-rsa live-key')
 
@@ -166,7 +242,7 @@ Describe 'Install-OpenSSH' {
         { Install-OpenSSH -SSHKeys @('ssh-rsa live-key') } | Should -Throw '*icacls failed*exit code 5*'
         $script:icaclsCallCount | Should -Be $FailedCall
         Assert-MockCalled Set-Service -Times 1 -Exactly -ParameterFilter { $StartupType -eq 'Disabled' }
-        Assert-MockCalled Stop-Service -Times 1 -Exactly
+        Assert-MockCalled sc.exe -Times 1 -Exactly
         Assert-MockCalled Set-Service -Times 0 -Exactly -ParameterFilter { $StartupType -eq 'Automatic' }
         Assert-MockCalled Start-Service -Times 0 -Exactly
         Assert-MockCalled Restart-Service -Times 0 -Exactly
@@ -175,9 +251,7 @@ Describe 'Install-OpenSSH' {
     It 'propagates non-terminating errors from <CommandName>' -TestCases @(
         @{ CommandName = 'Get-Service'; Enabled = $false; Absent = $false }
         @{ CommandName = 'Set-Service'; Enabled = $false; Absent = $false }
-        @{ CommandName = 'Stop-Service'; Enabled = $false; Absent = $false }
         @{ CommandName = 'Set-Service'; Enabled = $true; Absent = $false }
-        @{ CommandName = 'Stop-Service'; Enabled = $true; Absent = $false }
         @{ CommandName = 'Get-WindowsCapability'; Enabled = $true; Absent = $true }
         @{ CommandName = 'Add-WindowsCapability'; Enabled = $true; Absent = $true }
         @{ CommandName = 'Test-Path'; Enabled = $true; Absent = $false }

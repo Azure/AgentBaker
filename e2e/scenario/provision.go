@@ -328,6 +328,11 @@ func prepareNodeConfiguration(ctx context.Context, s *Scenario, nbc *datamodel.N
 			return fmt.Errorf("mutate bootstrap configuration: %w", err)
 		}
 	}
+	if s.IsWindows() {
+		if err := validateWindowsKubernetesVersion(s.VHD.Distro, nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion); err != nil {
+			return err
+		}
+	}
 	if config.Config.DisableScriptless || scriptlessUnsupported(s) || !s.VHD.SupportsScriptless() {
 		nbc.EnableScriptlessAKSNodeConfig = false
 	}

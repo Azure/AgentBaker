@@ -1,3 +1,12 @@
+. $PSScriptRoot\helpers.ps1
+
+function Disable-OpenSSHServer {
+    Set-Service -Name sshd -StartupType Disabled -ErrorAction Stop
+
+    # During boot sshd may still be starting or change state between the status check and the stop request.
+    Stop-ServiceAndWait -ServiceName sshd -TimeoutSeconds 30
+}
+
 function Install-OpenSSH {
     [CmdletBinding()]
     Param(
@@ -11,8 +20,7 @@ function Install-OpenSSH {
     if (-not $Enabled) {
         if ($sshdService) {
             Write-Log "Stopping and disabling OpenSSH Server"
-            Set-Service -Name sshd -StartupType Disabled -ErrorAction Stop
-            Stop-Service -Name sshd -ErrorAction Stop
+            Disable-OpenSSHServer
         }
         else {
             Write-Log "OpenSSH Server is not installed; SSH access is disabled"
@@ -38,8 +46,7 @@ function Install-OpenSSH {
     }
 
     # Do not expose inherited keys while applying the live policy.
-    Set-Service -Name sshd -StartupType Disabled -ErrorAction Stop
-    Stop-Service -Name sshd -ErrorAction Stop
+    Disable-OpenSSHServer
 
     $adminpath = 'C:\ProgramData\ssh'
     $adminfile = 'administrators_authorized_keys'
