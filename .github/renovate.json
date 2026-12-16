@@ -185,6 +185,13 @@
     },
     {
       "matchPackageNames": [
+        "moby-containerd",
+        "containerd2"
+      ],
+      "automerge": false
+    },
+    {
+      "matchPackageNames": [
         "trivy"
       ],
       "automerge": false,
