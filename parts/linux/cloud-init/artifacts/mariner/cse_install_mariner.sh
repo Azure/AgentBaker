@@ -7,7 +7,7 @@ removeContainerd() {
 
 # Installs the tcpdump package from dnf sources - needed for AKS-managed network debugging workflows.
 installTCPDump() {
-    if ! dnf_install tcpdump; then
+    if ! dnf_install 30 1 600 tcpdump; then
         exit $ERR_APT_INSTALL_TIMEOUT
     fi
 }
