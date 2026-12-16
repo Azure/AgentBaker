@@ -53,7 +53,7 @@ func (c *cloudInitializer) requestCertificates(ctx context.Context, path string)
 
 func certificatePackagePath(kind, extension string) string {
 	// Match the shell's raw query values without assuming WireServer's decoding contract.
-	return "/machine?comp=acmspackage&type=" + kind + "&ext=" + extension
+	return fmt.Sprintf("/machine?comp=acmspackage&type=%s&ext=%s", kind, extension)
 }
 
 func validCloudCertificateName(name string) bool {
