@@ -2533,26 +2533,40 @@ EOF
     Describe 'wait_for_upstream_network'
         setup() {
             Include "./parts/linux/cloud-init/artifacts/localdns.sh"
-            TEST_DIR="/tmp/localdnstest-$$"
+            TEST_DIR=$(mktemp -d)
             RESOLV_CONF="${TEST_DIR}/resolv.conf"
             ROUTE_MARKER="${TEST_DIR}/route-up"
+            NETWORK_FILE_PATH="${TEST_DIR}/10-netplan-eth0.network"
             NOTIFY_LOG="${TEST_DIR}/notify.log"
-            mkdir -p "${TEST_DIR}"
+            LOCALDNS_EVENTS_DIR="${TEST_DIR}/events"
+            unset DEFAULT_ROUTE_INTERFACE NETWORK_FILE NETWORK_DROPIN_DIR NETWORK_DROPIN_FILE
+            touch "$NETWORK_FILE_PATH"
             echo "nameserver 168.63.129.16" > "$RESOLV_CONF"
             NOTIFY_SOCKET=/run/systemd/notify
             SYSTEMD_NOTIFY_FLAGS=(--no-block)
             systemd-notify() { echo "$*" >> "$NOTIFY_LOG"; }
             # The default route is present once the marker file exists.
-            initialize_network_variables() {
-                [ -f "$ROUTE_MARKER" ] || { echo "Unable to determine the default route interface for ${AZURE_DNS_IP}."; return 1; }
-                DEFAULT_ROUTE_INTERFACE=eth0
+            ip() {
+                if [ -f "$ROUTE_MARKER" ]; then
+                    printf '[{"dev":"eth0"}]\n'
+                else
+                    printf '[]\n'
+                fi
             }
+            networkctl() { printf '{"NetworkFile":"%s"}\n' "$NETWORK_FILE_PATH"; }
         }
         cleanup() {
             rm -rf "$TEST_DIR"
         }
         BeforeEach 'setup'
         AfterEach 'cleanup'
+
+        wait_for_upstream_network_and_read_events() {
+            local status=0
+            wait_for_upstream_network "$1" || status=$?
+            jq -sr '"startup_events=\(length)", (.[] | "\(.TaskName)|\(.Message)")' "$LOCALDNS_EVENTS_DIR"/*.json
+            return "$status"
+        }
 
         It 'returns at once when the network is available, without extending the start timeout'
             touch "$ROUTE_MARKER"
@@ -2570,6 +2584,7 @@ EOF
             The stdout should include "Waiting up to 20 seconds"
             The stdout should include "Network is available. Default route interface: eth0."
             The contents of file "$NOTIFY_LOG" should include "--no-block EXTEND_TIMEOUT_USEC=90000000"
+            The path "$LOCALDNS_EVENTS_DIR" should not be exist
         End
 
         It 'waits for upstream nameservers that come back with the route already up'
@@ -2584,10 +2599,29 @@ EOF
         End
 
         It 'fails after max_wait_seconds when the network does not come back'
-            When call wait_for_upstream_network 3
+            When call wait_for_upstream_network_and_read_events 3
             The status should be failure
             The stdout should include "Timed out after 3 seconds waiting for the network."
-            The stdout should include "Unable to determine the default route interface"
+            The stdout should include 'startup_events=1'
+            The stdout should include 'AKS.Runtime.localDNS.startup.Failed|Unable to determine the default route interface. alternate_nameserver=present'
+        End
+
+        It 'emits one startup failure when the network file is still missing after retries'
+            touch "$ROUTE_MARKER"
+            rm "$NETWORK_FILE_PATH"
+            When call wait_for_upstream_network_and_read_events 3
+            The status should be failure
+            The stdout should include 'startup_events=1'
+            The stdout should include 'AKS.Runtime.localDNS.startup.Failed|Failed to determine network file during variable initialization.'
+        End
+
+        It 'emits one startup failure when resolv.conf is still stale on the final attempt'
+            touch "$ROUTE_MARKER"
+            echo "nameserver ${LOCALDNS_NODE_LISTENER_IP}" > "$RESOLV_CONF"
+            When call wait_for_upstream_network_and_read_events 6
+            The status should be failure
+            The stdout should include 'startup_events=1'
+            The stdout should include 'AKS.Runtime.localDNS.startup.Failed|DNS configuration was not refreshed within timeout.'
         End
 
         It 'does not notify systemd outside a Type=notify unit'
