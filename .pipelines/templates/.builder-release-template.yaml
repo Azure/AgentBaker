@@ -17,6 +17,7 @@ steps:
 
   - task: UniversalPackages@0
     displayName: Download CIS scanner
+    condition: and(succeeded(), ne(variables['BUILD_ONLY'], 'true'))
     inputs:
       command: download
       vstsFeed: AzCoreLinux-Compliance
@@ -116,7 +117,7 @@ steps:
       scriptLocation: inlineScript
       inlineScript: |
         make -f packer.mk run-imagecustomizer
-    condition: eq(variables['BUILDER'], 'imagecustomizer')
+    condition: and(succeeded(), eq(variables['BUILDER'], 'imagecustomizer'))
     displayName: Build VHD - Image Customizer
     retryCountOnTaskFailure: 3
     env:
