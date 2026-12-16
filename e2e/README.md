@@ -124,8 +124,9 @@ and uses the older version for the bake. Both must support the scenario's Window
 OS and be within the test cluster's kubelet version-skew limits. Missing compatible
 pairs fail before provisioning rather than inventing a version or download URL.
 
-The scenarios select the newest containerd 2.x combined package listed for both
-`ws2022` and `ws2025` for customer customization. Independently, BasePrep requests
+Each scenario selects the newest containerd 2.x combined package listed for its
+Windows OS (`ws2022` or `ws2025`) for customer customization; the two images do not
+need matching archive versions. Independently, BasePrep requests
 the stock `v2.0.4-azure.1` URL recognized by CSE's
 `DalecReplaceableContainerdPackages` map, which installs cached DALEC 2.0
 containerd and hcsshim packages. The requested stock version is not the installed

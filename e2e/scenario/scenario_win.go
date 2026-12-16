@@ -533,71 +533,60 @@ var _ = Register(&Scenario{
 	},
 })
 
-var _ = Register(&Scenario{
-	Name:        "Windows2022_VHDCaching",
-	Description: "VHD caching preserves customer-updated Kubernetes, containerd and hcsshim binaries through NodePrep",
-	Config: Config{
-		Cluster:    ClusterAzureNetwork,
-		VHD:        config.VHDWindows2022Containerd, // gen1 is default for windows 2022
-		VHDCaching: true,
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			// If the VHD has incorrect settings (like network misconfiguration)
-			// deploying more than one VM may expose the issue.
-			// This check is not always reliable, since only one VM is created per test run in the current framework.
-			// Therefore, tests may incorrectly pass more often than they fail in these cases.
-			vmss.SKU.Capacity = to.Ptr[int64](2)
+func init() {
+	for _, tc := range []struct {
+		name           string
+		description    string
+		vhd            *config.Image
+		windowsSKU     string
+		productName    string
+		displayVersion string
+	}{
+		{
+			"Windows2022_VHDCaching",
+			"VHD caching preserves customer-updated Kubernetes, containerd and hcsshim binaries through NodePrep",
+			config.VHDWindows2022Containerd, "2022-containerd", "Windows Server 2022 Datacenter", "21H2",
 		},
-		BootstrapConfigMutatorWithError: windowsPISBootstrapConfigMutator(config.VHDWindows2022Containerd),
-		PISCustomizationScript:          customizeWindowsPISBinaries,
-		Validator: func(ctx context.Context, s *Scenario) error {
-			return errors.Join(
-				validateWindowsPISBinaries(ctx, s, config.VHDWindows2022Containerd),
-				ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
-				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2022-containerd"),
-				ValidateWindowsProductName(ctx, s, "Windows Server 2022 Datacenter"),
-				ValidateWindowsDisplayVersion(ctx, s, "21H2"),
-				ValidateFileHasContent(ctx, s, "/k/kubeletstart.ps1", "--container-runtime=remote"),
-				ValidateKubeletArgs(ctx, s),
-				ValidateContainerdWindowsPriorityClass(ctx, s),
-				ValidateCiliumIsNotRunningWindows(ctx, s),
-				ValidateDotnetNotInstalledWindows(ctx, s),
-				ValidateWindowsSystemServicesRestartConfiguration(ctx, s),
-				ValidateCollectWindowsLogsScript(ctx, s),
-			)
+		{
+			"Windows2025Gen2_VHDCaching",
+			"Windows Server 2025 VHD caching preserves customer-updated Kubernetes, containerd and hcsshim binaries through NodePrep",
+			config.VHDWindows2025Gen2, "2025-gen2", "Windows Server 2025 Datacenter", "24H2",
 		},
-	},
-})
-
-var _ = Register(&Scenario{
-	Name:        "Windows2025Gen2_VHDCaching",
-	Description: "Windows Server 2025 VHD caching preserves customer-updated Kubernetes, containerd and hcsshim binaries through NodePrep",
-	Config: Config{
-		Cluster:    ClusterAzureNetwork,
-		VHD:        config.VHDWindows2025Gen2,
-		VHDCaching: true,
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			vmss.SKU.Capacity = to.Ptr[int64](2)
-		},
-		BootstrapConfigMutatorWithError: windowsPISBootstrapConfigMutator(config.VHDWindows2025Gen2),
-		PISCustomizationScript:          customizeWindowsPISBinaries,
-		Validator: func(ctx context.Context, s *Scenario) error {
-			return errors.Join(
-				validateWindowsPISBinaries(ctx, s, config.VHDWindows2025Gen2),
-				ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
-				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2025-gen2"),
-				ValidateWindowsProductName(ctx, s, "Windows Server 2025 Datacenter"),
-				ValidateWindowsDisplayVersion(ctx, s, "24H2"),
-				ValidateFileHasContent(ctx, s, "/k/kubeletstart.ps1", "--container-runtime=remote"),
-				ValidateKubeletArgs(ctx, s),
-				ValidateContainerdWindowsPriorityClass(ctx, s),
-				ValidateCiliumIsNotRunningWindows(ctx, s),
-				ValidateDotnetNotInstalledWindows(ctx, s),
-				ValidateWindowsSystemServicesRestartConfiguration(ctx, s),
-				ValidateCollectWindowsLogsScript(ctx, s),
-			)
-		},
-	},
-})
+	} {
+		Register(&Scenario{
+			Name:        tc.name,
+			Description: tc.description,
+			Config: Config{
+				Cluster:    ClusterAzureNetwork,
+				VHD:        tc.vhd,
+				VHDCaching: true,
+				VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+					// Multiple instances can expose cached-image configuration issues,
+					// though the framework currently creates only one VM per run.
+					vmss.SKU.Capacity = to.Ptr[int64](2)
+				},
+				BootstrapConfigMutatorWithError: windowsPISBootstrapConfigMutator(tc.vhd),
+				PISCustomizationScript:          customizeWindowsPISBinaries,
+				Validator: func(ctx context.Context, s *Scenario) error {
+					return errors.Join(
+						validateWindowsPISBinaries(ctx, s, tc.vhd),
+						ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
+						ValidateWindowsVersionFromWindowsSettings(ctx, s, tc.windowsSKU),
+						ValidateWindowsProductName(ctx, s, tc.productName),
+						ValidateWindowsDisplayVersion(ctx, s, tc.displayVersion),
+						ValidateFileHasContent(ctx, s, "/k/kubeletstart.ps1", "--container-runtime=remote"),
+						ValidateKubeletArgs(ctx, s),
+						ValidateContainerdWindowsPriorityClass(ctx, s),
+						ValidateCiliumIsNotRunningWindows(ctx, s),
+						ValidateDotnetNotInstalledWindows(ctx, s),
+						ValidateWindowsSystemServicesRestartConfiguration(ctx, s),
+						ValidateCollectWindowsLogsScript(ctx, s),
+					)
+				},
+			},
+		})
+	}
+}
 
 // Windows2022_VHDCaching_LegacyTLSBootstrap exercises Windows PIS /
 // VHD-cached provisioning with secure TLS bootstrap disabled, forcing kubelet

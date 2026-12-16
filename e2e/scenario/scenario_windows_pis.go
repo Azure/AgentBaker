@@ -4,7 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/Azure/agentbaker/e2e/components"
@@ -61,38 +60,31 @@ func windowsPISPackageVersions(cluster *Cluster, distro datamodel.Distro) (windo
 	if cluster == nil || cluster.Model == nil || cluster.Model.Properties == nil || cluster.Model.Properties.CurrentKubernetesVersion == nil {
 		return windowsPISVersions{}, fmt.Errorf("Windows PIS version selection requires the cluster's current Kubernetes version")
 	}
+	var osVersion string
+	switch distro {
+	case datamodel.AKSWindows2022Containerd, datamodel.AKSWindows2022ContainerdGen2:
+		osVersion = "ws2022"
+	case datamodel.AKSWindows2025, datamodel.AKSWindows2025Gen2, datamodel.AKSWindows2025Gen2TL:
+		osVersion = "ws2025"
+	default:
+		return windowsPISVersions{}, fmt.Errorf("Windows PIS package selection does not support %s", distro)
+	}
 	return selectWindowsPISVersions(
 		components.GetExpectedPackageVersions("kubernetes-binaries", "windows", "default"),
-		components.GetExpectedPackageVersions("containerd", "windows", "ws2022"),
-		components.GetExpectedPackageVersions("containerd", "windows", "ws2025"),
+		components.GetExpectedPackageVersions("containerd", "windows", osVersion),
 		*cluster.Model.Properties.CurrentKubernetesVersion,
 		distro,
 	)
 }
 
-func selectWindowsPISVersions(kubernetes, containerd2022, containerd2025 []string, clusterVersion string, distro datamodel.Distro) (windowsPISVersions, error) {
+func selectWindowsPISVersions(kubernetes, containerd []string, clusterVersion string, distro datamodel.Distro) (windowsPISVersions, error) {
 	var result windowsPISVersions
-	controlPlane, err := semver.StrictNewVersion(components.RemoveLeadingV(clusterVersion))
+	candidates, err := compatibleWindowsKubernetesVersions(distro, clusterVersion, kubernetes)
 	if err != nil {
-		return result, fmt.Errorf("parse Windows PIS cluster Kubernetes version %q: %w", clusterVersion, err)
+		return result, err
 	}
-	var candidates semver.Collection
-	seen := map[string]bool{}
-	for _, raw := range kubernetes {
-		v, err := semver.StrictNewVersion(components.RemoveLeadingV(raw))
-		if err != nil || !windowsKubernetesVersionSupported(distro, v) || !windowsKubeletVersionCompatible(controlPlane, v) {
-			continue
-		}
-		key := fmt.Sprintf("%d.%d.%d", v.Major(), v.Minor(), v.Patch())
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		candidates = append(candidates, v)
-	}
-	sort.Sort(candidates)
-	for i := len(candidates) - 1; i > 0; i-- {
-		newer, older := candidates[i], candidates[i-1]
+	for i := 0; i+1 < len(candidates); i++ {
+		newer, older := candidates[i], candidates[i+1]
 		// Prefer two patches in one minor; otherwise retain the newest adjacent-minor pair.
 		if newer.Minor() == older.Minor() {
 			result.baseKubernetes, result.customKubernetes = older.String(), newer.String()
@@ -103,20 +95,12 @@ func selectWindowsPISVersions(kubernetes, containerd2022, containerd2025 []strin
 		}
 	}
 	if result.baseKubernetes == "" {
-		return result, fmt.Errorf("components.json must contain two distinct Windows Kubernetes versions in the same or adjacent supported minors for %s compatible with control plane %s", distro, controlPlane)
+		return result, fmt.Errorf("components.json must contain two distinct Windows Kubernetes versions in the same or adjacent supported minors for %s compatible with control plane %s", distro, clusterVersion)
 	}
 
-	supported2025 := map[string]bool{}
-	for _, raw := range containerd2025 {
-		supported2025[components.RemoveLeadingV(raw)] = true
-	}
 	var selected *semver.Version
-	for _, raw := range containerd2022 {
-		version := components.RemoveLeadingV(raw)
-		if !supported2025[version] {
-			continue
-		}
-		v, err := semver.StrictNewVersion(version)
+	for _, raw := range containerd {
+		v, err := semver.StrictNewVersion(components.RemoveLeadingV(raw))
 		if err != nil || v.Major() != 2 || (v.Prerelease() != "" && !strings.HasPrefix(v.Prerelease(), "azure.")) {
 			continue
 		}
@@ -125,7 +109,7 @@ func selectWindowsPISVersions(kubernetes, containerd2022, containerd2025 []strin
 		}
 	}
 	if selected == nil {
-		return result, fmt.Errorf("components.json must contain a containerd 2.x combined package shared by Windows ws2022 and ws2025")
+		return result, fmt.Errorf("components.json must contain a containerd 2.x combined package for %s", distro)
 	}
 	result.containerd = selected.String()
 	return result, nil

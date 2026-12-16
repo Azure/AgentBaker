@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"sort"
 
 	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
 	"github.com/Masterminds/semver/v3"
@@ -868,25 +869,38 @@ func windowsKubeletVersionCompatible(controlPlane, kubelet *semver.Version) bool
 		controlPlane.Minor()-kubelet.Minor() <= 3
 }
 
-func selectWindowsKubernetesVersion(distro datamodel.Distro, clusterVersion string, cachedVersions []string) (string, error) {
+func compatibleWindowsKubernetesVersions(distro datamodel.Distro, clusterVersion string, cachedVersions []string) (semver.Collection, error) {
 	controlPlane, err := semver.StrictNewVersion(components.RemoveLeadingV(clusterVersion))
 	if err != nil {
-		return "", fmt.Errorf("parse Windows cluster Kubernetes version %q: %w", clusterVersion, err)
+		return nil, fmt.Errorf("parse Windows cluster Kubernetes version %q: %w", clusterVersion, err)
 	}
-	var selected *semver.Version
+	var candidates semver.Collection
+	seen := map[string]bool{}
 	for _, raw := range cachedVersions {
 		version, err := semver.StrictNewVersion(components.RemoveLeadingV(raw))
 		if err != nil || !windowsKubernetesVersionSupported(distro, version) || !windowsKubeletVersionCompatible(controlPlane, version) {
 			continue
 		}
-		if selected == nil || version.GreaterThan(selected) {
-			selected = version
+		key := fmt.Sprintf("%d.%d.%d", version.Major(), version.Minor(), version.Patch())
+		if seen[key] {
+			continue
 		}
+		seen[key] = true
+		candidates = append(candidates, version)
 	}
-	if selected == nil {
-		return "", fmt.Errorf("no Windows Kubernetes version in components.json supports %s and is compatible with control plane %s", distro, controlPlane)
+	sort.Sort(sort.Reverse(candidates))
+	return candidates, nil
+}
+
+func selectWindowsKubernetesVersion(distro datamodel.Distro, clusterVersion string, cachedVersions []string) (string, error) {
+	candidates, err := compatibleWindowsKubernetesVersions(distro, clusterVersion, cachedVersions)
+	if err != nil {
+		return "", err
 	}
-	return selected.String(), nil
+	if len(candidates) == 0 {
+		return "", fmt.Errorf("no Windows Kubernetes version in components.json supports %s and is compatible with control plane %s", distro, clusterVersion)
+	}
+	return candidates[0].String(), nil
 }
 
 func validateWindowsKubernetesVersion(distro datamodel.Distro, kubernetesVersion string) error {

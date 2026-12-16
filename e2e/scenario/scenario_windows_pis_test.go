@@ -12,64 +12,55 @@ import (
 func TestWindowsPISBinaryCustomizationEligibility(t *testing.T) {
 	savedConfig := *config.Config
 	t.Cleanup(func() { *config.Config = savedConfig })
-	cached := components.GetExpectedPackageVersions("kubernetes-binaries", "windows", "default")
+	t.Setenv("BUILD_BUILDID", "123")
+	config.Config.SIGVersionTagName = "buildId"
+	config.Config.VHDMetadataFile = ""
 
-	for _, vhd := range []*config.Image{config.VHDWindows2022Containerd, config.VHDWindows2025Gen2} {
-		t.Run(vhd.Name, func(t *testing.T) {
-			image := *vhd
-			mutator := windowsPISBootstrapConfigMutator(&image)
-			for _, tc := range []struct {
-				name         string
-				currentBuild string
-				tagName      string
-				tagValue     string
-				version      string
-				metadataFile string
-				enabled      bool
-			}{
-				{name: "default dev image", currentBuild: "123", tagName: "branch", tagValue: config.DEFAULT_SIG_IMAGE_BRANCH},
-				{name: "older build", currentBuild: "123", tagName: "buildId", tagValue: "122"},
-				{name: "unknown current build", tagName: "buildId", tagValue: "123"},
-				{name: "pinned image", currentBuild: "123", tagName: "buildId", tagValue: "123", version: "202601.01.0"},
-				{name: "metadata override", currentBuild: "123", tagName: "buildId", tagValue: "123", metadataFile: "images.json"},
-				{name: "current build", currentBuild: "123", tagName: "buildId", tagValue: "123", enabled: true},
-			} {
-				t.Run(tc.name, func(t *testing.T) {
-					t.Setenv("BUILD_BUILDID", tc.currentBuild)
-					config.Config.SIGVersionTagName = tc.tagName
-					config.Config.SIGVersionTagValue = tc.tagValue
-					config.Config.VHDMetadataFile = tc.metadataFile
-					image.Version = tc.version
-					require.Equal(t, tc.enabled, windowsPISBinariesEnabled(t.Context(), &image))
-
-					nbc, err := baseTemplateWindows("westus2", "1.36.5")
-					require.NoError(t, err)
-					nbc.AgentPoolProfile.Distro = image.Distro
-					if !tc.enabled {
-						expected, err := baseTemplateWindows("westus2", "1.36.5")
-						require.NoError(t, err)
-						expected.AgentPoolProfile.Distro = image.Distro
-						require.NoError(t, mutator(t.Context(), nil, nbc))
-						require.Equal(t, expected, nbc)
-						s := &Scenario{Config: Config{VHD: &image}}
-						require.NoError(t, customizeWindowsPISBinaries(t.Context(), s))
-						require.NoError(t, validateWindowsPISBinaries(t.Context(), s, &image))
-						return
-					}
-					clusterVersion := latestSupportedWindowsTestVersion(t, image.Distro, cached)
-					cluster := nodeConfigTestCluster(clusterVersion.String())
-					versions, err := windowsPISPackageVersions(cluster, image.Distro)
-					require.NoError(t, err)
-					require.NoError(t, mutator(t.Context(), cluster, nbc))
-					require.Equal(t, versions.baseKubernetes, nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion)
-					require.ErrorContains(t, mutator(t.Context(), nil, nbc), "requires the cluster's current Kubernetes version")
-
-					captured := image
-					captured.Version = "captured-image"
-					s := &Scenario{Config: Config{VHD: &captured}, Runtime: &ScenarioRuntime{}}
-					require.ErrorContains(t, validateWindowsPISBinaries(t.Context(), s, &image), "cannot execute script on a nil VM")
-				})
+	for _, name := range []string{"Windows2022_VHDCaching", "Windows2025Gen2_VHDCaching"} {
+		t.Run(name, func(t *testing.T) {
+			var registered *Scenario
+			for _, candidate := range List() {
+				if candidate.Name == name {
+					registered = candidate
+					break
+				}
 			}
+			require.NotNil(t, registered)
+
+			t.Run("ineligible image retains baseline checks", func(t *testing.T) {
+				config.Config.SIGVersionTagValue = "122"
+				s := *registered
+				s.Runtime = &ScenarioRuntime{}
+				require.Empty(t, s.SkipReason)
+				require.Nil(t, s.SkipIf)
+
+				nbc, err := baseTemplateWindows("westus2", "1.36.5")
+				require.NoError(t, err)
+				expected, err := baseTemplateWindows("westus2", "1.36.5")
+				require.NoError(t, err)
+				require.NoError(t, s.BootstrapConfigMutatorWithError(t.Context(), nil, nbc))
+				require.Equal(t, expected, nbc)
+				require.NoError(t, s.PISCustomizationScript(t.Context(), &s))
+
+				// No VM is attached: baseline validators must still attempt guest checks.
+				err = s.Validator(t.Context(), &s)
+				require.ErrorContains(t, err, "validate Windows containerd restart plugin")
+				require.ErrorContains(t, err, "get command line of process kubelet.exe")
+				require.NotContains(t, err.Error(), "Test-WindowsPISBinaries")
+			})
+
+			t.Run("eligible image validates after capture changes version", func(t *testing.T) {
+				config.Config.SIGVersionTagValue = "123"
+				s := *registered
+				captured := *s.VHD
+				captured.Version = "captured-image"
+				s.VHD = &captured
+				s.Runtime = &ScenarioRuntime{}
+
+				err := s.Validator(t.Context(), &s)
+				require.ErrorContains(t, err, "Test-WindowsPISBinaries")
+				require.ErrorContains(t, err, "cannot execute script on a nil VM")
+			})
 		})
 	}
 }
@@ -106,7 +97,7 @@ func TestWindowsPISKubernetesVersions(t *testing.T) {
 	}{
 		{
 			name:           "newest same-minor patches use semantic ordering",
-			versions:       []string{"v1.35.9", "v1.35.10", "1.35.10", "v1.35.11-rc.1", "invalid"},
+			versions:       []string{"v1.35.9", "v1.35.8", "v1.35.10", "1.35.10", "1.35.10+build.2", "v1.35.11-rc.1", "invalid"},
 			clusterVersion: "1.35.8", base: "1.35.9", custom: "1.35.10",
 		},
 		{
@@ -145,12 +136,12 @@ func TestWindowsPISKubernetesVersions(t *testing.T) {
 		},
 		{
 			name: "invalid cluster version", clusterVersion: "invalid",
-			errorContains: "parse Windows PIS cluster Kubernetes version",
+			errorContains: "parse Windows cluster Kubernetes version",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			containerd := []string{"v2.0.14-azure.1"}
-			versions, err := selectWindowsPISVersions(tc.versions, containerd, containerd, tc.clusterVersion, datamodel.AKSWindows2025Gen2)
+			versions, err := selectWindowsPISVersions(tc.versions, containerd, tc.clusterVersion, datamodel.AKSWindows2025Gen2)
 			if tc.errorContains != "" {
 				require.ErrorContains(t, err, tc.errorContains)
 				return
@@ -174,12 +165,15 @@ func TestWindowsPISVersionsFromComponents(t *testing.T) {
 	for _, distro := range []datamodel.Distro{datamodel.AKSWindows2022Containerd, datamodel.AKSWindows2025Gen2} {
 		t.Run(string(distro), func(t *testing.T) {
 			controlPlane := latestSupportedWindowsTestVersion(t, distro, kubernetes)
-			versions, err := selectWindowsPISVersions(kubernetes, ws2022, ws2025, controlPlane.String(), distro)
+			versions, err := windowsPISPackageVersions(nodeConfigTestCluster(controlPlane.String()), distro)
 			require.NoError(t, err)
 			require.Contains(t, kubernetes, versions.baseKubernetes)
 			require.Contains(t, kubernetes, versions.customKubernetes)
-			require.Contains(t, ws2022, versions.containerd)
-			require.Contains(t, ws2025, versions.containerd)
+			if distro == datamodel.AKSWindows2022Containerd {
+				require.Contains(t, ws2022, versions.containerd)
+			} else {
+				require.Contains(t, ws2025, versions.containerd)
+			}
 			t.Logf("Selected from components.json: %+v", versions)
 		})
 	}
@@ -198,7 +192,7 @@ func TestWindowsPISVersionsRespectOSSupport(t *testing.T) {
 		t.Run(string(tc.distro), func(t *testing.T) {
 			kubernetes := []string{"v1.35.8", "v1.36.4", "v1.37.0"}
 			containerd := []string{"v2.0.4-azure.1"}
-			versions, err := selectWindowsPISVersions(kubernetes, containerd, containerd, "1.37.0", tc.distro)
+			versions, err := selectWindowsPISVersions(kubernetes, containerd, "1.37.0", tc.distro)
 			require.NoError(t, err)
 			require.Equal(t, tc.base, versions.baseKubernetes)
 			require.Equal(t, tc.custom, versions.customKubernetes)
@@ -208,39 +202,58 @@ func TestWindowsPISVersionsRespectOSSupport(t *testing.T) {
 
 func TestWindowsPISContainerdVersion(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		ws2022 []string
-		ws2025 []string
-		want   string
+		name     string
+		ws2022   []string
+		ws2025   []string
+		want2022 string
+		want2025 string
 	}{
 		{
-			name:   "highest common supported version",
-			ws2022: []string{"v1.7.36-azure.1", "v2.0.9-azure.1", "v2.0.14-azure.1", "v2.3.7-azure.1"},
-			ws2025: []string{"2.0.14-azure.1", "v2.0.9-azure.1"}, want: "2.0.14-azure.1",
+			name:     "highest supported version for each OS",
+			ws2022:   []string{"v1.7.36-azure.1", "v2.0.9-azure.1", "v2.0.14-azure.1", "v2.3.7-azure.1"},
+			ws2025:   []string{"2.0.14-azure.1", "v2.0.9-azure.1"},
+			want2022: "2.3.7-azure.1", want2025: "2.0.14-azure.1",
 		},
 		{
-			name:   "new release line follows metadata and excludes release candidates",
-			ws2022: []string{"v2.0.14-azure.1", "v2.3.7-azure.2", "v2.3.7-azure.10", "v2.4.0-rc.1", "v3.0.0-azure.1"},
-			ws2025: []string{"v2.0.14-azure.1", "v2.3.7-azure.2", "v2.3.7-azure.10", "v2.4.0-rc.1", "v3.0.0-azure.1"}, want: "2.3.7-azure.10",
+			name:     "new release line follows metadata and excludes release candidates",
+			ws2022:   []string{"v2.0.14-azure.1", "v2.3.7-azure.2", "v2.3.7-azure.10", "v2.4.0-rc.1", "v3.0.0-azure.1"},
+			ws2025:   []string{"v2.0.14-azure.1", "v2.3.7-azure.2", "v2.3.7-azure.10", "v2.4.0-rc.1", "v3.0.0-azure.1"},
+			want2022: "2.3.7-azure.10", want2025: "2.3.7-azure.10",
 		},
 		{
-			name:   "no common package",
+			name:   "disjoint OS packages are selected independently",
 			ws2022: []string{"v2.0.14-azure.1"}, ws2025: []string{"v2.3.7-azure.1"},
+			want2022: "2.0.14-azure.1", want2025: "2.3.7-azure.1",
 		},
 		{
-			name:   "containerd 1.x is unsupported for the shared Windows 2025 test",
+			name:   "containerd 1.x is unsupported",
 			ws2022: []string{"v1.7.36-azure.1"}, ws2025: []string{"v1.7.36-azure.1"},
+		},
+		{
+			name:   "missing packages fail only the affected OS",
+			ws2022: []string{"v2.0.14-azure.1"}, want2022: "2.0.14-azure.1",
 		},
 		{name: "empty metadata"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			versions, err := selectWindowsPISVersions([]string{"v1.35.8", "v1.34.11"}, tc.ws2022, tc.ws2025, "1.35.8", datamodel.AKSWindows2025Gen2)
-			if tc.want == "" {
-				require.ErrorContains(t, err, "containerd 2.x combined package shared by Windows ws2022 and ws2025")
-				return
+			for _, os := range []struct {
+				distro   datamodel.Distro
+				versions []string
+				want     string
+			}{
+				{datamodel.AKSWindows2022Containerd, tc.ws2022, tc.want2022},
+				{datamodel.AKSWindows2025Gen2, tc.ws2025, tc.want2025},
+			} {
+				t.Run(string(os.distro), func(t *testing.T) {
+					versions, err := selectWindowsPISVersions([]string{"v1.35.8", "v1.34.11"}, os.versions, "1.35.8", os.distro)
+					if os.want == "" {
+						require.ErrorContains(t, err, "containerd 2.x combined package for "+string(os.distro))
+						return
+					}
+					require.NoError(t, err)
+					require.Equal(t, os.want, versions.containerd)
+				})
 			}
-			require.NoError(t, err)
-			require.Equal(t, tc.want, versions.containerd)
 		})
 	}
 }
