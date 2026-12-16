@@ -27,6 +27,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/require"
 	"github.com/vincent-petithory/dataurl"
+	"gopkg.in/yaml.v3"
 )
 
 // this regex looks for groups of the following forms, returning KEY and VALUE as submatches.
@@ -56,7 +57,62 @@ func TestScriptlessAKSNodeConfigSkipsNBCRendering(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, config.AKSNodeConfigJSON, string(decoded))
 				require.True(t, supportsScriptlessProvisioning(config))
+				config.PreProvisionOnly = true
+				require.True(t, supportsScriptlessProvisioning(config))
 			})
+		}
+	}
+}
+
+func TestScriptlessNBCCloudInitHandoff(t *testing.T) {
+	config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2)
+	config.EnableScriptlessNBCCSECmd = true
+	config.ContainerService.Location = `usnat'$(echo injected)`
+	config.ContainerService.Properties.CustomCloudEnv = &datamodel.CustomCloudEnv{
+		Name: "akscustom", RepoDepotEndpoint: `https://repo/'$(echo injected)`,
+	}
+	files := InitializeTemplateGenerator().getScriptlessConfiguration(config)
+	require.Len(t, files, 2)
+	require.Equal(t, aksNbcCmdFilepath, files[0].path)
+	compressed, err := base64.StdEncoding.DecodeString(files[0].content)
+	require.NoError(t, err)
+	content, err := getGzipDecodedValue(compressed)
+	require.NoError(t, err)
+	cmd := string(content)
+	require.Contains(t, cmd, `if [ -f "${INIT_AKS_CLOUD_FILEPATH}" ] && [ ! -f "/run/aks/init-aks-cloud.done" ]; then`)
+	require.Contains(t, cmd, `REPO_DEPOT_ENDPOINT=`+shellQuote(config.ContainerService.Properties.CustomCloudEnv.RepoDepotEndpoint)+
+		` LOCATION=`+shellQuote(config.ContainerService.Location)+` "${INIT_AKS_CLOUD_FILEPATH}"`)
+}
+
+func TestScriptlessAKSNodeConfigPreservesJSONProvisioningPhase(t *testing.T) {
+	generator := InitializeTemplateGenerator()
+	for _, preProvisionOnly := range []bool{true, false} {
+		for _, mixedFlags := range []bool{false, true} {
+			for _, field := range []string{
+				"",
+				`,"pre_provision_only":false`,
+				`,"pre_provision_only":true`,
+				`,"preProvisionOnly":false`,
+				`,"preProvisionOnly":true`,
+			} {
+				t.Run(fmt.Sprintf("nbcBake=%t/mixed=%t/field=%s", preProvisionOnly, mixedFlags, field), func(t *testing.T) {
+					config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2)
+					config.PreProvisionOnly = preProvisionOnly
+					config.EnableScriptlessAKSNodeConfig = true
+					config.EnableScriptlessNBCCSECmd = mixedFlags
+					config.EnableScriptlessCSECmd = mixedFlags
+					input := " \n" + `{"version":"v1","future":{"number":9007199254740993}` + field + "}\n"
+					config.AKSNodeConfigJSON = input
+
+					require.NoError(t, ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config))
+					require.Equal(t, input, config.AKSNodeConfigJSON)
+					payload, err := base64.StdEncoding.DecodeString(generator.getNodeBootstrappingPayload(config))
+					require.NoError(t, err)
+					require.Contains(t, string(payload), getBase64EncodedGzippedCustomScriptFromStr(config.AKSNodeConfigJSON))
+					require.NotContains(t, string(payload), aksNbcCmdFilepath)
+					require.Equal(t, "/opt/azure/containers/aks-node-controller provision-wait", generator.getNodeBootstrappingCmd(config))
+				})
+			}
 		}
 	}
 }
@@ -97,7 +153,7 @@ write_files:
 
 			require.NoError(t, err)
 			require.Contains(t, rendered, "- path: "+test.expected)
-			require.False(t, strings.Contains(rendered, "{{"))
+			require.NotContains(t, rendered, "{{")
 		})
 	}
 }
@@ -129,6 +185,61 @@ func newNodeCustomDataRenderConfig(distro datamodel.Distro) *datamodel.NodeBoots
 		CloudSpecConfig:  datamodel.AzurePublicCloudSpecForTest,
 		K8sComponents:    &datamodel.K8sComponents{},
 		KubeletConfig:    map[string]string{},
+	}
+}
+
+func TestLinuxNodeBootstrappingPayloadSizeBudget(t *testing.T) {
+	for _, distro := range []datamodel.Distro{
+		datamodel.AKSUbuntuContainerd2204Gen2,
+		datamodel.AKSUbuntuContainerd2404Gen2,
+		datamodel.AKSUbuntuMinimalContainerd2604Gen2,
+		datamodel.AKSCBLMarinerV2Gen2,
+		datamodel.AKSAzureLinuxV2Gen2,
+		datamodel.AKSAzureLinuxV3Gen2,
+	} {
+		for _, cloud := range []struct {
+			name   string
+			custom bool
+		}{
+			{name: "public"},
+			{name: "custom", custom: true},
+		} {
+			t.Run(fmt.Sprintf("%s/%s", distro, cloud.name), func(t *testing.T) {
+				config := newNodeCustomDataRenderConfig(distro)
+				// Exercise legacy NPS-style delivery with provisioning scripts in customData.
+				config.EnableKubeletConfigFile = true
+				config.EnableScriptlessCSECmd = false
+				config.EnableScriptlessNBCCSECmd = false
+				config.EnableScriptlessAKSNodeConfig = false
+				config.PreProvisionOnly = false
+				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{EnableLocalDNS: true}
+				if cloud.custom {
+					config.ContainerService.Properties.CustomCloudEnv = &datamodel.CustomCloudEnv{
+						Name: "akscustom",
+					}
+				}
+
+				payload := InitializeTemplateGenerator().getLinuxNodeBootstrappingPayload(config)
+				compressed, err := base64.StdEncoding.Strict().DecodeString(payload)
+				require.NoError(t, err)
+				decoded, err := getGzipDecodedValue(compressed)
+				require.NoError(t, err)
+				require.True(t, strings.HasPrefix(string(decoded), "#cloud-config\n"))
+				require.False(t, config.ScriptlessCSEProvisionMode)
+				require.Contains(t, string(decoded), cseConfigLocalDNSScriptFilepath)
+
+				// Ensure the custom-cloud measurement includes its required initializer.
+				if cloud.custom {
+					require.Contains(t, string(decoded), initAKSCloudFilepath)
+				} else {
+					require.NotContains(t, string(decoded), initAKSCloudFilepath)
+				}
+
+				// Check the final base64-encoded payload against Compute's customData limit.
+				t.Logf("customData: %d encoded characters, %d characters remaining", len(payload), MaxCustomDataLength-len(payload))
+				require.LessOrEqual(t, len(payload), MaxCustomDataLength, "legacy customData exceeds Compute's encoded size limit")
+			})
+		}
 	}
 }
 
@@ -188,6 +299,76 @@ func TestWindowsPreProvisionCustomDataOmitsTLSBootstrapToken(t *testing.T) {
 	require.Contains(t, bakeCustomData, "Write-BootstrapKubeConfig")
 	require.Contains(t, bakeCustomData, "if (-not $PreProvisionOnly)")
 	require.Contains(t, provisionCustomData, fmt.Sprintf(`$global:TLSBootstrapToken="%s"`, bootstrapToken))
+}
+
+func TestWindowsCustomDataUsesBundledSSHFunctions(t *testing.T) {
+	for _, preProvisionOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("PreProvisionOnly=%t", preProvisionOnly), func(t *testing.T) {
+			config := newNodeCustomDataRenderConfig(datamodel.AKSWindows2022Containerd)
+			config.AgentPoolProfile.OSType = datamodel.Windows
+			config.ContainerService.Properties.WindowsProfile = &datamodel.WindowsProfile{}
+			config.PreProvisionOnly = preProvisionOnly
+			payload := InitializeTemplateGenerator().getWindowsNodeBootstrappingPayload(config)
+			require.LessOrEqual(t, len(payload), MaxCustomDataLength)
+			decoded, err := base64.StdEncoding.DecodeString(payload)
+			require.NoError(t, err)
+			customData := string(decoded)
+			require.Contains(t, customData, `Install-OpenSSH -Enabled $sshEnabled -SSHKeys $global:SSHKeys`)
+			require.Contains(t, customData, `$installOpenSSH.Parameters.ContainsKey('Enabled')`)
+			require.NotContains(t, customData, "Set-SSHAccess")
+			loadHelpers := strings.Index(customData, ". Get-HelperScripts")
+			loadSSH := strings.Index(customData, `'c:\AzureData\windows\sshfunc.ps1'`)
+			require.GreaterOrEqual(t, loadHelpers, 0)
+			require.GreaterOrEqual(t, loadSSH, 0)
+			require.Less(t, loadSSH, loadHelpers)
+
+			matches := regexp.MustCompile(`\$zippedFiles="([^"]+)"`).FindStringSubmatch(customData)
+			require.Len(t, matches, 2)
+			archive, err := base64.StdEncoding.DecodeString(matches[1])
+			require.NoError(t, err)
+			reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+			require.NoError(t, err)
+			var names []string
+			for _, file := range reader.File {
+				names = append(names, file.Name)
+			}
+			require.ElementsMatch(t, []string{kubernetesWindowsCSEHelperPS1, kubernetesWindowsSendLogsPS1}, names)
+		})
+	}
+}
+
+func TestWindowsCustomDataPassesContainerdComponentPackageURLs(t *testing.T) {
+	const (
+		hcsshimURL        = "https://packages.aks.azure.com/dalec-packages/hcsshim/0.15.0/windows/amd64/hcsshim_0.15.0-1_amd64.zip"
+		mobyContainerdURL = "https://packages.aks.azure.com/dalec-packages/moby-containerd/2.3.7/windows/amd64/moby-containerd_2.3.7-4_amd64.zip"
+		crictlURL         = "https://packages.aks.azure.com/dalec-packages/kubernetes-cri-tools/1.37.0/windows/amd64/kubernetes-cri-tools_1.37.0-6_amd64.zip"
+	)
+	render := func(hcsshim, mobyContainerd, crictl string) string {
+		t.Helper()
+		config := newNodeCustomDataRenderConfig(datamodel.AKSWindows2025)
+		config.AgentPoolProfile.OSType = datamodel.Windows
+		config.ContainerService.Properties.WindowsProfile = &datamodel.WindowsProfile{}
+		kubernetesConfig := config.ContainerService.Properties.OrchestratorProfile.KubernetesConfig
+		kubernetesConfig.WindowsHcsshimURL = hcsshim
+		kubernetesConfig.WindowsMobyContainerdURL = mobyContainerd
+		kubernetesConfig.WindowsCrictlURL = crictl
+		payload := InitializeTemplateGenerator().getWindowsNodeBootstrappingPayload(config)
+		require.LessOrEqual(t, len(payload), MaxCustomDataLength)
+		decoded, err := base64.StdEncoding.DecodeString(payload)
+		require.NoError(t, err)
+		return string(decoded)
+	}
+
+	customData := render(hcsshimURL, mobyContainerdURL, crictlURL)
+	require.Contains(t, customData, fmt.Sprintf(`$global:WindowsHcsshimUrl="%s"`, hcsshimURL))
+	require.Contains(t, customData, fmt.Sprintf(`$global:WindowsMobyContainerdUrl="%s"`, mobyContainerdURL))
+	require.Contains(t, customData, fmt.Sprintf(`$global:WindowsCrictlUrl="%s"`, crictlURL))
+	require.Contains(t, customData, "-HcsshimUrl $global:WindowsHcsshimUrl -MobyContainerdUrl $global:WindowsMobyContainerdUrl -CrictlUrl $global:WindowsCrictlUrl")
+
+	legacyCustomData := render("", "", "")
+	require.Contains(t, legacyCustomData, `$global:WindowsHcsshimUrl=""`)
+	require.Contains(t, legacyCustomData, `$global:WindowsMobyContainerdUrl=""`)
+	require.Contains(t, legacyCustomData, `$global:WindowsCrictlUrl=""`)
 }
 
 func TestWindowsCustomDataOmitsPostResetHealthGate(t *testing.T) {
@@ -343,7 +524,12 @@ var _ = Describe("Assert generated customData and cseCmd", func() {
 		})
 
 		Describe(".supportsScriptlessProvisioning()", func() {
-			It("given EnableScriptlessNBCCSECmd, PreProvisionOnly is true and no CustomCATrustConfig, it returns false", func() {
+			It("given EnableScriptlessNBCCSECmd and PreProvisionOnly, it returns true", func() {
+				config.EnableScriptlessNBCCSECmd = true
+				config.PreProvisionOnly = true
+				Expect(supportsScriptlessProvisioning(config)).To(BeTrue())
+			})
+			It("given PreProvisionOnly without EnableScriptlessNBCCSECmd, it returns false", func() {
 				config.PreProvisionOnly = true
 				Expect(supportsScriptlessProvisioning(config)).To(BeFalse())
 			})
@@ -443,14 +629,14 @@ var _ = Describe("Test normalizeResourceGroupNameForLabel", func() {
 		Expect(normalizeResourceGroupNameForLabel("hel(lo")).To(Equal("hel-lo"))
 		Expect(normalizeResourceGroupNameForLabel("hel)lo")).To(Equal("hel-lo"))
 		var s string
-		for i := 0; i < 63; i++ {
+		for range 63 {
 			s += "0"
 		}
 		Expect(normalizeResourceGroupNameForLabel(s)).To(Equal(s))
 		Expect(normalizeResourceGroupNameForLabel(s + "1")).To(Equal(s))
 
 		s = ""
-		for i := 0; i < 62; i++ {
+		for range 62 {
 			s += "0"
 		}
 		Expect(normalizeResourceGroupNameForLabel(s + "(")).To(Equal(s + "z"))
@@ -465,7 +651,7 @@ var _ = Describe("Test normalizeResourceGroupNameForLabel", func() {
 		Expect(normalizeResourceGroupNameForLabel("-")).To(Equal("-z"))
 
 		s = ""
-		for i := 0; i < 61; i++ {
+		for range 61 {
 			s += "0"
 		}
 		Expect(normalizeResourceGroupNameForLabel(s + "-")).To(Equal(s + "-z"))
@@ -604,6 +790,74 @@ var _ = Describe("getLinuxNodeCSECommand", func() {
 		Expect(strings.Contains(cseCmd, "\n")).To(BeFalse())
 		// Verify it contains expected CSE components
 		Expect(cseCmd).To(ContainSubstring("bash"))
+	})
+
+	It("quotes the cloud settings passed to the provisioning initializer", func() {
+		baseConfig.ContainerService.Location = `usnat'$(echo injected)`
+		baseConfig.ContainerService.Properties.CustomCloudEnv = &datamodel.CustomCloudEnv{
+			Name: "akscustom", RepoDepotEndpoint: `https://repo/'$(echo injected)`,
+		}
+		baseConfig.EnableScriptlessNBCCSECmd = true
+		cmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+		Expect(cmd).To(ContainSubstring(`REPO_DEPOT_ENDPOINT=` + shellQuote(baseConfig.ContainerService.Properties.CustomCloudEnv.RepoDepotEndpoint) +
+			` LOCATION=` + shellQuote(baseConfig.ContainerService.Location) + ` "${INIT_AKS_CLOUD_FILEPATH}"`))
+		Expect(cmd).To(ContainSubstring(`LOCATION=` + shellQuote(baseConfig.ContainerService.Location)))
+	})
+
+	It("runs the NBC initializer unless early initialization succeeded", func() {
+		dir, err := os.MkdirTemp("", "agentbaker-cloud-handoff")
+		Expect(err).NotTo(HaveOccurred())
+		defer os.RemoveAll(dir)
+		initPath := filepath.Join(dir, "init.sh")
+		Expect(os.WriteFile(initPath, []byte("#!/bin/sh\nprintf '%s\\n%s\\n' \"$LOCATION\" \"$REPO_DEPOT_ENDPOINT\" > \"$RESULT\"\nexit 7\n"), 0755)).To(Succeed())
+		baseConfig.ContainerService.Location = `usnat'$(echo injected)`
+		baseConfig.ContainerService.Properties.CustomCloudEnv = &datamodel.CustomCloudEnv{
+			Name: "akscustom", RepoDepotEndpoint: `https://repo/'$(echo injected)`,
+		}
+		baseConfig.EnableScriptlessNBCCSECmd = true
+		cmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+		start := strings.Index(cmd, `if [ -f "${INIT_AKS_CLOUD_FILEPATH}" ] && [ ! -f "/run/aks/init-aks-cloud.done" ]; then`)
+		Expect(start).To(BeNumerically(">=", 0))
+		end := strings.Index(cmd[start:], "fi;")
+		Expect(end).To(BeNumerically(">", 0))
+		block := cmd[start : start+end+3]
+		block = strings.ReplaceAll(block, "/var/log/azure/cluster-provision.log", filepath.Join(dir, "cloud.log"))
+		marker := filepath.Join(dir, "init.done")
+		block = strings.ReplaceAll(block, "/run/aks/init-aks-cloud.done", marker)
+		result := filepath.Join(dir, "result")
+		for _, handoff := range []bool{true, false} {
+			if handoff {
+				Expect(os.WriteFile(marker, nil, 0600)).To(Succeed())
+			} else {
+				Expect(os.Remove(marker)).To(Succeed())
+			}
+			testCmd := exec.Command("/bin/bash", "-c", block+` echo provisioned`)
+			testCmd.Env = append(os.Environ(), "INIT_AKS_CLOUD_FILEPATH="+initPath,
+				"RESULT="+result)
+			output, err := testCmd.CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), string(output)+"\n"+block)
+			Expect(string(output)).To(ContainSubstring("provisioned"))
+			if handoff {
+				Expect(result).NotTo(BeAnExistingFile())
+			} else {
+				data, err := os.ReadFile(result)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(data)).To(Equal(baseConfig.ContainerService.Location + "\n" + baseConfig.ContainerService.Properties.CustomCloudEnv.RepoDepotEndpoint + "\n"))
+			}
+		}
+
+		baseConfig.EnableScriptlessNBCCSECmd = false
+		legacyCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+		Expect(legacyCmd).To(ContainSubstring(`if [ -f "${INIT_AKS_CLOUD_FILEPATH}" ] && [ ! -f "" ]; then`))
+		Expect(legacyCmd).NotTo(ContainSubstring("/run/aks/init-aks-cloud.done"))
+	})
+
+	It("should render Azure Linux 3 Kata as a VHD in the NBC command", func() {
+		baseConfig.AgentPoolProfile.Distro = datamodel.AKSAzureLinuxV3Gen2Kata
+
+		cseCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+
+		Expect(decodeCSEVars(cseCmd)["IS_VHD"]).To(Equal("true"))
 	})
 
 	It("should safely preserve proxy values for older VHD scripts in scriptless mode", func() {
@@ -844,6 +1098,24 @@ var _ = Describe("getLinuxNodeCSECommand", func() {
 		vars := decodeCSEVars(cseCmd)
 		Expect(vars).To(HaveKeyWithValue("BLOCK_OUTBOUND_NETWORK", "true"))
 		Expect(vars["OUTBOUND_COMMAND"]).To(BeEmpty())
+	})
+
+	It("should probe mcr.microsoft.com in the outbound check for public cloud", func() {
+		cseCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+
+		vars := decodeCSEVars(cseCmd)
+		Expect(vars["OUTBOUND_COMMAND"]).To(Equal("curl -v --insecure --proxy-insecure https://mcr.microsoft.com/v2/"))
+	})
+
+	It("should probe mcr.azure.cn in the outbound check for Azure China", func() {
+		cloudSpec := *baseConfig.CloudSpecConfig
+		cloudSpec.CloudName = datamodel.AzureChinaCloud
+		baseConfig.CloudSpecConfig = &cloudSpec
+
+		cseCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+
+		vars := decodeCSEVars(cseCmd)
+		Expect(vars["OUTBOUND_COMMAND"]).To(Equal("curl -v --insecure --proxy-insecure https://mcr.azure.cn/v2/"))
 	})
 
 	It("should handle private egress configuration", func() {
@@ -1182,7 +1454,12 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 				config.EnableScriptlessAKSNodeConfig = true
 				config.EnableScriptlessNBCCSECmd = false
 				config.ScriptlessCSEProvisionMode = cseDelivery
-				config.AKSNodeConfigJSON = `{"version":"v1","kubernetes_version":"1.34.0"}`
+				config.AKSNodeConfigJSON = `{
+					"version":"v1",
+					"kubernetes_version":"1.34.0",
+					"cluster_config":{"location":"usnat"},
+					"custom_cloud_config":{"custom_cloud_env_name":"akscustom","repo_depot_endpoint":"https://repo"}
+				}`
 				config.EnabledFeatures = map[string]string{"ENABLE_PROVISIONING_HOTFIX": "true"}
 				generator := InitializeTemplateGenerator()
 
@@ -1213,6 +1490,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 					Expect(cmd).To(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
 				}
 				Expect(provisioningPayload).To(ContainSubstring(aksNodeConfigFilepath))
+				Expect(provisioningPayload).NotTo(ContainSubstring("/opt/azure/containers/init-aks-cloud.env"))
 				Expect(provisioningPayload).To(ContainSubstring(getBase64EncodedGzippedCustomScriptFromStr(config.AKSNodeConfigJSON)))
 				Expect(provisioningPayload).NotTo(ContainSubstring(aksNbcCmdFilepath))
 				Expect(provisioningPayload).NotTo(ContainSubstring("--nbc-cmd"))
@@ -1264,7 +1542,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 
 		renderConfig := *config
 		renderConfig.EnableScriptlessCSECmd = true
-		nodeCustomData := getCustomDataFromJSON(templateGenerator.getLinuxNodeCustomDataJSONObject(&renderConfig))
+		nodeCustomData := templateGenerator.getLinuxNodeCustomData(&renderConfig)
 		encodedNodeCustomData := getBase64EncodedGzippedCustomScriptFromStr(nodeCustomData)
 
 		Expect(string(decodedPayload)).To(ContainSubstring(aksNodeCustomDataFilepath))
@@ -1439,18 +1717,18 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 		decodedPayload, err := base64.StdEncoding.DecodeString(payload)
 		Expect(err).NotTo(HaveOccurred())
 
-		var ignition map[string]interface{}
+		var ignition map[string]any
 		Expect(json.Unmarshal(decodedPayload, &ignition)).To(Succeed())
 
-		storage, ok := ignition["storage"].(map[string]interface{})
+		storage, ok := ignition["storage"].(map[string]any)
 		Expect(ok).To(BeTrue())
 
-		files, ok := storage["files"].([]interface{})
+		files, ok := storage["files"].([]any)
 		Expect(ok).To(BeTrue())
 		expectedCount := 3
 		foundHotfix := false
 		for _, f := range files {
-			if file, ok := f.(map[string]interface{}); ok {
+			if file, ok := f.(map[string]any); ok {
 				if path, ok := file["path"].(string); ok && path == aksHotfixJSONFilepath {
 					foundHotfix = true
 					break
@@ -1461,6 +1739,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 			expectedCount++
 		}
 		Expect(len(files)).To(Equal(expectedCount)) // nbc-cmd, nodecustomdata, aks-node-config (optional hotfix file present)
+		Expect(string(decodedPayload)).NotTo(ContainSubstring("/opt/azure/containers/init-aks-cloud.env"))
 
 		payload = templateGenerator.getScriptlessNBCCmd(config)
 
@@ -1478,7 +1757,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 
 		renderConfig := *config
 		renderConfig.EnableScriptlessCSECmd = true
-		nodeCustomData := getCustomDataFromJSON(templateGenerator.getLinuxNodeCustomDataJSONObject(&renderConfig))
+		nodeCustomData := templateGenerator.getLinuxNodeCustomData(&renderConfig)
 
 		Expect(nodeCustomData).To(ContainSubstring(initAKSCloudFilepath))
 		Expect(nodeCustomData).To(ContainSubstring("permissions: \"0744\""))
@@ -1495,7 +1774,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 
 		renderConfig := *config
 		renderConfig.EnableScriptlessCSECmd = true
-		nodeCustomData := getCustomDataFromJSON(templateGenerator.getLinuxNodeCustomDataJSONObject(&renderConfig))
+		nodeCustomData := templateGenerator.getLinuxNodeCustomData(&renderConfig)
 
 		Expect(nodeCustomData).To(ContainSubstring(initAKSCloudFilepath))
 		Expect(nodeCustomData).To(ContainSubstring("permissions: \"0744\""))
@@ -1512,7 +1791,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 
 		renderConfig := *config
 		renderConfig.EnableScriptlessCSECmd = true
-		nodeCustomData := getCustomDataFromJSON(templateGenerator.getLinuxNodeCustomDataJSONObject(&renderConfig))
+		nodeCustomData := templateGenerator.getLinuxNodeCustomData(&renderConfig)
 
 		Expect(nodeCustomData).To(ContainSubstring(initAKSCloudFilepath))
 		Expect(nodeCustomData).To(ContainSubstring("permissions: \"0744\""))
@@ -1530,16 +1809,86 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 
 		renderConfig := *config
 		renderConfig.EnableScriptlessCSECmd = true
-		nodeCustomData := getCustomDataFromJSON(templateGenerator.getLinuxNodeCustomDataJSONObject(&renderConfig))
+		nodeCustomData := templateGenerator.getLinuxNodeCustomData(&renderConfig)
 
 		Expect(nodeCustomData).To(ContainSubstring(initAKSCloudFilepath))
 		Expect(nodeCustomData).To(ContainSubstring("permissions: \"0744\""))
 		Expect(nodeCustomData).To(ContainSubstring("encoding: gzip"))
 	})
 
-	It("should fall back to regular custom data when pre-provisioning is enabled", func() {
+	It("should drop only the scriptless initAKSCloud copy when the VHD has the script", func() {
+		released, err := parts.Templates.ReadFile(kubernetesNodeCustomDataYaml)
+		Expect(err).NotTo(HaveOccurred())
+		template := string(released)
+		// An init-aks-cloud.sh hotfix adds the traditional entry, which ignores VHDHasInitAKSCloudScript, to the
+		// scriptless section (hotfix/hotfix_generate.py). Hotfix branches already have it, so compare counts.
+		blockStart := strings.Index(template, "{{if IsAKSCustomCloud}}\n- path: {{GetInitAKSCloudFilepath}}")
+		Expect(blockStart).To(BeNumerically(">=", 0))
+		block := template[blockStart:]
+		block = block[:strings.Index(block, "{{end}}\n")+len("{{end}}\n")]
+		scriptlessStart := strings.Index(template, "{{if EnableScriptlessCSECmd}}\n")
+		Expect(scriptlessStart).To(BeNumerically(">=", 0))
+		scriptlessStart += len("{{if EnableScriptlessCSECmd}}\n")
+		hotfixed := template[:scriptlessStart] + block + template[scriptlessStart:]
+
+		initAKSCloudEntries := func(tmpl string, scriptless, vhdHasScript bool) []string {
+			config := newConfig(false)
+			config.ContainerService.Properties.CustomCloudEnv = &datamodel.CustomCloudEnv{
+				Name: "akscustom",
+			}
+			config.EnableScriptlessCSECmd = scriptless
+			config.VHDHasInitAKSCloudScript = vhdHasScript
+			rendered, err := RenderLinuxNodeCustomDataTemplate([]byte(tmpl), config)
+			Expect(err).NotTo(HaveOccurred())
+			var payload struct {
+				WriteFiles []struct {
+					Path    string `yaml:"path"`
+					Content string `yaml:"content"`
+				} `yaml:"write_files"`
+			}
+			Expect(yaml.Unmarshal([]byte(rendered), &payload)).To(Succeed())
+			var contents []string
+			for _, file := range payload.WriteFiles {
+				if file.Path == initAKSCloudFilepath {
+					contents = append(contents, file.Content)
+				}
+			}
+			return contents
+		}
+
+		for _, variant := range []string{template, hotfixed} {
+			withCopy := initAKSCloudEntries(variant, true, false)
+			withoutCopy := initAKSCloudEntries(variant, true, true)
+			Expect(withCopy).NotTo(BeEmpty())
+			Expect(withoutCopy).To(HaveLen(len(withCopy) - 1))
+			for _, content := range append(withCopy, withoutCopy...) {
+				Expect(content).NotTo(BeEmpty())
+				Expect(content).To(Equal(withCopy[0]))
+			}
+
+			// Legacy CustomData is unchanged.
+			legacy := initAKSCloudEntries(variant, false, false)
+			Expect(legacy).To(HaveLen(1))
+			Expect(initAKSCloudEntries(variant, false, true)).To(Equal(legacy))
+		}
+		Expect(initAKSCloudEntries(hotfixed, true, true)).NotTo(BeEmpty())
+	})
+
+	It("should use scriptless custom data when pre-provisioning is enabled", func() {
 		templateGenerator := InitializeTemplateGenerator()
 		config := newConfig(true)
+
+		payload := templateGenerator.getLinuxNodeBootstrappingPayload(config)
+		decodedPayload, err := base64.StdEncoding.DecodeString(payload)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(string(decodedPayload)).To(ContainSubstring(aksNodeCustomDataFilepath))
+	})
+
+	It("should fall back to regular custom data when scriptless provisioning is unsupported", func() {
+		templateGenerator := InitializeTemplateGenerator()
+		config := newConfig(true)
+		config.EnableScriptlessNBCCSECmd = false
 
 		payload := templateGenerator.getLinuxNodeBootstrappingPayload(config)
 		decodedPayload, err := base64.StdEncoding.DecodeString(payload)
@@ -1548,16 +1897,20 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 		decompressedPayload, err := getGzipDecodedValue(decodedPayload)
 		Expect(err).NotTo(HaveOccurred())
 
-		expectedCustomData := getCustomDataFromJSON(templateGenerator.getLinuxNodeCustomDataJSONObject(config))
+		expectedCustomData := templateGenerator.getLinuxNodeCustomData(config)
 
 		Expect(string(decompressedPayload)).To(Equal(expectedCustomData))
-		Expect(string(decompressedPayload)).NotTo(ContainSubstring(aksNodeCustomDataFilepath))
-		Expect(string(decompressedPayload)).NotTo(ContainSubstring(aksNbcCmdFilepath))
+		var cloudConfig cloudInit
+		Expect(yaml.Unmarshal(decompressedPayload, &cloudConfig)).To(Succeed())
+		for _, file := range cloudConfig.WriteFiles {
+			Expect(file.Path).NotTo(Equal(aksNodeCustomDataFilepath))
+			Expect(file.Path).NotTo(Equal(aksNbcCmdFilepath))
+		}
 	})
 })
 
 var _ = Describe("getNodeBootstrappingCmd", func() {
-	It("should use the regular linux CSE command when pre-provisioning is enabled", func() {
+	It("should use the provision-wait CSE command when pre-provisioning is enabled", func() {
 		templateGenerator := InitializeTemplateGenerator()
 		agentPoolProfile := &datamodel.AgentPoolProfile{
 			Name:   "nodepool1",
@@ -1589,15 +1942,14 @@ var _ = Describe("getNodeBootstrappingCmd", func() {
 			PreProvisionOnly:          true,
 		}
 
-		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(Equal(templateGenerator.getLinuxNodeCSECommand(config)))
-		Expect(templateGenerator.getNodeBootstrappingCmd(config)).NotTo(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
+		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
 	})
 
 	newScriptlessCmdTestConfig := func() *datamodel.NodeBootstrappingConfiguration {
 		agentPoolProfile := &datamodel.AgentPoolProfile{
 			Name:   "nodepool1",
 			OSType: datamodel.Linux,
-			Distro: datamodel.AKSUbuntuContainerd2204Gen2,
+			Distro: datamodel.AKSUbuntuContainerd2404Gen2,
 		}
 		return &datamodel.NodeBootstrappingConfiguration{
 			ContainerService: &datamodel.ContainerService{
@@ -1678,25 +2030,76 @@ var _ = Describe("getNodeBootstrappingCmd", func() {
 		payload, err := base64.StdEncoding.DecodeString(templateGenerator.getNodeBootstrappingPayload(config))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(payload)).NotTo(ContainSubstring("# azure-experimental-node-ready"))
+		Expect(string(payload)).NotTo(ContainSubstring("experimental_skip_ready_report: true"))
 	})
 
-	It("should put provisioning in CustomData and omit CSE when CustomData-only provisioning is enabled", func() {
+	It("should preserve script bytes when serializing a cloud-config archive", func() {
+		for _, script := range []string{
+			"#!/bin/bash\nprintf '%s\\n' 'quoted: # text'\n\ttrue\n",
+			"#!/bin/bash\ncat <<'EOF'\n  indented text\n\nEOF\n\n",
+			"#!/bin/bash\nprintf '%s' 'Unicode: \u0085\u2028\u2029'\n",
+			"#!/bin/bash\ntrue",
+		} {
+			archive, err := buildCloudConfigArchive(script)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(archive).To(HavePrefix("#cloud-config-archive\n"))
+			var parts []struct {
+				Type    string `yaml:"type"`
+				Content string `yaml:"content"`
+			}
+			Expect(yaml.Unmarshal([]byte(archive), &parts)).To(Succeed())
+			Expect(parts).To(HaveLen(2))
+			Expect(parts[0].Type).To(Equal("text/cloud-boothook"))
+			Expect(parts[0].Content).To(Equal(script))
+			Expect(parts[1].Type).To(Equal("text/cloud-config"))
+			Expect(parts[1].Content).To(Equal(readyReportCloudConfig))
+			repeated, err := buildCloudConfigArchive(script)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(repeated).To(Equal(archive))
+		}
+	})
+
+	It("should put provisioning in CustomData and retain the CSE wait command when CustomData-only provisioning is enabled", func() {
 		templateGenerator := InitializeTemplateGenerator()
 		config := newScriptlessCmdTestConfig()
 		config.CustomDataOnlyProvisioning = true
 
 		payload, err := base64.StdEncoding.DecodeString(templateGenerator.getNodeBootstrappingPayload(config))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(payload)).To(HavePrefix("#cloud-boothook\n"))
+		Expect(string(payload)).To(HavePrefix("#cloud-config-archive\n"))
 		Expect(string(payload)).To(ContainSubstring(aksNbcCmdFilepath))
 		Expect(string(payload)).NotTo(ContainSubstring(enabledFeaturesFilepath))
-		Expect(string(payload)).To(ContainSubstring("# azure-experimental-node-ready"))
+		Expect(string(payload)).NotTo(ContainSubstring("# azure-experimental-node-ready"))
 		Expect(string(payload)).NotTo(ContainSubstring("/etc/cloud/cloud.cfg.d/81_azure_skip_ready_report.cfg"))
-		Expect(string(payload)).NotTo(ContainSubstring("experimental_skip_ready_report: true"))
+		Expect(string(payload)).To(ContainSubstring("experimental_skip_ready_report: true"))
 		Expect(string(payload)).To(ContainSubstring("/var/lib/waagent/experimental_skip_ready_report"))
 		Expect(string(payload)).To(ContainSubstring("if [ -s /sys/class/dmi/id/product_uuid ]; then"))
 		Expect(string(payload)).To(ContainSubstring("cat /sys/class/dmi/id/product_uuid > /var/lib/waagent/provisioned"))
-		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(BeEmpty())
+		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
+
+		var parts []struct {
+			Type    string `yaml:"type"`
+			Content string `yaml:"content"`
+		}
+		Expect(yaml.Unmarshal(payload, &parts)).To(Succeed())
+		Expect(parts).To(HaveLen(2))
+		Expect(parts[0].Type).To(Equal("text/cloud-boothook"))
+		Expect(parts[1].Type).To(Equal("text/cloud-config"))
+		var cloudConfig struct {
+			Datasource struct {
+				Azure struct {
+					SkipReady bool `yaml:"experimental_skip_ready_report"`
+				} `yaml:"Azure"`
+			} `yaml:"datasource"`
+		}
+		Expect(yaml.Unmarshal([]byte(parts[1].Content), &cloudConfig)).To(Succeed())
+		Expect(cloudConfig.Datasource.Azure.SkipReady).To(BeTrue())
+		Expect(parts[0].Content).To(HavePrefix("#!/bin/bash\n"))
+		Expect(parts[0].Content).To(HaveSuffix(hotfixMarkerTemplate + serviceStartTemplate))
+		cmd := exec.Command("bash", "-n")
+		cmd.Stdin = strings.NewReader(parts[0].Content)
+		output, err := cmd.CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(output))
 	})
 
 	It("should omit the Ready reporting handoff when CSE delivery is already selected", func() {
@@ -1710,6 +2113,8 @@ var _ = Describe("getNodeBootstrappingCmd", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(payload)).NotTo(ContainSubstring("# azure-experimental-node-ready"))
 		Expect(string(payload)).NotTo(ContainSubstring("/var/lib/waagent/experimental_skip_ready_report"))
+		Expect(string(payload)).NotTo(ContainSubstring("experimental_skip_ready_report: true"))
+		Expect(string(payload)).To(HavePrefix("#cloud-boothook\n"))
 		Expect(string(payload)).To(ContainSubstring("fetch_provision_config.py"))
 		Expect(config.IsCustomDataOnlyProvisioningEnabled()).To(BeFalse())
 		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(Equal(fmt.Sprintf(
@@ -1719,37 +2124,88 @@ var _ = Describe("getNodeBootstrappingCmd", func() {
 	})
 
 	It("should fall back to CSE when CustomData-only provisioning exceeds the CustomData limit", func() {
-		templateGenerator := InitializeTemplateGenerator()
-		config := newScriptlessCmdTestConfig()
-		config.CustomDataOnlyProvisioning = true
-		certificate := make([]byte, 87*1024)
-		_, err := rand.Read(certificate)
-		Expect(err).NotTo(HaveOccurred())
-		config.CustomCATrustConfig = &datamodel.CustomCATrustConfig{
-			CustomCATrustCerts: []string{string(certificate)},
-		}
+		for _, phase3 := range []bool{false, true} {
+			templateGenerator := InitializeTemplateGenerator()
+			config := newScriptlessCmdTestConfig()
+			config.CustomDataOnlyProvisioning = true
+			config.EnableScriptlessAKSNodeConfig = phase3
+			certificate := make([]byte, 87*1024)
+			_, err := rand.Read(certificate)
+			Expect(err).NotTo(HaveOccurred())
+			config.CustomCATrustConfig = &datamodel.CustomCATrustConfig{
+				CustomCATrustCerts: []string{string(certificate)},
+			}
+			config.AKSNodeConfigJSON = fmt.Sprintf(`{"version":"v1","data":"%s"}`, base64.StdEncoding.EncodeToString(certificate))
 
-		encodedPayload := templateGenerator.getNodeBootstrappingPayload(config)
-		Expect(len(encodedPayload)).To(BeNumerically("<", MaxCustomDataLength))
-		payload, err := base64.StdEncoding.DecodeString(encodedPayload)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(config.IsCustomDataOnlyProvisioningEnabled()).To(BeFalse())
-		Expect(config.ScriptlessCSEProvisionMode).To(BeTrue())
-		Expect(string(payload)).To(HavePrefix("#cloud-boothook\n"))
-		Expect(string(payload)).NotTo(ContainSubstring("# azure-experimental-node-ready"))
-		Expect(string(payload)).NotTo(ContainSubstring("/var/lib/waagent/experimental_skip_ready_report"))
-		Expect(string(payload)).NotTo(ContainSubstring(aksNbcCmdFilepath))
-		Expect(string(payload)).To(ContainSubstring("fetch_provision_config.py"))
-		Expect(templateGenerator.getNodeBootstrappingCmd(config)).NotTo(BeEmpty())
+			encodedPayload := templateGenerator.getNodeBootstrappingPayload(config)
+			Expect(len(encodedPayload)).To(BeNumerically("<", MaxCustomDataLength))
+			payload, err := base64.StdEncoding.DecodeString(encodedPayload)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(config.IsCustomDataOnlyProvisioningEnabled()).To(BeFalse())
+			Expect(config.ScriptlessCSEProvisionMode).To(BeTrue())
+			Expect(string(payload)).To(HavePrefix("#cloud-boothook\n"))
+			Expect(string(payload)).NotTo(ContainSubstring("# azure-experimental-node-ready"))
+			Expect(string(payload)).NotTo(ContainSubstring("/var/lib/waagent/experimental_skip_ready_report"))
+			Expect(string(payload)).NotTo(ContainSubstring("experimental_skip_ready_report: true"))
+			Expect(string(payload)).NotTo(ContainSubstring(aksNbcCmdFilepath))
+			Expect(string(payload)).To(ContainSubstring("fetch_provision_config.py"))
+			Expect(templateGenerator.getNodeBootstrappingCmd(config)).NotTo(BeEmpty())
+		}
 	})
 
-	It("should not enable CustomData-only provisioning for pre-provisioning", func() {
+	It("should deliver an archive boothook with datasource options in both provisioning modes", func() {
+		for _, distro := range []datamodel.Distro{
+			datamodel.AKSUbuntuContainerd2404Gen2,
+			datamodel.AKSUbuntuMinimalContainerd2604Gen2,
+		} {
+			for _, phase3 := range []bool{false, true} {
+				config := newScriptlessCmdTestConfig()
+				config.AgentPoolProfile.Distro = distro
+				config.CustomDataOnlyProvisioning = true
+				config.EnableScriptlessAKSNodeConfig = phase3
+				config.AKSNodeConfigJSON = `{"version":"v1"}`
+				Expect(ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config)).To(Succeed())
+				generator := InitializeTemplateGenerator()
+				encoded := generator.getNodeBootstrappingPayload(config)
+				Expect(len(encoded)).To(BeNumerically("<", MaxCustomDataLength))
+				payload, err := base64.StdEncoding.DecodeString(encoded)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(payload)).To(HavePrefix("#cloud-config-archive\n"))
+				var parts []struct {
+					Type    string `yaml:"type"`
+					Content string `yaml:"content"`
+				}
+				Expect(yaml.Unmarshal(payload, &parts)).To(Succeed())
+				Expect(parts).To(HaveLen(2))
+				Expect(parts[0].Type).To(Equal("text/cloud-boothook"))
+				Expect(parts[1].Type).To(Equal("text/cloud-config"))
+				var cloudConfig struct {
+					Datasource map[string]map[string]bool `yaml:"datasource"`
+				}
+				Expect(yaml.Unmarshal([]byte(parts[1].Content), &cloudConfig)).To(Succeed())
+				Expect(cloudConfig.Datasource["Azure"]["experimental_skip_ready_report"]).To(BeTrue())
+				script := parts[0].Content
+				Expect(script).To(HavePrefix("#!/bin/bash\n"))
+				Expect(script).To(ContainSubstring("aks-node-controller.service"))
+				Expect(script).To(ContainSubstring("/var/lib/waagent/provisioned"))
+				cmd := exec.Command("bash", "-n")
+				cmd.Stdin = strings.NewReader(script)
+				output, err := cmd.CombinedOutput()
+				Expect(err).NotTo(HaveOccurred(), string(output))
+				Expect(generator.getNodeBootstrappingCmd(config)).To(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
+			}
+		}
+	})
+
+	It("should support CustomData-only provisioning for pre-provisioning", func() {
 		templateGenerator := InitializeTemplateGenerator()
 		config := newScriptlessCmdTestConfig()
 		config.PreProvisionOnly = true
 		config.CustomDataOnlyProvisioning = true
 
-		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(Equal(templateGenerator.getLinuxNodeCSECommand(config)))
+		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
+		config.EnableScriptlessNBCCSECmd = true
+		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
 	})
 
 	It("should disable CustomData-only provisioning for unsupported images", func() {
@@ -1780,15 +2236,32 @@ var _ = Describe("getNodeBootstrappingCmd", func() {
 		}
 	})
 
-	It("should allow CustomData-only provisioning for cloud-init images", func() {
-		for _, phase3 := range []bool{false, true} {
-			config := newScriptlessCmdTestConfig()
-			config.CustomDataOnlyProvisioning = true
-			config.EnableScriptlessAKSNodeConfig = phase3
-			config.AKSNodeConfigJSON = `{"version":"v1"}`
-			Expect(ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config)).To(Succeed())
-			Expect(config.IsCustomDataOnlyProvisioningEnabled()).To(BeTrue())
+	It("should allow CustomData-only provisioning for patched cloud-init images", func() {
+		for _, distro := range []datamodel.Distro{
+			datamodel.AKSUbuntuContainerd2404Gen2,
+			datamodel.AKSUbuntuMinimalContainerd2604Gen2,
+		} {
+			for _, phase3 := range []bool{false, true} {
+				config := newScriptlessCmdTestConfig()
+				config.AgentPoolProfile.Distro = distro
+				config.CustomDataOnlyProvisioning = true
+				config.EnableScriptlessAKSNodeConfig = phase3
+				config.AKSNodeConfigJSON = `{"version":"v1"}`
+				Expect(ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config)).To(Succeed())
+				Expect(config.IsCustomDataOnlyProvisioningEnabled()).To(BeTrue())
+				payload, err := base64.StdEncoding.DecodeString(InitializeTemplateGenerator().getNodeBootstrappingPayload(config))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(payload)).To(HavePrefix("#cloud-config-archive\n"))
+			}
 		}
+	})
+
+	It("should reject CustomData-only provisioning for Ubuntu without patched packages", func() {
+		config := newScriptlessCmdTestConfig()
+		config.AgentPoolProfile.Distro = datamodel.AKSUbuntuContainerd2204Gen2
+		config.CustomDataOnlyProvisioning = true
+		Expect(ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config)).To(
+			MatchError("CustomData-only provisioning requires an Ubuntu 24.04 or 26.04 image with patched cloud-init"))
 	})
 })
 
@@ -1945,4 +2418,25 @@ func decodeButaneResource(resource base0_5.Resource) ([]byte, error) {
 		}
 	}
 	return contents, nil
+}
+
+// This function does the same processing.
+func normalizeResourceGroupNameForLabel(resourceGroupName string) string {
+	truncated := resourceGroupName
+	truncated = strings.ReplaceAll(truncated, "(", "-")
+	truncated = strings.ReplaceAll(truncated, ")", "-")
+	const maxKubernetesLabelLength = 63
+	if len(truncated) > maxKubernetesLabelLength {
+		truncated = truncated[0:maxKubernetesLabelLength]
+	}
+
+	if strings.HasSuffix(truncated, "-") ||
+		strings.HasSuffix(truncated, "_") ||
+		strings.HasSuffix(truncated, ".") {
+		if len(truncated) > maxKubernetesLabelLength-1 {
+			return truncated[0:len(truncated)-1] + "z"
+		}
+		return truncated + "z"
+	}
+	return truncated
 }

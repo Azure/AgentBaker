@@ -9,9 +9,145 @@ Describe 'cse_config.sh'
     CSE_CONFIG_LOCALDNS_FILEPATH="./parts/linux/cloud-init/artifacts/cse_config_localdns.sh"
     CSE_CONFIG_KUBELET_FILEPATH="./parts/linux/cloud-init/artifacts/cse_config_kubelet.sh"
     CSE_CONFIG_NETWORK_FILEPATH="./parts/linux/cloud-init/artifacts/cse_config_network.sh"
-    CSE_CONFIG_ADDONS_FILEPATH="./parts/linux/cloud-init/artifacts/cse_config_addons.sh"
     Include "./parts/linux/cloud-init/artifacts/cse_config.sh"
     Include "./parts/linux/cloud-init/artifacts/cse_helpers.sh"
+    Describe 'enableAndStartCgroupTelemetry'
+        setup_cgroup_telemetry() {
+            OS="UBUNTU"
+            OS_VARIANT=""
+            MOCK_CGROUP_VERSION="cgroup2fs"
+            FAILED_TELEMETRY_COMMAND=""
+            MISSING_TELEMETRY_UNITS=""
+            memory_commands="systemctlEnableAndStartNoBlock cgroup-memory-telemetry.timer 30"
+            cpu_pressure_commands="systemctlEnableAndStartNoBlock cgroup-cpu-telemetry.timer 30
+systemctlEnableAndStartNoBlock cgroup-pressure-telemetry.timer 30"
+        }
+
+        BeforeEach 'setup_cgroup_telemetry'
+
+        stat() {
+            if [ "$*" != "-fc %T /sys/fs/cgroup" ]; then
+                echo "Unexpected stat arguments: $*" >&2
+                return 1
+            fi
+            echo "$MOCK_CGROUP_VERSION"
+        }
+
+        systemctlEnableAndStartNoBlock() {
+            echo "systemctlEnableAndStartNoBlock $*"
+            [ "systemctlEnableAndStartNoBlock $*" != "$FAILED_TELEMETRY_COMMAND" ]
+        }
+
+        systemctl() {
+            [ "$#" -eq 2 ] && [ "$1" = "cat" ] || return 1
+            case " $MISSING_TELEMETRY_UNITS " in
+                *" $2 "*) return 1 ;;
+            esac
+            return 0
+        }
+
+        Describe 'missing units'
+            Parameters
+                cgroup-memory-telemetry.timer
+                cgroup-cpu-telemetry.timer
+                cgroup-pressure-telemetry.timer
+            End
+
+            It "skips absent $1 and starts the remaining eligible units"
+                MISSING_TELEMETRY_UNITS="$1"
+                expected_commands="$memory_commands
+$cpu_pressure_commands"
+                expected_commands="${expected_commands/systemctlEnableAndStartNoBlock $1 30/$1 not found on this VHD, skipping}"
+
+                When run enableAndStartCgroupTelemetry
+
+                The status should be success
+                The output should equal "$expected_commands"
+            End
+        End
+
+        It 'succeeds without starting telemetry when all units are absent'
+            MISSING_TELEMETRY_UNITS="cgroup-memory-telemetry.timer cgroup-cpu-telemetry.timer cgroup-pressure-telemetry.timer"
+
+            When run enableAndStartCgroupTelemetry
+
+            The status should be success
+            The output should equal "cgroup-memory-telemetry.timer not found on this VHD, skipping
+cgroup-cpu-telemetry.timer not found on this VHD, skipping
+cgroup-pressure-telemetry.timer not found on this VHD, skipping"
+        End
+
+        Describe 'OS and cgroup eligibility'
+            Parameters
+                UBUNTU "" true
+                MARINER "" false
+                MARINERKATA "" false
+                AZURELINUX "" false
+                AZURELINUXKATA "" false
+                AZURELINUX OSGUARD false
+                AZURECONTAINERLINUX "" true
+                AZURELINUX AZURECONTAINERLINUX true
+            End
+
+            It "configures eligible telemetry on cgroup v2 for $1 variant '$2'"
+                OS="$1"
+                OS_VARIANT="$2"
+                expected_commands="$cpu_pressure_commands"
+                if [ "$3" = "true" ]; then
+                    expected_commands="$memory_commands
+$cpu_pressure_commands"
+                fi
+
+                When run enableAndStartCgroupTelemetry
+
+                The status should be success
+                The output should equal "$expected_commands"
+            End
+
+            It "configures only eligible memory telemetry on cgroup v1 for $1 variant '$2'"
+                OS="$1"
+                OS_VARIANT="$2"
+                MOCK_CGROUP_VERSION="tmpfs"
+                expected_commands=""
+                if [ "$3" = "true" ]; then
+                    expected_commands="$memory_commands"
+                fi
+
+                When run enableAndStartCgroupTelemetry
+
+                The status should be success
+                The output should equal "$expected_commands"
+            End
+        End
+
+        Describe 'startup failures'
+            Parameters
+                "systemctlEnableAndStartNoBlock cgroup-memory-telemetry.timer 30" 1
+                "systemctlEnableAndStartNoBlock cgroup-cpu-telemetry.timer 30" 2
+                "systemctlEnableAndStartNoBlock cgroup-pressure-telemetry.timer 30" 3
+            End
+
+            It "exits with the telemetry error and stops setup when '$1' fails"
+                FAILED_TELEMETRY_COMMAND="$1"
+
+                When run enableAndStartCgroupTelemetry
+
+                The status should equal "$ERR_START_CGROUP_TELEMETRY"
+                The lines of output should equal "$2"
+                The line "$2" of output should equal "$1"
+            End
+        End
+
+        It 'exits with the telemetry error when memory timer startup fails on cgroup v1'
+            MOCK_CGROUP_VERSION="tmpfs"
+            FAILED_TELEMETRY_COMMAND="systemctlEnableAndStartNoBlock cgroup-memory-telemetry.timer 30"
+
+            When run enableAndStartCgroupTelemetry
+
+            The status should equal "$ERR_START_CGROUP_TELEMETRY"
+            The output should equal "$memory_commands"
+        End
+    End
     Describe 'configureTransparentHugePageSystemdService'
         setup_thp_service() {
             THP_ENABLED="never"
@@ -232,6 +368,8 @@ Describe 'cse_config.sh'
             TEST_EVENTS_DIR="$TEST_EVENTS_ROOT/events"
             mkdir "$TEST_EVENTS_DIR"
             EVENTS_LOGGING_DIR=$TEST_EVENTS_DIR
+            SSH_POLICY_DIR="$TEST_EVENTS_ROOT/policy"
+            SSH_SYSTEMD_UNIT_DIR="$TEST_EVENTS_ROOT/systemd"
         }
 
         cleanup_ssh_telemetry() {
@@ -247,7 +385,7 @@ Describe 'cse_config.sh'
 
         systemctl() {
             case "$1" in
-                daemon-reload) return 0 ;;
+                daemon-reload) [ "$*" != "${FAIL_COMMAND:-}" ] ;;
                 cat)
                     # MISSING_UNITS simulates a distro where the unit isn't installed.
                     case " ${MISSING_UNITS:-} " in
@@ -272,17 +410,15 @@ Describe 'cse_config.sh'
             :
         }
 
-        It 'stops and disables every SSH unit that is present'
+        It 'stops every SSH unit without changing its boot activation'
             When call disableSSH
-            The output should equal "stop sshd.socket
-disable sshd.socket
+            The output should equal "stop ssh.socket
+stop sshd.socket
 stop ssh
-disable ssh
-stop sshd
-disable sshd"
+stop sshd"
             The status should be success
             SSH_EVENT_FILTER='
-                length == 8 and
+                length == 10 and
                 ([.[].Message | fromjson | .AttemptId] | unique | length == 1) and
                 all(.[]; (.Message | type) == "string" and .EventLevel == "Informational") and
                 ([.[] | select(.TaskName == "AKS.CSE.disableSSH") | .Message | fromjson |
@@ -290,47 +426,45 @@ disable sshd"
                                         length == 1 and .[0].ExitCode == 0) and
                 ([.[] | select(.TaskName == "AKS.CSE.disableSSH.unit") | .Message | fromjson |
                   select(.Phase == "Completed")] |
-                    length == 3 and all(.[];
-                        .CatExitCode == 0 and .StopExitCode == 0 and .DisableExitCode == 0 and
+                    length == 4 and all(.[];
+                        .CatExitCode == 0 and .StopExitCode == 0 and .DisableExitCode == null and
                         .Skipped == false and .SchemaVersion == 1)) and
                     all(.[]; (.Timestamp | length) > 0 and (.OperationId | length) > 0) and
                 ([.[].Message | fromjson | select(.Phase == "Started")] |
-                    length == 4 and all(.[]; .ExitCode == null))
+                    length == 5 and all(.[]; .ExitCode == null))
             '
             The result of function ssh_events_match should equal true
         End
 
         It 'skips units that are not installed'
-            MISSING_UNITS="ssh sshd"
+            MISSING_UNITS="ssh.socket ssh sshd"
             When call disableSSH
-            The output should equal "stop sshd.socket
-disable sshd.socket"
+            The output should equal "stop sshd.socket"
             The status should be success
             SSH_EVENT_FILTER='
                 [.[].Message | fromjson | select(.Phase == "Completed" and .Skipped == true)] |
-                length == 2 and all(.[]; .CatExitCode == 1 and .StopExitCode == null and
+                length == 3 and all(.[]; .CatExitCode == 1 and .StopExitCode == null and
                     .DisableExitCode == null and .ExitCode == 0)
             '
             The result of function ssh_events_match should equal true
         End
 
         It 'skips sshd.socket on distros without socket activation'
-            MISSING_UNITS="ssh sshd.socket"
+            MISSING_UNITS="ssh.socket ssh sshd.socket"
             When call disableSSH
-            The output should equal "stop sshd
-disable sshd"
+            The output should equal "stop sshd"
             The status should be success
         End
 
-        It 'exits with the CSE SSH error code when a unit cannot be disabled'
-            FAIL_COMMAND="disable sshd.socket"
+        It 'stops listeners and fails provisioning when the persistent policy cannot be loaded'
+            FAIL_COMMAND="daemon-reload"
             When run disableSSH
-            The output should include "sshd.socket could not be disabled"
+            The stderr should include "Failed to install persistent SSH disable policy"
+            The output should include "stop sshd.socket"
             The status should equal 172
             SSH_EVENT_FILTER='
                 [.[] | select(.EventLevel == "Error") | .Message | fromjson] |
-                length == 2 and
-                any(.[]; .Unit == "sshd.socket" and .StopExitCode == 0 and .DisableExitCode == 1) and
+                length == 1 and
                 any(.[]; .Unit == "" and .ExitCode == 172 and .Phase == "Completed")
             '
             The result of function ssh_events_match should equal true
@@ -340,14 +474,14 @@ disable sshd"
             FAIL_COMMAND="stop sshd"
             When run disableSSH
             The output should include "sshd could not be stopped"
-            The output should include "disable sshd"
-            The output should include "disable sshd.socket"
+            The output should include "stop sshd"
+            The output should include "stop sshd.socket"
             The status should equal 172
             SSH_EVENT_FILTER='
                 [.[].Message | fromjson] |
-                any(.[]; .Unit == "sshd" and .StopExitCode == 1 and .DisableExitCode == 0) and
+                any(.[]; .Unit == "sshd" and .StopExitCode == 1 and .DisableExitCode == null) and
                 any(.[]; .Unit == "" and .ExitCode == 172 and .Phase == "Completed") and
-                any(.[]; .Unit == "sshd.socket" and .StopExitCode == 0 and .DisableExitCode == 0)
+                any(.[]; .Unit == "sshd.socket" and .StopExitCode == 0 and .DisableExitCode == null)
             '
             The result of function ssh_events_match should equal true
         End
@@ -355,10 +489,10 @@ disable sshd"
         It 'emits only the compact outcome schema'
             When call disableSSH
             The status should be success
-            The output should include "disable sshd.socket"
+            The output should include "stop sshd.socket"
             SSH_EVENT_FILTER='
                 [.[].Message | fromjson | select(.Phase == "Completed" and .Unit != "") | keys] |
-                length == 3 and all(.[]; . ==
+                length == 4 and all(.[]; . ==
                     ["AttemptId", "CatExitCode", "DisableExitCode", "ExitCode", "Phase",
                      "SchemaVersion", "Skipped", "StopExitCode", "Unit"])
             '
@@ -372,9 +506,9 @@ disable sshd"
             }
             When call disable_ssh_twice
             The status should be success
-            The output should include "disable sshd.socket"
+            The output should include "stop sshd.socket"
             SSH_EVENT_FILTER='
-                length == 16 and ([.[].Message | fromjson | .AttemptId] | unique | length == 2)
+                length == 20 and ([.[].Message | fromjson | .AttemptId] | unique | length == 2)
             '
             The result of function ssh_events_match should equal true
         End
@@ -394,10 +528,10 @@ disable sshd"
 
             When call disableSSH
             The status should be success
-            The output should include "disable sshd.socket"
+            The output should include "stop sshd.socket"
             The stderr should equal ""
             The file "$TEST_EVENTS_ROOT/cleaned" should be exist
-            SSH_EVENT_FILTER='length == 8 and all(.[]; (.Message | fromjson | .SchemaVersion) == 1)'
+            SSH_EVENT_FILTER='length == 10 and all(.[]; (.Message | fromjson | .SchemaVersion) == 1)'
             The result of function ssh_events_match should equal true
             The result of function remaining_staging_files should equal ""
         End
@@ -419,7 +553,7 @@ disable sshd"
             EVENTS_LOGGING_DIR="$TEST_EVENTS_DIR/not-a-directory"
             When call disableSSH
             The status should be success
-            The output should include "disable sshd.socket"
+            The output should include "stop sshd.socket"
             The stderr should include "WARNING: could not emit SSH disable"
         End
 
@@ -427,7 +561,7 @@ disable sshd"
             jq() { return 1; }
             When call disableSSH
             The status should be success
-            The output should include "disable sshd.socket"
+            The output should include "stop sshd.socket"
             The stderr should include "WARNING: could not emit SSH disable"
             The stderr should include "WARNING: could not serialize SSH disable result"
         End
@@ -438,7 +572,7 @@ disable sshd"
             When run disableSSH
             The status should equal 172
             The output should include "sshd could not be stopped"
-            The output should include "disable sshd"
+            The output should include "stop sshd"
             The stderr should include "WARNING: could not emit SSH disable"
             The stderr should include "WARNING: could not serialize SSH disable result"
         End
@@ -707,6 +841,12 @@ PubkeyAuthentication no"
 
             systemctlEnableAndStartNoBlock() {
                 echo "systemctlEnableAndStartNoBlock $@"
+                [ "${GUARD_CONFIGURED:-false}" = true ]
+            }
+
+            configureContainerdMountGuard() {
+                GUARD_CONFIGURED=true
+                echo 'configureContainerdMountGuard'
                 return 0
             }
 
@@ -729,6 +869,7 @@ PubkeyAuthentication no"
             The output should not include "Generating GPU containerd config"
             The output should not include "Generating non-GPU containerd config"
             The output should include "systemctlEnableAndStartNoBlock containerd 30"
+            The output should include 'configureContainerdMountGuard'
             The status should be success
         End
     End
@@ -1069,6 +1210,156 @@ PubkeyAuthentication no"
 
             The status should equal "$ERR_SWAP_CREATE_FAIL"
             The output should include "ensureSwapFileFstabEntry /swapfile"
+        End
+    End
+    Describe 'configureK8s client key permissions'
+        # Use a throwaway temp dir rather than the real /etc/kubernetes/certs path: when
+        # ShellSpec is installed natively (spec/README.md's "Option 2") instead of via the
+        # recommended container, tests run directly against the host filesystem, and this
+        # test would otherwise delete/overwrite a real node's kubelet credential.
+        setup_client_key() {
+            CLIENT_KEY_TEST_DIR="$(mktemp -d "${SHELLSPEC_TMPBASE:-${TMPDIR:-/tmp}}/client-key.XXXXXX")"
+            CLIENT_KEY_PATH="${CLIENT_KEY_TEST_DIR}/client.key"
+            APISERVER_PUBLIC_KEY=""
+            ENABLE_SECURE_TLS_BOOTSTRAPPING="false"
+            unset TLS_BOOTSTRAP_TOKEN
+            KUBELET_CLIENT_CONTENT="Y2xpZW50LWtleQ=="
+            KUBELET_CLIENT_CERT_CONTENT=""
+            KUBELET_CONFIG_FILE_ENABLED="false"
+        }
+
+        cleanup_client_key() {
+            set +x
+            command rm -rf "${CLIENT_KEY_TEST_DIR}"
+        }
+
+        invoke_configureK8s() {
+            {
+                configureK8s
+                local status=$?
+                set +x
+                return "${status}"
+            } 2>/dev/null
+        }
+
+        BeforeEach 'setup_client_key'
+        AfterEach 'cleanup_client_key'
+
+        It 'writes the kubelet client private key with mode 0600'
+            When call invoke_configureK8s
+
+            The status should be success
+            The contents of file "${CLIENT_KEY_PATH}" should equal 'client-key'
+            The value "$(stat -c '%a' "${CLIENT_KEY_PATH}")" should equal '600'
+        End
+
+        It 'creates the client key as 0600 at creation time, not only after a later chmod'
+            # Stub chmod as a no-op so the only thing that can have set a restrictive mode
+            # is the umask-scoped touch itself; this proves there is no world-readable window.
+            chmod() { :; }
+
+            When call invoke_configureK8s
+
+            The status should be success
+            The value "$(stat -c '%a' "${CLIENT_KEY_PATH}")" should equal '600'
+        End
+
+        It 'does not write the private key if chmod fails'
+            chmod() { return 1; }
+
+            When call invoke_configureK8s
+
+            The status should equal "$ERR_KUBELET_CLIENT_KEY_PERM_FAIL"
+            # touch still ran before the guarded chmod, so an empty file may exist;
+            # what matters is the secret content was never written into it.
+            The contents of file "${CLIENT_KEY_PATH}" should not equal 'client-key'
+        End
+
+        It 'does not write the private key if touch fails'
+            touch() { return 1; }
+
+            When call invoke_configureK8s
+
+            The status should equal "$ERR_KUBELET_CLIENT_KEY_PERM_FAIL"
+            The path "${CLIENT_KEY_PATH}" should not be exist
+        End
+    End
+    Describe 'configureKMPP'
+        setup_kmpp() {
+            KMPP_TEST_DIR="$(mktemp -d)"
+            KMPP_UNIT_DIR="${KMPP_TEST_DIR}/unit"
+            KMPP_SYSTEMD_ETC_DIR="${KMPP_TEST_DIR}/etc"
+            KMPP_CALLS="${KMPP_TEST_DIR}/calls"
+            /bin/mkdir -p "${KMPP_UNIT_DIR}" "${KMPP_SYSTEMD_ETC_DIR}/dbus-com.microsoft.kmpp.service.d" "${KMPP_SYSTEMD_ETC_DIR}/dbus-com.microsoft.kmppctrl.service.d"
+            touch "${KMPP_UNIT_DIR}/dbus-com.microsoft.kmpp.service"
+            KUBELET_NODE_LABELS="kubernetes.azure.com/role=agent"
+            unset FAIL_ON
+        }
+        cleanup_kmpp() {
+            rm -rf "${KMPP_TEST_DIR}"
+            unset KMPP_TEST_DIR KMPP_UNIT_DIR KMPP_SYSTEMD_ETC_DIR KMPP_CALLS KUBELET_NODE_LABELS FAIL_ON
+        }
+        record() {
+            echo "$*" >> "${KMPP_CALLS}"
+            case "$*" in *"${FAIL_ON:-__none__}"*) return 1 ;; esac
+            return 0
+        }
+        retrycmd_if_failure() { shift 3; record "$@"; }
+        systemctlEnableAndStart() { record "enable-start $1"; }
+        systemctl() { record "systemctl $*"; }
+        mkdir() { record "mkdir $*"; }
+        chmod() { record "chmod $*"; }
+
+        BeforeEach 'setup_kmpp'
+        AfterEach 'cleanup_kmpp'
+
+        It 'skips and adds no label when the VHD has no KMPP'
+            rm -f "${KMPP_UNIT_DIR}/dbus-com.microsoft.kmpp.service"
+            When call configureKMPP
+            The status should be success
+            The output should include "KMPP is not baked into this VHD"
+            The path "${KMPP_CALLS}" should not be exist
+            The variable KUBELET_NODE_LABELS should equal "kubernetes.azure.com/role=agent"
+        End
+
+        It 'moves KMPP under system.slice, starts it, bind-mounts the system bus, checks GetVersion and labels the node'
+            When call configureKMPP
+            The status should be success
+            The output should include "adding label kubernetes.azure.com/kmpp=enabled"
+            The contents of file "${KMPP_CALLS}" should equal "mkdir -p ${KMPP_SYSTEMD_ETC_DIR}/dbus-com.microsoft.kmpp.service.d ${KMPP_SYSTEMD_ETC_DIR}/dbus-com.microsoft.kmppctrl.service.d /run/kmpp/dbus
+chmod 0644 ${KMPP_SYSTEMD_ETC_DIR}/system-kmpp.slice ${KMPP_SYSTEMD_ETC_DIR}/dbus-com.microsoft.kmpp.service.d/10-system-slice.conf ${KMPP_SYSTEMD_ETC_DIR}/dbus-com.microsoft.kmppctrl.service.d/10-system-slice.conf ${KMPP_SYSTEMD_ETC_DIR}/run-kmpp-dbus.mount
+systemctl mask kmpp.slice
+systemctl daemon-reload
+systemctl unmask dbus-com.microsoft.kmpp.service dbus-com.microsoft.kmppctrl.service
+enable-start dbus-com.microsoft.kmpp.service
+systemctl start dbus-com.microsoft.kmppctrl.service
+enable-start run-kmpp-dbus.mount
+busctl --address=unix:path=/run/kmpp/dbus/system_bus_socket call com.microsoft.kmpp / com.microsoft.kmpp GetVersion"
+            The contents of file "${KMPP_SYSTEMD_ETC_DIR}/system-kmpp.slice" should include "CPUQuota=50%"
+            The contents of file "${KMPP_SYSTEMD_ETC_DIR}/system-kmpp.slice" should include "MemoryMax=20M"
+            The contents of file "${KMPP_SYSTEMD_ETC_DIR}/dbus-com.microsoft.kmpp.service.d/10-system-slice.conf" should include "Slice=system-kmpp.slice"
+            The contents of file "${KMPP_SYSTEMD_ETC_DIR}/dbus-com.microsoft.kmppctrl.service.d/10-system-slice.conf" should include "Slice=system-kmpp.slice"
+            The contents of file "${KMPP_SYSTEMD_ETC_DIR}/run-kmpp-dbus.mount" should include "What=/run/dbus"
+            The contents of file "${KMPP_SYSTEMD_ETC_DIR}/run-kmpp-dbus.mount" should include "Where=/run/kmpp/dbus"
+            The contents of file "${KMPP_SYSTEMD_ETC_DIR}/run-kmpp-dbus.mount" should include "Options=bind"
+            The variable KUBELET_NODE_LABELS should equal "kubernetes.azure.com/role=agent,kubernetes.azure.com/kmpp=enabled"
+        End
+
+        Parameters
+            "masking kmpp.slice" "systemctl mask kmpp.slice"
+            "unmask" "systemctl unmask"
+            "the KMPP service start" "enable-start dbus-com.microsoft.kmpp.service"
+            "the kmppctrl start" "systemctl start dbus-com.microsoft.kmppctrl.service"
+            "daemon-reload" "systemctl daemon-reload"
+            "the bind mount" "enable-start run-kmpp-dbus.mount"
+            "the GetVersion check" "GetVersion"
+        End
+        It "fails with ERR_KMPP_START_FAIL and adds no label when $1 fails"
+            FAIL_ON="$2"
+            When call configureKMPP
+            The status should equal "$ERR_KMPP_START_FAIL"
+            The output should not include "adding label kubernetes.azure.com/kmpp=enabled"
+            The variable KUBELET_NODE_LABELS should equal "kubernetes.azure.com/role=agent"
         End
     End
 End

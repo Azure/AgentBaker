@@ -36,6 +36,12 @@ func ensureResourceGroup(ctx context.Context, azure *config.AzureClient, cfg *co
 	}
 	if cfg.InADO {
 		renewResourceGroupDeadline(ctx, azure, cfg, rg)
+		if rg.ID == nil || *rg.ID == "" {
+			return armresources.ResourceGroup{}, fmt.Errorf("RG %q has no resource ID", name)
+		}
+		if err := azure.EnsureResourceGroupRoles(ctx, *rg.ID); err != nil {
+			return armresources.ResourceGroup{}, fmt.Errorf("restore roles for RG %q: %w", name, err)
+		}
 	}
 	return rg, nil
 }
@@ -122,8 +128,8 @@ func extendResourceGroupDeadline(ctx context.Context, azure *config.AzureClient,
 func saturdayDeadline(due time.Time) time.Time {
 	due = due.UTC()
 	days := (int(time.Saturday) - int(due.Weekday()) + 7) % 7
-	// Saturday 08:00 UTC avoids weekday office hours in the US, NZ, and AU.
-	deadline := due.Truncate(24*time.Hour).AddDate(0, 0, days).Add(8 * time.Hour)
+	// Saturday 14:00 UTC avoids weekday office hours in the US, NZ, and AU and the daily scheduled E2E runs (08:00-10:00 UTC).
+	deadline := due.Truncate(24*time.Hour).AddDate(0, 0, days).Add(14 * time.Hour)
 	if deadline.Before(due) {
 		deadline = deadline.AddDate(0, 0, 7)
 	}

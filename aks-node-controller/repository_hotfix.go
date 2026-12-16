@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Azure/agentbaker/aks-node-controller/common"
+	"github.com/Azure/agentbaker/aks-node-controller/config"
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
 	"golang.org/x/net/http/httpproxy"
 )
@@ -215,9 +216,9 @@ func (a *App) tryRepositoryDownload(ctx context.Context, hotfixVersion string) e
 
 	var plan repositoryDownloadPlan
 	switch info.ID {
-	case osReleaseIDUbuntu:
+	case config.OSReleaseIDUbuntu:
 		plan, err = a.ubuntuRepositoryPlan(info, hotfixVersion)
-	case osReleaseIDAzureLinux:
+	case config.OSReleaseIDAzureLinux:
 		if isImageBasedOSVariant(info.VariantID) {
 			return newUnsupportedRepositoryError(
 				"repository fast path is not supported on image-based OS %q variant %q",
@@ -419,12 +420,10 @@ func isRetryableRepositoryDownloadError(err error) bool {
 	if err == nil || isIntegrityError(err) || errors.Is(err, context.Canceled) {
 		return false
 	}
-	var unsupported *unsupportedRepositoryError
-	if errors.As(err, &unsupported) {
+	if _, ok := errors.AsType[*unsupportedRepositoryError](err); ok {
 		return false
 	}
-	var statusErr *repositoryHTTPStatusError
-	if errors.As(err, &statusErr) {
+	if statusErr, ok := errors.AsType[*repositoryHTTPStatusError](err); ok {
 		return statusErr.statusCode >= http.StatusInternalServerError ||
 			statusErr.statusCode == http.StatusTooManyRequests ||
 			statusErr.statusCode == http.StatusRequestTimeout

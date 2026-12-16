@@ -18,7 +18,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Azure/agentbaker/aks-node-controller/config"
+	"github.com/Azure/agentbaker/aks-node-controller/generalize"
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
+	"github.com/Azure/agentbaker/aks-node-controller/internal/localdns"
 	"github.com/Azure/agentbaker/aks-node-controller/parser"
 	"github.com/Azure/agentbaker/aks-node-controller/pkg/gpu"
 	"github.com/Azure/agentbaker/aks-node-controller/pkg/nodeconfigutils"
@@ -97,11 +100,17 @@ type App struct {
 	// Authorization header for the check-hotfix LPS fetch. When nil, the real IMDS endpoint
 	// is queried.
 	fetchAttestedToken func(ctx context.Context) (string, error)
+	// fetchVMResourceID overrides retrieval of the VM's ARM resource ID from IMDS compute
+	// metadata, sent to the LPS as a lookup hint. When nil, the real IMDS endpoint is queried.
+	fetchVMResourceID func(ctx context.Context) (string, error)
 	// applyEmbeddedHotfix overrides embedded script application for tests.
 	applyEmbeddedHotfix func(string) error
 	// grpcDialContext overrides how the gRPC LPS client dials, letting tests point the client at
 	// an in-process (bufconn) server. When nil, the real TLS dial to the apiserver front is used.
 	grpcDialContext func(ctx context.Context, target string) (net.Conn, error)
+	// Cloud initialization overrides keep init-cloud and certificate refresh tests independent of the host.
+	initializeNativeCloud    func(context.Context, cloudInitConfig) error
+	refreshCloudCertificates func(context.Context, string) error
 }
 
 // provision.json values are emitted as strings by the shell jq invocation.
@@ -145,6 +154,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 			return errors.New("missing command argument")
 		},
 		Commands: []*cli.Command{
+			a.initCloudCommand(),
 			{
 				Name:  "provision",
 				Usage: "Run node provisioning",
@@ -165,8 +175,8 @@ func (a *App) Run(ctx context.Context, args []string) int {
 				Usage: "Wait for provisioning to complete",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					provisionStatusFiles := ProvisionStatusFiles{
-						ProvisionJSONFile:     provisionJSONFilePath,
-						ProvisionCompleteFile: provisionCompleteFilePath,
+						ProvisionJSONFile:     osCfg.ProvisionJSONFilePath,
+						ProvisionCompleteFile: osCfg.ProvisionCompleteFilePath,
 					}
 					provisionOutput, err := a.runProvisionWaitCommand(ctx, provisionStatusFiles)
 					_, _ = fmt.Fprintln(cmd.Root().Writer, provisionOutput)
@@ -179,6 +189,19 @@ func (a *App) Run(ctx context.Context, args []string) int {
 				Action: func(_ context.Context, cmd *cli.Command) error {
 					_, _ = fmt.Fprintln(cmd.Root().Writer, Version)
 					return nil
+				},
+			},
+			{
+				Name:  "refresh-cloud-certificates",
+				Usage: "Refresh Azure cloud CA certificates without configuring repositories",
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: "location", Required: true, Usage: "Azure region used to select the certificate endpoint"},
+				},
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					if cmd.Args().Len() != 0 {
+						return fmt.Errorf("unexpected refresh-cloud-certificates arguments: %s", strings.Join(cmd.Args().Slice(), " "))
+					}
+					return a.runCloudCertificateRefresh(ctx, cmd.String("location"))
 				},
 			},
 			{
@@ -214,11 +237,123 @@ func (a *App) Run(ctx context.Context, args []string) int {
 					return a.runCheckHotfixCommand(ctx)
 				},
 			},
+			a.localDNSCommand(),
+			{
+				Name:  generalizeCommand,
+				Usage: "Prepare a Linux VM for image capture: remove build and per-node state, and deprovision WALinuxAgent",
+				Flags: []cli.Flag{
+					&cli.BoolFlag{
+						Name:  "keep-agent",
+						Usage: "remove only per-node state; keep WALinuxAgent running and its state intact, for capture through RunCommand",
+					},
+				},
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					return runGeneralizeCommand(ctx, cmd.Args().Slice(), cmd.Bool("keep-agent"))
+				},
+			},
 		},
 	}
 
 	err := cmd.Run(ctx, args)
 	return errToExitCode(err)
+}
+
+func runGeneralizeCommand(ctx context.Context, args []string, keepAgent bool) error {
+	var err error
+	if len(args) > 0 {
+		err = fmt.Errorf("unexpected generalize arguments: %s", strings.Join(args, " "))
+	} else {
+		err = (&generalize.Generalizer{KeepAgent: keepAgent}).Run(ctx)
+	}
+	if err != nil {
+		slog.Error("aks-node-controller failed", "error", err)
+	}
+	return err
+}
+
+func (a *App) initCloudCommand() *cli.Command {
+	return &cli.Command{
+		Name:  "init-cloud",
+		Usage: "Initialize cloud settings before hotfix acquisition",
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "provision-config", Usage: "path to the provision config file"},
+			&cli.StringFlag{Name: "nbc-cmd", Usage: "path to the NBC command file"},
+		},
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			err := a.initializeCloud(ctx, ProvisionFlags{
+				ProvisionConfig: cmd.String("provision-config"),
+				NBCCmd:          cmd.String("nbc-cmd"),
+			}, initCloudScriptPath, initCloudMarkerPath, nodeconfigutils.EnabledFeaturesFilePath)
+			if err != nil {
+				slog.Error("early cloud initialization failed", "error", err)
+			}
+			return err
+		},
+	}
+}
+
+// localDNSCommand is the `localdns` command group: `fetch-config` pulls the LocalDNS config from LPS
+// during bootstrap, `apply-config` applies the payload the knead reconciler already has in hand at
+// runtime. The implementation lives in internal/localdns; the App supplies the LPS client and the
+// provisioning file paths it shares with check-hotfix.
+func (a *App) localDNSCommand() *cli.Command {
+	return &cli.Command{
+		Name:  "localdns",
+		Usage: "LocalDNS live patching",
+		Commands: []*cli.Command{
+			{
+				Name:  "fetch-config",
+				Usage: "Read the LocalDNS config from the live-patching-service and update the Corefile (fail-open)",
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: "output", Usage: "path to write the LocalDNS Corefile"},
+				},
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					if extra := cmd.Args().Slice(); len(extra) > 0 {
+						slog.Warn("ignoring unexpected localdns fetch-config arguments", "args", strings.Join(extra, " "))
+					}
+					return localdns.FetchConfig(ctx, localdns.FetchParams{
+						Fetch: func(ctx context.Context) (string, error) {
+							return a.getLPSComponentConfig(ctx, localdns.ComponentName)
+						},
+						NotPublished: isLPSUnavailable,
+						Events:       a.eventLogger,
+						OutputPath:   cmd.String("output"),
+						Sources:      a.localDNSSources(),
+						Stdout:       cmd.Root().Writer,
+					})
+				},
+			},
+			{
+				Name:  "apply-config",
+				Usage: "Apply a dispatched LocalDNS live-patching config slice to the Corefile",
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: "config-file", Usage: "path to the LocalDNS config JSON; reads stdin when omitted or '-'"},
+					&cli.StringFlag{Name: "output", Usage: "path to write the LocalDNS Corefile"},
+					&cli.StringFlag{Name: "agent-pool", Usage: "this node's agent pool; read from the node config files when omitted"},
+				},
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					if extra := cmd.Args().Slice(); len(extra) > 0 {
+						return fmt.Errorf("unexpected localdns apply-config arguments: %s", strings.Join(extra, " "))
+					}
+					return localdns.ApplyConfig(ctx, localdns.ApplyParams{
+						ConfigPath: cmd.String("config-file"),
+						OutputPath: cmd.String("output"),
+						AgentPool:  cmd.String("agent-pool"),
+						Sources:    a.localDNSSources(),
+						Stdout:     cmd.Root().Writer,
+					})
+				},
+			},
+		},
+	}
+}
+
+// localDNSSources points the LocalDNS render at the provisioning files check-hotfix also reads.
+func (a *App) localDNSSources() localdns.Sources {
+	return localdns.Sources{
+		NodeConfigPath: a.getNodeConfigPath(),
+		NBCCmdVars:     a.nbcCmdVars,
+	}
 }
 
 func (a *App) runProvisionCommand(ctx context.Context, flags ProvisionFlags, dryRun bool) error {
@@ -287,12 +422,6 @@ func (a *App) runApplyHotfixCommand(context.Context) error {
 	return nil
 }
 
-// defaultGPUComponentsFilePath is where the VHD build places components.json (see
-// vhdbuilder/packer/install-dependencies.sh). All scriptless VHDs are expected to have
-// this file baked in, so a missing or malformed file indicates a real build/provisioning
-// bug rather than an expected legacy-VHD gap.
-const defaultGPUComponentsFilePath = "/opt/azure/components.json"
-
 // loadGPUConfig reads and parses the GPU driver-version metadata baked into the VHD.
 // Errors are returned explicitly rather than hidden behind a package-level side effect,
 // so callers can decide how to handle a missing or malformed file.
@@ -324,7 +453,7 @@ func buildCmdFromProvisionConfig(ctx context.Context, path string, gpuComponents
 		return nil, fmt.Errorf("validate provision config: %w", err)
 	}
 
-	if config.Version == "v0" {
+	if config.GetVersion() == "v0" {
 		slog.Error("v0 version is deprecated, please use v1 instead")
 	}
 
@@ -365,7 +494,7 @@ func (a *App) getGPUComponentsFilePath() string {
 	if a.gpuComponentsFilePath != "" {
 		return a.gpuComponentsFilePath
 	}
-	return defaultGPUComponentsFilePath
+	return config.ComponentsFilePath
 }
 
 // compareEnvs compares the environment variables between the ProvisionConfig and NBCCmd command paths.
@@ -507,7 +636,7 @@ func sysctlContentEqual(a, b string) bool {
 // into a map, trimming whitespace from both key and value.
 func parseSysctlPairs(content string) map[string]string {
 	result := make(map[string]string)
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -715,10 +844,45 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 	return provisionResult, err
 }
 
+func removeProvisioningInputs(flags ProvisionFlags) error {
+	var errs []error
+	for _, path := range []string{flags.NBCCmd, flags.ProvisionConfig} {
+		if path == "" {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("remove provisioning input %s: %w", path, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Persist cleanup failures atomically so status readers never see partial JSON.
+func writeProvisioningFile(path string, content []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".aks-node-controller-input-*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+	}()
+	if _, err := file.Write(content); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}
+
 func (a *App) reportProvisionStatus(ctx context.Context, result *ProvisionResult, provisionErr error) {
 	markerPath := a.readyReportMarkerPath
 	if markerPath == "" {
-		markerPath = readyReportMarkerPath
+		markerPath = osCfg.ReadyReportMarkerPath
+	}
+	if markerPath == "" {
+		return
 	}
 	if _, err := os.Stat(markerPath); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -749,7 +913,7 @@ func (a *App) reportProvisionStatus(ctx context.Context, result *ProvisionResult
 // It returns an error describing any failure; callers should pass that error to
 // writeCompleteFileOnError so the sentinel file can be written on fail-fast paths.
 //
-//nolint:nonamedreturns // Deferred panic recovery must update the returned result and error.
+// Deferred panic recovery must update the returned result and error.
 func (a *App) runProvision(ctx context.Context, flags ProvisionFlags, dryRun bool) (provisionResult *ProvisionResult, provisionErr error) {
 	provisionResult = &ProvisionResult{}
 
@@ -777,6 +941,25 @@ func (a *App) runProvision(ctx context.Context, flags ProvisionFlags, dryRun boo
 		a.cmdRun = cmdRunnerDryRun
 	}
 	provisionResult, provisionErr = a.Provision(ctx, flags)
+	if dryRun || provisionErr != nil || provisionResult.ExitCode != "0" {
+		return provisionResult, provisionErr
+	}
+	// Environment comparison is the last consumer of provisioning inputs.
+	// PIS receives fresh inputs for nodePrep, so bake-time copies can also be removed.
+	if err := removeProvisioningInputs(flags); err != nil {
+		provisionErr = fmt.Errorf("clean up provisioning inputs: %w", err)
+		provisionResult.ExitCode = "240"
+		provisionResult.Error = provisionErr.Error()
+		data, persistErr := json.Marshal(provisionResult)
+		if persistErr == nil {
+			persistErr = writeProvisioningFile(osCfg.ProvisionJSONFilePath, data)
+		}
+		if persistErr != nil {
+			provisionErr = errors.Join(provisionErr, fmt.Errorf("write cleanup failure status: %w", persistErr))
+		}
+		return provisionResult, provisionErr
+	}
+	slog.Info("Removed provisioning input files")
 
 	return provisionResult, provisionErr
 }
@@ -787,27 +970,27 @@ func (a *App) writeCompleteFileOnError(provisionResult *ProvisionResult, err err
 	if err == nil {
 		return
 	}
-	if _, statErr := os.Stat(provisionJSONFilePath); statErr != nil && errors.Is(statErr, os.ErrNotExist) {
+	if _, statErr := os.Stat(osCfg.ProvisionJSONFilePath); statErr != nil && errors.Is(statErr, os.ErrNotExist) {
 		data, err := json.Marshal(provisionResult)
 		if err != nil {
 			slog.Error("failed to marshal provision result", "error", err)
 		}
-		baseDir := filepath.Dir(provisionJSONFilePath)
+		baseDir := filepath.Dir(osCfg.ProvisionJSONFilePath)
 		if writeErr := os.MkdirAll(baseDir, 0755); writeErr != nil {
 			slog.Error("failed to create directory for provision.json file", "path", baseDir, "error", writeErr)
 		}
-		if writeErr := os.WriteFile(provisionJSONFilePath, data, 0600); writeErr != nil {
-			slog.Error("failed to write provision.json file", "path", provisionJSONFilePath, "error", writeErr)
+		if writeErr := os.WriteFile(osCfg.ProvisionJSONFilePath, data, 0600); writeErr != nil {
+			slog.Error("failed to write provision.json file", "path", osCfg.ProvisionJSONFilePath, "error", writeErr)
 		}
 	}
-	if _, statErr := os.Stat(provisionCompleteFilePath); statErr == nil {
+	if _, statErr := os.Stat(osCfg.ProvisionCompleteFilePath); statErr == nil {
 		return // already exists
 	} else if !errors.Is(statErr, os.ErrNotExist) { // unexpected error
-		slog.Error("failed to stat provision.complete file", "path", provisionCompleteFilePath, "error", statErr)
+		slog.Error("failed to stat provision.complete file", "path", osCfg.ProvisionCompleteFilePath, "error", statErr)
 		return
 	}
-	if writeErr := os.WriteFile(provisionCompleteFilePath, []byte{}, 0600); writeErr != nil {
-		slog.Error("failed to write provision.complete file", "path", provisionCompleteFilePath, "error", writeErr)
+	if writeErr := os.WriteFile(osCfg.ProvisionCompleteFilePath, []byte{}, 0600); writeErr != nil {
+		slog.Error("failed to write provision.complete file", "path", osCfg.ProvisionCompleteFilePath, "error", writeErr)
 	}
 }
 
@@ -895,8 +1078,7 @@ func errToExitCode(err error) int {
 	if err == nil {
 		return 0
 	}
-	var exitErr ExitCoder
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[ExitCoder](err); ok {
 		return exitErr.ExitCode()
 	}
 	return 1

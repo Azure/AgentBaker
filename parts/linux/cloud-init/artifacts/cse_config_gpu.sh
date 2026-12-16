@@ -15,7 +15,59 @@ EOF
     systemctlEnableAndStart mig-partition 300
 }
 
+loginGPUDriverRegistry() {
+    if [ -n "${CSE_STARTTIME_SECONDS:-}" ]; then
+        # Keep the shell body behind a function: logs_to_events splits its command arguments.
+        # Bound all nested login retries by the same CSE-aware guard used for the copy.
+        # shellcheck disable=SC2016
+        retrycmd_if_failure 1 0 120 bash -c '
+            source "$1" || exit $?
+            ORAS_REGISTRY_CONFIG_FILE="$2"
+            ARM_RESOURCE_ENDPOINT="$3"
+            oras_login_with_kubelet_identity "$4" "$5" "$6"
+        ' gpu-driver-login "$CSE_HELPERS_FILEPATH" "$ORAS_REGISTRY_CONFIG_FILE" \
+            "${ARM_RESOURCE_ENDPOINT:-https://management.azure.com/}" \
+            "${BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER%%/*}" \
+            "${USER_ASSIGNED_IDENTITY_ID:-}" "${TENANT_ID:-}"
+    else
+        oras_login_with_kubelet_identity "${BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER%%/*}" \
+            "${USER_ASSIGNED_IDENTITY_ID:-}" "${TENANT_ID:-}"
+    fi
+}
+
 pullGPUDriverImage() {
+    if [ -n "${BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER:-}" ]; then
+        # PIS nodes skip basePrep. The shared helper returns early for incomplete identity,
+        # so clear baked credentials before that anonymous path instead of reusing them.
+        if [ -z "${USER_ASSIGNED_IDENTITY_ID:-}" ] || [ -z "${TENANT_ID:-}" ]; then
+            oras logout "${BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER%%/*}" \
+                --registry-config "$ORAS_REGISTRY_CONFIG_FILE" || return $?
+        fi
+        logs_to_events "AKS.CSE.configGPUDrivers.orasLogin" loginGPUDriverRegistry || return $?
+
+        local download_dir
+        download_dir=$(mktemp -d /opt/gpu/driver-image.XXXXXX) || return 1
+        local pull_result=0
+        local image="${BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER%/}/${NVIDIA_DRIVER_IMAGE#*/}:${NVIDIA_DRIVER_IMAGE_TAG}"
+        echo "Pulling GPU driver image with authentication for $image"
+
+        # ctr does not use the CRI mirror or kubelet credentials. Use the refreshed ORAS login
+        # and bound the copy, archive and import together by the existing CSE retry budget.
+        # shellcheck disable=SC2016
+        retrycmd_if_failure 3 5 120 bash -c '
+            mkdir -p "$2/layout" &&
+            oras cp "$1" "$2/layout:$3" --to-oci-layout --platform "$4" --from-registry-config "$5" &&
+            tar -cf "$2/driver-image.tar" -C "$2/layout" . &&
+            ctr -n k8s.io image import --base-name "$6" "$2/driver-image.tar"
+        ' gpu-driver-cache \
+            "$image" \
+            "$download_dir" "$NVIDIA_DRIVER_IMAGE_TAG" "linux/$(getCPUArch)" \
+            "$ORAS_REGISTRY_CONFIG_FILE" "$NVIDIA_DRIVER_IMAGE" || pull_result=$?
+
+        rm -rf -- "$download_dir" || return 1
+        return "$pull_result"
+    fi
+
     # Cache-miss path only. Retry to ride out a transient blip, but stay tight: a truly missing image
     # should fail fast rather than eat the shared CSE window the driver install needs next. retrycmd
     # also self-caps to the CSE budget, so this can't overrun provisioning.
@@ -40,13 +92,29 @@ installGPUDriverImage() {
 # three known codes: 1 (MIG mode on with no MIG instances, which never succeeds), 2 (panic before the
 # driver userspace is ready), 127 (nvidia-smi missing on pre-reorder aks-gpu images). Anything else
 # still fails the unit. GPU pods reach the device via containerd's nvidia-container-runtime, not CDI.
+#
+# Multi-GPU nodes on both architectures need a wider start timeout. Toolkit 1.20.1 sets
+# TimeoutStartSec=90s in 10-container-engines.conf. CDI discovery can exceed that limit on
+# x86 A100 (Standard_NC96ads_A100_v4) as well as ARM64 Grace-Blackwell nodes while NVML checks
+# GPU peer connectivity. A timeout is result=timeout (SIGTERM), not a tolerated exit code,
+# so install.sh's blocking service restart fails and CSE exits 84. Use the same bounded
+# timeout for every GPU SKU; architecture alone does not predict discovery time.
+#
+# The timeout override lives in a SEPARATE, higher-sorted drop-in. systemd merges drop-ins in lexical
+# filename order (last wins) across all dirs, so to beat the toolkit's 10-container-engines.conf our
+# file must sort AFTER it -- hence the 90- prefix. (A 10-aks-* name sorts before 10-container-engines
+# and loses -- verified: it leaves TimeoutStartUSec at 90s.) Verified live on GB300 that the 90- file
+# raises TimeoutStartUSec 90s -> 5min.
 NVIDIA_CDI_REFRESH_DROP_IN="/etc/systemd/system/nvidia-cdi-refresh.service.d/10-aks-tolerate-generate-failure.conf"
+NVIDIA_CDI_REFRESH_TIMEOUT_DROP_IN="/etc/systemd/system/nvidia-cdi-refresh.service.d/90-aks-cdi-refresh-timeout.conf"
+NVIDIA_CDI_REFRESH_TIMEOUT_START_SEC="${NVIDIA_CDI_REFRESH_TIMEOUT_START_SEC:-300}"
 
 configureNvidiaCDIRefresh() {
     mkdir -p "$(dirname "$NVIDIA_CDI_REFRESH_DROP_IN")" || return 1
     printf '[Service]\nSuccessExitStatus=1 2 127\n' > "$NVIDIA_CDI_REFRESH_DROP_IN" || return 1
-    # Drop-ins are read when systemd loads a unit, so writing this before the toolkit is installed
-    # means the unit picks it up on its very first start.
+    printf '[Service]\nTimeoutStartSec=%s\n' "$NVIDIA_CDI_REFRESH_TIMEOUT_START_SEC" > "$NVIDIA_CDI_REFRESH_TIMEOUT_DROP_IN" || return 1
+    # Drop-ins are read when systemd loads a unit, so writing these before the toolkit is installed
+    # means the unit picks them up on its very first start.
     systemctl daemon-reload || true
 }
 
@@ -125,7 +193,7 @@ validateGPUDrivers() {
     fi
     SMI_STATUS=$?
     if [ "$SMI_STATUS" -ne 0 ]; then
-        # shellcheck disable=SC3010
+        # shellcheck disable=SC3010,SC3014
         if [[ $SMI_RESULT == *"infoROM is corrupted"* ]]; then
             exit $ERR_GPU_INFO_ROM_CORRUPTED
         else
@@ -233,12 +301,9 @@ ensureGPUDrivers() {
 # Install AMD AMA core SW package for MA35D (Supernova GPU SKU)
 dnf_install_amd_ama_core_package() {
     ver=$1; retries=$2; wait_sleep=$3; timeout=$4; shift && shift && shift && shift
-    # Currently version 1.5.0 is supported.  Add more versions as they become available.
-    if [ "$ver" = "1.5.0" ]; then
-        AMD_AMA_CORE_PACKAGE="https://download.microsoft.com/download/f030c57a-a582-4bcc-9c7c-593c9a486814/amd-ama-core_1.5.0-20260424092403.x86_64.rpm"
-    else
-        return 1
-    fi
+    # https://download.microsoft.com/download/4015878b-0225-4154-bc78-3d239c01448a supports version 1.5.0 and above.
+    # Future versions can be added to the same release as they become available.
+    AMD_AMA_CORE_PACKAGE="https://download.microsoft.com/download/4015878b-0225-4154-bc78-3d239c01448a/amd-ama-core_$ver.x86_64.rpm"
     for i in $(seq 1 $retries); do
         # RPM_FRONTEND env variable needed to disable license agreement prompt
         RPM_FRONTEND=noninteractive dnf install -y $AMD_AMA_CORE_PACKAGE && break || \
@@ -246,7 +311,7 @@ dnf_install_amd_ama_core_package() {
             return 1
         else
             sleep $wait_sleep
-            dnf_makecache
+            dnf_makecache 1 || echo "Warning: dnf_makecache failed; continuing package retries" >&2
         fi
     done
     echo Executed dnf install AMD AMA core package $i times;
@@ -298,7 +363,8 @@ setupAmdAma() {
           echo "Unable to install Azure Linux packages required for AMD AMA core package, exiting..."
           exit $ERR_AMDAMA_INSTALL_FAIL
         fi
-        TMP="${AMD_AMA_DRIVER_PACKAGE#amd-ama-driver-*:}"; AMD_AMA_DRIVER_VERSION="${TMP%%_*}"
+        # Azure Linux mangles the filenames, so convert back to original version/build format
+        TMP="${AMD_AMA_DRIVER_PACKAGE#amd-ama-driver-*:}"; TMP2="${TMP%%-*}"; AMD_AMA_DRIVER_VERSION="${TMP2//_/-}"
         if ! dnf_install_amd_ama_core_package $AMD_AMA_DRIVER_VERSION 30 1 600; then
           echo "Unable to install AMD AMA core package, exiting..."
           exit $ERR_AMDAMA_INSTALL_FAIL
@@ -406,7 +472,6 @@ startNvidiaManagedExpServices() {
             # MIG strategy controls how nvidia-device-plugin exposes MIG instances to Kubernetes:
             #   - "single": All MIG devices exposed as generic nvidia.com/gpu resources
             #   - "mixed": MIG devices exposed with specific types like nvidia.com/mig-1g.5gb
-            #
             # We only use "mixed" when explicitly specified via NVIDIA_MIG_STRATEGY.
             # Otherwise, we default to "single" which is the safer/simpler option.
             # Note: NVIDIA_MIG_STRATEGY values from RP are "None", "Single", "Mixed".
@@ -548,5 +613,3 @@ EOF
     # path and treat a slow/failed start as non-fatal.
     logs_to_events "AKS.CSE.start.nvidia-dcgm-exporter" "systemctlEnableAndStartNoBlock nvidia-dcgm-exporter 30" || echo "warning: nvidia-dcgm-exporter could not be enqueued; GPU metrics will start asynchronously"
 }
-
-#EOF

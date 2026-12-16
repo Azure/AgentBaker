@@ -40,7 +40,10 @@ EVENTS_LOGGING_DIR="/var/log/azure/Microsoft.Azure.Extensions.CustomScript/event
 logs_to_events() {
     local task=$1; shift
     local eventsFileName
-    eventsFileName=$(date +%s%3N)
+    # The name must stay digits-only for WALinuxAgent to collect it. A nanosecond
+    # timestamp plus the emitting process's PID is unique by construction: two live
+    # processes cannot share a PID, and two forks of date cannot share a nanosecond.
+    eventsFileName="$(date +%s%N)${BASHPID}"
 
     local startTime
     startTime=$(date +"%F %T.%3N")
@@ -76,7 +79,10 @@ emit_event() {
     local message=$2
     local level=${3:-Informational}
     local eventsFileName
-    eventsFileName=$(date +%s%3N)
+    # The name must stay digits-only for WALinuxAgent to collect it. A nanosecond
+    # timestamp plus the emitting process's PID is unique by construction: two live
+    # processes cannot share a PID, and two forks of date cannot share a nanosecond.
+    eventsFileName="$(date +%s%N)${BASHPID}"
     local timestamp
     timestamp=$(date +"%F %T.%3N")
 
@@ -146,7 +152,6 @@ function make_request_with_retry {
 #   0 - opted in (wireserver confirmed IsOptedInForRootCerts=true)
 #   1 - not opted in (wireserver responded with false; valid, skip certs)
 #   2 - wireserver unreachable after retries (caller must treat as fatal)
-#
 # Wireserver unreachable must be fatal (return 2) rather than silently skipping certs.
 # If the subscription is opted in for hardened root certs but we silently fall back to
 # the distro's default trust store, we leave a security hole — the node would trust CAs
@@ -748,5 +753,3 @@ EOF
     systemctl daemon-reload
     systemctl enable --now azure-ca-refresh.timer
 fi
-
-#EOF

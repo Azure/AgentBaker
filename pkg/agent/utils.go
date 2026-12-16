@@ -20,8 +20,8 @@ import (
 
 	"github.com/Azure/agentbaker/parts"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
-	"github.com/Azure/go-autorest/autorest/to"
 	"github.com/Masterminds/semver/v3"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 /*
@@ -29,7 +29,6 @@ import (
 
 (if kubelet config file is enabled).
 */
-//nolint:gochecknoglobals
 var TranslatedKubeletConfigFlags = map[string]bool{
 	"--address":                           true,
 	"--anonymous-auth":                    true,
@@ -77,11 +76,11 @@ var TranslatedKubeletConfigFlags = map[string]bool{
 	"--serialize-image-pulls":             true,
 }
 
-type paramsMap map[string]interface{}
+type paramsMap map[string]any
 
 const numInPair = 2
 
-func addValue(m paramsMap, k string, v interface{}) {
+func addValue(m paramsMap, k string, v any) {
 	m[k] = paramsMap{
 		"value": v,
 	}
@@ -99,21 +98,16 @@ func addKeyvaultReference(m paramsMap, k string, vaultID, secretName, secretVers
 	}
 }
 
-//nolint:unparam,nolintlint
-func addSecret(m paramsMap, k string, v interface{}, encode bool) {
+func addSecret(m paramsMap, k string, v any) {
 	str, ok := v.(string)
 	if !ok {
 		addValue(m, k, v)
 		return
 	}
-	keyvaultSecretPathRe := regexp.MustCompile(`^(/subscriptions/\S+/resourceGroups/\S+/providers/Microsoft.KeyVault/vaults/\S+)/secrets/([^/\s]+)(/(\S+))?$`) //nolint:lll
+	keyvaultSecretPathRe := regexp.MustCompile(`^(/subscriptions/\S+/resourceGroups/\S+/providers/Microsoft.KeyVault/vaults/\S+)/secrets/([^/\s]+)(/(\S+))?$`)
 	parts := keyvaultSecretPathRe.FindStringSubmatch(str)
 	if parts == nil || len(parts) != 5 {
-		if encode {
-			addValue(m, k, base64.StdEncoding.EncodeToString([]byte(str)))
-		} else {
-			addValue(m, k, str)
-		}
+		addValue(m, k, base64.StdEncoding.EncodeToString([]byte(str)))
 		return
 	}
 	addKeyvaultReference(m, k, parts[1], parts[2], parts[4])
@@ -167,7 +161,7 @@ func makeWindowsExtensionScriptCommands(extension *datamodel.Extension, extensio
 		extensionProfile.URLQuery)
 	scriptFileDir := fmt.Sprintf("$env:SystemDrive:/AzureData/extensions/%s", extensionProfile.Name)
 	scriptFilePath := fmt.Sprintf("%s/%s", scriptFileDir, extensionProfile.Script)
-	return fmt.Sprintf("New-Item -ItemType Directory -Force -Path \"%s\" ; curl.exe --retry 5 --retry-delay 0 -L \"%s\" -o \"%s\" ; powershell \"%s `\"',parameters('%sParameters'),'`\"\"\n", scriptFileDir, scriptURL, scriptFilePath, scriptFilePath, extensionProfile.Name) //nolint:lll
+	return fmt.Sprintf("New-Item -ItemType Directory -Force -Path \"%s\" ; curl.exe --retry 5 --retry-delay 0 -L \"%s\" -o \"%s\" ; powershell \"%s `\"',parameters('%sParameters'),'`\"\"\n", scriptFileDir, scriptURL, scriptFilePath, scriptFilePath, extensionProfile.Name)
 }
 
 func escapeSingleLine(escapedStr string) string {
@@ -179,8 +173,7 @@ func escapeSingleLine(escapedStr string) string {
 	return escapedStr
 }
 
-// getBase64EncodedGzippedCustomScript will return a base64 of the CSE.
-func getBase64EncodedGzippedCustomScript(csFilename string, config *datamodel.NodeBootstrappingConfiguration) string {
+func getCustomScript(csFilename string, config *datamodel.NodeBootstrappingConfiguration) string {
 	b, err := parts.Templates.ReadFile(csFilename)
 	if err != nil {
 		// this should never happen and this is a bug.
@@ -202,14 +195,39 @@ func getBase64EncodedGzippedCustomScript(csFilename string, config *datamodel.No
 	}
 	csStr := buffer.String()
 	csStr = strings.ReplaceAll(csStr, "\r\n", "\n")
-	return getBase64EncodedGzippedCustomScriptFromStr(csStr)
+	if strings.HasSuffix(csFilename, ".sh") {
+		csStr, err = minifyShellScript(csFilename, csStr)
+		if err != nil {
+			panic(fmt.Sprintf("BUG: failed to minify %s: %v", csFilename, err))
+		}
+	}
+	return csStr
+}
+
+func minifyShellScript(name, script string) (string, error) {
+	parser := syntax.NewParser(syntax.Variant(syntax.LangBash), syntax.KeepComments(true))
+	file, err := parser.Parse(strings.NewReader(script), name)
+	if err != nil {
+		return "", err
+	}
+	var output bytes.Buffer
+	if err := syntax.NewPrinter(syntax.Minify(true)).Print(&output, file); err != nil {
+		return "", err
+	}
+	// Provisioning uses these trailing comments to detect complete script delivery.
+	for _, comment := range file.Last {
+		if comment.Text == "HELPERSEOF" || comment.Text == "EOF" {
+			output.WriteString("#" + comment.Text + "\n")
+		}
+	}
+	return output.String(), nil
 }
 
 // This is "best-effort" - removes MOST of the comments with obvious formats, to lower the space required by CustomData component.
 func removeComments(b []byte) []byte {
 	var contentWithoutComments []string
-	lines := strings.Split(string(b), "\n")
-	for _, line := range lines {
+	lines := strings.SplitSeq(string(b), "\n")
+	for line := range lines {
 		lineNoWhitespace := strings.TrimSpace(line)
 		if lineStartsWithComment(lineNoWhitespace) {
 			// ignore entire line that is a comment
@@ -251,9 +269,8 @@ func isCommentAtTheEndOfLine(lastHashIndex int, trimmedToCheck string) bool {
 	return getSlice(lastHashIndex-1, lastHashIndex+1, trimmedToCheck) != "<#" && getSlice(lastHashIndex, lastHashIndex+tailingCommentSegmentLen, trimmedToCheck) == "# "
 }
 
-//nolint:gochecknoglobals
 var gzipWriterPool = sync.Pool{
-	New: func() interface{} {
+	New: func() any {
 		writer, err := gzip.NewWriterLevel(io.Discard, gzip.BestCompression)
 		if err != nil {
 			panic(fmt.Sprintf("BUG: %s", err.Error()))
@@ -314,17 +331,17 @@ func getExtensionURL(rootURL, extensionName, version, fileName, query string) st
 }
 
 func getSSHPublicKeysPowerShell(linuxProfile *datamodel.LinuxProfile) string {
-	str := ""
+	var str strings.Builder
 	if linuxProfile != nil {
 		lastItem := len(linuxProfile.SSH.PublicKeys) - 1
 		for i, publicKey := range linuxProfile.SSH.PublicKeys {
-			str += encodePowerShellBase64Literal(strings.TrimSpace(publicKey.KeyData))
+			str.WriteString(encodePowerShellBase64Literal(strings.TrimSpace(publicKey.KeyData)))
 			if i < lastItem {
-				str += ", "
+				str.WriteString(", ")
 			}
 		}
 	}
-	return str
+	return str.String()
 }
 
 // encodePowerShellBase64Literal returns a PowerShell expression that decodes
@@ -623,10 +640,9 @@ func getAKSKubeletConfiguration(kc map[string]string) *datamodel.AKSKubeletConfi
 	return kubeletConfig
 }
 
-//nolint:gocognit
 func setCustomKubeletConfig(customKc *datamodel.CustomKubeletConfig,
 	kubeletConfig *datamodel.AKSKubeletConfiguration) {
-	if customKc != nil { //nolint:nestif
+	if customKc != nil {
 		if customKc.CPUManagerPolicy != "" {
 			kubeletConfig.CPUManagerPolicy = customKc.CPUManagerPolicy
 		}
@@ -660,7 +676,7 @@ func setCustomKubeletConfig(customKc *datamodel.CustomKubeletConfig,
 			kubeletConfig.ContainerLogMaxFiles = customKc.ContainerLogMaxFiles
 		}
 		if customKc.PodMaxPids != nil {
-			kubeletConfig.PodPidsLimit = to.Int64Ptr(int64(*customKc.PodMaxPids))
+			kubeletConfig.PodPidsLimit = new(int64(*customKc.PodMaxPids))
 		}
 		if customKc.SeccompDefault != nil {
 			kubeletConfig.SeccompDefault = customKc.SeccompDefault
@@ -717,7 +733,7 @@ func GetKubeletConfigFileContent(kc map[string]string, customKc *datamodel.Custo
 
 	// feature gates.
 	// look like "f1=true,f2=true".
-	kubeletConfig.FeatureGates = strKeyValToMapBool(kc["--feature-gates"], ",", "=")
+	kubeletConfig.FeatureGates = strKeyValToMapBool(kc["--feature-gates"])
 
 	// system reserve and kube reserve.
 	// looks like "cpu=100m,memory=1638Mi".
@@ -727,7 +743,7 @@ func GetKubeletConfigFileContent(kc map[string]string, customKc *datamodel.Custo
 	// Settings from customKubeletConfig, only take if it's set.
 	setCustomKubeletConfig(customKc, kubeletConfig)
 
-	configStringByte, _ := json.MarshalIndent(kubeletConfig, "", "    ")
+	configStringByte, _ := json.MarshalIndent(kubeletConfig, "", "    ") //nolint:errchkjson // plain string/map fields cannot fail
 	return string(configStringByte)
 }
 
@@ -775,8 +791,8 @@ func strToInt64Ptr(str string) *int64 {
 
 func strKeyValToMap(str string, pairDelim string) map[string]string {
 	m := make(map[string]string)
-	pairs := strings.Split(str, ",")
-	for _, pairRaw := range pairs {
+	pairs := strings.SplitSeq(str, ",")
+	for pairRaw := range pairs {
 		pair := strings.Split(pairRaw, pairDelim)
 		if len(pair) == numInPair {
 			key := strings.TrimSpace(pair[0])
@@ -825,11 +841,12 @@ func filterEvictionSignals(signals map[string]string) map[string]string {
 	return validSignals
 }
 
-func strKeyValToMapBool(str string, strDelim string, pairDelim string) map[string]bool {
+// strKeyValToMapBool parses "key1=val1,key2=val2" into a map.
+func strKeyValToMapBool(str string) map[string]bool {
 	m := make(map[string]bool)
-	pairs := strings.Split(str, strDelim)
-	for _, pairRaw := range pairs {
-		pair := strings.Split(pairRaw, pairDelim)
+	pairs := strings.SplitSeq(str, ",")
+	for pairRaw := range pairs {
+		pair := strings.Split(pairRaw, "=")
 		if len(pair) == numInPair {
 			key := strings.TrimSpace(pair[0])
 			val := strings.TrimSpace(pair[1])
@@ -840,7 +857,7 @@ func strKeyValToMapBool(str string, strDelim string, pairDelim string) map[strin
 }
 
 func removeFeatureGateString(featureGates string, key string) string {
-	fgMap := strKeyValToMapBool(featureGates, ",", "=")
+	fgMap := strKeyValToMapBool(featureGates)
 	delete(fgMap, key)
 	keys := make([]string, 0, len(fgMap))
 	for k := range fgMap {
@@ -855,7 +872,7 @@ func removeFeatureGateString(featureGates string, key string) string {
 }
 
 func addFeatureGateString(featureGates string, key string, value bool) string {
-	fgMap := strKeyValToMapBool(featureGates, ",", "=")
+	fgMap := strKeyValToMapBool(featureGates)
 	fgMap[key] = value
 	keys := make([]string, 0, len(fgMap))
 	for k := range fgMap {

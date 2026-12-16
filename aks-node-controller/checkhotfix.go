@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Azure/agentbaker/aks-node-controller/common"
+	"github.com/Azure/agentbaker/aks-node-controller/config"
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
 	"github.com/Azure/agentbaker/aks-node-controller/pkg/nodeconfigutils"
 )
@@ -31,8 +32,6 @@ import (
 // endpoint resolution, the benign-vs-fatal taxonomy, and the fail-open fetch/parse/stage
 // workflow.
 const (
-	defaultNBCCmdPath = "/opt/azure/containers/aks-node-controller-nbc-cmd.sh"
-
 	// lpsALPNProto is the ALPN protocol the kube-api-proxy envoy uses to route the TLS connection
 	// to the live-patching-service (LPS) gRPC backend. The client dials the apiserver FQDN as SNI
 	// (riding the existing apiserver egress rule) and advertises this ALPN value; envoy then
@@ -54,6 +53,11 @@ const (
 	// the LPS Authorization token. IMDS is reachable pre-kubelet (the same primitive Secure
 	// TLS Bootstrap uses), so this works before any kube credential exists.
 	imdsAttestedDocURL = "http://169.254.169.254/metadata/attested/document?api-version=2025-04-07"
+
+	// imdsInstanceComputeURL returns the IMDS compute metadata, whose resourceId is sent to the
+	// LPS as a lookup hint. It is unsigned: the LPS trusts it only after confirming the VM it
+	// names carries the vmId from the signed attested document.
+	imdsInstanceComputeURL = "http://169.254.169.254/metadata/instance/compute?api-version=2025-04-07&format=json"
 )
 
 // Timeout tuning for the IMDS and LPS fetches. The generic transport/retry mechanics live in
@@ -134,8 +138,7 @@ func isLPSUnavailable(err error) bool {
 // rejection (InvalidArgument/ResourceExhausted) is not a reason to stage a possibly-stale
 // cold-start pointer. See mapGRPCError for the code -> fallbackAllowed classification.
 func shouldColdStartFallback(err error) bool {
-	var grpcErr *lpsGRPCStatusError
-	if errors.As(err, &grpcErr) {
+	if grpcErr, ok := errors.AsType[*lpsGRPCStatusError](err); ok {
 		return grpcErr.fallbackAllowed
 	}
 	return true
@@ -369,12 +372,58 @@ func fetchIMDSAttestedToken(ctx context.Context) (string, error) {
 // fetchIMDSAttestedTokenOnce performs a single IMDS attested-document GET and returns the
 // document signature.
 func fetchIMDSAttestedTokenOnce(ctx context.Context) (string, error) {
+	var doc struct {
+		Signature string `json:"signature"`
+	}
+	if err := getIMDSJSON(ctx, imdsAttestedDocURL, &doc); err != nil {
+		return "", err
+	}
+	if doc.Signature == "" {
+		return "", fmt.Errorf("imds attested document had empty signature")
+	}
+	return doc.Signature, nil
+}
+
+// vmResourceID returns this VM's ARM resource ID, sent to the LPS so it can look the VM up
+// directly instead of enumerating the node resource group. The fetch is overridable for
+// testing via App.fetchVMResourceID.
+func (a *App) vmResourceID(ctx context.Context) (string, error) {
+	if a.fetchVMResourceID != nil {
+		return a.fetchVMResourceID(ctx)
+	}
+	return fetchIMDSVMResourceID(ctx)
+}
+
+// fetchIMDSVMResourceID queries IMDS compute metadata for the VM's resource ID, with the same
+// retry budget as the attested-token fetch.
+func fetchIMDSVMResourceID(ctx context.Context) (string, error) {
+	return common.RetryStringFetch(ctx, imdsMaxAttempts, fetchIMDSVMResourceIDOnce)
+}
+
+// fetchIMDSVMResourceIDOnce performs a single IMDS compute-metadata GET and returns the
+// resourceId.
+func fetchIMDSVMResourceIDOnce(ctx context.Context) (string, error) {
+	var compute struct {
+		ResourceID string `json:"resourceId"`
+	}
+	if err := getIMDSJSON(ctx, imdsInstanceComputeURL, &compute); err != nil {
+		return "", err
+	}
+	if compute.ResourceID == "" {
+		return "", fmt.Errorf("imds compute metadata had empty resourceId")
+	}
+	return compute.ResourceID, nil
+}
+
+// getIMDSJSON performs a single IMDS GET, bounded by imdsFetchTimeout, and decodes the JSON
+// response into out.
+func getIMDSJSON(ctx context.Context, url string, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, imdsFetchTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imdsAttestedDocURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return "", err
+		return err
 	}
 	req.Header.Set("Metadata", "true")
 
@@ -391,26 +440,17 @@ func fetchIMDSAttestedTokenOnce(ctx context.Context) (string, error) {
 	}
 	resp, err := imdsClient.Do(req)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return "", err
+		return err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("imds returned status %d", resp.StatusCode)
+		return fmt.Errorf("imds returned status %d", resp.StatusCode)
 	}
-	var doc struct {
-		Signature string `json:"signature"`
-	}
-	if err := json.Unmarshal(body, &doc); err != nil {
-		return "", err
-	}
-	if doc.Signature == "" {
-		return "", fmt.Errorf("imds attested document had empty signature")
-	}
-	return doc.Signature, nil
+	return json.Unmarshal(body, out)
 }
 
 // parseHotfixConfig extracts the hotfix pointer from an LPS response body. The body is the
@@ -558,20 +598,28 @@ func (a *App) getNBCCmdPath() string {
 	if a.nbcCmdPath != "" {
 		return a.nbcCmdPath
 	}
-	return defaultNBCCmdPath
+	return config.NBCCmdPath
+}
+
+// nbcCmdVars reads and parses the command-scoped environment variables out of nbc-cmd.sh, and
+// returns them with the file's path.
+func (a *App) nbcCmdVars() (map[string]string, string, error) {
+	path := a.getNBCCmdPath()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, path, fmt.Errorf("reading nbc-cmd %s: %w", path, err)
+	}
+	return parseEnvVarsFromNBCCmdContent(string(raw)), path, nil
 }
 
 // lpsTargetFromNBCCmd reads the apiserver FQDN and cluster CA from the existing nbc-cmd.sh file.
 // This is the fallback path when the full AKSNodeConfig JSON is not present (e.g. Staging
 // Phase 2). Reuse the parser used by env comparison for the flattened NBC command.
 func (a *App) lpsTargetFromNBCCmd() (string, []byte, error) {
-	path := a.getNBCCmdPath()
-	raw, err := os.ReadFile(path)
+	vars, path, err := a.nbcCmdVars()
 	if err != nil {
-		return "", nil, fmt.Errorf("reading nbc-cmd %s: %w", path, err)
+		return "", nil, err
 	}
-
-	vars := parseEnvVarsFromNBCCmdContent(string(raw))
 	fqdn := vars["API_SERVER_NAME"]
 	if fqdn == "" {
 		return "", nil, fmt.Errorf("nbc-cmd %s has no API_SERVER_NAME", path)

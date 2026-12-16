@@ -80,10 +80,11 @@ Describe 'cse_main.sh PIS-safe configuration'
             The line 2 of output should equal "1"
         End
 
-        It 'writes azure.json and ca.crt before other nodePrep event calls'
+        It 'applies live SSH policy before writing azure.json and ca.crt'
             When call node_prep_event_calls
-            The line 1 of output should equal "configureAzureJson"
-            The line 2 of output should equal "ensureKubeCACert"
+            The line 1 of output should equal "disableSSHPubkeyAuth"
+            The line 2 of output should equal "configureAzureJson"
+            The line 3 of output should equal "ensureKubeCACert"
         End
 
         It 'writes azure.json before secure TLS bootstrap consumes it'
@@ -111,6 +112,61 @@ Describe 'cse_main.sh PIS-safe configuration'
             When call node_prep_order
             The line 1 of output should include "configureAzureJson"
             The line 2 of output should include "ensureKubelet"
+        End
+    End
+
+    Describe 'GPU driver cleanup'
+        It 'cleans up only in basePrep, before customer customization'
+            cleanup_counts() {
+                phase_count "basePrep" "AKS.CSE.cleanUpGPUDrivers"
+                phase_count "nodePrep" "AKS.CSE.cleanUpGPUDrivers"
+                script_count "AKS.CSE.cleanUpGPUDrivers"
+            }
+            When call cleanup_counts
+            The line 1 of output should equal "1"
+            The line 2 of output should equal "0"
+            The line 3 of output should equal "1"
+        End
+    End
+
+    It 'does not apply SSH access policy during image preparation'
+        When call phase_count basePrep disableSSH
+        The output should equal "0"
+    End
+
+    Describe 'SSH access'
+        prepare_node_prep() {
+            NODE_PREP_SCRIPT=$(mktemp)
+            phase_body nodePrep > "$NODE_PREP_SCRIPT"
+        }
+        cleanup_node_prep() { rm -f "$NODE_PREP_SCRIPT"; }
+        BeforeEach prepare_node_prep
+        AfterEach cleanup_node_prep
+
+        disableSSH() { echo disabled; }
+        disableSSHPubkeyAuth() { echo entra; }
+        logs_to_events() {
+            [ "$2" != configureAzureJson ] || exit 0
+            shift
+            "$@"
+        }
+        run_node_prep() {
+            . "$NODE_PREP_SCRIPT"
+            nodePrep
+        }
+
+        Parameters
+            true false disabled
+            true true disabled
+            false true entra
+            false false ''
+        End
+        It "applies live SSH policy in nodePrep for disabled=$1 and entra=$2"
+            DISABLE_SSH="$1"
+            DISABLE_PUBKEY_AUTH="$2"
+            When run run_node_prep
+            The status should be success
+            The output should equal "$3"
         End
     End
 
@@ -174,6 +230,44 @@ Describe 'cse_main.sh PIS-safe configuration'
                 The status should be success
                 The output should equal ''
             End
+        End
+    End
+
+    Describe 'artifact streaming'
+        streaming_call='AKS.CSE.ensureContainerd.ensureArtifactStreaming'
+
+        It 'activates ACL streaming only in nodePrep so PIS images keep sysexts masked'
+            streaming_gates() {
+                phase_count "basePrep" "${streaming_call}"
+                phase_count "nodePrep" "${streaming_call}"
+                script_count "${streaming_call}"
+                phase_body "basePrep" | code_lines | grep -B1 -- "${streaming_call}" | head -1
+                phase_body "nodePrep" | code_lines | grep -B1 -- "${streaming_call}" | head -1
+            }
+            When call streaming_gates
+            The line 1 of output should equal "1"
+            The line 2 of output should equal "1"
+            The line 3 of output should equal "2"
+            The line 4 of output should equal '    if [ "${ARTIFACT_STREAMING_ENABLED}" = "true" ] && ! isACL "$OS" "$OS_VARIANT"; then'
+            The line 5 of output should equal '    if [ "${ARTIFACT_STREAMING_ENABLED}" = "true" ] && isACL "$OS" "$OS_VARIANT"; then'
+        End
+
+        It 'activates ACL streaming before kubelet startup'
+            streaming_order() {
+                phase_body "nodePrep" | code_lines | grep -E "${streaming_call}|AKS.CSE.ensureKubelet\""
+            }
+            When call streaming_order
+            The line 1 of output should include "${streaming_call}"
+            The line 2 of output should include 'AKS.CSE.ensureKubelet'
+            The lines of output should equal 2
+        End
+
+        It 'fails provisioning when ACL streaming cannot be activated'
+            streaming_call_line() {
+                phase_body "nodePrep" | code_lines | grep -- "${streaming_call}"
+            }
+            When call streaming_call_line
+            The output should include 'ensureArtifactStreaming || exit $ERR_ARTIFACT_STREAMING_INSTALL'
         End
     End
 

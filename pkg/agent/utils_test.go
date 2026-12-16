@@ -6,6 +6,7 @@ package agent
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,10 +16,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Azure/agentbaker/parts"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
 	"github.com/Azure/go-autorest/autorest/to"
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
@@ -33,7 +36,7 @@ func TestGetKubeletConfigFileFromFlags(t *testing.T) {
 		"--cgroups-per-qos":              "true",
 		"--tls-cert-file":                "/etc/kubernetes/certs/kubeletserver.crt",
 		"--tls-private-key-file":         "/etc/kubernetes/certs/kubeletserver.key",
-		"--tls-cipher-suites":            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256", //nolint:lll
+		"--tls-cipher-suites":            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256",
 		"--max-pods":                     "110",
 		"--node-status-update-frequency": "10s",
 		"--image-gc-high-threshold":      "85",
@@ -57,17 +60,17 @@ func TestGetKubeletConfigFileFromFlags(t *testing.T) {
 	}
 	customKc := &datamodel.CustomKubeletConfig{
 		CPUManagerPolicy:      "static",
-		CPUCfsQuota:           to.BoolPtr(false),
+		CPUCfsQuota:           new(false),
 		CPUCfsQuotaPeriod:     "200ms",
 		ImageGcHighThreshold:  to.Int32Ptr(90),
 		ImageGcLowThreshold:   to.Int32Ptr(70),
 		TopologyManagerPolicy: "best-effort",
 		AllowedUnsafeSysctls:  &[]string{"kernel.msg*", "net.ipv4.route.min_pmtu"},
-		FailSwapOn:            to.BoolPtr(false),
+		FailSwapOn:            new(false),
 		ContainerLogMaxSizeMB: to.Int32Ptr(1000),
 		ContainerLogMaxFiles:  to.Int32Ptr(99),
 		PodMaxPids:            to.Int32Ptr(12345),
-		SeccompDefault:        to.BoolPtr(true),
+		SeccompDefault:        new(true),
 	}
 	configFileStr := GetKubeletConfigFileContent(kc, customKc)
 	diff := cmp.Diff(expectedKubeletJSON, configFileStr)
@@ -175,7 +178,7 @@ func getExampleKcWithNodeStatusReportFrequency() map[string]string {
 		"--cgroups-per-qos":              "true",
 		"--tls-cert-file":                "/etc/kubernetes/certs/kubeletserver.crt",
 		"--tls-private-key-file":         "/etc/kubernetes/certs/kubeletserver.key",
-		"--tls-cipher-suites":            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256", //nolint:lll
+		"--tls-cipher-suites":            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256",
 		"--max-pods":                     "110",
 		"--node-status-update-frequency": "10s",
 		"--node-status-report-frequency": "5m0s",
@@ -209,7 +212,7 @@ func getExampleKcWithContainerLogMaxSize() map[string]string {
 		"--cgroups-per-qos":              "true",
 		"--tls-cert-file":                "/etc/kubernetes/certs/kubeletserver.crt",
 		"--tls-private-key-file":         "/etc/kubernetes/certs/kubeletserver.key",
-		"--tls-cipher-suites":            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256", //nolint:lll
+		"--tls-cipher-suites":            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256",
 		"--max-pods":                     "110",
 		"--node-status-update-frequency": "10s",
 		"--image-gc-high-threshold":      "85",
@@ -538,13 +541,13 @@ func TestGetKubeletConfigFileFlagsWithNodeStatusReportFrequency(t *testing.T) {
 	kc := getExampleKcWithNodeStatusReportFrequency()
 	customKc := &datamodel.CustomKubeletConfig{
 		CPUManagerPolicy:      "static",
-		CPUCfsQuota:           to.BoolPtr(false),
+		CPUCfsQuota:           new(false),
 		CPUCfsQuotaPeriod:     "200ms",
 		ImageGcHighThreshold:  to.Int32Ptr(90),
 		ImageGcLowThreshold:   to.Int32Ptr(70),
 		TopologyManagerPolicy: "best-effort",
 		AllowedUnsafeSysctls:  &[]string{"kernel.msg*", "net.ipv4.route.min_pmtu"},
-		FailSwapOn:            to.BoolPtr(false),
+		FailSwapOn:            new(false),
 		PodMaxPids:            to.Int32Ptr(12345),
 	}
 	configFileStr := GetKubeletConfigFileContent(kc, customKc)
@@ -558,13 +561,13 @@ func TestGetKubeletConfigFileFromFlagsWithContainerLogMaxSize(t *testing.T) {
 	kc := getExampleKcWithContainerLogMaxSize()
 	customKc := &datamodel.CustomKubeletConfig{
 		CPUManagerPolicy:      "static",
-		CPUCfsQuota:           to.BoolPtr(false),
+		CPUCfsQuota:           new(false),
 		CPUCfsQuotaPeriod:     "200ms",
 		ImageGcHighThreshold:  to.Int32Ptr(90),
 		ImageGcLowThreshold:   to.Int32Ptr(70),
 		TopologyManagerPolicy: "best-effort",
 		AllowedUnsafeSysctls:  &[]string{"kernel.msg*", "net.ipv4.route.min_pmtu"},
-		FailSwapOn:            to.BoolPtr(false),
+		FailSwapOn:            new(false),
 		ContainerLogMaxFiles:  to.Int32Ptr(99),
 		PodMaxPids:            to.Int32Ptr(12345),
 	}
@@ -579,17 +582,17 @@ func TestGetKubeletConfigFileCustomKCShouldOverrideValuesPassedInKc(t *testing.T
 	kc := getExampleKcWithContainerLogMaxSize()
 	customKc := &datamodel.CustomKubeletConfig{
 		CPUManagerPolicy:      "static",
-		CPUCfsQuota:           to.BoolPtr(false),
+		CPUCfsQuota:           new(false),
 		CPUCfsQuotaPeriod:     "200ms",
 		ImageGcHighThreshold:  to.Int32Ptr(90),
 		ImageGcLowThreshold:   to.Int32Ptr(70),
 		TopologyManagerPolicy: "best-effort",
 		AllowedUnsafeSysctls:  &[]string{"kernel.msg*", "net.ipv4.route.min_pmtu"},
-		FailSwapOn:            to.BoolPtr(false),
+		FailSwapOn:            new(false),
 		ContainerLogMaxFiles:  to.Int32Ptr(99),
 		ContainerLogMaxSizeMB: to.Int32Ptr(1000),
 		PodMaxPids:            to.Int32Ptr(12345),
-		SeccompDefault:        to.BoolPtr(true),
+		SeccompDefault:        new(true),
 	}
 	configFileStr := GetKubeletConfigFileContent(kc, customKc)
 	diff := cmp.Diff(expectedKubeletJSON, configFileStr)
@@ -801,7 +804,7 @@ func TestIsTLSBootstrappingEnabledWithHardCodedToken(t *testing.T) {
 			reason:            "agent pool TLS bootstrap token not set",
 		},
 		{
-			tlsBootstrapToken: to.StringPtr("foobar.foobar"),
+			tlsBootstrapToken: new("foobar.foobar"),
 			expected:          true,
 			reason:            "supported",
 		},
@@ -825,7 +828,7 @@ func TestGetTLSBootstrapTokenForKubeConfig(t *testing.T) {
 			expected: "",
 		},
 		{
-			token:    to.StringPtr("foo.bar"),
+			token:    new("foo.bar"),
 			expected: "foo.bar",
 		},
 	}
@@ -973,7 +976,7 @@ var _ = Describe("Test GetOrderedKubeletConfigFlagString", func() {
 			EnableKubeletConfigFile: true,
 			AgentPoolProfile: &datamodel.AgentPoolProfile{
 				CustomKubeletConfig: &datamodel.CustomKubeletConfig{
-					SeccompDefault: to.BoolPtr(false),
+					SeccompDefault: new(false),
 				},
 			},
 		}
@@ -1106,7 +1109,6 @@ var _ = Describe("Assert datamodel.CSEStatus can be used to parse output JSON", 
 	})
 })
 
-//nolint:lll
 var _ = Describe("Test removeComments", func() {
 
 	It("Should leave lines without comments unchanged", func() {
@@ -1271,21 +1273,65 @@ func TestRemoveComments_ShellPatterns(t *testing.T) {
 	}
 }
 
-// TestCSEScriptRoundTrip exercises the full CSE assembly pipeline for each embedded shell
-// script: removeComments → gzip → base64 → base64-decode → gunzip, then validates:
-//   - byte-for-byte round-trip integrity (decoded output == stripped input)
-//   - bash -n syntax check on the decoded output (catches broken scripts)
-//
-// This exercises the comment-stripping and encoding stages of the production pipeline
-// in getBase64EncodedGzippedCustomScript() (pkg/agent/utils.go). The Go template
-// execution step is not included here since it requires a full NodeBootstrappingConfiguration.
-// The comment stripping happens BEFORE template execution, so the stripped output must
-// still be syntactically valid bash — a node cannot provision if any CSE script has a
-// syntax error after stripping.
-//
-// The script list is dynamically derived by parsing variables.go and const.go source
-// to find all .sh files passed to getBase64EncodedGzippedCustomScript(). If a new script
-// is added to the CSE pipeline, it is automatically covered by this test.
+func TestMinifyShellScript(t *testing.T) {
+	tests := []struct {
+		name   string
+		script string
+		marker string
+	}{
+		{
+			name:   "functions and helper marker",
+			script: "#!/bin/bash\n# removable comment\nsay_hello() {\n    printf '%s\\n' \"hello world\"\n}\nsay_hello\n#HELPERSEOF\n",
+			marker: "#HELPERSEOF",
+		},
+		{
+			name:   "heredoc payload",
+			script: "#!/bin/bash\n# removable comment\ncat <<'EOF'\n  indentation matters\n\n# literal content\n${not_expanded}\nEOF\n#EOF\n",
+			marker: "#EOF",
+		},
+		{
+			name:   "multiline string and parameter expansion",
+			script: "#!/bin/bash\n# removable comment\nvalue='first line\n\n# literal content\n  last line'\nprintf '%s\\n' \"$value\" \"${value#first}\"\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			minified, err := minifyShellScript(tt.name+".sh", tt.script)
+			require.NoError(t, err)
+			require.True(t, strings.HasPrefix(minified, "#!/bin/bash\n"))
+			require.NotContains(t, minified, "# removable comment")
+			require.Less(t, len(minified), len(tt.script))
+			if tt.marker != "" {
+				require.True(t, strings.HasSuffix(minified, tt.marker+"\n"))
+			}
+			expected, err := exec.Command("bash", "-c", tt.script).CombinedOutput()
+			require.NoError(t, err, string(expected))
+			actual, err := exec.Command("bash", "-c", minified).CombinedOutput()
+			require.NoError(t, err, string(actual))
+			require.Equal(t, string(expected), string(actual))
+		})
+	}
+}
+
+func TestMinifyShellScriptRejectsInvalidSyntax(t *testing.T) {
+	_, err := minifyShellScript("invalid.sh", "if true; then\n")
+	require.ErrorContains(t, err, "invalid.sh")
+}
+
+func TestCustomScriptLeavesSystemdUnitUnminified(t *testing.T) {
+	config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2)
+	encoded := getBase64EncodedGzippedCustomScript(kubeletSystemdService, config)
+	compressed, err := base64.StdEncoding.DecodeString(encoded)
+	require.NoError(t, err)
+	decoded, err := getGzipDecodedValue(compressed)
+	require.NoError(t, err)
+	original, err := parts.Templates.ReadFile(kubeletSystemdService)
+	require.NoError(t, err)
+	require.Equal(t, string(removeComments(original)), string(decoded))
+}
+
+// Exercise the production rendering, minification and encoding path for every
+// embedded CSE shell script, including scripts with Go template directives.
 func TestCSEScriptRoundTrip(t *testing.T) {
 	cseScripts := discoverCSEScripts(t)
 	if len(cseScripts) == 0 {
@@ -1293,32 +1339,44 @@ func TestCSEScriptRoundTrip(t *testing.T) {
 	}
 	t.Logf("discovered %d CSE shell scripts", len(cseScripts))
 
-	artifactsDir := filepath.Join(repoRoot(), "parts")
+	config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2)
 
 	for _, script := range cseScripts {
 		t.Run(filepath.Base(script), func(t *testing.T) {
-			decoded := cseRoundTrip(t, filepath.Join(artifactsDir, script))
+			encoded := getBase64EncodedGzippedCustomScript(script, config)
+			compressed, err := base64.StdEncoding.DecodeString(encoded)
+			require.NoError(t, err)
+			decoded, err := getGzipDecodedValue(compressed)
+			require.NoError(t, err)
+			plain := getCustomScript(script, config)
+			minified, err := minifyShellScript(script, plain)
+			require.NoError(t, err)
+			require.Equal(t, minified, plain, "plain delivery must not bypass the minifier")
+			require.Equal(t, plain, string(decoded))
+			if script == kubernetesCSEHelpersScript {
+				require.True(t, strings.HasSuffix(string(decoded), "#HELPERSEOF\n"))
+			}
 			cseValidateBashSyntax(t, script, decoded)
 		})
 	}
 }
 
 // discoverCSEScripts parses variables.go to find all constant names passed to
-// getBase64EncodedGzippedCustomScript(), then resolves those constants to file
+// getCustomScript(), then resolves those constants to file
 // paths from const.go, filtering to .sh files only.
 func discoverCSEScripts(t *testing.T) []string {
 	t.Helper()
 	root := repoRoot()
 
-	// Step 1: Read variables.go and extract constant names from getBase64EncodedGzippedCustomScript() calls
+	// Step 1: Read variables.go and extract constant names from getCustomScript() calls
 	variablesPath := filepath.Join(root, "pkg", "agent", "variables.go")
 	variablesBytes, err := os.ReadFile(variablesPath)
 	if err != nil {
 		t.Fatalf("failed to read variables.go: %v", err)
 	}
 
-	// Match: getBase64EncodedGzippedCustomScript(constantName, config)
-	callRe := regexp.MustCompile(`getBase64EncodedGzippedCustomScript\((\w+),`)
+	// Match: getCustomScript(constantName, config)
+	callRe := regexp.MustCompile(`getCustomScript\((\w+),`)
 	matches := callRe.FindAllStringSubmatch(string(variablesBytes), -1)
 	constNames := make(map[string]bool)
 	for _, m := range matches {
@@ -1361,39 +1419,8 @@ func discoverCSEScripts(t *testing.T) []string {
 	return scripts
 }
 
-// cseRoundTrip reads a shell script, runs it through the production CSE pipeline
-// (removeComments → gzip → base64 → decode → gunzip), validates byte-for-byte
-// round-trip integrity, and returns the decoded output.
-func cseRoundTrip(t *testing.T, path string) []byte {
-	t.Helper()
-
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("failed to read %s: %v", path, err)
-	}
-
-	stripped := removeComments(raw)
-	encoded := getBase64EncodedGzippedCustomScriptFromStr(string(stripped))
-
-	gzipped, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		t.Fatalf("base64 decode failed: %v", err)
-	}
-
-	decoded, err := getGzipDecodedValue(gzipped)
-	if err != nil {
-		t.Fatalf("gzip decode failed: %v", err)
-	}
-
-	if diff := cmp.Diff(string(stripped), string(decoded)); diff != "" {
-		t.Errorf("round-trip mismatch (-stripped +decoded):\n%s", diff)
-	}
-
-	return decoded
-}
-
 func TestGzipWriterPoolDoesNotMixPayloads(t *testing.T) {
-	for i := 0; i < 16; i++ {
+	for i := range 16 {
 		payload := strings.Repeat(string(rune('a'+i)), 4096)
 		t.Run(string(rune('a'+i)), func(t *testing.T) {
 			t.Parallel()
@@ -1411,7 +1438,7 @@ func TestGzipWriterPoolDoesNotMixPayloads(t *testing.T) {
 }
 
 // cseValidateBashSyntax runs bash -n on the decoded script to catch syntax errors
-// introduced by comment stripping. Skips scripts with Go template directives.
+// introduced by rendering or minification. Skips scripts with Go template directives.
 func cseValidateBashSyntax(t *testing.T, script string, decoded []byte) {
 	t.Helper()
 
@@ -1425,7 +1452,7 @@ func cseValidateBashSyntax(t *testing.T, script string, decoded []byte) {
 		t.Skip("bash not available, skipping syntax check")
 	}
 
-	tmpFile, err := os.CreateTemp("", "cse-roundtrip-*.sh")
+	tmpFile, err := os.CreateTemp(t.TempDir(), "cse-roundtrip-*.sh")
 	if err != nil {
 		t.Fatalf("failed to create temp file: %v", err)
 	}
@@ -1440,12 +1467,12 @@ func cseValidateBashSyntax(t *testing.T, script string, decoded []byte) {
 	cmd := exec.Command(bashPath, "-O", "extglob", "-n", tmpFile.Name())
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Errorf("bash -n syntax check FAILED for %s after removeComments + round-trip:\n%s\n%s",
+		t.Errorf("bash -n syntax check FAILED for %s after rendering + minification + round-trip:\n%s\n%s",
 			script, string(output), err)
 	}
 }
 
-func TestValidateAndSetNodeBootstrappingConfiguration_StreamingConnectionIdleTimeout(t *testing.T) { //nolint:gocognit
+func TestValidateAndSetNodeBootstrappingConfiguration_StreamingConnectionIdleTimeout(t *testing.T) {
 	testCases := []struct {
 		name          string
 		version       string
@@ -1647,6 +1674,61 @@ func TestValidateAndSetNodeBootstrappingConfiguration_StreamingConnectionIdleTim
 	})
 }
 
+func TestValidateAndSetLinuxNodeBootstrappingConfiguration_RuntimeClassInImageCriApi(t *testing.T) {
+	const rpGates = "RotateKubeletServerCertificate=true"
+	testCases := []struct {
+		name      string
+		distro    datamodel.Distro
+		version   string
+		gates     string
+		wantGates string
+	}{
+		{"kata 1.29 defaults the gate", datamodel.AKSAzureLinuxV3Gen2Kata, "1.29.0", rpGates, rpGates + ",RuntimeClassInImageCriApi=true"},
+		{"kata 1.36 defaults the gate", datamodel.AKSAzureLinuxV3Gen2Kata, "1.36.4", rpGates, rpGates + ",RuntimeClassInImageCriApi=true"},
+		{"kata-cc defaults the gate", datamodel.AKSAzureLinuxV3Gen2KataCC, "1.36.4", rpGates, rpGates + ",RuntimeClassInImageCriApi=true"},
+		{"kata without RP gates defaults the gate", datamodel.AKSAzureLinuxV3Gen2Kata, "1.36.4", "", "RuntimeClassInImageCriApi=true"},
+		{"kata 1.28 predates the gate", datamodel.AKSAzureLinuxV3Gen2Kata, "1.28.15", rpGates, rpGates},
+		{"non-kata is unchanged", datamodel.AKSAzureLinuxV3Gen2, "1.36.4", rpGates, rpGates},
+		{"RP opt-out is preserved", datamodel.AKSAzureLinuxV3Gen2Kata, "1.36.4",
+			rpGates + ",RuntimeClassInImageCriApi=false", rpGates + ",RuntimeClassInImageCriApi=false"},
+	}
+
+	for _, tc := range testCases {
+		for _, configFile := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, config file %t", tc.name, configFile), func(t *testing.T) {
+				config := &datamodel.NodeBootstrappingConfiguration{
+					ContainerService: &datamodel.ContainerService{
+						Properties: &datamodel.Properties{
+							OrchestratorProfile: &datamodel.OrchestratorProfile{
+								OrchestratorType:    datamodel.Kubernetes,
+								OrchestratorVersion: tc.version,
+							},
+						},
+					},
+					AgentPoolProfile:        &datamodel.AgentPoolProfile{Distro: tc.distro},
+					EnableKubeletConfigFile: configFile,
+					KubeletConfig:           map[string]string{"--feature-gates": tc.gates},
+				}
+
+				require.NoError(t, ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config))
+				require.Equal(t, tc.wantGates, config.KubeletConfig["--feature-gates"])
+
+				flags := GetOrderedKubeletConfigFlagString(config)
+				if !configFile {
+					require.Equal(t, "--feature-gates="+tc.wantGates, flags)
+					return
+				}
+				require.NotContains(t, flags, "--feature-gates")
+				var file struct {
+					FeatureGates map[string]bool `json:"featureGates"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(GetKubeletConfigFileContent(config.KubeletConfig, nil)), &file))
+				require.Equal(t, strKeyValToMapBool(tc.wantGates), file.FeatureGates)
+			})
+		}
+	}
+}
+
 func TestValidateAndSetLinuxNodeBootstrappingConfiguration_TransparentHugePageValues(t *testing.T) {
 	testCases := []struct {
 		name        string
@@ -1807,4 +1889,9 @@ func TestGetSSHPublicKeysPowerShell(t *testing.T) {
 			}
 		})
 	}
+}
+
+// getBase64EncodedGzippedCustomScript will return a base64 of the CSE.
+func getBase64EncodedGzippedCustomScript(csFilename string, config *datamodel.NodeBootstrappingConfiguration) string {
+	return getBase64EncodedGzippedCustomScriptFromStr(getCustomScript(csFilename, config))
 }

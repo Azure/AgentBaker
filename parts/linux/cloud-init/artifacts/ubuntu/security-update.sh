@@ -173,9 +173,10 @@ updateSecurityPatch() {
         return 1
     fi
     if [ -z "${agent_pool}" ]; then
-        echo "node agent pool label is not set"
-        knead_emit_security_patch_failure_event "AgentPoolLabelMissing"
-        return 1
+        # NAP nodes may have no pool name; NAP can't use the SecurityPatch channel, so no profile applies.
+        echo "securityPatch: node agent pool label is missing or empty; no action needed"
+        knead_emit_security_patch_event "NoAction" "Agent pool label is missing or empty"
+        return 0
     fi
     if ! node_name="$(printf '%s' "${node_json}" | jq -er '.metadata.name // empty')"; then
         echo "node name is not set"

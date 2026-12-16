@@ -90,11 +90,6 @@
     },
     {
       "type": "file",
-      "source": "vhdbuilder/lister/bin/lister",
-      "destination": "/home/packer/lister"
-    },
-    {
-      "type": "file",
       "source": "image-fetcher/bin/image-fetcher-linux-amd64",
       "destination": "/home/packer/image-fetcher"
     },
@@ -127,21 +122,6 @@
       "type": "file",
       "source": "vhdbuilder/packer/prefetch.sh",
       "destination": "/home/packer/prefetch.sh"
-    },
-    {
-      "type": "file",
-      "source": "vhdbuilder/packer/cleanup-vhd.sh",
-      "destination": "/home/packer/cleanup-vhd.sh"
-    },
-    {
-      "type": "file",
-      "source": "vhdbuilder/packer/post-deprovision-walinuxagent.sh",
-      "destination": "/home/packer/post-deprovision-walinuxagent.sh"
-    },
-    {
-      "type": "file",
-      "source": "vhdbuilder/packer/install_walinuxagent.py",
-      "destination": "/home/packer/install_walinuxagent.py"
     },
     {
       "type": "file",
@@ -197,11 +177,6 @@
       "type": "file",
       "source": "parts/linux/cloud-init/artifacts/cse_config_network.sh",
       "destination": "/home/packer/provision_configs_network.sh"
-    },
-    {
-      "type": "file",
-      "source": "parts/linux/cloud-init/artifacts/cse_config_addons.sh",
-      "destination": "/home/packer/provision_configs_addons.sh"
     },
     {
       "type": "file",
@@ -370,6 +345,11 @@
     },
     {
       "type": "file",
+      "source": "parts/linux/cloud-init/artifacts/localdns-livepatch-handler.sh",
+      "destination": "/home/packer/localdns-livepatch-handler.sh"
+    },
+    {
+      "type": "file",
       "source": "parts/linux/cloud-init/artifacts/mariner/mariner-package-update.sh",
       "destination": "/home/packer/mariner-package-update.sh"
     },
@@ -397,6 +377,21 @@
       "type": "file",
       "source": "parts/linux/cloud-init/artifacts/mariner/package-update.timer",
       "destination": "/home/packer/snapshot-update.timer"
+    },
+    {
+      "type": "file",
+      "source": "parts/linux/cloud-init/artifacts/mariner/aks-networkd-recovery.sh",
+      "destination": "/home/packer/aks-networkd-recovery.sh"
+    },
+    {
+      "type": "file",
+      "source": "parts/linux/cloud-init/artifacts/mariner/aks-networkd-recovery.service",
+      "destination": "/home/packer/aks-networkd-recovery.service"
+    },
+    {
+      "type": "file",
+      "source": "parts/linux/cloud-init/artifacts/mariner/aks-networkd-recovery.timer",
+      "destination": "/home/packer/aks-networkd-recovery.timer"
     },
     {
       "type": "file",
@@ -625,6 +620,11 @@
     },
     {
       "type": "file",
+      "source": "parts/linux/cloud-init/artifacts/cgroup-telemetry-events.sh",
+      "destination": "/home/packer/cgroup-telemetry-events.sh"
+    },
+    {
+      "type": "file",
       "source": "parts/linux/cloud-init/artifacts/cgroup-pressure-telemetry.service",
       "destination": "/home/packer/cgroup-pressure-telemetry.service"
     },
@@ -772,6 +772,11 @@
       "type": "file",
       "source": "parts/linux/cloud-init/artifacts/localdns.sh",
       "destination": "/home/packer/localdns.sh"
+    },
+    {
+      "type": "file",
+      "source": "parts/linux/cloud-init/artifacts/localdns-limits.sh",
+      "destination": "/home/packer/localdns-limits.sh"
     },
     {
       "type": "file",
@@ -935,8 +940,7 @@
       "type": "shell",
       "inline": [
         "sudo /bin/bash -eux /home/packer/cis.sh",
-        "sudo /bin/bash -eux /opt/azure/containers/cleanup-vhd.sh",
-        "sudo /bin/bash -c 'waagent -force -deprovision+user && export HISTSIZE=0 && /opt/azure/containers/post-deprovision-walinuxagent.sh' || exit 125"
+        "sudo /opt/azure/containers/aks-node-controller generalize || exit 125"
       ]
     }
   ],

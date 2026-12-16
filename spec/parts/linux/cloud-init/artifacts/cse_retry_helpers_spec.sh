@@ -29,7 +29,6 @@ Describe 'long running cse helper functions'
             "systemctl_stop"    1 1 1 1 "nonexistent.service"
             "systemctl_disable" 1 1 1 1 "nonexistent.service"
             "_systemctl_retry_svc_operation" 1 1 1 1 "nonexistent.service" "restart"
-            "sysctl_reload" 1 1 1 1
             "retrycmd_get_aad_access_token" $ERR_ORAS_IMDS_TIMEOUT 1 1 "http://nonexistent.local/token"
             "retrycmd_get_refresh_token_for_oras" $ERR_ORAS_PULL_NETWORK_TIMEOUT 1 1 "dummy.registry" "tenant-id" "fake-token"
             "retrycmd_curl_file"    1 1 1 1 "/tmp/nonexistent" "https://dummy.url/file"
@@ -50,6 +49,99 @@ Describe 'long running cse helper functions'
     End
 
     Describe 'systemctl svc retry'
+        Describe 'systemctl_enable'
+            setup_systemctl_enable() {
+                ENABLE_TEST_DIR="${SHELLSPEC_WORKDIR}/systemctl-enable.${SHELLSPEC_EXAMPLE_NO}"
+                mkdir -p "$ENABLE_TEST_DIR"
+                ENABLE_CALLS="$ENABLE_TEST_DIR/systemctl"
+                ENABLE_TIMEOUTS="$ENABLE_TEST_DIR/timeout"
+                ENABLE_SLEEPS="$ENABLE_TEST_DIR/sleep"
+                : > "$ENABLE_CALLS"
+                : > "$ENABLE_TIMEOUTS"
+                : > "$ENABLE_SLEEPS"
+                ENABLE_MODE=success
+            }
+            BeforeEach setup_systemctl_enable
+
+            timeout() {
+                echo "$*" >> "$ENABLE_TIMEOUTS"
+                if [ "$ENABLE_MODE" = timeout ]; then
+                    echo 'mock systemctl call exceeded its timeout' >&2
+                    return 124
+                fi
+                shift
+                "$@"
+            }
+
+            systemctl() {
+                echo "$*" >> "$ENABLE_CALLS"
+                case "$ENABLE_MODE" in
+                    success) return 0 ;;
+                    recovering)
+                        if [ "$(wc -l < "$ENABLE_CALLS")" -gt 2 ]; then
+                            return 0
+                        fi
+                        ;;
+                esac
+                echo 'Failed to connect to system scope bus via local transport: Connection refused' >&2
+                return 1
+            }
+
+            sleep() {
+                echo "$*" >> "$ENABLE_SLEEPS"
+            }
+
+            It 'reloads and enables without starting the service or sleeping on immediate success'
+                When call systemctl_enable 100 5 30 cache-warmup.service
+                The status should eq 0
+                The stdout should eq ''
+                The stderr should eq ''
+                The contents of file "$ENABLE_CALLS" should eq "$(printf 'daemon-reload\nenable cache-warmup.service')"
+                The contents of file "$ENABLE_TIMEOUTS" should eq "$(printf '30 systemctl daemon-reload\n30 systemctl enable cache-warmup.service')"
+                The contents of file "$ENABLE_SLEEPS" should eq ''
+            End
+
+            It 'retries both actual operations after a transient manager refusal'
+                ENABLE_MODE=recovering
+                When call systemctl_enable 100 5 30 cache-warmup.service
+                The status should eq 0
+                The stdout should eq ''
+                The stderr should include 'Failed to connect to system scope bus via local transport: Connection refused'
+                The contents of file "$ENABLE_CALLS" should eq "$(printf 'daemon-reload\nenable cache-warmup.service\ndaemon-reload\nenable cache-warmup.service')"
+                The contents of file "$ENABLE_SLEEPS" should eq '5'
+            End
+
+            Describe 'when the operation keeps failing'
+                Parameters
+                    refused 'Failed to connect to system scope bus via local transport: Connection refused' 6
+                    timeout 'mock systemctl call exceeded its timeout' 0
+                End
+                It 'returns failure after exhausting service errors or command timeouts'
+                    ENABLE_MODE=$1
+                    When call systemctl_enable 3 5 30 cache-warmup.service
+                    The status should eq 1
+                    The stdout should eq ''
+                    The stderr should include "$2"
+                    Assert [ "$(wc -l < "$ENABLE_TIMEOUTS")" -eq 6 ]
+                    Assert [ "$(wc -l < "$ENABLE_CALLS")" -eq "$3" ]
+                    The contents of file "$ENABLE_SLEEPS" should eq "$(printf '5\n5')"
+                End
+            End
+
+            It 'retries the guarded VHD enable call under errexit and continues after recovery'
+                ENABLE_MODE=recovering
+                export ENABLE_MODE ENABLE_CALLS ENABLE_TIMEOUTS ENABLE_SLEEPS
+                enable_command=$(sed -n '/^  systemctl_enable .*cache-warmup.service/p' ./vhdbuilder/packer/pre-install-dependencies.sh)
+                When run bash -eu -c "$(declare -f _systemctl_retry_svc_operation systemctl_enable timeout systemctl sleep)
+                    $enable_command
+                    echo continued"
+                The status should eq 0
+                The stdout should eq 'continued'
+                The stderr should include 'Failed to connect to system scope bus via local transport: Connection refused'
+                The contents of file "$ENABLE_CALLS" should eq "$(printf 'daemon-reload\nenable cache-warmup.service\ndaemon-reload\nenable cache-warmup.service')"
+            End
+        End
+
         Describe '_systemctl_retry_svc_operation logging'
 
             timeout() {
@@ -207,6 +299,34 @@ Describe 'long running cse helper functions'
                     The stdout should include "2 file curl retries"
                     The stdout should include "curl mock failure"
                 End
+                It "curl_file does not accept a partial file left by a timed-out curl"
+                    partialFile="${SHELLSPEC_WORKDIR}/partial.${SHELLSPEC_EXAMPLE_NO}.deb"
+                    timeout() {
+                        echo "partial" > "$partialFile"
+                        return 124
+                    }
+                    When call retrycmd_curl_file 2 1 1 "$partialFile" "https://dummy.url/file"
+                    The status should eq 1
+                    The path "$partialFile" should not be exist
+                    The stdout should include "2 file curl retries"
+                End
+                It "curl_file downloads again after a timed-out curl leaves a partial file"
+                    partialFile="${SHELLSPEC_WORKDIR}/partial.${SHELLSPEC_EXAMPLE_NO}.deb"
+                    curlCalls="${SHELLSPEC_WORKDIR}/curl-calls.${SHELLSPEC_EXAMPLE_NO}"
+                    timeout() {
+                        echo call >> "$curlCalls"
+                        if [ "$(wc -l < "$curlCalls")" -eq 1 ]; then
+                            echo "partial" > "$partialFile"
+                            return 124
+                        fi
+                        echo "complete" > "$partialFile"
+                    }
+                    When call retrycmd_curl_file 3 0 1 "$partialFile" "https://dummy.url/file"
+                    The status should eq 0
+                    The contents of file "$partialFile" should eq "complete"
+                    The lines of contents of file "$curlCalls" should eq 2
+                    The stdout should include "3 file curl retries"
+                End
                 It "curl_file returns 0 if curl succeeds"
                     touch /tmp/testFile
                     When call retrycmd_curl_file 1 1 1 "/tmp/testFile" "https://dummy.url/file"
@@ -229,7 +349,7 @@ Describe 'long running cse helper functions'
                         echo "curl mock timeout" >> $CURL_OUTPUT
                         return 124
                     }
-                    When call _retry_file_curl_internal 2 1 1 0 "/tmp/nonexistent" "https://dummy.url/file" "return 2"
+                    When call _retry_file_curl_internal 2 1 1 0 "/tmp/nonexistent-curl-file" "https://dummy.url/file" "return 2"
                     The status should eq 1
                     The stdout should include "2 file curl retries"
                 End
@@ -260,7 +380,7 @@ Describe 'long running cse helper functions'
                         echo "curl mock timeout" >> $CURL_OUTPUT
                         return 124
                     }
-                    When call _retry_file_curl_internal 2 1 1 0 "/tmp/nonexistent" "https://dummy.url/file" "return 2"
+                    When call _retry_file_curl_internal 2 1 1 0 "/tmp/nonexistent-curl-file" "https://dummy.url/file" "return 2"
                     The status should eq 1
                     The stdout should include "curl mock timeout"
                 End

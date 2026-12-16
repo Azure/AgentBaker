@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
+
 	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/e2e/logging"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
@@ -22,7 +24,10 @@ var _ = Register(&Scenario{
 		VHD:                    config.VHDUbuntu2404Gen2Containerd,
 		WaitForSSHAfterReboot:  10 * time.Minute,
 		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
-		Validator:              validateNonTemporaryKubeletDiskAfterReboot,
+		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+			cfg.KubeletConfig.KubeletDiskType = aksnodeconfigv1.KubeletDisk_KUBELET_DISK_OS_DISK
+		},
+		Validator: validateNonTemporaryKubeletDiskAfterReboot,
 	},
 })
 
@@ -39,6 +44,10 @@ var _ = Register(&Scenario{
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			setARM64KubeletDiskVMSize(nbc)
 		},
+		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+			cfg.VmSize = arm64KubeletDiskVMSize
+			cfg.KubeletConfig.KubeletDiskType = aksnodeconfigv1.KubeletDisk_KUBELET_DISK_OS_DISK
+		},
 		Validator: validateNonTemporaryKubeletDiskAfterReboot,
 	},
 })
@@ -46,13 +55,16 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name:        "Ubuntu2404_TemporaryKubeletDisk",
 	Description: "Validates kubelet directory permissions on an Ubuntu 24.04 x64 Temporary disk before and after reboot",
-	SkipIf:      skipTemporaryKubeletDiskOnMainBuiltImage,
+	SkipIf:      skipTemporaryKubeletDiskOnDefaultBranchImage,
 	Config: Config{
 		Cluster:               ClusterKubenet,
 		VHD:                   config.VHDUbuntu2404Gen2Containerd,
 		WaitForSSHAfterReboot: 10 * time.Minute,
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			setTemporaryKubeletDisk(nbc)
+		},
+		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+			cfg.KubeletConfig.KubeletDiskType = aksnodeconfigv1.KubeletDisk_KUBELET_DISK_TEMP_DISK
 		},
 		Validator: validateTemporaryKubeletDiskAfterReboot,
 	},
@@ -61,7 +73,7 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name:        "Ubuntu2404_ARM64_TemporaryKubeletDisk",
 	Description: "Validates kubelet directory permissions on an Ubuntu 24.04 ARM64 Temporary disk before and after reboot",
-	SkipIf:      skipTemporaryKubeletDiskOnMainBuiltImage,
+	SkipIf:      skipTemporaryKubeletDiskOnDefaultBranchImage,
 	Config: Config{
 		Cluster:               ClusterKubenet,
 		VHD:                   config.VHDUbuntu2404ArmContainerd,
@@ -72,6 +84,10 @@ var _ = Register(&Scenario{
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			setARM64KubeletDiskVMSize(nbc)
 			setTemporaryKubeletDisk(nbc)
+		},
+		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+			cfg.VmSize = arm64KubeletDiskVMSize
+			cfg.KubeletConfig.KubeletDiskType = aksnodeconfigv1.KubeletDisk_KUBELET_DISK_TEMP_DISK
 		},
 		Validator: validateTemporaryKubeletDiskAfterReboot,
 	},
@@ -85,7 +101,10 @@ var _ = Register(&Scenario{
 		VHD:                    config.VHDAzureLinuxV3Gen2,
 		WaitForSSHAfterReboot:  10 * time.Minute,
 		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
-		Validator:              validateNonTemporaryKubeletDiskAfterReboot,
+		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+			cfg.KubeletConfig.KubeletDiskType = aksnodeconfigv1.KubeletDisk_KUBELET_DISK_OS_DISK
+		},
+		Validator: validateNonTemporaryKubeletDiskAfterReboot,
 	},
 })
 
@@ -102,6 +121,10 @@ var _ = Register(&Scenario{
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			setARM64KubeletDiskVMSize(nbc)
 		},
+		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+			cfg.VmSize = arm64KubeletDiskVMSize
+			cfg.KubeletConfig.KubeletDiskType = aksnodeconfigv1.KubeletDisk_KUBELET_DISK_OS_DISK
+		},
 		Validator: validateNonTemporaryKubeletDiskAfterReboot,
 	},
 })
@@ -109,13 +132,16 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name:        "AzureLinuxV3_TemporaryKubeletDisk",
 	Description: "Validates kubelet directory permissions on an Azure Linux 3 x64 Temporary disk before and after reboot",
-	SkipIf:      skipTemporaryKubeletDiskOnMainBuiltImage,
+	SkipIf:      skipTemporaryKubeletDiskOnDefaultBranchImage,
 	Config: Config{
 		Cluster:               ClusterKubenet,
 		VHD:                   config.VHDAzureLinuxV3Gen2,
 		WaitForSSHAfterReboot: 10 * time.Minute,
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			setTemporaryKubeletDisk(nbc)
+		},
+		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+			cfg.KubeletConfig.KubeletDiskType = aksnodeconfigv1.KubeletDisk_KUBELET_DISK_TEMP_DISK
 		},
 		Validator: validateTemporaryKubeletDiskAfterReboot,
 	},
@@ -124,7 +150,7 @@ var _ = Register(&Scenario{
 var _ = Register(&Scenario{
 	Name:        "AzureLinuxV3_ARM64_TemporaryKubeletDisk",
 	Description: "Validates kubelet directory permissions on an Azure Linux 3 ARM64 Temporary disk before and after reboot",
-	SkipIf:      skipTemporaryKubeletDiskOnMainBuiltImage,
+	SkipIf:      skipTemporaryKubeletDiskOnDefaultBranchImage,
 	Config: Config{
 		Cluster:               ClusterKubenet,
 		VHD:                   config.VHDAzureLinuxV3Gen2Arm64,
@@ -136,14 +162,18 @@ var _ = Register(&Scenario{
 			setARM64KubeletDiskVMSize(nbc)
 			setTemporaryKubeletDisk(nbc)
 		},
+		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+			cfg.VmSize = arm64KubeletDiskVMSize
+			cfg.KubeletConfig.KubeletDiskType = aksnodeconfigv1.KubeletDisk_KUBELET_DISK_TEMP_DISK
+		},
 		Validator: validateTemporaryKubeletDiskAfterReboot,
 	},
 })
 
-func skipTemporaryKubeletDiskOnMainBuiltImage(context.Context) string {
-	if laneResolvedMainBuiltImage() {
+func skipTemporaryKubeletDiskOnDefaultBranchImage(context.Context) string {
+	if laneResolvedDefaultBranchImage() {
 		return fmt.Sprintf(
-			"this lane resolved a main-built image (%s=%s), which predates the kubelet disk permission fix baked into the VHD; run against the PR's VHD build to exercise it",
+			"this lane selected a default-branch image (%s=%s), which may predate the kubelet disk permission fix baked into the VHD; run against the PR's VHD build to exercise it",
 			config.Config.SIGVersionTagName,
 			config.Config.SIGVersionTagValue,
 		)

@@ -13,6 +13,7 @@ source /home/packer/provision_source_benchmarks.sh
 source /home/packer/provision_source_distro.sh
 source /home/packer/tool_installs.sh
 source /home/packer/tool_installs_distro.sh
+enablePackerFailureReporting
 
 CPU_ARCH=$(getCPUArch)  #amd64 or arm64
 VHD_LOGS_FILEPATH=/opt/azure/vhd-install.complete
@@ -28,12 +29,15 @@ else
 fi
 capture_benchmark "${SCRIPT_NAME}_source_packer_files_and_declare_variables"
 
+# Repeat after the reboot, so the check uses the kernel that the image boots.
+configureVulnerableKernelModuleDenyRules || exit 1
+
 if [ $OS = $UBUNTU_OS_NAME ]; then
   # We do not purge extra kernels from the Ubuntu 24.04 ARM images, since those images must dual-boot for NVIDIA GB.
   if [ $CPU_ARCH != "arm64" ] || [ $UBUNTU_RELEASE != "24.04" ]; then
     # shellcheck disable=SC2021
     current_kernel="$(uname -r | cut -d- -f-2)"
-    # shellcheck disable=SC3010
+    # shellcheck disable=SC3010,SC3014
     if [[ "${ENABLE_FIPS,,}" == "true" ]]; then
       dpkg --get-selections | grep -e "linux-\(headers\|modules\|image\)" | grep -v "$current_kernel" | grep -v "fips" | tr -s '[[:space:]]' | tr '\t' ' ' | cut -d' ' -f1 | xargs -I{} apt-get --purge remove -yq {}
     else
@@ -107,12 +111,34 @@ echo -e "=== os-release Begin" >> ${VHD_LOGS_FILEPATH}
 cat /etc/os-release >> ${VHD_LOGS_FILEPATH}
 echo -e "=== os-release End" >> ${VHD_LOGS_FILEPATH}
 
+# Record the original node image version for diagnostics.
+# This root-partition stamp is not replaced by an A/B update of /usr.
+# The ACL agent uses a sentinel current version until it has an updatable source.
+if isACL "$OS" "$OS_VARIANT"; then
+  if [ -z "${IMAGE_VERSION:-}" ]; then
+    echo "ERROR: IMAGE_VERSION must be set for ACL image builds" >&2
+    exit 1
+  fi
+  IMAGE_VERSION_FILEPATH=/opt/azure/containers/image-version
+  mkdir -p "$(dirname ${IMAGE_VERSION_FILEPATH})"
+  echo "IMAGE_VERSION=${IMAGE_VERSION}" > ${IMAGE_VERSION_FILEPATH}
+  chmod 0644 ${IMAGE_VERSION_FILEPATH}
+  echo -e "=== image-version Begin" >> ${VHD_LOGS_FILEPATH}
+  cat ${IMAGE_VERSION_FILEPATH} >> ${VHD_LOGS_FILEPATH}
+  echo -e "=== image-version End" >> ${VHD_LOGS_FILEPATH}
+fi
+
 if [ "$OS" = "$UBUNTU_OS_NAME" ]; then
   echo -e "PUUID: $(efibootmgr -v)" >> ${VHD_LOGS_FILEPATH}
 fi
 
 echo "Using kernel:" >> ${VHD_LOGS_FILEPATH}
 tee -a ${VHD_LOGS_FILEPATH} < /proc/version
+if [ "$OS" = "AZURELINUX" ]; then
+  case "$FEATURE_FLAGS" in
+    *kata*) OS="$OS" FEATURE_FLAGS="$FEATURE_FLAGS" /bin/bash /home/packer/write-kata-release-notes.sh ;;
+  esac
+fi
 {
   echo "Install completed successfully on " $(date)
   echo "VSTS Build NUMBER: ${BUILD_NUMBER}"
@@ -126,7 +152,7 @@ tee -a ${VHD_LOGS_FILEPATH} < /proc/version
 capture_benchmark "${SCRIPT_NAME}_finish_vhd_build_logs"
 
 if [ $OS = $UBUNTU_OS_NAME ]; then
-  # shellcheck disable=SC3010
+  # shellcheck disable=SC3010,SC3014
   if [[ ${ENABLE_FIPS,,} == "true" || ${CPU_ARCH} == "arm64" ]]; then
     relinkResolvConf
   fi

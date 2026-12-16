@@ -16,7 +16,7 @@ func main() {
 	logCleanup := configureLogging()
 	app := App{
 		cmdRun:      cmdRunner,
-		eventLogger: helpers.NewEventLogger("/var/log/azure/Microsoft.Azure.Extensions.CustomScript/events"),
+		eventLogger: helpers.NewEventLogger(osCfg.EventsDirPath),
 	}
 
 	exitCode := app.Run(context.Background(), os.Args)
@@ -26,17 +26,20 @@ func main() {
 }
 
 func configureLogging() func() {
+	// generalize prepares an image for capture, so it must not leave a log file in the image.
+	if len(os.Args) > 1 && os.Args[1] == generalizeCommand {
+		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+		return func() {}
+	}
 	logPath := setupLogPath()
 
 	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
-		//nolint:forbidigo // there is no other way to communicate the error
 		fmt.Printf("failed to create log directory: %s\n", err)
 		os.Exit(1)
 	}
 
-	logFile, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	logFile, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644) //nolint:gosec // log is read for node diagnostics
 	if err != nil {
-		//nolint:forbidigo // there is no other way to communicate the error
 		fmt.Printf("failed to open log file: %s\n", err)
 		os.Exit(1)
 	}
@@ -54,8 +57,8 @@ func configureLogging() func() {
 
 func setupLogPath() string {
 	// Try to create production directory first
-	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err == nil {
-		return logPath
+	if err := os.MkdirAll(filepath.Dir(osCfg.LogPath), 0755); err == nil {
+		return osCfg.LogPath
 	}
 	// If directory creation fails, fallback to current directory
 	return "aks-node-controller.log"

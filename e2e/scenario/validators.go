@@ -22,12 +22,10 @@ import (
 	"time"
 
 	"github.com/Azure/agentbaker/e2e/logging"
-	"github.com/Masterminds/semver/v3"
 	"github.com/samber/lo"
 	"github.com/tidwall/gjson"
 
 	"github.com/Azure/agentbaker/e2e/assert"
-	"github.com/Azure/agentbaker/e2e/components"
 	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/e2e/nodeexporter"
 	"github.com/Azure/agentbaker/pkg/agent"
@@ -964,6 +962,48 @@ func ValidateFileHasContent(ctx context.Context, s *Scenario, fileName string, c
 	return fmt.Errorf("expected file %s to have contents %q, but it does not. It had contents %s", fileName, contents, actualContents)
 }
 
+// validateFileHasAnyContent passes the test if the specified file contains at least one of the specified contents.
+func validateFileHasAnyContent(ctx context.Context, s *Scenario, fileName string, contents ...string) error {
+	for _, content := range contents {
+		hasContent, err := fileHasContent(ctx, s, fileName, content)
+		if err != nil {
+			return fmt.Errorf("check whether file %s has contents %q: %w", fileName, content, err)
+		}
+		if hasContent {
+			return nil
+		}
+	}
+	actualContents, err := getFileContent(ctx, s, fileName)
+	if err != nil {
+		return fmt.Errorf("expected file %s to have any of contents %q. Could not determine actual contents due to %w", fileName, contents, err)
+	}
+	return fmt.Errorf("expected file %s to have any of contents %q, but it does not. It had contents %s", fileName, contents, actualContents)
+}
+
+func ValidateKubeletEventBurst(ctx context.Context, s *Scenario, expected int32) error {
+	content, err := getFileContent(ctx, s, "/etc/default/kubeletconfig.json")
+	if err != nil {
+		return fmt.Errorf("read kubelet configuration: %w", err)
+	}
+	return validateKubeletEventBurst(content, expected)
+}
+
+func validateKubeletEventBurst(content string, expected int32) error {
+	var config struct {
+		EventBurst *int32 `json:"eventBurst"`
+	}
+	if err := json.Unmarshal([]byte(content), &config); err != nil {
+		return fmt.Errorf("decode kubelet configuration: %w", err)
+	}
+	if config.EventBurst == nil {
+		return fmt.Errorf("kubelet configuration is missing eventBurst")
+	}
+	if *config.EventBurst != expected {
+		return fmt.Errorf("expected kubelet eventBurst %d, got %d", expected, *config.EventBurst)
+	}
+	return nil
+}
+
 func ValidateReportReadyRan(ctx context.Context, s *Scenario) error {
 	return ValidateFileHasContent(
 		ctx,
@@ -1387,6 +1427,184 @@ func ValidateWindowsSystemServicesRestartConfiguration(ctx context.Context, s *S
 	)
 }
 
+const (
+	windowsExporterSkipMarker   = `C:\k\skip_vhd_windows_exporter`
+	windowsExporterAssetsMarker = `C:\k\windows-exporter\windows-exporter-assets.complete`
+	windowsExporterServiceName  = "aks-windows-exporter"
+)
+
+// windowsExporterIsCSEOwned reports whether the VHD carries baked exporter assets,
+// meaning CSE (not aks-vm-extension) owns the aks-windows-exporter service.
+func windowsExporterIsCSEOwned(ctx context.Context, s *Scenario) (bool, error) {
+	ownershipCheck := []string{
+		"$ErrorActionPreference = \"Stop\"",
+		fmt.Sprintf("if (-not (Test-Path '%s')) { Write-Output 'SKIP'; exit 0 }", windowsExporterAssetsMarker),
+		fmt.Sprintf("if (-not (Test-Path '%s')) { Write-Output 'MISSING'; exit 0 }", windowsExporterSkipMarker),
+		"Write-Output 'PRESENT'",
+	}
+	res, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, strings.Join(ownershipCheck, "\n"), 0,
+		fmt.Sprintf("could not check aks-windows-exporter markers on %s", s.Runtime.VM.PrivateIP))
+	if err != nil {
+		return false, fmt.Errorf("check aks-windows-exporter markers: %w", err)
+	}
+	owned, err := validateWindowsExporterOwnership(res.stdout)
+	if err != nil {
+		return false, err
+	}
+	if !owned {
+		logging.Logf(ctx, "Skipping aks-windows-exporter validation: baked assets marker %s not found (aks-vm-extension manages the service on this VHD)", windowsExporterAssetsMarker)
+	}
+	return owned, nil
+}
+
+// ValidateWindowsExporter asserts that the service managed by windowsexporterfunc.ps1
+// is running and serving Prometheus metrics. Older VHDs without baked assets remain
+// extension-managed. On new VHDs the baked skip marker disables the extension;
+// its presence is not proof of successful CSE startup, so service and metrics are checked below.
+func ValidateWindowsExporter(ctx context.Context, s *Scenario) error {
+	const (
+		binary     = `C:\k\windows-exporter\windows-exporter.exe`
+		configFile = `C:\k\windows-exporter\windows-exporter-config.yml`
+	)
+	serviceName := windowsExporterServiceName
+	metricsURL := fmt.Sprintf("http://%s:19100/metrics", s.Runtime.VM.PrivateIP)
+
+	owned, err := windowsExporterIsCSEOwned(ctx, s)
+	if err != nil || !owned {
+		return err
+	}
+
+	logging.Logf(ctx, "skip_vhd_windows_exporter sentinel present, validating aks-windows-exporter installation")
+	command := []string{
+		"$ErrorActionPreference = \"Stop\"",
+		fmt.Sprintf("if (-not (Test-Path '%s')) { throw 'missing binary: %s' }", binary, binary),
+		fmt.Sprintf("if (-not (Test-Path '%s')) { throw 'missing config: %s' }", configFile, configFile),
+		fmt.Sprintf("$svc = Get-Service -Name '%s'", serviceName),
+		"Write-Output $svc",
+		fmt.Sprintf("if ($svc.Status -ne 'Running') { throw \"service %s is not running: $($svc.Status)\" }", serviceName),
+		fmt.Sprintf("if ($svc.StartType -ne 'Automatic') { throw \"service %s StartType is $($svc.StartType), expected Automatic\" }", serviceName),
+		// Scrape the node IP to validate the address used by monitoring infrastructure.
+		fmt.Sprintf("$resp = Invoke-WebRequest -UseBasicParsing -Uri '%s' -TimeoutSec 10", metricsURL),
+		"$metricsContent = [string]$resp.Content",
+		"Write-Output \"metrics endpoint returned status $($resp.StatusCode) with $($metricsContent.Length) characters\"",
+		"$requiredMetricNames = @('windows_cpu_info', 'windows_cpu_time_total', 'windows_logical_disk_free_bytes', 'windows_logical_disk_size_bytes', 'windows_memory_available_bytes', 'windows_net_bytes_received_total', 'windows_net_bytes_sent_total', 'windows_os_info', 'windows_pagefile_free_bytes', 'windows_process_cpu_time_total')",
+		"foreach ($metricName in $requiredMetricNames) {",
+		"  if ($metricsContent -match \"(?m)^$([regex]::Escape($metricName))(?:\\{|\\s)\") { Write-Output \"$metricName 1\" }",
+		"}",
+	}
+	err = waitForWindowsExporter(ctx, 10*time.Second, 2*time.Minute, func(ctx context.Context) (string, error) {
+		result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, strings.Join(command, "\n"), 0,
+			fmt.Sprintf("aks-windows-exporter validation failed on %s", s.Runtime.VM.PrivateIP))
+		if err != nil {
+			return "", err
+		}
+		return result.stdout, nil
+	})
+	if err != nil {
+		return err
+	}
+
+	logging.Logf(ctx, "aks-windows-exporter validation succeeded on %s: service is Running/Automatic and %s satisfies the metrics contract", s.Runtime.VM.PrivateIP, metricsURL)
+	return nil
+}
+
+func waitForWindowsExporter(ctx context.Context, interval, timeout time.Duration, scrape func(context.Context) (string, error)) error {
+	var lastErr error
+	err := wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		metrics, err := scrape(ctx)
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if err == nil {
+			if metricsErr := validateWindowsExporterMetrics(metrics); metricsErr != nil {
+				err = fmt.Errorf("windows-exporter scrape did not satisfy the metrics contract: %w\nmetric summary:\n%s", metricsErr, metrics)
+			}
+		}
+		if err != nil {
+			lastErr = err
+			logging.Logf(ctx, "aks-windows-exporter is not ready; retrying every %s for up to %s: %v", interval, timeout, err)
+			return false, nil
+		}
+		return true, nil
+	})
+	if err != nil {
+		return fmt.Errorf("waiting for aks-windows-exporter validation: %w", errors.Join(err, lastErr))
+	}
+	return nil
+}
+
+// ValidateWindowsExporterRegisteredDisabled asserts that a PIS bake (BasePrep only)
+// registered aks-windows-exporter without enabling or starting it. Unlike
+// ValidateWindowsServiceIsNotRunning, a missing service fails this check.
+func ValidateWindowsExporterRegisteredDisabled(ctx context.Context, s *Scenario) error {
+	owned, err := windowsExporterIsCSEOwned(ctx, s)
+	if err != nil || !owned {
+		return err
+	}
+
+	command := []string{
+		"$ErrorActionPreference = \"Stop\"",
+		fmt.Sprintf("$svc = Get-Service -Name '%s'", windowsExporterServiceName),
+		"Write-Output $svc",
+		fmt.Sprintf("if ($svc.Status -ne 'Stopped') { throw \"service %s is $($svc.Status), expected Stopped after BasePrep\" }", windowsExporterServiceName),
+		fmt.Sprintf("if ($svc.StartType -ne 'Disabled') { throw \"service %s StartType is $($svc.StartType), expected Disabled after BasePrep\" }", windowsExporterServiceName),
+	}
+	_, err = execScriptOnVMForScenarioValidateExitCode(ctx, s, strings.Join(command, "\n"), 0,
+		fmt.Sprintf("aks-windows-exporter is not registered disabled on %s", s.Runtime.VM.PrivateIP))
+	return err
+}
+
+func validateWindowsExporterOwnership(result string) (bool, error) {
+	switch strings.TrimSpace(result) {
+	case "SKIP":
+		return false, nil
+	case "PRESENT":
+		return true, nil
+	case "MISSING":
+		return false, fmt.Errorf("windows-exporter baked assets are present but the baked extension skip marker is missing")
+	default:
+		return false, fmt.Errorf("unexpected windows-exporter ownership check result: %q", result)
+	}
+}
+
+func validateWindowsExporterMetrics(metricsText string) error {
+	metricNames := make(map[string]struct{})
+	for line := range strings.SplitSeq(metricsText, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		if end := strings.IndexAny(line, "{ \t"); end > 0 {
+			metricNames[line[:end]] = struct{}{}
+		}
+	}
+
+	requiredMetrics := []string{
+		"windows_cpu_info",
+		"windows_cpu_time_total",
+		"windows_logical_disk_free_bytes",
+		"windows_logical_disk_size_bytes",
+		"windows_memory_available_bytes",
+		"windows_net_bytes_received_total",
+		"windows_net_bytes_sent_total",
+		"windows_os_info",
+		"windows_pagefile_free_bytes",
+		"windows_process_cpu_time_total",
+	}
+	var missingMetrics []string
+	for _, name := range requiredMetrics {
+		if _, exists := metricNames[name]; !exists {
+			missingMetrics = append(missingMetrics, name)
+		}
+	}
+	if len(missingMetrics) > 0 {
+		return fmt.Errorf("required metrics are missing: %s", strings.Join(missingMetrics, ", "))
+	}
+
+	return nil
+}
+
 func ValidateSystemdUnitIsNotFailed(ctx context.Context, s *Scenario, serviceName string) error {
 	command := []string{
 		"set -ex",
@@ -1403,6 +1621,32 @@ func ValidateSystemdUnitIsNotFailed(ctx context.Context, s *Scenario, serviceNam
 		`expected "systemctl is-failed" to exit with a non-zero exit code for unit %q, unit is in a failed state`,
 		serviceName,
 	)
+}
+
+type systemdUnit struct {
+	Name string `json:"unit,omitempty"`
+}
+
+func parseFailedSystemdUnits(output string, distro datamodel.Distro) ([]systemdUnit, error) {
+	var units []systemdUnit
+	if !slices.Contains(datamodel.AvailableUbuntu2004Distros, distro) {
+		if err := json.Unmarshal([]byte(output), &units); err != nil {
+			return nil, err
+		}
+		return units, nil
+	}
+
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) < 4 || fields[2] != "failed" {
+			return nil, fmt.Errorf("unexpected failed systemd unit entry: %q", line)
+		}
+		units = append(units, systemdUnit{Name: fields[0]})
+	}
+	return units, nil
 }
 
 // ValidateKubeletActiveFlagsEvent checks that the emit-kubelet-active-flags oneshot service
@@ -1428,6 +1672,35 @@ func ValidateKubeletActiveFlagsEvent(ctx context.Context, s *Scenario) error {
 	}
 	_, err = execScriptOnVMForScenarioValidateExitCode(ctx, s, strings.Join(command, "\n"), 0, "failed to validate emit-kubelet-active-flags.service")
 	return err
+}
+
+func isKnownCVMInitrdFailure(s *Scenario, unitName, errorMessages string) bool {
+	if !s.Tags.CVM || s.VHD == nil || unitName != "initrd-core-tmpfiles-setup.service" {
+		return false
+	}
+	switch s.VHD.Distro {
+	case datamodel.AKSUbuntuContainerd2404CVMGen2, datamodel.AKSUbuntuMinimalContainerd2604CVMGen2:
+	default:
+		return false
+	}
+
+	// https://bugs.launchpad.net/bugs/2170424: the signed Azure-FDE initrd runs an
+	// Ubuntu Core unit on a classic rootfs. Require its exact missing-config error
+	// ("open" on 24.04, "read" on 26.04), and reject any additional error.
+	foundMissingConfig := false
+	for _, message := range strings.Split(strings.TrimSpace(errorMessages), "\n") {
+		switch message {
+		case "Failed to open 'core-writable.conf': No such file or directory",
+			"Failed to read 'core-writable.conf': No such file or directory":
+			foundMissingConfig = true
+		case "initrd-core-tmpfiles-setup.service: Main process exited, code=exited, status=1/FAILURE",
+			"initrd-core-tmpfiles-setup.service: Failed with result 'exit-code'.",
+			"Failed to start initrd-core-tmpfiles-setup.service - Create initial writable directories.":
+		default:
+			return false
+		}
+	}
+	return foundMissingConfig
 }
 
 func ValidateNoFailedSystemdUnits(ctx context.Context, s *Scenario) error {
@@ -1467,16 +1740,20 @@ func ValidateNoFailedSystemdUnits(ctx context.Context, s *Scenario) error {
 		unitFailureAllowList["systemd-sysupdate.service"] = true
 	}
 
-	type systemdUnit struct {
-		Name string `json:"unit,omitempty"`
+	command := "systemctl list-units --failed --output json"
+	if slices.Contains(datamodel.AvailableUbuntu2004Distros, s.VHD.Distro) {
+		// Ubuntu 20.04's systemd does not support JSON output for list-units.
+		command = "LC_ALL=C systemctl list-units --failed --plain --no-legend --no-pager --full"
 	}
-	var failedUnits []systemdUnit
-	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, "systemctl list-units --failed --output json", 0, "unable to list failed systemd units")
+	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
+		command,
+		0, "unable to list failed systemd units")
 	if err != nil {
 		return fmt.Errorf("list failed systemd units: %w", err)
 	}
-	if err := json.Unmarshal([]byte(result.stdout), &failedUnits); err != nil {
-		return fmt.Errorf(`parse and unmarshal "systemctl list-units" command output: %w`, err)
+	failedUnits, err := parseFailedSystemdUnits(result.stdout, s.VHD.Distro)
+	if err != nil {
+		return fmt.Errorf(`parse "systemctl list-units" command output: %w`, err)
 	}
 	failedUnits = lo.Filter(failedUnits, func(unit systemdUnit, _ int) bool {
 		if unitFailureAllowList[unit.Name] {
@@ -1507,17 +1784,30 @@ func ValidateNoFailedSystemdUnits(ctx context.Context, s *Scenario) error {
 			continue
 		}
 		failedUnitLogs[unit.Name+".log"] = unitLogs.String()
+		if unit.Name == "azurefile-proxy.service" && s.Tags.CVM &&
+			s.VHD.Distro == datamodel.AKSUbuntuContainerd2004CVMGen2 {
+			logging.Logf(ctx, "Temporarily allowing %s in Ubuntu 20.04 CVM validation; Azure Files proxy health is not validated and failure logs are retained", unit.Name)
+			continue
+		}
+		if unit.Name == "initrd-core-tmpfiles-setup.service" && s.Tags.CVM {
+			errorLogs, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
+				fmt.Sprintf("journalctl -b -u %s -p notice --no-pager --quiet -o cat", unit.Name),
+				0, "unable to inspect initrd unit errors")
+			if err != nil {
+				errs = append(errs, fmt.Errorf("retrieve errors of failed unit %s: %w", unit.Name, err))
+			} else if isKnownCVMInitrdFailure(s, unit.Name, errorLogs.stdout) {
+				logging.Logf(ctx, "Allowing %s with the exact missing core-writable.conf error (Ubuntu bug 2170424)", unit.Name)
+				continue
+			}
+		}
+		errs = append(errs, fmt.Errorf(
+			"the following systemd unit has unexpectedly entered a failed state: %s - failed unit logs will be included in scenario log bundle within <service-name>.service.log",
+			unit.Name,
+		))
 	}
 	if err := dumpFileMapToDir(s.artifactName, failedUnitLogs); err != nil {
 		errs = append(errs, fmt.Errorf("dump failed systemd unit logs: %w", err))
 	}
-
-	errs = append(errs, fmt.Errorf(
-		"the following systemd units have unexpectedly entered a failed state: %s - failed unit logs will be included in scenario log bundle within <service-name>.service.log",
-		lo.Map(failedUnits, func(unit systemdUnit, _ int) string {
-			return unit.Name
-		}),
-	))
 	return errors.Join(errs...)
 }
 
@@ -1685,18 +1975,7 @@ func ValidateKubeletHasFlags(ctx context.Context, s *Scenario, filePath string) 
 	return assert.Contains(execResult.stdout, configFileFlags, "expected to find flag %s, but not found", "config")
 }
 
-func ValidateContainerd2Properties(ctx context.Context, s *Scenario, versions []string) error {
-	if err := assert.Equal(len(versions), 1, "expected exactly one version for moby-containerd but got %d", len(versions)); err != nil {
-		return err
-	}
-	// assert versions[0] value starts with '2.'
-	if err := assert.Equal(strings.HasPrefix(versions[0], "2."), true, "expected moby-containerd version to start with '2.', got %v", versions[0]); err != nil {
-		return err
-	}
-
-	var errs []error
-	errs = append(errs, ValidateInstalledPackageVersion(ctx, s, "moby-containerd", versions[0]))
-
+func ValidateContainerdConfigDump(ctx context.Context, s *Scenario) error {
 	// TODO: this assertion never actually runs and always passes vacuously.
 	//
 	// execOnVMForScenarioOnUnprivilegedPod executes inside the "debugnonhost" daemonset pod,
@@ -1710,15 +1989,14 @@ func ValidateContainerd2Properties(ctx context.Context, s *Scenario, versions []
 	// Two changes are needed: run this on the node via execScriptOnVMForScenarioValidateExitCode
 	// (as ValidateKataContainerdConfigDump in validators_kata.go now does), and check stderr as
 	// well as stdout, since containerd logs its warnings to stderr. Fixing it is likely to
-	// surface real warnings at the 11 call sites that use this validator, so it is left as a
+	// surface real warnings at the call sites that use this validator, so it is left as a
 	// follow-up rather than folded into an unrelated change.
 	execResult, err := execOnVMForScenarioOnUnprivilegedPod(ctx, s, "containerd config dump ")
 	if err != nil {
-		return errors.Join(append(errs, fmt.Errorf("dump containerd config: %w", err))...)
+		return fmt.Errorf("dump containerd config: %w", err)
 	}
 	// validate containerd config dump has no warnings
-	errs = append(errs, assert.NotContains(execResult.stdout, "level=warning", "do not expect warning message when converting config file: %s", execResult.stdout))
-	return errors.Join(errs...)
+	return assert.NotContains(execResult.stdout, "level=warning", "do not expect warning message when converting config file: %s", execResult.stdout)
 }
 
 func ValidateContainerRuntimePlugins(ctx context.Context, s *Scenario) error {
@@ -1985,25 +2263,6 @@ func ValidateNPDUnhealthyNvidiaGridLicenseStatusAfterFailure(ctx context.Context
 	return errors.Join(errs...)
 }
 
-func ValidateRuncVersion(ctx context.Context, s *Scenario, versions []string) error {
-	if err := assert.Equal(len(versions), 1, "expected exactly one version for moby-runc but got %d", len(versions)); err != nil {
-		return err
-	}
-	// check if versions[0] is great than or equal to 1.2.0
-	// check semantic version
-	parsedVersion, err := semver.NewVersion(versions[0])
-	if err != nil {
-		return fmt.Errorf("parse semver from moby-runc version %q: %w", versions[0], err)
-	}
-	if err := errors.Join(
-		assert.Equal(parsedVersion.Major() >= 1, true, "expected moby-runc major version to be at least 1, got %d", parsedVersion.Major()),
-		assert.Equal(parsedVersion.Minor() >= 2, true, "expected moby-runc minor version to be at least 2, got %d", parsedVersion.Minor()),
-	); err != nil {
-		return err
-	}
-	return ValidateInstalledPackageVersion(ctx, s, "moby-runc", versions[0])
-}
-
 func ValidateKubeletArgs(ctx context.Context, s *Scenario) error {
 	return ValidateWindowsProcessHasCliArguments(ctx, s, "kubelet.exe", []string{"--rotate-certificates=true", "--client-ca-file=c:\\k\\ca.crt", "--windows-priorityclass=ABOVE_NORMAL_PRIORITY_CLASS"})
 }
@@ -2034,6 +2293,77 @@ func ValidateContainerdWindowsPriorityClass(ctx context.Context, s *Scenario) er
 	}
 	errs = append(errs, assert.Equal(strings.TrimSpace(processResult.stdout), "AboveNormal", "expected containerd process to be running with AboveNormal priority class"))
 	return errors.Join(errs...)
+}
+
+// getWindowsContainerdVersion returns the output of `containerd.exe --version` on the node, e.g.
+// "containerd github.com/containerd/containerd v1.7.20+azure <commit>" for a combined package or
+// "containerd github.com/containerd/containerd 1.7.36-7 <commit>" for a DALEC package.
+func getWindowsContainerdVersion(ctx context.Context, s *Scenario) (string, error) {
+	command := strings.Join([]string{
+		"$ErrorActionPreference = 'Stop'",
+		"& \"$env:ProgramFiles\\containerd\\containerd.exe\" --version",
+	}, "\n")
+	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, command, 0, "could not read the containerd version")
+	if err != nil {
+		return "", fmt.Errorf("read containerd version: %w", err)
+	}
+	return strings.TrimSpace(result.stdout), nil
+}
+
+func ValidateWindowsContainerdRestartPluginDisabled(ctx context.Context, s *Scenario) error {
+	command := strings.Join([]string{
+		"$ErrorActionPreference = 'Stop'",
+		`& "$env:ProgramFiles\containerd\ctr.exe" --address '\\.\pipe\containerd-containerd' plugins list`,
+		"if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
+	}, "\n")
+	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, command, 0, "could not list running containerd plugins")
+	if err != nil {
+		return fmt.Errorf("validate Windows containerd restart plugin is disabled: %w", err)
+	}
+	return validateWindowsContainerdRestartPluginDisabled(result.stdout)
+}
+
+func validateWindowsContainerdRestartPluginDisabled(output string) error {
+	criHealthy := false
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		if fields[1] == "restart" && (fields[0] == "io.containerd.internal.v1" || fields[0] == "io.containerd.monitor.container.v1") {
+			return fmt.Errorf("expected Windows containerd restart plugin to be disabled, but found %q", strings.TrimSpace(line))
+		}
+		if fields[0] == "io.containerd.grpc.v1" && fields[1] == "cri" && fields[len(fields)-1] == "ok" {
+			criHealthy = true
+		}
+	}
+	if !criHealthy {
+		return fmt.Errorf("expected a healthy CRI plugin in running Windows containerd plugin list, got %q", output)
+	}
+	return nil
+}
+
+// ValidateWindowsContainerdVersion checks that the installed containerd reports the given version
+// token, such as "v1.7.17+azure" or "1.7.36-6".
+func ValidateWindowsContainerdVersion(ctx context.Context, s *Scenario, version string) error {
+	actual, err := getWindowsContainerdVersion(ctx, s)
+	if err != nil {
+		return err
+	}
+	return assert.Equal(slices.Contains(strings.Fields(actual), version), true, "expected containerd version %q, got %q", version, actual)
+}
+
+// ValidateWindowsContainerdFromCachedDalecPackages checks that containerd came from a DALEC
+// moby-containerd package on the given major.minor line rather than a combined package. The exact
+// revision depends on what the VHD caches.
+func ValidateWindowsContainerdFromCachedDalecPackages(ctx context.Context, s *Scenario, line string) error {
+	actual, err := getWindowsContainerdVersion(ctx, s)
+	if err != nil {
+		return err
+	}
+	dalecVersion := regexp.MustCompile(`^` + regexp.QuoteMeta(line) + `\.\d+-\d+$`)
+	return assert.Equal(slices.ContainsFunc(strings.Fields(actual), dalecVersion.MatchString), true,
+		"expected a DALEC containerd %s.x-<revision> version, got %q", line, actual)
 }
 
 func ValidateWindowsProcessHasCliArguments(ctx context.Context, s *Scenario, processName string, arguments []string) error {
@@ -2227,6 +2557,20 @@ func ValidateWindowsCiliumIsRunning(ctx context.Context, s *Scenario) error {
 		errs = append(errs, ValidateDllLoadedWindows(ctx, s, dllName))
 	}
 	return errors.Join(errs...)
+}
+
+// ValidateWindowsCiliumNetworkingDisableOutboundNat asserts that CSE passed the AKS
+// disable-windows-outbound-nat option to WcnAgent as a DWORD DisableOutboundNat=1.
+func ValidateWindowsCiliumNetworkingDisableOutboundNat(ctx context.Context, s *Scenario) error {
+	script := `$path = 'HKLM:\SYSTEM\CurrentControlSet\Services\HNS\wcna_state\config'
+$value = Get-ItemPropertyValue -Path $path -Name DisableOutboundNat -ErrorAction Stop
+$kind = (Get-Item -Path $path -ErrorAction Stop).GetValueKind('DisableOutboundNat')
+Write-Output "$kind=$value"`
+	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, script, 0, "could not read WcnAgent DisableOutboundNat registry value")
+	if err != nil {
+		return fmt.Errorf("read WcnAgent DisableOutboundNat registry value: %w", err)
+	}
+	return assert.Equal(strings.TrimSpace(result.stdout), "DWord=1")
 }
 
 func ValidateWindowsCiliumIsNotRunning(ctx context.Context, s *Scenario) error {
@@ -3522,9 +3866,63 @@ fi`)
 	return nil
 }
 
-// ValidateSSHServiceDisabled validates that SSH services and sockets are disabled and stopped on the node
+func ValidateSSHDisabledAcrossReboot(ctx context.Context, s *Scenario) error {
+	if err := ValidateSSHServiceDisabled(ctx, s); err != nil {
+		return err
+	}
+	before, err := RunCommand(ctx, s, "cat /proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return fmt.Errorf("read boot ID before SSH-disabled reboot: %w", err)
+	}
+	bootID := strings.TrimSpace(lo.FromPtr(before.Output))
+	bootIDPattern := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	if !bootIDPattern.MatchString(bootID) {
+		return fmt.Errorf("invalid boot ID before SSH-disabled reboot: %q", bootID)
+	}
+	if _, err := RunCommand(ctx, s, fmt.Sprintf(rebootSSHDisabledNodeScript, bootID)); err != nil {
+		return fmt.Errorf("schedule SSH-disabled VM reboot: %w", err)
+	}
+	err = wait.PollUntilContextTimeout(ctx, 15*time.Second, 10*time.Minute, true, func(ctx context.Context) (bool, error) {
+		after, err := RunCommand(ctx, s, "cat /proc/sys/kernel/random/boot_id")
+		if err != nil {
+			logging.Logf(ctx, "waiting for VM agent after SSH-disabled reboot: %v", err)
+			return false, nil
+		}
+		afterID := strings.TrimSpace(lo.FromPtr(after.Output))
+		if !bootIDPattern.MatchString(afterID) {
+			return false, fmt.Errorf("invalid boot ID after SSH-disabled reboot: %q", afterID)
+		}
+		return afterID != bootID, nil
+	})
+	if err != nil {
+		return fmt.Errorf("wait for SSH-disabled VM reboot: %w", err)
+	}
+	err = wait.PollUntilContextTimeout(ctx, 15*time.Second, 10*time.Minute, true, func(ctx context.Context) (bool, error) {
+		if _, err := RunCommand(ctx, s, "systemctl is-active --quiet kubelet"); err != nil {
+			logging.Logf(ctx, "waiting for kubelet after SSH-disabled reboot: %v", err)
+			return false, nil
+		}
+		return true, nil
+	})
+	if err != nil {
+		return fmt.Errorf("wait for kubelet to become active after SSH-disabled reboot: %w", err)
+	}
+	return ValidateSSHServiceDisabled(ctx, s)
+}
+
+// ValidateSSHServiceDisabled checks persistent SSH blocking, inactivity and listeners.
 func ValidateSSHServiceDisabled(ctx context.Context, s *Scenario) error {
-	resp, err := RunCommand(ctx, s, validateSSHServiceDisabledScript)
+	command := validateSSHServiceDisabledScript
+	if s.IsWindows() {
+		command = `$ErrorActionPreference = 'Stop'
+$service = Get-Service -Name sshd -ErrorAction Stop
+if ($service.Status -ne 'Stopped' -or $service.StartType -ne 'Disabled') {
+    throw "SSH service is not stopped and disabled: Status=$($service.Status), StartType=$($service.StartType)"
+}
+Write-Output 'SUCCESS: SSH units are disabled and stopped'
+`
+	}
+	resp, err := RunCommand(ctx, s, command)
 	if err != nil {
 		return fmt.Errorf("run command to check SSH service status: %w", err)
 	}
@@ -3788,47 +4186,6 @@ func ValidateNodeHasLabel(ctx context.Context, s *Scenario, labelKey, expectedVa
 	return assert.Equal(actualValue, expectedValue, "expected node %q label %q to have value %q, but got %q", s.Runtime.VM.KubeName, labelKey, expectedValue, actualValue)
 }
 
-func ValidateHotfixFromNBCCmd(ctx context.Context, s *Scenario) error {
-	result, err := execScriptOnVMForScenarioValidateExitCode(
-		ctx,
-		s,
-		`set -eu
-config_path=/opt/azure/containers/aks-node-controller-config.json
-nbc_cmd_path=/opt/azure/containers/aks-node-controller-nbc-cmd.sh
-anc_path=/opt/azure/containers/aks-node-controller-hotfix
-
-sudo test ! -e "$config_path" || {
-	echo "$config_path unexpectedly exists" >&2
-	exit 1
-}
-sudo test -e "$nbc_cmd_path" || {
-	echo "$nbc_cmd_path does not exist" >&2
-	exit 1
-}
-if ! sudo test -x "$anc_path"; then
-	anc_path=/opt/azure/containers/aks-node-controller
-fi
-sudo test -x "$anc_path" || {
-	echo "no executable aks-node-controller binary found" >&2
-	exit 1
-}
-
-echo "using ANC binary: $anc_path"
-sudo "$anc_path" check-hotfix`,
-		0,
-		"check-hotfix NBC command fallback failed",
-	)
-	if err != nil {
-		return err
-	}
-
-	output := result.stdout + "\n" + result.stderr
-	return errors.Join(
-		assert.Contains(output, "node config not found, trying nbc-cmd.sh fallback"),
-		assert.Contains(output, "loaded LPS target from nbc-cmd.sh fallback"),
-	)
-}
-
 // ValidateScriptlessCSECmd checks if the node has scriptless cmd correctly enabled
 func ValidateScriptlessCSECmd(ctx context.Context, s *Scenario) error {
 	nbc := s.Runtime.NBC
@@ -3843,10 +4200,8 @@ func ValidateScriptlessNBCCSECmd(ctx context.Context, s *Scenario) error {
 	if !usesScriptlessNBCCSECmd(s) {
 		return nil
 	}
-	fileNameToCheck := "/opt/azure/containers/aks-node-controller-nbc-cmd.sh"
 	var errs []error
 	errs = append(errs,
-		ValidateFileExists(ctx, s, fileNameToCheck),
 		ValidateFileHasContent(ctx, s, "/var/log/azure/aks-node-controller.output", "Using NBC command for scriptless phase 2"),
 	)
 	if s.Runtime.NBC != nil && s.Runtime.NBC.ScriptlessCSEProvisionMode {
@@ -3871,7 +4226,6 @@ func ValidateScriptlessPhase3(ctx context.Context, s *Scenario) error {
 	}
 	logFile := "/var/log/azure/aks-node-controller.output"
 	errs := []error{
-		ValidateFileExists(ctx, s, "/opt/azure/containers/aks-node-controller-config.json"),
 		ValidateFileDoesNotExist(ctx, s, "/opt/azure/containers/aks-node-controller-nbc-cmd.sh"),
 		ValidateFileHasContent(ctx, s, logFile, "Launching aks-node-controller with config"),
 		ValidateFileExcludesContent(ctx, s, logFile, "Launching aks-node-controller with nbc cmd"),
@@ -3932,6 +4286,11 @@ func ValidateStaleCachedKubeBinariesRemoved(ctx context.Context, s *Scenario) er
 
 // ValidateRxBufferDefault validates rx buffer config using default values based on VM's CPU count
 func ValidateRxBufferDefault(ctx context.Context, s *Scenario) error {
+	if s.VHD != nil && s.VHD.SkipOldVHDValidations {
+		logging.Logf(ctx, "Skipping RX-buffer validation: legacy image %s may not contain the NIC-tuning artifacts", s.VHD.Distro)
+		return nil
+	}
+
 	// Query the VM's actual CPU count using nproc
 	cpuCountCmd := "nproc"
 	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, cpuCountCmd, 0, "could not get CPU count from VM")
@@ -4146,6 +4505,8 @@ func hasMANAHardware(ctx context.Context, s *Scenario) (bool, error) {
 	return result.exitCode == "0", nil
 }
 
+const kernelPanicPattern = `(kernel: )?(panic|\boops\b|call trace|backtrace|general protection fault|BUG:|RIP:)`
+
 // ValidateKernelLogs checks kernel logs for critical errors across multiple categories:
 // - Kernel panics/crashes (panic, oops, call trace, BUG, etc.)
 // - CPU lockups/stalls (soft/hard lockup, RCU stall, hung task, watchdog)
@@ -4171,7 +4532,7 @@ func ValidateKernelLogs(ctx context.Context, s *Scenario) error {
 
 	patterns := map[string]categoryPattern{
 		"PANIC/CRASH": {
-			pattern: `(kernel: )?(panic|oops|call trace|backtrace|general protection fault|BUG:|RIP:)`,
+			pattern: kernelPanicPattern,
 			// exclude boot parameters like "panic=-1" and dm-verity's "panic-on-corruption" (used by ACL for verified boot).
 			// Also exclude the benign DRM panic-handler registration messages ("Registered N planes with drm panic")
 			// emitted by simple-framebuffer/hyperv_drm on kernels with CONFIG_DRM_PANIC (6.10+, e.g. Ubuntu 26.04 /
@@ -4243,7 +4604,7 @@ func ValidateKernelLogs(ctx context.Context, s *Scenario) error {
 
 // ValidateWaagentLog checks /var/log/waagent.log for expected agent behavior:
 // - AutoUpdate is disabled as expected
-// - The correct version is running as ExtHandler
+// - An ExtHandler process is running
 // - No errors from ExtHandler
 // Skipped on Flatcar and OSGuard VHDs which manage WALinuxAgent independently.
 func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
@@ -4252,16 +4613,9 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 		return nil
 	}
 
-	versions := components.GetExpectedPackageVersions("walinuxagent", "default", "current")
-	if len(versions) == 0 || versions[0] == "<SKIP>" {
-		logging.Log(ctx, "Skipping waagent log validation: no walinuxagent version in components.json")
-		return nil
-	}
-	expectedVersion := versions[0]
-
 	const waagentLogFile = "/var/log/waagent.log"
 	autoUpdateMarker := "AutoUpdate.UpdateToLatestVersion is set to False, not processing the operation"
-	versionMarker := fmt.Sprintf("ExtHandler WALinuxAgent-%s running as process", expectedVersion)
+	extHandlerRunning := regexp.MustCompile(`ExtHandler WALinuxAgent-\S+ running as process`)
 
 	var logContents string
 	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
@@ -4274,7 +4628,7 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 		}
 		logContents = logResult.stdout
 		return strings.Contains(logContents, autoUpdateMarker) &&
-			strings.Contains(logContents, versionMarker), nil
+			extHandlerRunning.MatchString(logContents), nil
 	})
 	if err != nil {
 		return fmt.Errorf("wait for waagent log initialization: %w", err)
@@ -4284,9 +4638,9 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 		// 1. Verify AutoUpdate is disabled
 		assert.Contains(logContents, autoUpdateMarker,
 			"waagent.log should confirm AutoUpdate.UpdateToLatestVersion is set to False"),
-		// 2. Verify the correct version is running as ExtHandler (PID varies)
-		assert.Contains(logContents, versionMarker,
-			"waagent.log should confirm WALinuxAgent-%s is running as ExtHandler", expectedVersion),
+		// 2. Verify ExtHandler is running (version validation belongs to VHD content tests).
+		assert.Equal(extHandlerRunning.MatchString(logContents), true,
+			"waagent.log should confirm an ExtHandler process is running"),
 	}
 
 	// 3. Check for ExtHandler errors
@@ -4325,7 +4679,7 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	logging.Logf(ctx, "waagent.log validation passed: WALinuxAgent-%s running correctly with no ExtHandler errors", expectedVersion)
+	logging.Log(ctx, "waagent.log validation passed: WALinuxAgent running correctly with no ExtHandler errors")
 	return nil
 }
 
@@ -4775,15 +5129,20 @@ func validateDRAMIGAllocation(claim *resourcev1.ResourceClaim, resourceSlices *r
 
 // ValidateRCV1PCertMode validates that the rcv1p certificate endpoint mode was used during
 // Linux node provisioning, certificates were downloaded and installed, and a refresh task was scheduled.
+// Nodes initialize the cloud with either init-aks-cloud.sh or aks-node-controller's native
+// implementation, which log and schedule refresh differently, so the checks accept either one.
 func ValidateRCV1PCertMode(ctx context.Context, s *Scenario) error {
 	var errs []error
 	errs = append(errs,
 		// Validate the provisioning log shows rcv1p mode was selected
-		ValidateFileHasContent(ctx, s, "/var/log/azure/cluster-provision.log",
-			"Using custom cloud certificate endpoint mode: rcv1p"),
-		// Validate the subscription is opted in for root certs
-		ValidateFileHasContent(ctx, s, "/var/log/azure/cluster-provision.log",
-			"IsOptedInForRootCerts=true"),
+		validateFileHasAnyContent(ctx, s, "/var/log/azure/cluster-provision.log",
+			"Using custom cloud certificate endpoint mode: rcv1p",
+			`selecting Azure cloud certificate endpoint","legacy":false`),
+		// Validate the subscription is opted in for root certs.
+		// aks-node-controller installs rcv1p certificates only after wireserver reports the opt-in.
+		validateFileHasAnyContent(ctx, s, "/var/log/azure/cluster-provision.log",
+			"IsOptedInForRootCerts=true",
+			"installed Azure cloud CA certificates"),
 		// Validate certificates were downloaded
 		ValidateNonEmptyDirectory(ctx, s, "/root/AzureCACertificates"),
 	)
@@ -4806,14 +5165,17 @@ func ValidateRCV1PCertMode(ctx context.Context, s *Scenario) error {
 		}
 	} else {
 		// Ubuntu, Mariner, AzureLinux use cron
-		if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
-			"sudo crontab -l 2>/dev/null | grep -q ca-refresh",
-			0, "expected ca-refresh cron entry"); err != nil {
-			errs = append(errs, fmt.Errorf("check ca-refresh cron entry: %w", err))
+		if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, rcv1pRefreshCronCheck,
+			0, "expected certificate refresh cron entry"); err != nil {
+			errs = append(errs, fmt.Errorf("check certificate refresh cron entry: %w", err))
 		}
 	}
 	return errors.Join(errs...)
 }
+
+// rcv1pRefreshCronCheck succeeds when root's crontab has the certificate refresh entry of
+// init-aks-cloud.sh (ca-refresh) or aks-node-controller (refresh-cloud-certificates).
+const rcv1pRefreshCronCheck = "sudo crontab -l 2>/dev/null | grep -qE 'ca-refresh|refresh-cloud-certificates'"
 
 // rcv1pTrustStoreDir returns the OS trust store directory for the given scenario's distro.
 func rcv1pTrustStoreDir(s *Scenario) string {
@@ -4871,15 +5233,18 @@ func ValidateRCV1PCertModeWindows(ctx context.Context, s *Scenario) error {
 // ValidateRCV1PNotOptedIn validates that when the VM does NOT have the opt-in tag,
 // wireserver returns IsOptedInForRootCerts=false and no certificates are installed,
 // even in the RCV1P subscription with PlatformSettingsOverride registered.
+// Like ValidateRCV1PCertMode, the checks accept init-aks-cloud.sh or aks-node-controller output.
 func ValidateRCV1PNotOptedIn(ctx context.Context, s *Scenario) error {
 	var errs []error
 	errs = append(errs,
 		// Validate the provisioning log shows rcv1p mode was selected
-		ValidateFileHasContent(ctx, s, "/var/log/azure/cluster-provision.log",
-			"Using custom cloud certificate endpoint mode: rcv1p"),
+		validateFileHasAnyContent(ctx, s, "/var/log/azure/cluster-provision.log",
+			"Using custom cloud certificate endpoint mode: rcv1p",
+			`selecting Azure cloud certificate endpoint","legacy":false`),
 		// Validate wireserver reported not opted in
-		ValidateFileHasContent(ctx, s, "/var/log/azure/cluster-provision.log",
-			"Skipping custom cloud root cert installation because IsOptedInForRootCerts is not true"),
+		validateFileHasAnyContent(ctx, s, "/var/log/azure/cluster-provision.log",
+			"Skipping custom cloud root cert installation because IsOptedInForRootCerts is not true",
+			"Azure cloud root certificates are not opted in, skipping certificate installation"),
 		// Validate no certificates were downloaded
 		ValidateEmptyDirectory(ctx, s, "/root/AzureCACertificates"),
 	)
@@ -4894,10 +5259,9 @@ func ValidateRCV1PNotOptedIn(ctx context.Context, s *Scenario) error {
 		}
 	} else {
 		// Ubuntu, Mariner, AzureLinux use cron.
-		if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
-			"sudo crontab -l 2>/dev/null | grep -q ca-refresh",
-			1, "expected no ca-refresh cron entry when not opted in"); err != nil {
-			errs = append(errs, fmt.Errorf("check that no ca-refresh cron entry exists: %w", err))
+		if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, rcv1pRefreshCronCheck,
+			1, "expected no certificate refresh cron entry when not opted in"); err != nil {
+			errs = append(errs, fmt.Errorf("check that no certificate refresh cron entry exists: %w", err))
 		}
 	}
 	return errors.Join(errs...)

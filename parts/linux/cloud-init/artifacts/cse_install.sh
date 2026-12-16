@@ -42,10 +42,6 @@ createManDbAutoUpdateFlagFile() {
     touch $MAN_DB_AUTO_UPDATE_FLAG_FILEPATH
 }
 
-cleanupContainerdDlFiles() {
-    rm -rf $CONTAINERD_DOWNLOADS_DIR
-}
-
 # After the centralized packages changes, the containerd versions are only available in the components.json.
 installContainerdWithComponentsJson() {
     os=${UBUNTU_OS_NAME}
@@ -71,7 +67,7 @@ installContainerdWithComponentsJson() {
     if [[ ${#PACKAGE_VERSIONS[@]} -gt 1 ]]; then
         echo "WARNING: containerd package versions array has more than one element. Installing the last element in the array."
     fi
-    # shellcheck disable=SC3010
+    # shellcheck disable=SC3010,SC3014
     if [[ ${#PACKAGE_VERSIONS[@]} -eq 0 || ${PACKAGE_VERSIONS[0]} == "<SKIP>" ]]; then
         echo "INFO: containerd package versions array is either empty or the first element is <SKIP>. Skipping containerd installation."
         return 0
@@ -178,7 +174,8 @@ downloadCredentialProvider() {
     # if BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER is set to non-empty string
     if [ -n "${BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER}" ]; then
         local credential_provider_download_url_for_oras="${BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER}/${K8S_REGISTRY_REPO}/azure-acr-credential-provider:v${cred_version_for_oras}-linux-${CPU_ARCH}"
-        CREDENTIAL_PROVIDER_TGZ_TMP="${CREDENTIAL_PROVIDER_DOWNLOAD_URL##*/}" # Use bash builtin ## to remove all chars ("*") up to the final "/"
+        # Use bash builtin ## to remove all chars ("*") up to the final "/"
+        CREDENTIAL_PROVIDER_TGZ_TMP="${CREDENTIAL_PROVIDER_DOWNLOAD_URL##*/}"
         retrycmd_get_tarball_from_registry_with_oras 120 5 "$CREDENTIAL_PROVIDER_DOWNLOAD_DIR/$CREDENTIAL_PROVIDER_TGZ_TMP" "${credential_provider_download_url_for_oras}" || exit $ERR_ORAS_PULL_CREDENTIAL_PROVIDER
         return
     elif isRegistryUrl "${CREDENTIAL_PROVIDER_DOWNLOAD_URL}"; then
@@ -190,7 +187,8 @@ downloadCredentialProvider() {
         return
     fi
 
-    CREDENTIAL_PROVIDER_TGZ_TMP="${CREDENTIAL_PROVIDER_DOWNLOAD_URL##*/}" # Use bash builtin ## to remove all chars ("*") up to the final "/"
+    # Use bash builtin ## to remove all chars ("*") up to the final "/"
+    CREDENTIAL_PROVIDER_TGZ_TMP="${CREDENTIAL_PROVIDER_DOWNLOAD_URL##*/}"
     echo "$CREDENTIAL_PROVIDER_DOWNLOAD_DIR/$CREDENTIAL_PROVIDER_TGZ_TMP ... $CREDENTIAL_PROVIDER_DOWNLOAD_URL"
     # Only apply per-operation budget during real CSE runs (CSE_STARTTIME_SECONDS set).
     # During VHD build, use 0 (unlimited) to avoid flakiness from transient network issues.
@@ -210,31 +208,6 @@ installCredentialProviderFromUrl() {
     mv "${CREDENTIAL_PROVIDER_DOWNLOAD_DIR}/azure-acr-credential-provider" "${CREDENTIAL_PROVIDER_BIN_DIR}/acr-credential-provider"
     chmod 755 "${CREDENTIAL_PROVIDER_BIN_DIR}/acr-credential-provider"
     rm -rf ${CREDENTIAL_PROVIDER_DOWNLOAD_DIR}
-}
-
-# TODO (alburgess) have oras version managed by dependant or Renovate
-installOras() {
-    ORAS_DOWNLOAD_DIR="/opt/oras/downloads"
-    ORAS_EXTRACTED_DIR=${1} # Use components.json var for /opt/bin for linux-vhd-content-test.sh binary file checks.
-    ORAS_DOWNLOAD_URL=${2}
-    ORAS_VERSION=${3}
-
-    mkdir -p $ORAS_DOWNLOAD_DIR
-
-    echo "Installing Oras version $ORAS_VERSION..."
-    ORAS_TMP=${ORAS_DOWNLOAD_URL##*/} # Use bash builtin ## to remove all chars ("*") up to the final "/"
-    retrycmd_get_tarball 120 5 60 "$ORAS_DOWNLOAD_DIR/${ORAS_TMP}" ${ORAS_DOWNLOAD_URL} 300 || exit $ERR_ORAS_DOWNLOAD_ERROR
-
-    if [ ! -f "$ORAS_DOWNLOAD_DIR/${ORAS_TMP}" ]; then
-        echo "File $ORAS_DOWNLOAD_DIR/${ORAS_TMP} does not exist."
-        exit $ERR_ORAS_DOWNLOAD_ERROR
-    fi
-
-    echo "File $ORAS_DOWNLOAD_DIR/${ORAS_TMP} exists."
-    # no-same-owner because the files in the tarball are owned by 1001:admin
-    extract_tarball "$ORAS_DOWNLOAD_DIR/${ORAS_TMP}" "$ORAS_EXTRACTED_DIR/"
-    rm -r "$ORAS_DOWNLOAD_DIR"
-    echo "Oras version $ORAS_VERSION installed successfully."
 }
 
 # this is called called during node provisioning -
@@ -314,7 +287,8 @@ downloadAzureCNI() {
     logs_to_events "AKS.CSE.logDownloadURL" "echo $VNET_CNI_PLUGINS_URL"
     VNET_CNI_PLUGINS_URL=$(update_base_url $VNET_CNI_PLUGINS_URL)
 
-    CNI_TGZ_TMP=${VNET_CNI_PLUGINS_URL##*/} # Use bash builtin ## to remove all chars ("*") up to the final "/"
+    # Use bash builtin ## to remove all chars ("*") up to the final "/"
+    CNI_TGZ_TMP=${VNET_CNI_PLUGINS_URL##*/}
     retrycmd_get_tarball 120 5 60 "$CNI_DOWNLOADS_DIR/${CNI_TGZ_TMP}" ${VNET_CNI_PLUGINS_URL} 300 || exit $ERR_CNI_DOWNLOAD_TIMEOUT
 }
 
@@ -378,17 +352,6 @@ installCNILegacy() {
     chown -R root:root $CNI_BIN_DIR
 }
 
-downloadCrictl() {
-    # if $1 is empty, take ${CRICTL_DOWNLOAD_DIR} as default value. Otherwise take $1 as the value
-    downloadDir=${1:-${CRICTL_DOWNLOAD_DIR}}
-    mkdir -p $downloadDir
-    url=${2}
-    logs_to_events "AKS.CSE.logDownloadURL" "echo $url"
-    url=$(update_base_url $url)
-    crictlTgzTmp=${url##*/}
-    retrycmd_curl_file 10 5 60 "$downloadDir/${crictlTgzTmp}" ${url} 300 || exit $ERR_CRICTL_DOWNLOAD_TIMEOUT
-}
-
 installCrictl() {
     CPU_ARCH=$(getCPUArch)
     currentVersion=$(crictl --version 2>/dev/null | sed 's/crictl version //g')
@@ -421,7 +384,8 @@ setupCNIDirs() {
 }
 
 installAzureCNI() {
-    CNI_TGZ_TMP=${VNET_CNI_PLUGINS_URL##*/} # Use bash builtin ## to remove all chars ("*") up to the final "/"
+    # Use bash builtin ## to remove all chars ("*") up to the final "/"
+    CNI_TGZ_TMP=${VNET_CNI_PLUGINS_URL##*/}
     CNI_DIR_TMP=${CNI_TGZ_TMP%.tgz}         # Use bash builtin % to remove the .tgz to look for a folder rather than tgz
 
     if [ -d "$CNI_DOWNLOADS_DIR/${CNI_DIR_TMP}" ]; then
@@ -573,15 +537,13 @@ installKubeletKubectlFromBootstrapProfileRegistry() {
     for tool_name in $(get_kubernetes_tools); do
         install_path="/opt/bin/${tool_name}"
         if ! installToolFromBootstrapProfileRegistry "${tool_name}" "${registry_server}" "${kubernetes_version}" "${install_path}"; then
-            # SHOULD_ENFORCE_KUBE_PMC_INSTALL will only be set for e2e tests, which should not fallback to reflect result of package installation behavior
-            # TODO: remove SHOULD_ENFORCE_KUBE_PMC_INSTALL check when the test cluster supports > 1.34.0 case
-            # if install from bootstrap profile registry fails, fallback to install from URL
-            if [ "${SHOULD_ENFORCE_KUBE_PMC_INSTALL}" != "true" ];then
+            # kubernetes-node binaries are deprecated and not published for 1.35+, skip the URL fallback.
+            if semverCompare "${kubernetes_version:-0.0.0}" 1.35.0; then
+                echo "Failed to install ${tool_name} ${kubernetes_version} from bootstrap profile registry"
+                exit $ERR_ORAS_PULL_K8S_FAIL
+            else
                 logs_to_events "AKS.CSE.configureKubeletAndKubectl.installKubeletKubectlFromURL-Fallback" installKubeletKubectlFromURL
                 return
-            else
-                echo "Failed to install k8s tools from bootstrap profile registry, and not falling back to binary installation due to SHOULD_ENFORCE_KUBE_PMC_INSTALL=true"
-                exit $ERR_ORAS_PULL_K8S_FAIL
             fi
         fi
     done
@@ -635,42 +597,6 @@ installKubeletKubectlFromURL() {
     chmod 0755 /opt/bin/kubelet /opt/bin/kubectl
 
     rm -rf /opt/bin/kubelet-* /opt/bin/kubectl-* /home/hyperkube-downloads &
-}
-
-pullContainerImage() {
-    CLI_TOOL=$1
-    CONTAINER_IMAGE_URL=$2
-    PULL_RETRIES=10
-    PULL_WAIT_SLEEP_SECONDS=1
-    PULL_TIMEOUT_SECONDS=600 # 10 minutes
-
-    echo "pulling the image ${CONTAINER_IMAGE_URL} using ${CLI_TOOL} with a timeout of ${PULL_TIMEOUT_SECONDS}s"
-
-    code=0
-    if [ "${CLI_TOOL,,}" = "ctr" ]; then
-        retrycmd_if_failure $PULL_RETRIES $PULL_WAIT_SLEEP_SECONDS $PULL_TIMEOUT_SECONDS /opt/azure/containers/image-fetcher cache-image --image "$CONTAINER_IMAGE_URL" || code=$?
-    elif [ "${CLI_TOOL,,}" = "crictl" ]; then
-        retrycmd_if_failure $PULL_RETRIES $PULL_WAIT_SLEEP_SECONDS $PULL_TIMEOUT_SECONDS crictl pull $CONTAINER_IMAGE_URL || code=$?
-    else
-        retrycmd_if_failure $PULL_RETRIES $PULL_WAIT_SLEEP_SECONDS $PULL_TIMEOUT_SECONDS docker pull $CONTAINER_IMAGE_URL || code=$?
-    fi
-
-    if [ "$code" -ne 0 ]; then
-        if [ "$code" -ne 124 ]; then
-            echo "failed to pull image ${CONTAINER_IMAGE_URL} using ${CLI_TOOL}, exit code: $code"
-            return $code
-        fi
-        echo "timed out pulling image ${CONTAINER_IMAGE_URL} via ${CLI_TOOL}"
-        if [ "${CLI_TOOL,,}" = "ctr" ]; then
-            return $ERR_CONTAINERD_CTR_IMG_PULL_TIMEOUT
-        elif [ "${CLI_TOOL,,}" = "crictl" ]; then
-            return $ERR_CONTAINERD_CRICTL_IMG_PULL_TIMEOUT
-        else
-            return $ERR_CONTAINERD_DOCKER_IMG_PULL_TIMEOUT
-        fi
-    fi
-
-    echo "successfully pulled image ${CONTAINER_IMAGE_URL} using ${CLI_TOOL}"
 }
 
 retagContainerImage() {
@@ -753,23 +679,6 @@ cleanUpKubeProxyImages() {
     echo $(date),$(hostname), endCleanUpKubeProxyImages
 }
 
-cleanupRetaggedImages() {
-    if [ "${TARGET_CLOUD}" != "AzureChinaCloud" ]; then
-        if [ "${CLI_TOOL}" = "crictl" ]; then
-            images_to_delete=$(crictl images | awk '{print $1":"$2}' | grep -E '^mcr\.(azk8s|azure)\.cn/' | tr ' ' '\n') # TODO(fseldow): remove azk8s when mcr.azk8s.cn is fully deprecated
-        else
-            images_to_delete=$(ctr --namespace k8s.io images list | awk '{print $1}' | grep -E '^mcr\.(azk8s|azure)\.cn/' | tr ' ' '\n')
-        fi
-        if [ -n "${images_to_delete}" ]; then
-            echo "${images_to_delete}" | while read -r image; do
-                removeContainerImage ${CLI_TOOL} ${image}
-            done
-        fi
-    else
-        echo "skipping container cleanup for AzureChinaCloud"
-    fi
-}
-
 cleanUpContainerImages() {
     export KUBERNETES_VERSION
     export CLI_TOOL
@@ -778,10 +687,6 @@ cleanUpContainerImages() {
     export -f cleanUpImages
     export -f cleanUpKubeProxyImages
     bash -c cleanUpKubeProxyImages &
-}
-
-cleanUpContainerd() {
-    rm -Rf $CONTAINERD_DOWNLOADS_DIR
 }
 
 getInstallModeAndCleanupContainerImages() {
@@ -810,17 +715,6 @@ getInstallModeAndCleanupContainerImages() {
     fi
 
     echo "${FULL_INSTALL_REQUIRED,,}"
-}
-
-overrideNetworkConfig() {
-    CONFIG_FILEPATH="/etc/cloud/cloud.cfg.d/80_azure_net_config.cfg"
-    mkdir -p "${CONFIG_FILEPATH%/*}"
-    touch ${CONFIG_FILEPATH}
-    cat <<EOF >>${CONFIG_FILEPATH}
-datasource:
-    Azure:
-        apply_network_config: false
-EOF
 }
 
 # ==== GPU driver functions ====
@@ -883,5 +777,3 @@ EOF
     systemctl enable nvidia-persistenced.service || exit 1
     systemctl restart nvidia-persistenced.service || exit 1
 }
-
-#EOF

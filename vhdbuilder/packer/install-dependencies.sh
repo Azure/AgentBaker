@@ -33,6 +33,7 @@ source /home/packer/tool_installs.sh
 source /home/packer/tool_installs_distro.sh
 source /home/packer/install-ig.sh
 source /home/packer/install-node-exporter.sh
+enablePackerFailureReporting
 
 CPU_ARCH=$(getCPUArch)  #amd64 or arm64
 SYSTEMD_ARCH=$(getSystemdArch)  # x86-64 or arm64
@@ -44,6 +45,66 @@ GRID_COMPATIBILITY_DATA_FILE=/opt/azure/vhd-grid-compatibility-data.json
 
 string_replace() {
   echo ${1//\*/$2}
+}
+
+configureServiceExecutionTelemetryForSystemdVersion() {
+    local systemd_version="$1"
+    local unit_dir="${2:-/etc/systemd/system}"
+    local collector_unit
+    local service
+
+    case "$systemd_version" in
+        ''|*[!0-9]*)
+            echo "invalid systemd version for service execution telemetry: ${systemd_version}" >&2
+            return 1
+            ;;
+    esac
+
+    for service in \
+        cgroup-memory-telemetry.service \
+        cgroup-pressure-telemetry.service \
+        aks-log-collector.service; do
+        case "$service" in
+            cgroup-memory-telemetry.service)
+                collector_unit='service-execution-telemetry@cgroup\x2dmemory\x2dtelemetry.service.service'
+                ;;
+            cgroup-pressure-telemetry.service)
+                collector_unit='service-execution-telemetry@cgroup\x2dpressure\x2dtelemetry.service.service'
+                ;;
+            aks-log-collector.service)
+                collector_unit='service-execution-telemetry@aks\x2dlog\x2dcollector.service.service'
+                ;;
+        esac
+
+        # Systemd retains the memory accounting of an exited unit from version 256, so the
+        # ExecStopPost snapshot is only needed below that. Dropping it elsewhere also keeps
+        # the snapshot process out of the very cgroup whose peak it would otherwise inflate.
+        if [ "$systemd_version" -ge 256 ]; then
+            sed -i \
+                -e '/^ExecStopPost=-\/opt\/scripts\/service-execution-telemetry\.sh --snapshot-memory-peak %n$/d' \
+                "${unit_dir}/${service}" || return 1
+        fi
+
+        if [ "$systemd_version" -ge 258 ]; then
+            sed -i \
+                -e '/^CPUAccounting=true$/d' \
+                -e '/^MemoryAccounting=true$/d' \
+                "${unit_dir}/${service}" || return 1
+            continue
+        fi
+
+        if [ "$systemd_version" -ge 249 ]; then
+            continue
+        fi
+
+        sed -i \
+            -e '/^OnSuccess=service-execution-telemetry@/d' \
+            -e '/^OnFailure=service-execution-telemetry@/d' \
+            "${unit_dir}/${service}" || return 1
+        # ExecStopPost consumes one escape layer before systemctl receives the unit name.
+        printf 'ExecStopPost=-/bin/systemctl --no-block start %s\n' \
+            "${collector_unit//\\/\\\\}" >> "${unit_dir}/${service}" || return 1
+    done
 }
 
 # doing this at vhd allows CSE to be faster with just mv
@@ -121,7 +182,7 @@ downloadCNIPlugins() {
     mkdir -p "${download_dir}"
     local cni_plugins_url=${2}
     local cni_tgz_tmp=${cni_plugins_url##*/}
-    retrycmd_get_tarball 120 5 "${download_dir}/${cni_tgz_tmp}" "${cni_plugins_url}" || exit $ERR_CNI_DOWNLOAD_TIMEOUT
+    retrycmd_get_tarball 120 5 "${download_dir}/${cni_tgz_tmp}" "${cni_plugins_url}" || exit 1
 }
 
 # Reference CNI plugins is used by kubenet and the loopback plugin used by containerd 1.0 (dependency gone in 2.0)
@@ -145,7 +206,7 @@ installCNI() {
         chown -R root:root "${downloadDir}"
 
         echo "Downloading CNI plugins from ${evaluatedURL}"
-        retrycmd_get_tarball 120 5 "${downloadDir}/cni-plugins.tar.gz" "${evaluatedURL}" || exit $ERR_CNI_DOWNLOAD_TIMEOUT
+        retrycmd_get_tarball 120 5 "${downloadDir}/cni-plugins.tar.gz" "${evaluatedURL}" || exit 1
         extract_tarball "${downloadDir}/cni-plugins.tar.gz" "$CNI_BIN_DIR"
         rm -f "${downloadDir}/cni-plugins.tar.gz"
         return 0
@@ -156,27 +217,27 @@ installCNI() {
         fullPackageVersion=$(getLatestDebPackageVersion "containernetworking-plugins" "${version}") || fullPackageVersion=""
         if [ -z "${fullPackageVersion}" ]; then
             echo "Failed to find valid containernetworking-plugins version for ${version}"
-            exit $ERR_CNI_VERSION_INVALID
+            exit 1
         fi
         logResolvedPackageVersion "containernetworking-plugins" "${version}" "${fullPackageVersion}"
         packageName="containernetworking-plugins=${fullPackageVersion}"
         echo "Installing ${packageName} with apt-get"
-        apt_get_install 20 30 120 "${packageName}" || exit $ERR_CNI_VERSION_INVALID
+        apt_get_install 20 30 120 "${packageName}" || exit 1
         mv /usr/bin/containernetworking-plugins/* $CNI_BIN_DIR
     elif isMarinerOrAzureLinux "$OS"; then
         fullPackageVersion=$(getLatestRPMPackageVersion "containernetworking-plugins" "${version}") || fullPackageVersion=""
         if [ -z "${fullPackageVersion}" ]; then
             echo "Failed to find valid containernetworking-plugins version for ${version}"
-            exit $ERR_CNI_VERSION_INVALID
+            exit 1
         fi
         logResolvedPackageVersion "containernetworking-plugins" "${version}" "${fullPackageVersion}"
         packageName="containernetworking-plugins-${fullPackageVersion}"
         echo "Installing ${packageName} with dnf"
-        dnf_install 10 2 120 "${packageName}" || exit $ERR_CNI_VERSION_INVALID
+        dnf_install 10 2 120 "${packageName}" || exit 1
         mv /usr/bin/containernetworking-plugins/* $CNI_BIN_DIR
     else
         echo "ERROR: Unsupported OS for containernetworking-plugins installation: ${OS}"
-        exit $ERR_CNI_VERSION_INVALID
+        exit 1
     fi
 }
 
@@ -192,7 +253,7 @@ downloadAndInstallCriTools() {
     # other steps are dependent on CRICTL_VERSION and CRICTL_VERSIONS
     # since we only have 1 entry in CRICTL_VERSIONS, we simply set both to the same value
     CRICTL_VERSION=${version}
-    KUBERNETES_VERSION=$CRICTL_VERSION installCrictl || exit $ERR_CRICTL_DOWNLOAD_TIMEOUT
+    KUBERNETES_VERSION=$CRICTL_VERSION installCrictl || exit 1
     return 0
   fi
 
@@ -203,29 +264,37 @@ downloadAndInstallCriTools() {
 installAndConfigureArtifactStreaming() {
   local downloadURL="$1"
   local version="$2"
+  if isACL "$OS" "$OS_VARIANT"; then
+    # Cache only: activation is feature-gated during node provisioning.
+    downloadSysextFromVersion artifact-streaming "$downloadURL" || exit 1
+    echo "  - artifact-streaming sysext version ${version}" >> "${VHD_LOGS_FILEPATH}"
+    return
+  fi
+
   # The arm64 packages have "-arm64" inserted before the file extension,
   # e.g. acr-mirror-2204-arm64.deb instead of acr-mirror-2204.deb
   if [ "$(isARM64)" -eq 1 ]; then
     downloadURL="${downloadURL%.*}-arm64.${downloadURL##*.}"
   fi
   local MIRROR_DOWNLOAD_PATH="./$(basename "${downloadURL}")"
-  retrycmd_curl_file 10 5 60 "$MIRROR_DOWNLOAD_PATH" "$downloadURL" || exit ${ERR_ARTIFACT_STREAMING_DOWNLOAD}
+  retrycmd_curl_file 10 5 60 "$MIRROR_DOWNLOAD_PATH" "$downloadURL" || exit 1
+
   case "$downloadURL" in
     *.deb)
-      apt_get_install 10 2 120 "$MIRROR_DOWNLOAD_PATH" || exit $ERR_ARTIFACT_STREAMING_DOWNLOAD
+      apt_get_install 10 2 120 "$MIRROR_DOWNLOAD_PATH" || exit 1
       ;;
     *.rpm)
-      dnf_install 10 2 120 "$MIRROR_DOWNLOAD_PATH" || exit $ERR_ARTIFACT_STREAMING_DOWNLOAD
+      dnf_install 10 2 120 "$MIRROR_DOWNLOAD_PATH" || exit 1
       ;;
     *)
       echo "Unsupported acr-mirror package extension in URL: ${downloadURL}" >&2
-      exit ${ERR_ARTIFACT_STREAMING_DOWNLOAD}
+      exit 1
       ;;
   esac
   rm "$MIRROR_DOWNLOAD_PATH"
 
   /opt/acr/tools/overlaybd/install.sh
-  # Remove the bundled overlaybd installer packages (~55-58 MB); install.sh already installed them and they're unused at runtime.
+  # Remove the bundled OverlayBD installer packages (~55-58 MB); they're unused at runtime.
   rm -f /opt/acr/tools/overlaybd/bin/*.deb /opt/acr/tools/overlaybd/bin/*.rpm
   echo "  - acr-mirror version ${version}" >> ${VHD_LOGS_FILEPATH}
 }
@@ -332,7 +401,7 @@ cacheKubePackageFromPrivateUrl() {
       fi
     done
     shopt -u nullglob
-    exit $ERR_PRIVATE_K8S_PKG_ERR
+    exit 1
   fi
 }
 
@@ -593,8 +662,17 @@ cachePackageAndBinaryComponents() {
         ;;
       "oras")
         for version in ${PACKAGE_VERSIONS[@]}; do
-          evaluatedURL=$(evalPackageDownloadURL ${PACKAGE_DOWNLOAD_URL})
-          installOras "${downloadDir}" "${evaluatedURL}" "${version}"
+          if [ "${OS}" = "${UBUNTU_OS_NAME}" ] && [ -z "${PACKAGE_DOWNLOAD_URL}" ]; then
+            # The Ubuntu DALEC package is named az-oras but contains /usr/bin/oras.
+            downloadPkgFromVersion "az-oras" "${version}" "/opt/oras/downloads" || exit 1
+            installPackageFromCache "oras" "${version}" "/opt/bin/oras" || exit 1
+          elif isAzureLinux "${OS}" && [ -z "${PACKAGE_DOWNLOAD_URL}" ]; then
+            downloadPkgFromVersion "oras" "${version}" "/opt/oras/downloads" || exit 1
+            installRPMPackageFromFile "oras" "${version}" "/opt/bin/oras" || exit 1
+          else
+            evaluatedURL=$(evalPackageDownloadURL ${PACKAGE_DOWNLOAD_URL})
+            installOras "${downloadDir}" "${evaluatedURL}" "${version}"
+          fi
           echo "  - oras version ${version}" >> ${VHD_LOGS_FILEPATH}
         done
         ;;
@@ -603,14 +681,14 @@ cachePackageAndBinaryComponents() {
           # removed at provisioning time if secure TLS bootstrapping is disabled
           if isUbuntu; then
             downloadPkgFromVersion "${name}" "${version}" "${downloadDir}"
-            installPackageFromCache "${name}" "${version}" "/opt/bin/${name}" || exit $?
+            installPackageFromCache "${name}" "${version}" "/opt/bin/${name}" || exit 1
           elif isMarinerOrAzureLinux; then
             downloadPkgFromVersion "${name}" "${version}" "${downloadDir}"
-            installRPMPackageFromFile "${name}" "${version}" "/opt/bin/${name}" || exit $?
+            installRPMPackageFromFile "${name}" "${version}" "/opt/bin/${name}" || exit 1
           elif isFlatcar || isACL "$OS" "$OS_VARIANT"; then
             evaluatedURL=$(evalPackageDownloadURL ${PACKAGE_DOWNLOAD_URL})
-            downloadSysextFromVersion "${name}" "${evaluatedURL}" "${downloadDir}" || exit $?
-            installSecureTLSBootstrapClientSysext "${version}" || exit $?
+            downloadSysextFromVersion "${name}" "${evaluatedURL}" "${downloadDir}" || exit 1
+            installSecureTLSBootstrapClientSysext "${version}" || exit 1
           fi
           echo "  - ${name} version ${version}" >> ${VHD_LOGS_FILEPATH}
         done
@@ -660,7 +738,7 @@ cachePackageAndBinaryComponents() {
             downloadPkgFromVersion "${name}" "${version}" "${downloadDir}"
           elif isFlatcar || isACL "$OS" "$OS_VARIANT"; then
             evaluatedURL=$(evalPackageDownloadURL ${PACKAGE_DOWNLOAD_URL})
-            downloadSysextFromVersion "${name}" "${evaluatedURL}" "${downloadDir}" || exit $?
+            downloadSysextFromVersion "${name}" "${evaluatedURL}" "${downloadDir}" || exit 1
           fi
           echo "  - ${name} version ${version}" >> ${VHD_LOGS_FILEPATH}
         done
@@ -669,10 +747,10 @@ cachePackageAndBinaryComponents() {
         for version in ${PACKAGE_VERSIONS[@]}; do
           if isMarinerOrAzureLinux || isUbuntu; then
             downloadPkgFromVersion "${name}" "${version}" "${downloadDir}"
-            cacheVersionedKubernetesPackageBinary "${name}" "${version}" "${downloadDir}" || exit $ERR_K8S_INSTALL_ERR
+            cacheVersionedKubernetesPackageBinary "${name}" "${version}" "${downloadDir}" || exit 1
           elif isFlatcar || isACL "$OS" "$OS_VARIANT"; then
             evaluatedURL=$(evalPackageDownloadURL ${PACKAGE_DOWNLOAD_URL})
-            downloadSysextFromVersion "${name}" "${evaluatedURL}" "${downloadDir}" || exit $?
+            downloadSysextFromVersion "${name}" "${evaluatedURL}" "${downloadDir}" || exit 1
           fi
           echo "  - ${name} version ${version}" >> ${VHD_LOGS_FILEPATH}
         done
@@ -721,12 +799,25 @@ cachePackageAndBinaryComponents() {
         # node-exporter is installed on the VHD so CSE only needs to enable+start it.
         installNodeExporter "${PACKAGE_VERSIONS[0]}"
         ;;
+      "kmpp-containers")
+        # Azure Linux 3.0 only, excluding OS Guard, Kata and CVM, which have no plan to
+        # enable KMPP. The CVM builder does not ship install-kmpp.sh.
+        # It stays dormant on the VHD; CSE enables it when ENABLE_KMPP=true.
+        if ! isAzureLinux "$OS" "$OS_VARIANT" || [ "${OS_VERSION}" != "3.0" ] || \
+          isAzureLinuxOSGuard "$OS" "$OS_VARIANT" || [ "${IS_KATA}" = "true" ] || \
+          echo "$FEATURE_FLAGS" | grep -q "cvm"; then
+          echo "INFO: skipping ${name}: KMPP is baked only into Azure Linux 3.0 non-CVM, non-Kata, non-OS Guard images"
+          continue
+        fi
+        source /home/packer/install-kmpp.sh
+        installKMPP "${PACKAGE_VERSIONS[0]}" || exit 1
+        ;;
       "node-problem-detector-kubernetes"|"node-problem-detector-aks-config")
-        # Ubuntu and Azure Linux 3 builders carry this helper. Empty manifest entries
-        # leave other OSes (and unpublished targets) extension-managed.
-        if (isUbuntu || isAzureLinux) && [ "${IS_KATA}" != "true" ]; then
+        # Ubuntu and Azure Linux 3 (including Kata) builders carry this helper. Empty
+        # manifest entries leave other OSes (and unpublished targets) extension-managed.
+        if isUbuntu || isAzureLinux; then
           source /home/packer/install-npd.sh
-          installNPDPackage "${name}" "${PACKAGE_VERSIONS[0]}" || exit $ERR_APT_INSTALL_TIMEOUT
+          installNPDPackage "${name}" "${PACKAGE_VERSIONS[0]}" || exit 1
         fi
         ;;
       "acr-mirror")
@@ -744,10 +835,10 @@ cachePackageAndBinaryComponents() {
           mkdir -p "${downloadDir}"
           aznfsFilename=$(basename "${evaluatedURL}")
           echo "Downloading aznfs RPM from ${evaluatedURL} to ${downloadDir}/${aznfsFilename}"
-          retrycmd_curl_file 120 5 25 "${downloadDir}/${aznfsFilename}" "${evaluatedURL}" || exit $ERR_AZNFS_RPM_DOWNLOAD_TIMEOUT
+          retrycmd_curl_file 120 5 25 "${downloadDir}/${aznfsFilename}" "${evaluatedURL}" || exit 1
           echo "  - aznfs version ${version}" >> ${VHD_LOGS_FILEPATH}
         done
-        installAznfsPackage || exit $ERR_AZNFS_INSTALL_FAIL
+        installAznfsPackage || exit 1
         ;;
       "blobfuse"|"blobfuse2")
         for version in "${PACKAGE_VERSIONS[@]}"; do
@@ -756,7 +847,7 @@ cachePackageAndBinaryComponents() {
               journalctl --no-pager -u "${name}" || true
               tail -n 200 /var/log/apt/term.log || true
               tail -n 200 /var/log/dpkg.log || true
-              exit $ERR_APT_INSTALL_TIMEOUT
+              exit 1
             fi
             echo "  - ${name} version ${version}" >> "${VHD_LOGS_FILEPATH}"
           else
@@ -960,12 +1051,14 @@ extractAndCacheCoreDnsBinary() {
 
   cleanup_coredns_imports() {
     set +e
-    if [ -n "${ctr_temp}" ]; then
+    if [ -n "${ctr_temp:-}" ]; then
       ctr -n k8s.io images unmount "${ctr_temp}" >/dev/null
       rm -rf "${ctr_temp}"
     fi
   }
-  trap cleanup_coredns_imports EXIT ABRT ERR INT PIPE QUIT TERM
+  trap cleanup_coredns_imports ABRT INT PIPE QUIT TERM
+  # With set -e, an ERR leads to EXIT, so clean up there and still report the failure.
+  trap 'rc=$?; cleanup_coredns_imports; reportPackerFailure "$rc" "$BASH_COMMAND"' EXIT
 
   # Extract available coredns image tags (v1.12.0-1 format) and sort them in descending order.
   local sorted_coredns_tags=($(for image in "${coredns_image_list[@]}"; do echo "${image##*:}"; done | sort -V -r))
@@ -988,7 +1081,7 @@ extractAndCacheCoreDnsBinary() {
       fi
       echo "Warning: Failed to mount ${coredns_image_url}, retrying..." >> "${VHD_LOGS_FILEPATH}"
       sleep 2
-      ((retry_count++))
+      retry_count=$((retry_count + 1))
     done
 
     if [ "$retry_count" -eq "$max_retries" ]; then
@@ -1011,8 +1104,8 @@ extractAndCacheCoreDnsBinary() {
     rm -rf "${ctr_temp}"
   done
 
-  # Clear the trap.
-  trap - EXIT ABRT ERR INT PIPE QUIT TERM
+  trap - ABRT INT PIPE QUIT TERM
+  enablePackerFailureReporting
 }
 
 # Collect grid compatibility data (placeholder for now - will be extended later)
@@ -1063,7 +1156,7 @@ echo "Logging the kernel after purge and reinstall + reboot: $(uname -r)"
 # fix grub issue with cvm by reinstalling before other deps
 # other VHDs use grub-pc, not grub-efi
 if [ "$OS" = "$UBUNTU_OS_NAME" ] && echo "$FEATURE_FLAGS" | grep -q "cvm"; then
-  apt_get_update || exit $ERR_APT_UPDATE_TIMEOUT
+  apt_get_update || exit 1
   wait_for_apt_locks
   apt_get_install 10 2 120 grub-efi || exit 1
 fi
@@ -1105,7 +1198,7 @@ EOF
 capture_benchmark "${SCRIPT_NAME}_install_deps_and_set_configs"
 
 if [ "$(isARM64)" -eq 1 ]; then
-  # shellcheck disable=SC3010
+  # shellcheck disable=SC3010,SC3014
   if [[ ${HYPERV_GENERATION,,} == "v1" ]]; then
     echo "No arm64 support on V1 VM, exiting..."
     exit 1
@@ -1138,20 +1231,6 @@ capture_benchmark "${SCRIPT_NAME}_validate_container_runtime_and_override_ubuntu
 
 # Configure SSH service during VHD build for Ubuntu 22.10+
 configureSSHService "$OS" "$OS_VERSION" || echo "##vso[task.logissue type=warning]SSH Service configuration failed, but continuing VHD build"
-
-CONTAINERD_SERVICE_DIR="/etc/systemd/system/containerd.service.d"
-mkdir -p "${CONTAINERD_SERVICE_DIR}"
-# Explicitly set LimitNOFILE=1048576 (the value that 'infinity' resolves to on Ubuntu 22.04) for both Ubuntu and Mariner/AzureLinux.
-# On Ubuntu 24.04 (Containerd 2.0), LimitNOFILE is removed upstream and systemd falls back to an implicit soft:hard limit
-# (for example 1024:524288), so containerd inherits a very low soft file descriptor limit (1024) unless we override it here.
-# On Mariner/AzureLinux this is redundant with the base containerd.service unit but harmless.
-# Not removing LimitNOFILE from parts/linux/cloud-init/artifacts/containerd.service,
-# to avoid compatibility issues between new VHDs and old CSE scripts.
-tee "${CONTAINERD_SERVICE_DIR}/exec_start.conf" > /dev/null <<EOF
-[Service]
-ExecStartPost=/sbin/iptables -P FORWARD ACCEPT
-LimitNOFILE=1048576
-EOF
 
 tee "/etc/sysctl.d/99-force-bridge-forward.conf" > /dev/null <<EOF
 net.ipv4.ip_forward = 1
@@ -1238,29 +1317,13 @@ fi
 
 mkdir -p /var/log/azure/Microsoft.Azure.Extensions.CustomScript/events
 
-# Disable cgroup-memory-telemetry on AzureLinux due to incompatibility with cgroup2fs driver and absence of required azure.slice directory
-if ! isMarinerOrAzureLinux "$OS"; then
-  systemctlEnableAndStart cgroup-memory-telemetry.timer 30 || exit 1
-  systemctl enable cgroup-memory-telemetry.service || exit 1
-  systemctl restart cgroup-memory-telemetry.service
+configureVulnerableKernelModuleDenyRules || exit 1
+if isAzureLinux "$OS" "$OS_VARIANT" && [ "$OS_VERSION" = "3.0" ] && ! isAzureLinuxOSGuard "$OS" "$OS_VARIANT"; then
+  # Enable for deployed nodes, without running recovery on the build VM.
+  systemctl enable aks-networkd-recovery.timer || exit 1
 fi
-
-CGROUP_VERSION=$(stat -fc %T /sys/fs/cgroup)
-if [ "$CGROUP_VERSION" = "cgroup2fs" ]; then
-  systemctlEnableAndStart cgroup-cpu-telemetry.timer 30 || exit 1
-  systemctl enable cgroup-cpu-telemetry.service || exit 1
-  systemctl restart cgroup-cpu-telemetry.service
-
-  systemctlEnableAndStart cgroup-pressure-telemetry.timer 30 || exit 1
-  systemctl enable cgroup-pressure-telemetry.service || exit 1
-  systemctl restart cgroup-pressure-telemetry.service
-fi
-
-if [ -d "/var/log/azure/Microsoft.Azure.Extensions.CustomScript/events/" ] && [ "$(ls -A /var/log/azure/Microsoft.Azure.Extensions.CustomScript/events/)" ]; then
-  cat /var/log/azure/Microsoft.Azure.Extensions.CustomScript/events/*
-  rm -r /var/log/azure/Microsoft.Azure.Extensions.CustomScript || exit 1
-fi
-capture_benchmark "${SCRIPT_NAME}_configure_telemetry"
+configureServiceExecutionTelemetryForSystemdVersion "$(systemctl --version | awk 'NR == 1 { print $2 }')" || exit 1
+systemctl daemon-reload
 
 if [ "$OS" = "$UBUNTU_OS_NAME" ]; then
   # remove snapd, which is not used by container stack

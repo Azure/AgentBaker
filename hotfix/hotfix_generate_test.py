@@ -65,7 +65,7 @@ class HotfixGenerateTests(unittest.TestCase):
         cases = [
             ("custom cloud only", hotfix_generate.build_hotfix_template(
                 {"initAKSCloud"}, lines[outer_else + 1:end]
-            ), set()),
+            ), {"ubuntu", "mariner"}),
             ("missing", "#cloud-config\n", set()),
             ("null", "write_files:\n", set()),
             ("empty list", "write_files: []\n", set()),
@@ -93,7 +93,7 @@ class HotfixGenerateTests(unittest.TestCase):
                     f"rendered_nodecustomdata_{platform}.yml" for platform in platforms
                 } or {"README"}
                 self.assertEqual(expected, {path.name for path in output.iterdir()})
-                if name == "custom cloud only":
+                if not platforms:
                     probe = Path(directory) / "main.go"
                     probe.write_text('package main\nimport "embed"\n'
                                      '//go:embed generated\nvar files embed.FS\n'
@@ -161,7 +161,8 @@ class HotfixGenerateTests(unittest.TestCase):
                 self.assertEqual({variable}, blocks[0][0])
                 self.assertIn(f"- path: {{{{{path_function}}}}}", template)
                 self.assertIn('permissions: "0744"', template)
-                self.assertIn("encoding: gzip", template)
+                self.assertIn("{{GetCloudInitFileEncodingLine}}", template)
+                self.assertIn("| GetCloudInitFileContent}}", template)
                 self.assertNotIn("{{if", template)
 
     def test_mariner_package_update_is_not_embedded_in_custom_data(self):
@@ -434,15 +435,23 @@ write_files:
                 hotfix_generate.update_nodecustomdata(set())
             original = template.read_text()
         lines = original.splitlines(keepends=True)
-        start, outer_else, end = hotfix_generate.find_block_boundaries(lines)
+        _, outer_else, end = hotfix_generate.find_block_boundaries(lines)
+        traditional_lines = lines[outer_else + 1:end]
         init_block = next(
             "".join(block).strip() + "\n"
-            for keys, block in hotfix_generate.parse_write_files_blocks(
-                lines[outer_else + 1:end]
-            )
+            for keys, block in hotfix_generate.parse_write_files_blocks(traditional_lines)
             if keys == {"initAKSCloud"}
         )
-        self.assertIn(init_block, "".join(lines[start + 1:outer_else]))
+        # Give the scriptless section an identical copy of a traditional block.
+        original = (
+            "#cloud-config\nwrite_files:\n{{if EnableScriptlessCSECmd}}\n"
+            + init_block
+            + "{{- else }}\n"
+            + "".join(traditional_lines)
+            + "{{- end }}\n"
+        )
+        lines = original.splitlines(keepends=True)
+        _, outer_else, end = hotfix_generate.find_block_boundaries(lines)
 
         for selected in ({"initAKSCloud"}, {"initAKSCloud", "provisionSource"}):
             with self.subTest(selected=selected), tempfile.TemporaryDirectory() as temp_dir:
@@ -481,6 +490,30 @@ write_files:
                     self.assertEqual(original, template.read_text())
                     hotfix_generate.update_nodecustomdata(set())
                     self.assertEqual(original, template.read_text())
+
+    def test_update_nodecustomdata_injects_init_aks_cloud_for_vhds_with_the_script(self):
+        # Scriptless custom data omits its copy on VHDs with the script, so a hotfix
+        # must inject the traditional block to reach them. pkg/agent renders the
+        # template with this block for both VHDHasInitAKSCloudScript values.
+        repository = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            template = Path(temp_dir) / "nodecustomdata.yml"
+            template.write_text((repository / hotfix_generate.TEMPLATE).read_text())
+            with mock.patch.object(hotfix_generate, "TEMPLATE", str(template)):
+                hotfix_generate.update_nodecustomdata(set())
+                lines = template.read_text().splitlines(keepends=True)
+                hotfix_generate.update_nodecustomdata({"initAKSCloud"})
+            updated = template.read_text()
+        _, outer_else, end = hotfix_generate.find_block_boundaries(lines)
+        traditional = next(
+            "".join(block).strip()
+            for keys, block in hotfix_generate.parse_write_files_blocks(lines[outer_else + 1:end])
+            if keys == {"initAKSCloud"}
+        )
+        generated = updated.split(hotfix_generate.SCRIPTS_BEGIN, 1)[1]
+        generated = generated.split(hotfix_generate.SCRIPTS_END, 1)[0]
+        self.assertEqual(traditional, generated.strip())
+        self.assertNotIn("VHDHasInitAKSCloudScript", generated)
 
     def test_update_nodecustomdata_keeps_differently_defined_blocks(self):
         block = (

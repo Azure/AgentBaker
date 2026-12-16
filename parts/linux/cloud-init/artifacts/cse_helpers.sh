@@ -31,7 +31,6 @@ ERR_CNI_DOWNLOAD_TIMEOUT=41 # Timeout waiting for CNI downloads
 ERR_MS_PROD_DEB_DOWNLOAD_TIMEOUT=42 # Timeout waiting for https://packages.microsoft.com/config/ubuntu/${UBUNTU_RELEASE}/packages-microsoft-prod.deb
 ERR_MS_PROD_DEB_PKG_ADD_FAIL=43 # Failed to add repo pkg file
 # ERR_FLEXVOLUME_DOWNLOAD_TIMEOUT=44 Failed to add repo pkg file -- DEPRECATED
-ERR_ORAS_DOWNLOAD_ERROR=45 # Unable to install oras
 ERR_SYSTEMD_INSTALL_FAIL=48 # Unable to install required systemd version
 ERR_MODPROBE_FAIL=49 # Unable to load a kernel module using modprobe
 ERR_OUTBOUND_CONN_FAIL=50 # Unable to establish outbound connection
@@ -62,10 +61,8 @@ ERR_APT_PURGE_FAIL=102 # Error purging distro packages
 ERR_SYSCTL_RELOAD=103 # Error reloading sysctl config
 ERR_CIS_ASSIGN_ROOT_PW=111 # Error assigning root password in CIS enforcement
 ERR_CIS_ASSIGN_FILE_PERMISSION=112 # Error assigning permission to a file in CIS enforcement
-ERR_PACKER_COPY_FILE=113 # Error writing a file to disk during VHD CI
 ERR_CIS_APPLY_PASSWORD_CONFIG=115 # Error applying CIS-recommended passwd configuration
 ERR_SYSTEMD_DOCKER_STOP_FAIL=116 # Error stopping dockerd
-ERR_CRICTL_DOWNLOAD_TIMEOUT=117 # Timeout waiting for crictl downloads
 ERR_CRICTL_OPERATION_ERROR=118 # Error executing a crictl operation
 ERR_CTR_OPERATION_ERROR=119 # Error executing a ctr containerd cli operation
 ERR_INVALID_CLI_TOOL=120 # Invalid CLI tool specified, should be one of ctr, crictl, docker
@@ -84,15 +81,12 @@ ERR_DRA_DRIVER_START_FAIL=129 # dra-driver-nvidia-gpu could not be started by sy
 ERR_SWAP_CREATE_FAIL=130 # Error allocating swap file
 ERR_SWAP_CREATE_INSUFFICIENT_DISK_SPACE=131 # Error insufficient disk space for swap file creation
 
-ERR_ARTIFACT_STREAMING_DOWNLOAD=152 # Error downloading mirror proxy and overlaybd components
 ERR_ARTIFACT_STREAMING_INSTALL=153 # Error installing mirror proxy and overlaybd components
 ERR_ARTIFACT_STREAMING_ACR_NODEMON_START_FAIL=154 # Error starting acr-nodemon service -- this will not be used going forward. Keeping for older nodes.
 
 ERR_HTTP_PROXY_CA_CONVERT=160 # Error converting http proxy ca cert from pem to crt format
 ERR_UPDATE_CA_CERTS=161 # Error updating ca certs to include user-provided certificates
 ERR_SECURE_TLS_BOOTSTRAP_CLIENT_DOWNLOAD_ERROR=169 # Error downloading the secure TLS bootstrap client binary
-
-ERR_DISBALE_IPTABLES=170 # Error disabling iptables service
 
 ERR_DISABLE_SSH=172 # Error disabling ssh service
 ERR_PRIMARY_NIC_IP_NOT_FOUND=173 # Error fetching primary NIC IP address
@@ -106,7 +100,6 @@ ERR_VHD_REBOOT_REQUIRED=200 # Reserved for VHD reboot required exit condition
 ERR_NO_PACKAGES_FOUND=201 # Reserved for no security packages found exit condition
 ERR_SNAPSHOT_UPDATE_START_FAIL=202 # snapshot-update could not be started by systemctl
 
-ERR_PRIVATE_K8S_PKG_ERR=203 # Error downloading (at build-time) or extracting (at run-time) private kubernetes packages
 ERR_K8S_INSTALL_ERR=204 # Error installing or setting up kubernetes binaries on disk
 
 ERR_SYSTEMCTL_MASK_FAIL=2 # Service could not be masked by systemctl
@@ -145,7 +138,6 @@ ERR_SECURE_TLS_BOOTSTRAP_ENABLE_FAILURE=220 # Error enabling the secure TLS boot
 
 ERR_CLOUD_INIT_FAILED=223 # Error indicating that cloud-init returned exit code 1 in cse_cmd.sh
 ERR_NVIDIA_DRIVER_INSTALL=224 # Error determining if nvidia driver install should be skipped
-ERR_NVIDIA_GPG_KEY_DOWNLOAD_TIMEOUT=225 # Timeout waiting for NVIDIA GPG key download
 ERR_NVIDIA_AZURELINUX_REPO_FILE_DOWNLOAD_TIMEOUT=226 # Timeout waiting for NVIDIA AzureLinux repo file download
 ERR_MANAGED_NVIDIA_EXP_INSTALL_FAIL=227 # Error installing Managed NVIDIA GPU experience packages
 ERR_NVIDIA_DCGM_INSTALL=235 # Error installing Managed NVIDIA GPU experience packages from cache
@@ -159,7 +151,6 @@ ERR_SYSEXT_VERSION_ID_NOT_FOUND=232 # VERSION_ID not found in /etc/os-release, r
 
 # ----------------------- AKS Node Controller----------------------------------
 ERR_AKS_NODE_CONTROLLER_ERROR=240 # Generic error in AKS Node Controller
-ERR_AZNFS_RPM_DOWNLOAD_TIMEOUT=241 # Timeout downloading aznfs RPM from PMC
 ERR_AZNFS_INSTALL_FAIL=242 # Failed to install aznfs RPM package
 ERR_SECONDARY_NIC_CONFIG_FAIL=243 # Error configuring secondary NIC network interface
 # -----------------------------------------------------------------------------
@@ -168,6 +159,16 @@ ERR_SECONDARY_NIC_CONFIG_FAIL=243 # Error configuring secondary NIC network inte
 ERR_CVM_PLATFORM_DETECTION_FAIL=244 # Unable to distinguish SEV-SNP from TDX
 ERR_CHRONY_NTP_SYNC_FAIL=245 # Chrony could not synchronize with the configured NTP pools
 ERR_CHRONY_CONFIG_FAIL=246 # Chrony could not be configured for Intel TDX
+# -----------------------------------------------------------------------------
+
+# ----------------------- Kubernetes client credentials ------------------------
+ERR_KUBELET_CLIENT_KEY_PERM_FAIL=247 # Could not create/chmod the kubelet client private key under a safe umask
+# -----------------------------------------------------------------------------
+
+ERR_START_CGROUP_TELEMETRY=248 # Error enabling and starting cgroup telemetry services
+
+# ----------------------- KMPP ------------------------------------------------
+ERR_KMPP_START_FAIL=249 # Could not start KMPP, expose its D-Bus socket, or reach it over that socket
 # -----------------------------------------------------------------------------
 
 # This probably wasn't launched via a login shell, so ensure the PATH is correct.
@@ -418,6 +419,8 @@ _retry_file_curl_internal() {
         timeout $effectiveTimeout curl -fsSLv $url -o $filePath > $CURL_OUTPUT 2>&1
         if [ "$?" -ne 0 ]; then
             cat $CURL_OUTPUT
+            # A timed-out curl leaves a partial file that would pass a file-exists check.
+            rm -f "$filePath"
         fi
 
         # On the last attempt, do a final check so every retry gets a curl attempt
@@ -579,7 +582,7 @@ retrycmd_can_oras_ls_acr_anonymously() {
             echo "acr is anonymously reachable"
             return 0
         fi
-        # shellcheck disable=SC3010
+        # shellcheck disable=SC3010,SC3014
         if [[ "$output" == *"unauthorized: authentication required"* ]]; then
             echo "ACR is not anonymously reachable: $output"
             return 1
@@ -589,7 +592,7 @@ retrycmd_can_oras_ls_acr_anonymously() {
     return $ERR_ORAS_PULL_NETWORK_TIMEOUT
 }
 
-# base systemctl retry command, should not be called directly - use systemctl_restart, systemctl_stop, systemctl_disable
+# base systemctl retry command, should not be called directly - use systemctl_restart, systemctl_stop, systemctl_disable, systemctl_enable
 _systemctl_retry_svc_operation() {
     retries=$1; wait_sleep=$2; timeout=$3 operation=$4 svcname=$5 shouldLogRetryInfo=${6:-false}
     for i in $(seq 1 $retries); do
@@ -623,8 +626,8 @@ systemctl_disable() {
     _systemctl_retry_svc_operation "$1" "$2" "$3" "disable" "$4"
 }
 
-sysctl_reload() {
-    retrycmd_silent $1 $2 $3 "false" sysctl --system
+systemctl_enable() {
+    _systemctl_retry_svc_operation "$1" "$2" "$3" "enable" "$4"
 }
 
 systemctlEnableAndStart() {
@@ -693,7 +696,13 @@ waitForContainerdReady() {
 # A unit that isn't installed is not an error, a unit that resists stop/disable is.
 # The optional second argument enables SSH telemetry without changing other callers.
 systemctlDisableAndStop() {
+    systemctlStop "$1" "${2:-}" true
+}
+
+# SSH uses a persistent condition instead of changing the distribution's boot activation.
+systemctlStop() {
     local unit=$1 attempt_id=${2:-} result=0
+    local disable=${3:-false}
     local cat_result=0 stop_result=null disable_result=null
     local start_time
     if [ -n "$attempt_id" ]; then
@@ -704,8 +713,10 @@ systemctlDisableAndStop() {
     if systemctl cat "$unit" &>/dev/null; then
         stop_result=0
         systemctl_stop 20 5 25 "$unit" || { stop_result=$?; echo "$unit could not be stopped"; result=1; }
-        disable_result=0
-        systemctl_disable 20 5 25 "$unit" || { disable_result=$?; echo "$unit could not be disabled"; result=1; }
+        if [ "$disable" = true ]; then
+            disable_result=0
+            systemctl_disable 20 5 25 "$unit" || { disable_result=$?; echo "$unit could not be disabled"; result=1; }
+        fi
     else
         cat_result=$?
     fi
@@ -859,7 +870,7 @@ ubuntuKernelNeedsVulnerableModuleMitigation() {
 
 getCPUArch() {
     arch=$(uname -m)
-    # shellcheck disable=SC3010
+    # shellcheck disable=SC3010,SC3014
     if [[ ${arch,,} == "aarch64" || ${arch,,} == "arm64"  ]]; then
         echo "arm64"
     else
@@ -900,7 +911,8 @@ isARM64() {
 
 isRegistryUrl() {
     local binary_url=$1
-    registry_regex='^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(\/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*:[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$' # regex copied from https://github.com/opencontainers/distribution-spec/blob/main/spec.md#pull
+    # regex copied from https://github.com/opencontainers/distribution-spec/blob/main/spec.md#pull
+    registry_regex='^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(\/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*:[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$'
     # shellcheck disable=SC3010
     if [[ ${binary_url} =~ $registry_regex ]]; then # check if the binary_url is in the format of mcr.microsoft.com/componant/binary:1.0"
         return 0 # true
@@ -912,7 +924,10 @@ logs_to_events() {
     # local vars here allow for nested function tracking
     # installContainerRuntime for example
     local task=$1; shift
-    local eventsFileName=$(date +%s%3N)
+    # The name must stay digits-only for WALinuxAgent to collect it. A nanosecond
+    # timestamp plus the emitting process's PID is unique by construction: two live
+    # processes cannot share a PID, and two forks of date cannot share a nanosecond.
+    local eventsFileName="$(date +%s%N)${BASHPID}"
 
     local startTime=$(date +"%F %T.%3N")
     ${@}
@@ -1174,19 +1189,6 @@ evalPackageDownloadURL() {
     echo ""
 }
 
-installJq() {
-    # jq is not available until downloaded in install-dependencies.sh with the installDeps function
-    # but it is needed earlier to call the capture_benchmarks function in pre-install-dependencies.sh
-    if command -v jq &> /dev/null; then
-        return 0
-    fi
-    if isMarinerOrAzureLinux "$OS"; then
-        tdnf install -y jq && echo "jq was installed: $(jq --version)"
-    else
-        apt_get_install 5 1 60 jq && echo "jq was installed: $(jq --version)"
-    fi
-}
-
 # Returns the JSON for the given package on the given OS and OS version.
 getPackageJSON() {
     local package=$1
@@ -1209,9 +1211,9 @@ getPackageJSON() {
         search=".downloadURIs.${osLowerCase}.\"${osVariant}/r${osVersion//.}\" // .downloadURIs.${osLowerCase}.\"r${osVersion//.}\" // ${search}"
     fi
 
-    # ACL is Flatcar-based; use flatcar download entries.
+    # ACL is Flatcar-based; prefer ACL-specific entries, then fall back to Flatcar.
     if isACL "${os}" "${osVariant}"; then
-        search=".downloadURIs.flatcar.current // .downloadURIs.default.current"
+        search=".downloadURIs.azurecontainerlinux.current // .downloadURIs.flatcar.current // .downloadURIs.default.current"
     fi
 
     jq -r -c "${search}" <<< "${package}"
@@ -1221,19 +1223,6 @@ getPackageJSON() {
 updatePackageVersions() {
     PACKAGE_VERSIONS=()
     readarray -t PACKAGE_VERSIONS < <(jq -r "if .versionsV2 == null then .versions // [] else .versionsV2 // [] | map(.latestVersion, .previousLatestVersion) end | .[] | values" <<< "$(getPackageJSON "$@")")
-    return
-}
-
-# sets MULTI_ARCH_VERSIONS to multiArchVersionsV2 if it exists, otherwise multiArchVersions
-updateMultiArchVersions() {
-    MULTI_ARCH_VERSIONS=()
-    readarray -t MULTI_ARCH_VERSIONS < <(jq -r "if .multiArchVersionsV2 == null then .multiArchVersions // [] else .multiArchVersionsV2 // [] | map(.latestVersion, .previousLatestVersion) end | .[] | values" <<< "$1")
-    return
-}
-
-# sets PACKAGE_DOWNLOAD_URL to the URL of the package based on the os and osVersion
-updatePackageDownloadURL() {
-    PACKAGE_DOWNLOAD_URL=$(jq -r ".downloadURL | values" <<< "$(getPackageJSON "$@")")
     return
 }
 
@@ -1247,7 +1236,7 @@ getLatestPkgVersionFromK8sVersion() {
     package=$(jq ".Packages" "$COMPONENTS_FILEPATH" | jq ".[] | select(.name == \"${componentName}\")")
     updatePackageVersions "${package}" "${@:3}"
 
-    # shellcheck disable=SC3010
+    # shellcheck disable=SC3010,SC3014
     if [[ ${#PACKAGE_VERSIONS[@]} -eq 0 || ${PACKAGE_VERSIONS[0]} == "<SKIP>" ]]; then
         echo "INFO: ${componentName} package versions array is either empty or the first element is <SKIP>. Skipping ${componentName} installation."
         return 0
@@ -1266,6 +1255,21 @@ getLatestPkgVersionFromK8sVersion() {
         fi
     done
     echo $PACKAGE_VERSION
+}
+
+getCredentialProviderVersion() {
+    local k8sVersion="$1"
+    local componentName
+    # Older VHDs used the canonical name for legacy OCI binaries with a default
+    # distro entry. Native packages/sysexts have only explicit distro entries.
+    componentName=$(jq -r --arg name "azure-acr-credential-provider" '
+        if any(.Packages[]; .name == $name and .downloadURIs.default == null) then
+            $name
+        else
+            "\($name)-pmc"
+        end
+    ' "$COMPONENTS_FILEPATH") || return $?
+    getLatestPkgVersionFromK8sVersion "$k8sVersion" "$componentName" "${@:2}"
 }
 
 # installs kube binary if cached
@@ -1360,28 +1364,6 @@ removeKubeletFlag() {
     fi
 }
 
-verify_DNS_health(){
-    local domain_name=$1
-    if [ -z "$domain_name" ]; then
-        echo "DNS domain is empty"
-        return $ERR_DNS_HEALTH_FAIL
-    fi
-
-    dig_check_no_domain=$(dig +norec +short +tries=5 +timeout=5 .)
-    if [ "$?" -ne 0 ]; then
-        echo "Failed to resolve root domain '.'"
-        return $ERR_DNS_HEALTH_FAIL
-    fi
-
-    dig_check_domain=$(dig +tries=5 +timeout=5 +short $domain_name)
-    ret_code=$?
-    if [ "$ret_code" -ne 0 ] || [ -z "$dig_check_domain" ]; then
-        echo "Failed to resolve domain $domain_name return code: $ret_code"
-        return $ERR_DNS_HEALTH_FAIL
-    fi
-    echo "DNS health check passed"
-}
-
 resolve_packages_source_url() {
     local retries=5
     local wait_sleep=1
@@ -1409,7 +1391,7 @@ resolve_packages_source_url() {
 update_base_url() {
   initial_url=$1
 
-  # shellcheck disable=SC3010
+  # shellcheck disable=SC3010,SC3014
   if [ "$PACKAGE_DOWNLOAD_BASE_URL" = "packages.aks.azure.com" ] && [[ "$initial_url" == *"acs-mirror.azureedge.net"* ]]; then
     initial_url="${initial_url//"acs-mirror.azureedge.net"/$PACKAGE_DOWNLOAD_BASE_URL}"
   elif [ "$PACKAGE_DOWNLOAD_BASE_URL" = "acs-mirror.azureedge.net" ] && [[ "$initial_url" == *"packages.aks.azure.com"* ]]; then
@@ -1511,7 +1493,7 @@ oras_login_with_kubelet_identity() {
             ACCESS_TOKEN=""
             continue
         fi
-        # shellcheck disable=SC3010
+        # shellcheck disable=SC3010,SC3014
         if [[ "$raw_refresh_token" == *"error"* ]]; then
             echo "failed to retrieve refresh token with endpoint $endpoint: $(echo "$raw_refresh_token" | jq -r '.error // empty'): $(echo "$raw_refresh_token" | jq -r '.error_description // empty')"
             ACCESS_TOKEN=""
@@ -1552,51 +1534,6 @@ oras_login_with_kubelet_identity() {
     set -x
 
     echo "successfully logged in to acr '$acr_url' with identity token"
-}
-
-configureSSHService() {
-    local os_param="${1:-$OS}"
-    local os_version_param="${2:-$OS_VERSION}"
-
-    # If not Ubuntu, no changes needed
-    if [ "$os_param" != "$UBUNTU_OS_NAME" ]; then
-        return 0
-    fi
-
-    # Only for Ubuntu 22.10+ or newer socket activation is used, for earlier versions no changes needed
-    if semverCompare "22.10" "$os_version_param" ; then
-        return 0
-    fi
-
-    # For Ubuntu 22.10+ with socket-based SSH activation
-    # disable socket if is active
-    if systemctl is-active --quiet ssh.socket; then
-        # Socket is active, disable it and switch to service-based activation
-        systemctl disable --now ssh.socket || echo "Warning: Could not disable ssh.socket"
-    fi
-
-    # Remove the socket-based configuration files if present
-    if [ -f /etc/systemd/system/ssh.service.d/00-socket.conf ]; then
-        rm /etc/systemd/system/ssh.service.d/00-socket.conf || echo "Warning: Could not remove 00-socket.conf"
-    fi
-
-    if [ -f /etc/systemd/system/ssh.socket.d/addresses.conf ]; then
-        rm /etc/systemd/system/ssh.socket.d/addresses.conf || echo "Warning: Could not remove addresses.conf"
-    fi
-
-    # For all Ubuntu versions, just make sure ssh service is enabled and running
-    if ! systemctl is-enabled --quiet ssh.service; then
-        echo "Enabling SSH service..."
-        systemctlEnableAndStart ssh 30 || return $ERR_SYSTEMCTL_START_FAIL
-    fi
-    # Verify SSH service is now running
-    if ! systemctl is-active --quiet ssh; then
-        echo "Error: Failed to start SSH service after configuration changes"
-        return $ERR_SYSTEMCTL_START_FAIL
-    fi
-
-    echo "SSH service successfully reconfigured and started"
-    return 0
 }
 
 # Helper to extract tarballs with --no-same-owner for portability and security
@@ -1680,14 +1617,12 @@ function get_sandbox_image_from_containerd_config() {
 # kube-reserved and system-reserved enforcement tiers (Node Memory Hardening F2/F5).
 # It MUST be called before kubelet starts so that /kubereserved.slice and /system.slice
 # exist and are managed by systemd before the first kubelet enforcement pass.
-#
 # The function:
 #   - Asserts cgroupv2 unified hierarchy (cgroupv1 is not supported by this feature
 #     because mixed/legacy hierarchies cannot reliably enforce per-slice MemoryMax).
 #   - Drops a /etc/systemd/system/kubereserved.slice unit (system.slice ships with systemd).
 #   - Triggers `systemctl daemon-reload` and `systemctl start kubereserved.slice` so the
 #     cgroup is materialised at /sys/fs/cgroup/kubereserved.slice prior to kubelet boot.
-#
 # Inputs (env, all optional — the function is a no-op if the RP did not opt in):
 #   KUBE_RESERVED_CGROUP    — absolute cgroup name, e.g. "/kubereserved.slice"
 #   SYSTEM_RESERVED_CGROUP  — absolute cgroup name, e.g. "/system.slice"
@@ -1697,7 +1632,6 @@ function get_sandbox_image_from_containerd_config() {
 # from KUBELET_FLAGS as a fallback. Both vars are unset (empty string) when the RP did
 # not opt the pool into Node Memory Hardening, which keeps ensureKubeletCgroupHierarchy
 # a no-op for non-hardened pools.
-#
 # When kubelet config-file mode is enabled, --kube-reserved-cgroup /
 # --system-reserved-cgroup are filtered out of KUBELET_FLAGS by the RP
 # (TranslatedKubeletConfigFlags) and rendered into kubeletconfig.json instead, so

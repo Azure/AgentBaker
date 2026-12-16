@@ -1,0 +1,20 @@
+[Unit]
+Description=Start the Trident ACL Agent once kubelet's client certificate exists
+Documentation=https://microsoft.github.io/trident/
+
+# The service unit lives on /usr, which an A/B update replaces; this path unit
+# lives on the root partition, which it does not. Without this condition, an
+# image whose /usr lacks the agent leaves both units failed with the reason
+# buried in the path unit's journal. Skipped units are not failed units, and
+# systemd logs the missing path by name.
+ConditionPathExists=/usr/lib/systemd/system/trident-acl-agent.service
+
+[Path]
+# Best-effort delay until the Kubernetes Node is initialized: wait for kubelet's
+# client certificate. It can appear before Node registration/readiness, which
+# TAA also handles.
+PathExists=/var/lib/kubelet/pki/kubelet-client-current.pem
+Unit=trident-acl-agent.service
+
+[Install]
+WantedBy=multi-user.target

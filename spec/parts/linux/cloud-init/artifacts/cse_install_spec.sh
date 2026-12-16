@@ -13,45 +13,6 @@ Describe 'cse_install.sh'
     Include "./parts/linux/cloud-init/artifacts/cse_install.sh"
     Include "./parts/linux/cloud-init/artifacts/cse_helpers.sh"
 
-    Describe 'pullContainerImage'
-        retrycmd_if_failure() {
-            printf 'retry argument: %s\n' "$@"
-            return "${MOCK_PULL_STATUS:-0}"
-        }
-
-        It 'uses cache-image with the existing retry policy for containerd'
-            When call pullContainerImage ctr 'registry.example/image:v1'
-            The status should be success
-            The output should include 'retry argument: 10'
-            The output should include 'retry argument: 1'
-            The output should include 'retry argument: 600'
-            The output should include 'retry argument: /opt/azure/containers/image-fetcher'
-            The output should include 'retry argument: cache-image'
-            The output should include 'retry argument: --image'
-            The output should include 'retry argument: registry.example/image:v1'
-        End
-
-        It 'propagates image-fetcher failures'
-            MOCK_PULL_STATUS=7
-            When call pullContainerImage ctr 'registry.example/image:v1'
-            The status should equal 7
-            The output should include 'failed to pull image registry.example/image:v1 using ctr, exit code: 7'
-        End
-
-        Parameters
-            crictl
-            docker
-        End
-
-        It "preserves the $1 pull command"
-            When call pullContainerImage "$1" 'registry.example/image:v1'
-            The status should be success
-            The output should include "retry argument: $1"
-            The output should include 'retry argument: pull'
-            The output should not include 'retry argument: cache-image'
-        End
-    End
-
     Describe 'installContainerRuntime'
         logs_to_events() {
             echo "mock logs to events calling with $1"
@@ -116,9 +77,6 @@ Describe 'cse_install.sh'
         logs_to_events() {
             echo "mock logs to events calling with $1"
         }
-        exit() {
-            echo "mock exit calling with $1"
-        }
         VHD_LOGS_FILEPATH="non_existent_file.txt"
         setup() {
             touch "$VHD_LOGS_FILEPATH"
@@ -148,13 +106,20 @@ Describe 'cse_install.sh'
             The output line 2 should equal "mock logs to events calling with AKS.CSE.cleanUpContainerImages"
             The output line 3 should equal "false"
         End
+        It 'should use the golden image install mode when IS_VHD is true and VHD_LOGS_FILEPATH exists'
+            When call getInstallModeAndCleanupContainerImages false true
+            The status should be success
+            The output line 1 should equal "detected golden image pre-install"
+            The output line 2 should equal "mock logs to events calling with AKS.CSE.cleanUpContainerImages"
+            The output line 3 should equal "false"
+        End
         It 'should error if IS_VHD is true and VHD_LOGS_FILEPATH does not exist'
             SKIP_BINARY_CLEANUP="false"
             IS_VHD="true"
             VHD_LOGS_FILEPATH="dummy-not-existant-file.txt"
-            When call getInstallModeAndCleanupContainerImages $SKIP_BINARY_CLEANUP $IS_VHD
-            The output line 1 should equal "Using VHD distro but file $VHD_LOGS_FILEPATH not found"
-            The output line 2 should equal "mock exit calling with 65"
+            When run getInstallModeAndCleanupContainerImages $SKIP_BINARY_CLEANUP $IS_VHD
+            The status should equal 65
+            The output should equal "Using VHD distro but file $VHD_LOGS_FILEPATH not found"
         End
         It 'should return true if VHD_LOGS_FILEPATH does not exist and IS_VHD is false'
             SKIP_BINARY_CLEANUP="false"
@@ -370,7 +335,6 @@ Describe 'cse_install.sh'
 
         BeforeEach 'setup'
         setup() {
-            SHOULD_ENFORCE_KUBE_PMC_INSTALL="false"
             BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER="myregistry.azurecr.io"
             KUBERNETES_VERSION="1.34.0"
         }
@@ -393,16 +357,28 @@ Describe 'cse_install.sh'
             The output line 2 should include "installKubeletKubectlFromURL"
         End
 
-        It 'should not call installKubeletKubectlFromURL if installToolFromBootstrapProfileRegistry fails but SHOULD_ENFORCE_KUBE_PMC_INSTALL is true'
+        It 'should not call installKubeletKubectlFromURL if installToolFromBootstrapProfileRegistry fails for k8s >= 1.35.0'
             installToolFromBootstrapProfileRegistry() {
                 echo "installToolFromBootstrapProfileRegistry fails"
                 return 1
             }
-            SHOULD_ENFORCE_KUBE_PMC_INSTALL="true"
+            KUBERNETES_VERSION="1.35.8"
             When call installKubeletKubectlFromBootstrapProfileRegistry $BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER $KUBERNETES_VERSION
             The output line 1 should include "installToolFromBootstrapProfileRegistry fails"
-            The output line 2 should include "Failed to install k8s tools from bootstrap profile registry, and not falling back to binary installation due to SHOULD_ENFORCE_KUBE_PMC_INSTALL=true"
+            The output line 2 should include "Failed to install kubelet 1.35.8 from bootstrap profile registry"
             The output line 3 should include "mock exit calling with 207"
+            The output should not include "installKubeletKubectlFromURL"
+        End
+
+        It 'should not call installKubeletKubectlFromURL if installToolFromBootstrapProfileRegistry fails for k8s 1.35.0'
+            installToolFromBootstrapProfileRegistry() {
+                echo "installToolFromBootstrapProfileRegistry fails"
+                return 1
+            }
+            KUBERNETES_VERSION="1.35.0"
+            When call installKubeletKubectlFromBootstrapProfileRegistry $BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER $KUBERNETES_VERSION
+            The output line 2 should include "Failed to install kubelet 1.35.0 from bootstrap profile registry"
+            The output should not include "installKubeletKubectlFromURL"
         End
     End
 End

@@ -33,6 +33,11 @@ message LocalDnsProfile {
   // When set to a positive value, provisioning rewrites aks-localdns-hosts-setup.timer
   // before enabling it.
   optional int32 hosts_plugin_refresh_interval_in_seconds = 8;
+
+  // Specifies whether the node takes this pool's LocalDNS config from live patching: the
+  // live-patching-service at bootstrap and the live-patching-controller at runtime. Set by the RP only
+  // for pools it live patches. When false the node runs the Corefile and limits provisioning wrote.
+  bool enable_live_patching = 9;
 }
 
 // Represents DNS override settings for both VnetDNS and KubeDNS traffic.

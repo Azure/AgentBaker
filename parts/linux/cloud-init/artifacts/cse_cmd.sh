@@ -17,8 +17,8 @@ else
 fi;
 {{end}}
 INIT_AKS_CLOUD_FILEPATH="{{GetInitAKSCloudFilepath}}";
-if [ -f "${INIT_AKS_CLOUD_FILEPATH}" ]; then
-	REPO_DEPOT_ENDPOINT="{{AKSCustomCloudRepoDepotEndpoint}}" LOCATION={{GetVariable "location"}} "${INIT_AKS_CLOUD_FILEPATH}" >> /var/log/azure/cluster-provision.log 2>&1;
+if [ -f "${INIT_AKS_CLOUD_FILEPATH}" ] && [ ! -f "{{if IsScriptlessProvisioning}}/run/aks/init-aks-cloud.done{{end}}" ]; then
+	REPO_DEPOT_ENDPOINT={{AKSCustomCloudRepoDepotEndpoint | ShellQuote}} LOCATION={{GetVariable "location" | ShellQuote}} "${INIT_AKS_CLOUD_FILEPATH}" >> /var/log/azure/cluster-provision.log 2>&1;
 fi;
 {{/* Keep the environment assignments below contiguous through the nohup invocation at the end of this file. */ -}}
 {{/* The CSE command is flattened into one shell command, so all assignments below are passed to nohup. */ -}}
@@ -35,7 +35,7 @@ KUBEPROXY_URL={{GetParameter "kubeProxySpec"}}
 APISERVER_PUBLIC_KEY={{GetParameter "apiServerCertificate"}}
 SUBSCRIPTION_ID={{GetVariable "subscriptionId"}}
 RESOURCE_GROUP={{GetVariable "resourceGroup"}}
-LOCATION={{GetVariable "location"}}
+LOCATION={{GetVariable "location" | ShellQuote}}
 VM_TYPE={{GetVariable "vmType"}}
 SUBNET={{GetVariable "subnetName"}}
 NETWORK_SECURITY_GROUP={{GetVariable "nsgName"}}
@@ -132,7 +132,6 @@ CSE_CONFIG_GPU_FILEPATH="{{GetCSEConfigGPUScriptFilepath}}"
 CSE_CONFIG_LOCALDNS_FILEPATH="{{GetCSEConfigLocalDNSScriptFilepath}}"
 CSE_CONFIG_KUBELET_FILEPATH="{{GetCSEConfigKubeletScriptFilepath}}"
 CSE_CONFIG_NETWORK_FILEPATH="{{GetCSEConfigNetworkScriptFilepath}}"
-CSE_CONFIG_ADDONS_FILEPATH="{{GetCSEConfigAddonsScriptFilepath}}"
 CSE_CONFIG_CHRONY_FILEPATH="{{GetCSEConfigChronyScriptFilepath}}"
 AZURE_PRIVATE_REGISTRY_SERVER="{{GetPrivateAzureRegistryServer}}"
 HAS_CUSTOM_SEARCH_DOMAIN="{{HasCustomSearchDomain}}"
@@ -202,6 +201,7 @@ INSERT_IMDS_RESTRICTION_RULE_TO_MANGLE_TABLE="{{InsertIMDSRestrictionRuleToMangl
 ENABLE_KMPP="{{EnableKMPP}}"
 SHOULD_ENABLE_LOCALDNS="{{ShouldEnableLocalDNS}}"
 SHOULD_ENABLE_HOSTS_PLUGIN="{{ShouldEnableHostsPlugin}}"
+SHOULD_ENABLE_LOCALDNS_LIVE_PATCHING="{{ShouldEnableLocalDNSLivePatching}}"
 LOCALDNS_CPU_LIMIT="{{GetLocalDNSCPULimitInPercentage}}"
 LOCALDNS_MEMORY_LIMIT="{{GetLocalDNSMemoryLimitInMB}}"
 LOCALDNS_GENERATED_COREFILE="{{GetGeneratedLocalDNSCoreFile}}"

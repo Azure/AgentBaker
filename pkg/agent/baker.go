@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
+	"unicode/utf8"
 
 	"github.com/Azure/agentbaker/parts"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
@@ -73,12 +74,14 @@ nohup /bin/bash /opt/azure/containers/provision_preload.sh >/dev/null 2>&1 &
 	hotfixMarkerTemplate = `
 #hotfix-marker
 `
-	readyReportHandoffTemplate = `# azure-experimental-node-ready
-
-touch /var/lib/waagent/experimental_skip_ready_report
+	readyReportCloudConfig = `datasource:
+  Azure:
+    experimental_skip_ready_report: true
+`
+	readyReportHandoffTemplate = `touch /var/lib/waagent/experimental_skip_ready_report
 chmod 0644 /var/lib/waagent/experimental_skip_ready_report
 
-# Patched cloud-init consumes the CustomData marker above before this boothook runs.
+# The patched Azure datasource reads the archive's cloud-config flag before the boothook runs.
 # WALinuxAgent reports Ready independently once ovf-env.xml and the SSH host key exist.
 # A sentinel matching this instance's id makes it skip that report, leaving
 # aks-node-controller as the only reporter.
@@ -164,14 +167,12 @@ func (t *TemplateGenerator) getLinuxNodeBootstrappingPayload(config *datamodel.N
 		return t.getScriptlessBoothook(config)
 	}
 
-	// this might seem strange that we're encoding the custom data to a JSON string and then extracting it, but without that serialisation and deserialisation
-	// lots of tests fail.
 	var encoded string
 	if config.IsFlatcar() || config.IsACL() {
 		customData := getCustomDataFromJSON(t.getFlatcarLinuxNodeCustomDataJSONObject(config))
 		encoded = base64.StdEncoding.EncodeToString([]byte(customData))
 	} else {
-		customData := getCustomDataFromJSON(t.getLinuxNodeCustomDataJSONObject(config))
+		customData := t.getLinuxNodeCustomData(config)
 		encoded = getBase64EncodedGzippedCustomScriptFromStr(customData)
 	}
 	return encoded
@@ -184,11 +185,11 @@ type encodedFile struct {
 
 // getScriptlessBoothook builds custom data for scriptless provisioning.
 // It encodes the node custom data, cse downloader script
-// into the appropriate format (boothook or flatcar ignition).
+// into the appropriate format (cloud-config, boothook or flatcar ignition).
 func (t *TemplateGenerator) getScriptlessBoothook(config *datamodel.NodeBootstrappingConfiguration) string {
 	config.DisableCustomData = true
 	config.EnableScriptlessCSECmd = true
-	nodeCustomData := getCustomDataFromJSON(t.getLinuxNodeCustomDataJSONObject(config))
+	nodeCustomData := t.getLinuxNodeCustomData(config)
 	encodedNodeCustomData := getBase64EncodedGzippedCustomScriptFromStr(nodeCustomData)
 
 	// hotfixJSONFile is optional: only VHDs that bake a static default hotfix
@@ -239,6 +240,14 @@ func (t *TemplateGenerator) getScriptlessBoothook(config *datamodel.NodeBootstra
 		finalCustomData = buildScriptlessCustomData(flatcarAutoTemplate, flatcarFileEntry, ",", encodedFiles)
 	} else {
 		finalCustomData = customData + t.getScriptlessNBCCmd(config)
+		if config.IsCustomDataOnlyProvisioningEnabled() {
+			script := strings.TrimPrefix(finalCustomData, "#cloud-boothook\n")
+			archive, err := buildCloudConfigArchive(script)
+			if err != nil {
+				panic(fmt.Errorf("failed to marshal cloud-config archive: %w", err))
+			}
+			finalCustomData = archive
+		}
 	}
 	encodedFinalCustomData := base64.StdEncoding.EncodeToString([]byte(finalCustomData))
 	if len(encodedFinalCustomData) < MaxCustomDataLength {
@@ -247,6 +256,28 @@ func (t *TemplateGenerator) getScriptlessBoothook(config *datamodel.NodeBootstra
 	config.CustomDataOnlyProvisioning = false
 	config.ScriptlessCSEProvisionMode = true
 	return encodedCustomData
+}
+
+func buildCloudConfigArchive(script string) (string, error) {
+	parts := []struct {
+		Type    string    `yaml:"type"`
+		Content yaml.Node `yaml:"content"`
+	}{
+		{
+			Type: "text/cloud-boothook",
+			// Quoting preserves Unicode line separators as script bytes, not YAML line breaks.
+			Content: yaml.Node{Kind: yaml.ScalarNode, Style: yaml.DoubleQuotedStyle, Value: script},
+		},
+		{
+			Type:    "text/cloud-config",
+			Content: yaml.Node{Kind: yaml.ScalarNode, Style: yaml.LiteralStyle, Value: readyReportCloudConfig},
+		},
+	}
+	archive, err := yaml.Marshal(parts)
+	if err != nil {
+		return "", err
+	}
+	return "#cloud-config-archive\n" + string(archive), nil
 }
 
 // getScriptlessNBCCmd builds CSE for scriptless provisioning.
@@ -276,15 +307,14 @@ func (t *TemplateGenerator) getScriptlessConfiguration(config *datamodel.NodeBoo
 
 	// Use an ordered slice (not a map) so the rendered customData is deterministic
 	// across runs/tests instead of depending on Go's randomized map iteration order.
-	encodedFiles := []encodedFile{
+	return []encodedFile{
 		{aksNbcCmdFilepath, encodedNBCCMD},
 		{aksNodeConfigFilepath, encodedAKSNodeConfig},
 	}
-	return encodedFiles
 }
 
 func supportsScriptlessProvisioning(config *datamodel.NodeBootstrappingConfiguration) bool {
-	return (config.EnableScriptlessAKSNodeConfig || (config.EnableScriptlessNBCCSECmd) || config.IsCustomDataOnlyProvisioningEnabled()) && !config.PreProvisionOnly
+	return config.EnableScriptlessNBCCSECmd || config.EnableScriptlessAKSNodeConfig || config.IsCustomDataOnlyProvisioningEnabled()
 }
 
 func validateScriptlessAKSNodeConfig(config *datamodel.NodeBootstrappingConfiguration) error {
@@ -343,20 +373,17 @@ func buildScriptlessCustomData(cloudInitTemplate, fileListTemplate, separator st
 	return fmt.Sprintf(cloudInitTemplate, strings.Join(fileList, separator))
 }
 
-// GetLinuxNodeCustomDataJSONObject returns Linux customData JSON object in the form.
-// { "customData": "<customData string>" }.
-func (t *TemplateGenerator) getLinuxNodeCustomDataJSONObject(config *datamodel.NodeBootstrappingConfiguration) string {
-	// get parameters
-	parameters := getParameters(config)
-	// get variable cloudInit
-	variables := getCustomDataVariables(config)
-	str, e := t.getSingleLineForTemplate(kubernetesNodeCustomDataYaml, config.AgentPoolProfile, getBakerFuncMap(config, parameters, variables), true)
-
-	if e != nil {
-		panic(e)
+func (t *TemplateGenerator) getLinuxNodeCustomData(config *datamodel.NodeBootstrappingConfiguration) string {
+	b, err := parts.Templates.ReadFile(kubernetesNodeCustomDataYaml)
+	if err != nil {
+		panic(err)
+	}
+	str, err := RenderLinuxNodeCustomDataTemplate(b, config)
+	if err != nil {
+		panic(err)
 	}
 
-	return fmt.Sprintf("{\"customData\": \"%s\"}", str)
+	return str
 }
 
 const (
@@ -488,11 +515,11 @@ func cloudInitToButane(customData cloudInit, butaneYamlPath string) flatcar1_1.C
 
 	tarFile := base0_5.File{
 		Path:      ignitionFilesTarPath,
-		Mode:      to.IntPtr(0o600),
-		Overwrite: to.BoolPtr(true),
+		Mode:      new(0o600),
+		Overwrite: new(true),
 		Contents: base0_5.Resource{
-			Source:      to.StringPtr(dataURL),
-			Compression: to.StringPtr(encodingGZIP),
+			Source:      new(dataURL),
+			Compression: new(encodingGZIP),
 		},
 	}
 	butaneconfig.Storage.Files = append(butaneconfig.Storage.Files, tarFile)
@@ -573,15 +600,11 @@ func (t *TemplateGenerator) getNodeBootstrappingCmd(config *datamodel.NodeBootst
 		return t.getWindowsNodeCSECommand(config)
 	}
 	if supportsScriptlessProvisioning(config) {
-		if config.IsCustomDataOnlyProvisioningEnabled() {
-			return ""
-		}
 		if config.ScriptlessCSEProvisionMode {
 			cseCmd := getBase64EncodedGzippedCustomScriptFromStr(t.getScriptlessNBCCmd(config))
 			return fmt.Sprintf(cseScriptlessPhase2Template, cseCmd)
-		} else {
-			return "/opt/azure/containers/aks-node-controller provision-wait"
 		}
+		return "/opt/azure/containers/aks-node-controller provision-wait"
 	}
 	return t.getLinuxNodeCSECommand(config)
 }
@@ -637,7 +660,7 @@ func (t *TemplateGenerator) getWindowsNodeCSECommand(config *datamodel.NodeBoots
 }
 
 // getSingleLineForTemplate returns the file as a single line for embedding in an arm template.
-func (t *TemplateGenerator) getSingleLineForTemplate(textFilename string, profile interface{}, funcMap template.FuncMap, isLinux bool) (string, error) {
+func (t *TemplateGenerator) getSingleLineForTemplate(textFilename string, profile any, funcMap template.FuncMap, isLinux bool) (string, error) {
 	expandedTemplate, err := t.getSingleLine(textFilename, profile, funcMap, isLinux)
 	if err != nil {
 		return "", err
@@ -649,7 +672,7 @@ func (t *TemplateGenerator) getSingleLineForTemplate(textFilename string, profil
 }
 
 // getSingleLine returns the file as a single line.
-func (t *TemplateGenerator) getSingleLine(textFilename string, profile interface{}, funcMap template.FuncMap, isLinux bool) (string, error) {
+func (t *TemplateGenerator) getSingleLine(textFilename string, profile any, funcMap template.FuncMap, isLinux bool) (string, error) {
 	b, err := parts.Templates.ReadFile(textFilename)
 	if err != nil {
 		return "", fmt.Errorf("yaml file %s does not exist", textFilename)
@@ -677,6 +700,8 @@ func (t *TemplateGenerator) getSingleLine(textFilename string, profile interface
 // same variables and functions used by the production AgentBaker path.
 // Callers must supply a complete configuration, as required by the production
 // rendering helpers.
+// File entries must use GetCloudInitFileEncodingLine and GetCloudInitFileContent
+// to select the encoding for the delivery mode.
 func RenderLinuxNodeCustomDataTemplate(templateContent []byte, config *datamodel.NodeBootstrappingConfiguration) (string, error) {
 	parameters := getParameters(config)
 	variables := getCustomDataVariables(config)
@@ -694,44 +719,84 @@ func RenderLinuxNodeCustomDataTemplate(templateContent []byte, config *datamodel
 	return buffer.String(), nil
 }
 
+// Traditional custom data is gzipped as a whole, so its files need no inner encoding.
+func usePlainCloudInit(config *datamodel.NodeBootstrappingConfiguration) bool {
+	return !config.EnableScriptlessCSECmd && !config.IsFlatcar() && !config.IsACL()
+}
+
+func getCloudInitFileEncodingLine(config *datamodel.NodeBootstrappingConfiguration) string {
+	if usePlainCloudInit(config) {
+		return ""
+	}
+	return "encoding: " + encodingGZIP
+}
+
+func getCloudInitFileContent(config *datamodel.NodeBootstrappingConfiguration, content string) (string, error) {
+	if usePlainCloudInit(config) {
+		if !utf8.ValidString(content) {
+			return "", fmt.Errorf("cloud-init file content contains invalid UTF-8")
+		}
+		// YAML quoting preserves Unicode line breaks that JSON leaves unescaped.
+		encoded, err := yaml.Marshal(&yaml.Node{
+			Kind:  yaml.ScalarNode,
+			Style: yaml.DoubleQuotedStyle,
+			Value: content,
+		})
+		return strings.TrimSuffix(string(encoded), "\n"), err
+	}
+	return "!!binary |\n    " + getBase64EncodedGzippedCustomScriptFromStr(content), nil
+}
+
 // getTemplateFuncMap returns the general purpose template func map from getContainerServiceFuncMap.
 func getBakerFuncMap(config *datamodel.NodeBootstrappingConfiguration, params paramsMap, variables paramsMap) template.FuncMap {
 	funcMap := getContainerServiceFuncMap(config)
 
-	funcMap["GetParameter"] = func(s string) interface{} {
-		if v, ok := params[s].(paramsMap); ok && v != nil {
-			if v["value"] == nil {
-				// return empty string so we don't get <no value> from go template
-				return ""
-			}
-			return v["value"]
+	funcMap["GetCloudInitFileEncodingLine"] = func() string {
+		return getCloudInitFileEncodingLine(config)
+	}
+	funcMap["GetCloudInitFileContent"] = func(content string) (string, error) {
+		return getCloudInitFileContent(config, content)
+	}
+
+	funcMap["GetParameter"] = func(s string) any {
+		v, ok := params[s].(paramsMap)
+		if !ok || v["value"] == nil {
+			// return empty string so we don't get <no value> from go template
+			return ""
 		}
-		return ""
+		return v["value"]
 	}
 
 	// TODO: GetParameterPropertyLower
-	funcMap["GetParameterProperty"] = func(s, p string) interface{} {
+	funcMap["GetParameterProperty"] = func(s, p string) (any, error) {
 		if v, ok := params[s].(paramsMap); ok && v != nil {
-			//nolint:errcheck // this code been writen before linter was added
-			param := v["value"].(paramsMap)[p]
+			value, ok := v["value"].(paramsMap)
+			if !ok {
+				return nil, fmt.Errorf("parameter %q value is %T, not paramsMap", s, v["value"])
+			}
+			param := value[p]
 			if param == nil {
 				// return empty string so we don't get <no value> from go template
-				return ""
+				return "", nil
 			}
-			return param
+			return param, nil
 		}
-		return ""
+		return "", nil
 	}
 
-	funcMap["GetVariable"] = func(s string) interface{} {
+	funcMap["GetVariable"] = func(s string) any {
 		if variables[s] == nil {
 			// return empty string so we don't get <no value> from go template
 			return ""
 		}
 		return variables[s]
 	}
+	funcMap["ShellQuote"] = shellQuote
+	funcMap["IsScriptlessProvisioning"] = func() bool {
+		return supportsScriptlessProvisioning(config)
+	}
 
-	funcMap["GetVariableProperty"] = func(v, p string) interface{} {
+	funcMap["GetVariableProperty"] = func(v, p string) any {
 		if v, ok := variables[v].(paramsMap); ok && v != nil {
 			if v[p] == nil {
 				// return empty string so we don't get <no value> from go template
@@ -763,27 +828,6 @@ the "truncatedResourceGroup" is defined as:
 
 [take(replace(replace(resourceGroup().name, '(', '-'), ')', '-'), 63)]*/
 
-// This function does the same processing.
-func normalizeResourceGroupNameForLabel(resourceGroupName string) string {
-	truncated := resourceGroupName
-	truncated = strings.ReplaceAll(truncated, "(", "-")
-	truncated = strings.ReplaceAll(truncated, ")", "-")
-	const maxKubernetesLabelLength = 63
-	if len(truncated) > maxKubernetesLabelLength {
-		truncated = truncated[0:maxKubernetesLabelLength]
-	}
-
-	if strings.HasSuffix(truncated, "-") ||
-		strings.HasSuffix(truncated, "_") ||
-		strings.HasSuffix(truncated, ".") {
-		if len(truncated) > maxKubernetesLabelLength-1 {
-			return truncated[0:len(truncated)-1] + "z"
-		}
-		return truncated + "z"
-	}
-	return truncated
-}
-
 // ValidateAndSetLinuxNodeBootstrappingConfiguration is exported only for temporary usage in e2e testing of new config.
 func ValidateAndSetLinuxNodeBootstrappingConfiguration(config *datamodel.NodeBootstrappingConfiguration) {
 	_ = ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config)
@@ -791,8 +835,8 @@ func ValidateAndSetLinuxNodeBootstrappingConfiguration(config *datamodel.NodeBoo
 
 // ValidateAndSetLinuxNodeBootstrappingConfigurationWithError validates and updates Linux node bootstrapping configuration.
 func ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config *datamodel.NodeBootstrappingConfiguration) error {
-	if config.IsCustomDataOnlyProvisioningEnabled() && (config.IsFlatcar() || config.IsACL() || config.IsAzureLinux()) {
-		config.CustomDataOnlyProvisioning = false
+	if err := validateAndSetCustomDataOnlyProvisioning(config); err != nil {
+		return err
 	}
 
 	if config.EnableScriptlessAKSNodeConfig {
@@ -836,6 +880,15 @@ func ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config *datamode
 		kubeletFlags["--feature-gates"] = addFeatureGateString(kubeletFlags["--feature-gates"], "RotateKubeletServerCertificate", true)
 	}
 
+	// The gate makes kubelet pass the RuntimeClass handler to PullImage, so kata-v2 images unpack straight into erofs.
+	if config.AgentPoolProfile != nil && config.AgentPoolProfile.Distro.IsKataDistro() &&
+		IsKubernetesVersionGe(config.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion, "1.29.0") {
+		// Default only, so the RP can still turn it off.
+		if _, set := strKeyValToMapBool(kubeletFlags["--feature-gates"])["RuntimeClassInImageCriApi"]; !set {
+			kubeletFlags["--feature-gates"] = addFeatureGateString(kubeletFlags["--feature-gates"], "RuntimeClassInImageCriApi", true)
+		}
+	}
+
 	if IsKubernetesVersionGe(config.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion, "1.24.0") {
 		kubeletFlags["--feature-gates"] = removeFeatureGateString(kubeletFlags["--feature-gates"], "DynamicKubeletConfig")
 	} else if IsKubernetesVersionGe(config.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion, "1.11.0") {
@@ -867,6 +920,18 @@ func ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config *datamode
 	// It must not appear on the command line or in the config file for those versions.
 	if IsKubernetesVersionGe(config.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion, "1.34.0") {
 		delete(kubeletFlags, "--streaming-connection-idle-timeout")
+	}
+	return nil
+}
+
+func validateAndSetCustomDataOnlyProvisioning(config *datamodel.NodeBootstrappingConfiguration) error {
+	if config.IsCustomDataOnlyProvisioningEnabled() && (config.IsFlatcar() || config.IsACL() || config.IsAzureLinux()) {
+		config.CustomDataOnlyProvisioning = false
+	}
+	if config.IsCustomDataOnlyProvisioningEnabled() &&
+		!config.AgentPoolProfile.Distro.Is2404VHDDistro() &&
+		!config.AgentPoolProfile.Distro.Is2604VHDDistro() {
+		return fmt.Errorf("CustomData-only provisioning requires an Ubuntu 24.04 or 26.04 image with patched cloud-init")
 	}
 	return nil
 }
@@ -937,7 +1002,6 @@ func validateAndSetWindowsNodeBootstrappingConfiguration(config *datamodel.NodeB
 // getContainerServiceFuncMap returns all functions used in template generation.
 /* These funcs are a thin wrapper for template generation operations,
 all business logic is implemented in the underlying func. */
-//nolint:gocognit, funlen, cyclop, gocyclo
 func getContainerServiceFuncMap(config *datamodel.NodeBootstrappingConfiguration) template.FuncMap {
 	cs := config.ContainerService
 	profile := config.AgentPoolProfile
@@ -1045,7 +1109,7 @@ func getContainerServiceFuncMap(config *datamodel.NodeBootstrappingConfiguration
 		"ShouldConfigCustomSysctl": func() bool {
 			return profile.CustomLinuxOSConfig != nil && profile.CustomLinuxOSConfig.Sysctls != nil
 		},
-		"GetCustomSysctlConfigByName": func(fn string) interface{} {
+		"GetCustomSysctlConfigByName": func(fn string) any {
 			if profile.CustomLinuxOSConfig != nil && profile.CustomLinuxOSConfig.Sysctls != nil {
 				v := reflect.ValueOf(*profile.CustomLinuxOSConfig.Sysctls)
 				return v.FieldByName(fn).Interface()
@@ -1482,9 +1546,6 @@ func getContainerServiceFuncMap(config *datamodel.NodeBootstrappingConfiguration
 		"GetCSEConfigNetworkScriptFilepath": func() string {
 			return cseConfigNetworkScriptFilepath
 		},
-		"GetCSEConfigAddonsScriptFilepath": func() string {
-			return cseConfigAddonsScriptFilepath
-		},
 		"GetCSEConfigChronyScriptFilepath": func() string {
 			return cseConfigChronyScriptFilepath
 		},
@@ -1688,6 +1749,9 @@ func getContainerServiceFuncMap(config *datamodel.NodeBootstrappingConfiguration
 		"ShouldEnableHostsPlugin": func() bool {
 			return profile.ShouldEnableHostsPlugin()
 		},
+		"ShouldEnableLocalDNSLivePatching": func() bool {
+			return profile.ShouldEnableLocalDNSLivePatching()
+		},
 		"GetGeneratedLocalDNSCoreFile": func() (string, error) {
 			// Legacy variable: kept for backward compat with old VHDs that only know
 			// LOCALDNS_GENERATED_COREFILE. Must use includeHostsPlugin=false because
@@ -1749,6 +1813,7 @@ func getContainerServiceFuncMap(config *datamodel.NodeBootstrappingConfiguration
 			return cs.Properties.OrchestratorProfile.KubernetesConfig.BlockIptables
 		},
 		"EnableScriptlessCSECmd":       func() bool { return config.EnableScriptlessCSECmd },
+		"VHDHasInitAKSCloudScript":     func() bool { return config.VHDHasInitAKSCloudScript },
 		"GetStandardSecondaryNICCount": func() int { return config.StandardSecondaryNICCount },
 	}
 }
