@@ -212,7 +212,7 @@ Describe 'localdns_exporter.sh restart metrics'
 
     It 'serves restarts.prom from the run dir'
         printf '%s\n' \
-            '# HELP localdns_service_restarts_total Unexpected stops of localdns.service since boot, by systemd result.' \
+            '# HELP localdns_service_restarts_total Stops of localdns.service since boot whose systemd result is not success, by result.' \
             '# TYPE localdns_service_restarts_total counter' \
             'localdns_service_restarts_total{reason="signal"} 3' \
             'localdns_service_restarts_total{reason="watchdog"} 0' \

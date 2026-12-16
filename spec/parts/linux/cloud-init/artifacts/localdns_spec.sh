@@ -2597,7 +2597,7 @@ EOF
             It 'creates the run dir and writes only the zero-init reasons at 0 when there is no state'
                 When call export_restart_metrics
                 The status should be success
-                The contents of file "$RESTARTS_PROM" should include '# HELP localdns_service_restarts_total Unexpected stops'
+                The contents of file "$RESTARTS_PROM" should include '# HELP localdns_service_restarts_total Stops of localdns.service'
                 The contents of file "$RESTARTS_PROM" should include '# TYPE localdns_service_restarts_total counter'
                 The lines of contents of file "$RESTARTS_PROM" should equal 5
                 The contents of file "$RESTARTS_PROM" should include 'localdns_service_restarts_total{reason="exit-code"} 0'
@@ -3207,7 +3207,12 @@ EOF
 
         It 'cleanup mode counts an unexpected stop before cleanup runs'
             SERVICE_RESULT="watchdog"
-            cleanup_iptables_and_dns() { return 1; }
+            # Cleanup can hang until systemd kills it, so the count must be written before it starts.
+            cleanup_iptables_and_dns() {
+                grep -qx 1 "${LOCALDNS_RESTARTS_STATE_DIR}/watchdog" || { echo "cleanup ran before the count was recorded"; exit 1; }
+                grep -qF 'localdns_service_restarts_total{reason="watchdog"} 1' "${LOCALDNS_RUN_DIR}/restarts.prom" || { echo "cleanup ran before the count was exported"; exit 1; }
+                return 1
+            }
             When run localdns_cleanup_mode
             The status should be success
             The stdout should include "LocalDNS cleanup failed"
