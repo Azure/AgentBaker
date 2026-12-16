@@ -2,7 +2,7 @@ package toggles
 
 import (
 	"encoding/json"
-	"log"
+	"log/slog"
 
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
 )
@@ -21,7 +21,7 @@ type Toggles interface {
 
 type defaultToggles struct{}
 
-func (t *defaultToggles) GetLinuxNodeImageVersion(entity *Entity, distro datamodel.Distro) string {
+func (t *defaultToggles) GetLinuxNodeImageVersion(_ *Entity, _ datamodel.Distro) string {
 	return ""
 }
 
@@ -56,7 +56,7 @@ func (e *Entity) String() string {
 func marshalToString(obj any) string {
 	raw, err := json.Marshal(obj)
 	if err != nil {
-		log.Printf("error marshalling JSON object for logs: %s", err)
+		slog.Error("marshal JSON object for logs", "error", err)
 		return ""
 	}
 	return string(raw)

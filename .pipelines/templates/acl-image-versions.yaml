@@ -1,3 +1,4 @@
+# Reuse a saved ACG version or resolve latest to a numeric version before Packer.
 variables:
-  ACL_AMD64_IMAGE_VERSION: '20261105.1246473.0'
-  ACL_ARM64_IMAGE_VERSION: '20261105.1246438.0'
+  ACL_AMD64_IMAGE_VERSION: 'latest'
+  ACL_ARM64_IMAGE_VERSION: 'latest'

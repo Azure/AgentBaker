@@ -13,7 +13,6 @@ import (
 
 	"time"
 
-	"github.com/Azure/agentbaker/e2e/assert"
 	"github.com/Azure/agentbaker/e2e/components"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Masterminds/semver/v3"
@@ -31,16 +30,6 @@ func EmptyVMConfigMutator(vmss *armcompute.VirtualMachineScaleSet) {}
 func DualStackConfigMutator(_ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) {
 	properties := configuration.ContainerService.Properties
 	properties.FeatureFlags.EnableIPv6DualStack = true
-}
-
-func Windows2025BootstrapConfigMutator(configuration *datamodel.NodeBootstrappingConfiguration) error {
-	// 2025 supported in 1.32+ - a kubelet bug impacts networking in most of 1.32 and 1.33.0, .1
-	version := components.GetKubeletVersionByMinorVersion("v1.33")
-	if err := assert.NotEqual(version, "", "find a Windows 2025 kubelet version for Kubernetes 1.33"); err != nil {
-		return err
-	}
-	configuration.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion = components.RemoveLeadingV(version)
-	return nil
 }
 
 func DualStackVMConfigMutator(set *armcompute.VirtualMachineScaleSet) {
@@ -91,6 +80,7 @@ var _ = Register(&Scenario{
 				ValidateWindowsSystemServicesRestartConfiguration(ctx, s),
 				ValidateCollectWindowsLogsScript(ctx, s),
 				ValidateSSHKeyLiteralPreservation(ctx, s, sshKeyInterpolationComment),
+				ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
 			)
 		},
 	},
@@ -140,8 +130,120 @@ var _ = Register(&Scenario{
 				ValidateCiliumIsNotRunningWindows(ctx, s),
 				ValidateDotnetNotInstalledWindows(ctx, s),
 				ValidateFileHasContent(ctx, s, "/AzureData/CustomDataSetupScript.log", "CSEScriptsPackageUrl used for provision is https://packages.aks.azure.com/aks/windows/cse/aks-windows-cse-scripts-current.zip"),
+				validateContainerdFromCacheOnCurrentBuildVHD(ctx, s),
+				ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
 				ValidateWindowsSystemServicesRestartConfiguration(ctx, s),
 				ValidateCollectWindowsLogsScript(ctx, s),
+			)
+		},
+	},
+})
+
+// Packages used by the containerd package selection scenarios, shared by their setup and validation.
+const (
+	// Not a stock package, so it is installed as requested instead of the cached DALEC packages.
+	combinedContainerdURL     = "https://packages.aks.azure.com/containerd/windows/v1.7.17-azure.1/binaries/containerd-v1.7.17-azure.1-windows-amd64.tar.gz"
+	combinedContainerdVersion = "v1.7.17+azure"
+
+	dalecPackagesURL = "https://packages.aks.azure.com/dalec-packages"
+	dalecHcsshimURL  = dalecPackagesURL + "/hcsshim/0.15.0/windows/amd64/hcsshim_0.15.0-1_amd64.zip"
+	// These revisions aren't cached on the VHD, so nodes have to download them.
+	uncachedDalecContainerdVersion = "1.7.36-6"
+	uncachedDalecContainerdURL     = dalecPackagesURL + "/moby-containerd/1.7.36/windows/amd64/moby-containerd_" + uncachedDalecContainerdVersion + "_amd64.zip"
+	uncachedDalecCrictlURL         = dalecPackagesURL + "/kubernetes-cri-tools/1.37.0/windows/amd64/kubernetes-cri-tools_1.37.0-7_amd64.zip"
+	// No build will ever target this architecture, so the URL never exists.
+	missingDalecContainerdURL = dalecPackagesURL + "/moby-containerd/1.7.36/windows/brokenarch/moby-containerd_1.7.36-6_brokenarch.zip"
+)
+
+const containerdSelectionSkipReason = "Windows containerd package selection scenarios require a VHD built with branch CSE and cached DALEC packages in the current pipeline run"
+
+func skipContainerdSelection(context.Context) string {
+	return skipUnlessCurrentBuildWindowsVHD(config.VHDWindows2022ContainerdGen2, containerdSelectionSkipReason)
+}
+
+// validateContainerdFromCacheOnCurrentBuildVHD checks that a stock containerd URL installed the DALEC 1.7
+// packages cached on the VHD. Older VHDs don't have them, so it only runs on this pipeline run's VHDs.
+func validateContainerdFromCacheOnCurrentBuildVHD(ctx context.Context, s *Scenario) error {
+	if skipContainerdSelection(ctx) != "" {
+		return nil
+	}
+	return errors.Join(
+		ValidateFileHasContent(ctx, s, "/AzureData/CustomDataSetupScript.log", "Installing containerd from cached DALEC packages"),
+		ValidateWindowsContainerdFromCachedDalecPackages(ctx, s, "1.7"),
+	)
+}
+
+func setWindowsContainerRuntimeComponentURLs(nbc *datamodel.NodeBootstrappingConfiguration, mobyContainerdURL string) {
+	kubernetesConfig := nbc.ContainerService.Properties.OrchestratorProfile.KubernetesConfig
+	kubernetesConfig.WindowsHcsshimURL = dalecHcsshimURL
+	kubernetesConfig.WindowsMobyContainerdURL = mobyContainerdURL
+	kubernetesConfig.WindowsCrictlURL = uncachedDalecCrictlURL
+}
+
+var _ = Register(&Scenario{
+	Name:        "Windows2022Gen2_ContainerdCombinedPackage",
+	Description: "Tests that a combined containerd package other than the stock ones is installed as requested instead of the cached DALEC packages",
+	Config: Config{
+		Cluster:         ClusterAzureNetwork,
+		VHD:             config.VHDWindows2022ContainerdGen2,
+		VMConfigMutator: EmptyVMConfigMutator,
+		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
+			nbc.ContainerService.Properties.OrchestratorProfile.KubernetesConfig.WindowsContainerdURL = combinedContainerdURL
+		},
+		Validator: func(ctx context.Context, s *Scenario) error {
+			return errors.Join(
+				ValidateWindowsContainerdVersion(ctx, s, combinedContainerdVersion),
+				ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
+				ValidateContainerdWindowsPriorityClass(ctx, s),
+			)
+		},
+	},
+})
+
+var _ = Register(&Scenario{
+	Name:        "Windows2022Gen2_ContainerdComponentPackages",
+	Description: "Tests that the DALEC component packages sent by RP are installed, including one that isn't cached on the VHD",
+	SkipIf:      skipContainerdSelection,
+	Config: Config{
+		Cluster:         ClusterAzureNetwork,
+		VHD:             config.VHDWindows2022ContainerdGen2,
+		VMConfigMutator: EmptyVMConfigMutator,
+		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
+			setWindowsContainerRuntimeComponentURLs(nbc, uncachedDalecContainerdURL)
+		},
+		Validator: func(ctx context.Context, s *Scenario) error {
+			return errors.Join(
+				ValidateWindowsContainerdVersion(ctx, s, uncachedDalecContainerdVersion),
+				ValidateFileHasContent(ctx, s, "/AzureData/CustomDataSetupScript.log", "Installing containerd from the component packages requested by RP"),
+				// Neither revision is cached on the VHD, so both must have been downloaded. The host may be
+				// mapped to the cloud's mirror, so only the package path is matched.
+				ValidateFileHasContent(ctx, s, "/AzureData/CustomDataSetupScript.log", strings.TrimPrefix(uncachedDalecContainerdURL, dalecPackagesURL)+" to "),
+				ValidateFileHasContent(ctx, s, "/AzureData/CustomDataSetupScript.log", strings.TrimPrefix(uncachedDalecCrictlURL, dalecPackagesURL)+" to "),
+				ValidateFileExcludesContent(ctx, s, "/AzureData/CustomDataSetupScript.log", "Failed to get containerd component package"),
+				ValidateContainerdWindowsPriorityClass(ctx, s),
+			)
+		},
+	},
+})
+
+var _ = Register(&Scenario{
+	Name:        "Windows2022Gen2_ContainerdComponentPackagesFallback",
+	Description: "Tests that a node falls back to the cached DALEC packages when a component package sent by RP doesn't exist",
+	SkipIf:      skipContainerdSelection,
+	Config: Config{
+		Cluster:         ClusterAzureNetwork,
+		VHD:             config.VHDWindows2022ContainerdGen2,
+		VMConfigMutator: EmptyVMConfigMutator,
+		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
+			setWindowsContainerRuntimeComponentURLs(nbc, missingDalecContainerdURL)
+		},
+		Validator: func(ctx context.Context, s *Scenario) error {
+			return errors.Join(
+				ValidateFileHasContent(ctx, s, "/AzureData/CustomDataSetupScript.log", "Failed to get containerd component package "+missingDalecContainerdURL),
+				ValidateFileExcludesContent(ctx, s, "/AzureData/CustomDataSetupScript.log", "Installing containerd from the component packages requested by RP"),
+				ValidateFileHasContent(ctx, s, "/AzureData/CustomDataSetupScript.log", "Installing containerd from cached DALEC packages"),
+				ValidateWindowsContainerdFromCachedDalecPackages(ctx, s, "1.7"),
+				ValidateContainerdWindowsPriorityClass(ctx, s),
 			)
 		},
 	},
@@ -208,7 +310,7 @@ var _ = Register(&Scenario{
 		VHD:     config.VHDWindows2025,
 		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
 			nbc.ContainerService.Properties.WindowsProfile.SSHEnabled = to.Ptr(false)
-			return Windows2025BootstrapConfigMutator(nbc)
+			return nil
 		},
 		SkipSSHConnectivityValidation: true,
 		SkipDefaultValidation:         true,
@@ -218,17 +320,16 @@ var _ = Register(&Scenario{
 
 var _ = Register(&Scenario{
 	Name:        "Windows2025",
-	Description: "Windows Server 2025 with Containerd",
+	Description: "Windows Server 2025 with Containerd and the restart plugin disabled",
 	Config: Config{
-		Cluster:         ClusterAzureNetwork,
-		VHD:             config.VHDWindows2025,
-		VMConfigMutator: EmptyVMConfigMutator,
-		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
-			return Windows2025BootstrapConfigMutator(configuration)
-		},
+		Cluster:                ClusterAzureNetwork,
+		VHD:                    config.VHDWindows2025,
+		VMConfigMutator:        EmptyVMConfigMutator,
+		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
 				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2025"),
+				ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
 				ValidateWindowsProductName(ctx, s, "Windows Server 2025 Datacenter"),
 				ValidateWindowsDisplayVersion(ctx, s, "24H2"),
 				ValidateFileHasContent(ctx, s, "/k/kubeletstart.ps1", "--container-runtime=remote"),
@@ -245,17 +346,16 @@ var _ = Register(&Scenario{
 
 var _ = Register(&Scenario{
 	Name:        "Windows2025Gen2",
-	Description: "Windows Server 2025 with Containerd - hyperv gen 2",
+	Description: "Windows Server 2025 with Containerd and the restart plugin disabled - hyperv gen 2",
 	Config: Config{
-		Cluster:         ClusterAzureNetwork,
-		VHD:             config.VHDWindows2025Gen2,
-		VMConfigMutator: EmptyVMConfigMutator,
-		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
-			return Windows2025BootstrapConfigMutator(configuration)
-		},
+		Cluster:                ClusterAzureNetwork,
+		VHD:                    config.VHDWindows2025Gen2,
+		VMConfigMutator:        EmptyVMConfigMutator,
+		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
 				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2025-gen2"),
+				ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
 				ValidateWindowsProductName(ctx, s, "Windows Server 2025 Datacenter"),
 				ValidateWindowsDisplayVersion(ctx, s, "24H2"),
 				ValidateFileHasContent(ctx, s, "/k/kubeletstart.ps1", "--container-runtime=remote"),
@@ -270,7 +370,7 @@ var _ = Register(&Scenario{
 	},
 })
 
-//nolint:gochecknoinits // Register both image variants before the runner selects scenarios.
+// Register both image variants before the runner selects scenarios.
 func init() {
 	for _, tc := range []struct {
 		name       string
@@ -289,9 +389,7 @@ func init() {
 				VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 					vmss.Properties = addTrustedLaunchToVMSS(vmss.Properties)
 				},
-				BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
-					return Windows2025BootstrapConfigMutator(configuration)
-				},
+				BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 				Validator: func(ctx context.Context, s *Scenario) error {
 					return errors.Join(
 						ValidateWindowsVersionFromWindowsSettings(ctx, s, tc.windowsSKU),
@@ -320,9 +418,6 @@ var _ = Register(&Scenario{
 		VMConfigMutator:       EmptyVMConfigMutator,
 		WaitForSSHAfterReboot: 5 * time.Minute,
 		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
-			if err := Windows2025BootstrapConfigMutator(configuration); err != nil {
-				return err
-			}
 			if configuration.AgentPoolProfile.AgentPoolWindowsProfile == nil {
 				configuration.AgentPoolProfile.AgentPoolWindowsProfile = &datamodel.AgentPoolWindowsProfile{}
 			}
@@ -360,9 +455,6 @@ var _ = Register(&Scenario{
 				return err
 			}
 			cseMutator(cluster, configuration)
-			if err := Windows2025BootstrapConfigMutator(configuration); err != nil {
-				return err
-			}
 			if configuration.AgentPoolProfile.AgentPoolWindowsProfile == nil {
 				configuration.AgentPoolProfile.AgentPoolWindowsProfile = &datamodel.AgentPoolWindowsProfile{}
 			}
@@ -441,67 +533,60 @@ var _ = Register(&Scenario{
 	},
 })
 
-var _ = Register(&Scenario{
-	Name:        "Windows2022_VHDCaching",
-	Description: "VHD Caching",
-	Config: Config{
-		Cluster:    ClusterAzureNetwork,
-		VHD:        config.VHDWindows2022Containerd, // gen1 is default for windows 2022
-		VHDCaching: true,
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			// If the VHD has incorrect settings (like network misconfiguration)
-			// deploying more than one VM may expose the issue.
-			// This check is not always reliable, since only one VM is created per test run in the current framework.
-			// Therefore, tests may incorrectly pass more often than they fail in these cases.
-			vmss.SKU.Capacity = to.Ptr[int64](2)
+func init() {
+	for _, tc := range []struct {
+		name           string
+		description    string
+		vhd            *config.Image
+		windowsSKU     string
+		productName    string
+		displayVersion string
+	}{
+		{
+			"Windows2022_VHDCaching",
+			"VHD caching preserves customer-updated Kubernetes, containerd and hcsshim binaries through NodePrep",
+			config.VHDWindows2022Containerd, "2022-containerd", "Windows Server 2022 Datacenter", "21H2",
 		},
-		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
-		Validator: func(ctx context.Context, s *Scenario) error {
-			return errors.Join(
-				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2022-containerd"),
-				ValidateWindowsProductName(ctx, s, "Windows Server 2022 Datacenter"),
-				ValidateWindowsDisplayVersion(ctx, s, "21H2"),
-				ValidateFileHasContent(ctx, s, "/k/kubeletstart.ps1", "--container-runtime=remote"),
-				ValidateKubeletArgs(ctx, s),
-				ValidateContainerdWindowsPriorityClass(ctx, s),
-				ValidateCiliumIsNotRunningWindows(ctx, s),
-				ValidateDotnetNotInstalledWindows(ctx, s),
-				ValidateWindowsSystemServicesRestartConfiguration(ctx, s),
-				ValidateCollectWindowsLogsScript(ctx, s),
-			)
+		{
+			"Windows2025Gen2_VHDCaching",
+			"Windows Server 2025 VHD caching preserves customer-updated Kubernetes, containerd and hcsshim binaries through NodePrep",
+			config.VHDWindows2025Gen2, "2025-gen2", "Windows Server 2025 Datacenter", "24H2",
 		},
-	},
-})
-
-var _ = Register(&Scenario{
-	Name:        "Windows2025Gen2_VHDCaching",
-	Description: "VHD Caching - Windows Server 2025 Gen2",
-	Config: Config{
-		Cluster:    ClusterAzureNetwork,
-		VHD:        config.VHDWindows2025Gen2,
-		VHDCaching: true,
-		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-			vmss.SKU.Capacity = to.Ptr[int64](2)
-		},
-		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
-			return Windows2025BootstrapConfigMutator(configuration)
-		},
-		Validator: func(ctx context.Context, s *Scenario) error {
-			return errors.Join(
-				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2025-gen2"),
-				ValidateWindowsProductName(ctx, s, "Windows Server 2025 Datacenter"),
-				ValidateWindowsDisplayVersion(ctx, s, "24H2"),
-				ValidateFileHasContent(ctx, s, "/k/kubeletstart.ps1", "--container-runtime=remote"),
-				ValidateKubeletArgs(ctx, s),
-				ValidateContainerdWindowsPriorityClass(ctx, s),
-				ValidateCiliumIsNotRunningWindows(ctx, s),
-				ValidateDotnetNotInstalledWindows(ctx, s),
-				ValidateWindowsSystemServicesRestartConfiguration(ctx, s),
-				ValidateCollectWindowsLogsScript(ctx, s),
-			)
-		},
-	},
-})
+	} {
+		Register(&Scenario{
+			Name:        tc.name,
+			Description: tc.description,
+			Config: Config{
+				Cluster:    ClusterAzureNetwork,
+				VHD:        tc.vhd,
+				VHDCaching: true,
+				VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+					// Multiple instances can expose cached-image configuration issues,
+					// though the framework currently creates only one VM per run.
+					vmss.SKU.Capacity = to.Ptr[int64](2)
+				},
+				BootstrapConfigMutatorWithError: windowsPISBootstrapConfigMutator(tc.vhd),
+				PISCustomizationScript:          customizeWindowsPISBinaries,
+				Validator: func(ctx context.Context, s *Scenario) error {
+					return errors.Join(
+						validateWindowsPISBinaries(ctx, s, tc.vhd),
+						ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
+						ValidateWindowsVersionFromWindowsSettings(ctx, s, tc.windowsSKU),
+						ValidateWindowsProductName(ctx, s, tc.productName),
+						ValidateWindowsDisplayVersion(ctx, s, tc.displayVersion),
+						ValidateFileHasContent(ctx, s, "/k/kubeletstart.ps1", "--container-runtime=remote"),
+						ValidateKubeletArgs(ctx, s),
+						ValidateContainerdWindowsPriorityClass(ctx, s),
+						ValidateCiliumIsNotRunningWindows(ctx, s),
+						ValidateDotnetNotInstalledWindows(ctx, s),
+						ValidateWindowsSystemServicesRestartConfiguration(ctx, s),
+						ValidateCollectWindowsLogsScript(ctx, s),
+					)
+				},
+			},
+		})
+	}
+}
 
 // Windows2022_VHDCaching_LegacyTLSBootstrap exercises Windows PIS /
 // VHD-cached provisioning with secure TLS bootstrap disabled, forcing kubelet
@@ -541,7 +626,7 @@ func newWindows2022_VHDCaching_LegacyTLSBootstrapScenario() *Scenario {
 
 var _ = Register(&Scenario{
 	Name:        "Windows2022Gen2_k8s_133",
-	Description: "Windows Server 2022 with Containerd 2- hyperv gen 2",
+	Description: "Windows Server 2022 with Containerd 2 and the restart plugin disabled - hyperv gen 2",
 	Config: Config{
 		Cluster:         ClusterAzureNetwork,
 		VHD:             config.VHDWindows2022ContainerdGen2,
@@ -553,6 +638,7 @@ var _ = Register(&Scenario{
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
+				ValidateWindowsContainerdRestartPluginDisabled(ctx, s),
 				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2022-containerd-gen2"),
 				ValidateWindowsProductName(ctx, s, "Windows Server 2022 Datacenter"),
 				ValidateWindowsDisplayVersion(ctx, s, "21H2"),
@@ -601,12 +687,10 @@ var _ = Register(&Scenario{
 	},
 	Description: "Windows Server 2025 with Containerd - hyperv gen 2 to test Azure China Cloud MCR host",
 	Config: Config{
-		Cluster:         ClusterAzureNetwork,
-		VHD:             config.VHDWindows2025Gen2,
-		VMConfigMutator: EmptyVMConfigMutator,
-		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, configuration *datamodel.NodeBootstrappingConfiguration) error {
-			return Windows2025BootstrapConfigMutator(configuration)
-		},
+		Cluster:                ClusterAzureNetwork,
+		VHD:                    config.VHDWindows2025Gen2,
+		VMConfigMutator:        EmptyVMConfigMutator,
+		BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
 				ValidateWindowsVersionFromWindowsSettings(ctx, s, "2025-gen2"),
@@ -642,9 +726,6 @@ var _ = Register(&Scenario{
 		Cluster: ClusterAzureBootstrapProfileCache,
 		VHD:     config.VHDWindows2025Gen2,
 		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
-			if err := Windows2025BootstrapConfigMutator(nbc); err != nil {
-				return err
-			}
 			nbc.ContainerService.Properties.SecurityProfile = &datamodel.SecurityProfile{
 				PrivateEgress: &datamodel.PrivateEgress{
 					Enabled:                 true,
@@ -693,9 +774,6 @@ var _ = Register(&Scenario{
 		VHD:             config.VHDWindows2025Gen2,
 		VMConfigMutator: EmptyVMConfigMutator,
 		BootstrapConfigMutatorWithError: func(_ context.Context, _ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
-			if err := Windows2025BootstrapConfigMutator(nbc); err != nil {
-				return err
-			}
 			nbc.ContainerService.Properties.SecurityProfile = &datamodel.SecurityProfile{
 				PrivateEgress: &datamodel.PrivateEgress{
 					Enabled:                 true,
@@ -763,7 +841,12 @@ func newWindowsCredentialProviderScenario(name string, vhd *config.Image, minor 
 }
 
 func skipWindowsCredentialProvider(vhd *config.Image) string {
-	const reason = "Windows credential-provider scenarios require a VHD built with branch CSE in the current pipeline run"
+	return skipUnlessCurrentBuildWindowsVHD(vhd, "Windows credential-provider scenarios require a VHD built with branch CSE in the current pipeline run")
+}
+
+// skipUnlessCurrentBuildWindowsVHD returns a skip reason unless the scenario uses a VHD built in this
+// pipeline run, which is the only way to know it has this branch's CSE scripts and cached components.
+func skipUnlessCurrentBuildWindowsVHD(vhd *config.Image, reason string) string {
 	// Explicit versions and metadata take precedence over the gallery tag selector.
 	if vhd.Version != "" || config.Config.VHDMetadataFile != "" {
 		return reason + "; pinned versions and VHD metadata overrides do not establish that provenance"

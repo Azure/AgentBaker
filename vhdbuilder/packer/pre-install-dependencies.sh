@@ -4,6 +4,48 @@ OS_VERSION=$(sort -r /etc/*-release | sed -n 's/^VERSION_ID=//p' | head -n1 | tr
 OS_VARIANT=$(sort -r /etc/*-release | sed -n 's/^VARIANT_ID=//p' | head -n1 | tr -d '"' | tr '[:lower:]' '[:upper:]')
 THIS_DIR="$(cd "$(dirname ${BASH_SOURCE[0]})" && pwd)"
 
+configureUbuntuBuildSnapshot() {
+  local os_version="$1"
+  local timestamp="$2"
+  local apt_dir="${3:-/etc/apt}"
+  local source_file status
+  local found=false
+  local uri='https?://(([a-z0-9-]+\.)?archive\.ubuntu\.com/ubuntu|security\.ubuntu\.com/ubuntu|ports\.ubuntu\.com/ubuntu-ports|snapshot\.ubuntu\.com/ubuntu/[0-9]{8}T[0-9]{6}Z)/?([[:space:]]|$)'
+
+  [ -n "$timestamp" ] || return 0
+  case "$os_version" in
+    22.04|24.04|26.04) ;;
+    *) return 0 ;;
+  esac
+  # shellcheck disable=SC3010
+  if [[ ! "$timestamp" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
+    echo "Invalid Ubuntu build snapshot timestamp: $timestamp" >&2
+    return 1
+  fi
+
+  # Match URI tokens in both legacy lists and deb822 sources, including arm64 mirrors.
+  for source_file in "$apt_dir/sources.list" "$apt_dir"/sources.list.d/*.list "$apt_dir"/sources.list.d/*.sources; do
+    [ -f "$source_file" ] || continue
+    status=0
+    grep -Eq "^[[:space:]]*([^#[:space:]].*[[:space:]])?${uri}" "$source_file" || status=$?
+    if [ "$status" -eq 1 ]; then
+      continue
+    elif [ "$status" -ne 0 ]; then
+      echo "Failed to read Ubuntu APT sources: $source_file" >&2
+      return 1
+    fi
+    if ! sed -E -i "/^[[:space:]]*#/!s#${uri}#https://snapshot.ubuntu.com/ubuntu/${timestamp}\\3#g" "$source_file"; then
+      echo "Failed to pin Ubuntu APT sources: $source_file" >&2
+      return 1
+    fi
+    found=true
+  done
+  if [ "$found" != true ]; then
+    echo "No Ubuntu archive sources found in $apt_dir for snapshot $timestamp" >&2
+    return 1
+  fi
+}
+
 #the following sed removes all comments of the format {{/* */}}
 sed -i 's/{{\/\*[^*]*\*\/}}//g' /home/packer/provision_source.sh
 sed -i 's/{{\/\*[^*]*\*\/}}//g' /home/packer/tool_installs_distro.sh
@@ -16,6 +58,7 @@ source /home/packer/provision_source_distro.sh
 source /home/packer/tool_installs.sh
 source /home/packer/tool_installs_distro.sh
 source /home/packer/packer_source.sh
+enablePackerFailureReporting
 
 CPU_ARCH=$(getCPUArch)  #amd64 or arm64
 VHD_LOGS_FILEPATH=/opt/azure/vhd-install.complete
@@ -29,6 +72,11 @@ if isMarinerOrAzureLinux "$OS" || isACL "$OS" "$OS_VARIANT"; then
   chmod 755 /opt
   chmod 755 /opt/azure
   chmod 644 ${VHD_LOGS_FILEPATH}
+fi
+
+if isUbuntu "$OS" && [ -n "${VHD_BUILD_TIMESTAMP}" ]; then
+  configureUbuntuBuildSnapshot "$OS_VERSION" "$VHD_BUILD_TIMESTAMP" || exit 1
+  apt_get_update || exit 1
 fi
 
 installJq || echo "WARNING: jq installation failed, VHD Build benchmarks will not be available for this build."
@@ -66,11 +114,11 @@ capture_benchmark "${SCRIPT_NAME}_make_certs_directory_and_update_certs"
 systemctlEnableAndStart ci-syslog-watcher.path 30 || exit 1
 systemctlEnableAndStart ci-syslog-watcher.service 30 || exit 1
 
-# Uncomment Trident ACL Agent enablement below to enable A/B updates.
-# if isACL "$OS" "$OS_VARIANT"; then
-#   enableTridentACLAgent || exit 1
-#   capture_benchmark "${SCRIPT_NAME}_enable_trident_acl_agent"
-# fi
+# The path starts the service once kubelet's client certificate appears.
+if isACL "$OS" "$OS_VARIANT"; then
+    enableTridentACLAgent || exit 1
+    capture_benchmark "${SCRIPT_NAME}_enable_trident_acl_agent"
+fi
 
 if isFlatcar "$OS" || isACL "$OS" "$OS_VARIANT"; then
     # "copy-on-write"; this starts out as a symlink to a R/O location
@@ -106,8 +154,8 @@ systemctl enable emit-kubelet-active-flags.service
 
 # First handle Mariner + FIPS
 if isMarinerOrAzureLinux "$OS"; then
-  dnf_makecache || exit $ERR_APT_UPDATE_TIMEOUT
-  dnf_update || exit $ERR_APT_DIST_UPGRADE_TIMEOUT
+  dnf_makecache || exit 1
+  dnf_update || exit 1
   if [ "${ENABLE_FIPS,,}" = "true" ] && [ "${IMG_SKU,,}" != "azure-linux-3-arm64-gen2-fips" ]; then
     # This is FIPS install for Mariner and has nothing to do with Ubuntu Advantage
     echo "Install FIPS for Mariner SKU"
@@ -126,14 +174,10 @@ else
     set -x
   fi
 
-  if [ -n "${VHD_BUILD_TIMESTAMP}" ] && [ "${OS_VERSION}" = "22.04" ]; then
-    sed -i "s#http://azure.archive.ubuntu.com/ubuntu/#https://snapshot.ubuntu.com/ubuntu/${VHD_BUILD_TIMESTAMP}#g" /etc/apt/sources.list
-  fi
-
   # Run apt get update to refresh repo list
   # Run apt dist get upgrade to install packages/kernels
-  apt_get_update || exit $ERR_APT_UPDATE_TIMEOUT
-  apt_get_dist_upgrade || exit $ERR_APT_DIST_UPGRADE_TIMEOUT
+  apt_get_update || exit 1
+  apt_get_dist_upgrade || exit 1
 
   if isUbuntu "$OS" &&
     [ "$OS_VERSION" = "26.04" ] &&
@@ -142,7 +186,7 @@ else
     /bin/bash /home/packer/trim-2604-cvm-packages.sh
   fi
 
-  # shellcheck disable=SC3010
+  # shellcheck disable=SC3010,SC3014
   if [[ "${ENABLE_FIPS,,}" == "true" ]]; then
     # This is FIPS Install for Ubuntu, it purges non FIPS Kernel and attaches UA FIPS Updates
     echo "Install FIPS for Ubuntu SKU"
@@ -153,7 +197,7 @@ capture_benchmark "${SCRIPT_NAME}_upgrade_distro_and_resolve_fips_requirements"
 
 # Handle Azure Linux + CgroupV2
 # CgroupV2 is enabled by default in the AzureLinux 3.0 marketplace image
-# shellcheck disable=SC3010
+# shellcheck disable=SC3010,SC3014
 if [[ ${OS} == ${MARINER_OS_NAME} ]] && [[ "${ENABLE_CGROUPV2,,}" == "true" ]]; then
   enableCgroupV2forAzureLinux
 fi
@@ -174,8 +218,7 @@ ExecStart=/bin/bash /opt/azure/containers/provision_preload.sh
 WantedBy=sysinit.target
 EOF
 
-  systemctl daemon-reload
-  systemctl enable cache-warmup.service
+  systemctl_enable 100 5 30 cache-warmup.service || exit 1
 fi
 
 # Remove lockdown=integrity from kernel cmdline for Azure Linux 3.0
@@ -221,7 +264,7 @@ installAzureLinuxArm64DualKernel() {
 
 # Co-install the HWE track used by NVIDIA Grace alongside the standard kernel.
 if [ "$OS_VERSION" = "3.0" ] && [ "${ENABLE_FIPS,,}" != "true" ] && isAzureLinuxArm64BaseImage "$OS" "$CPU_ARCH" "$OS_VARIANT"; then
-  installAzureLinuxArm64DualKernel /boot /usr/lib/grub/arm64-efi || exit "$ERR_APT_INSTALL_TIMEOUT"
+  installAzureLinuxArm64DualKernel /boot /usr/lib/grub/arm64-efi || exit 1
 fi
 capture_benchmark "${SCRIPT_NAME}_install_kernel_hwe_arm64"
 
@@ -290,7 +333,10 @@ if [[ ${UBUNTU_RELEASE//./} -ge 2204 && "${ENABLE_FIPS,,}" != "true" ]]; then
   else
     echo "Kernel packages for Ubuntu ${UBUNTU_RELEASE} are not available. Skipping purging and subsequent installation."
   fi
-  NVIDIA_KERNEL_PACKAGE="linux-azure-nvidia"
+  # Pin the 6.14 series: since 7.0, linux-azure-nvidia is a transitional package for linux-azure-64k.
+  # 10_azure_nvidia only recognizes *-azure-nvidia kernels, so an azure-64k kernel becomes the default for all hardware.
+  NVIDIA_KERNEL_PACKAGE="linux-azure-nvidia-6.14"
+  # shellcheck disable=SC3014
   if [[ "${CPU_ARCH}" == "arm64" && "${UBUNTU_RELEASE}" = "24.04" ]]; then
     # This is the ubuntu 2404arm64gen2containerd image or the 2404arm64gb image
     # The Ubuntu PPA has early access to new kernels, such as the one in the GB300 CRD.

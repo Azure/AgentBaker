@@ -5,6 +5,7 @@ pr:
   branches:
     include:
       - main
+      - dev
       - windows/*
       - official/*
 
@@ -34,7 +35,7 @@ pr:
       - parts/windows
       - go.mod
       - go.sum
-      - e2e/scenario/scenario_win.go
+      - e2e/
       - staging/cse/windows/
 
     exclude:
@@ -43,6 +44,11 @@ pr:
       - /**/*.md
       - .github/**
       - e2e/scenario/scenario.go
+      - e2e/scenario/scenario-gpu*
+      - e2e/scenario/scenario-cvm*
+      - e2e/scenario/scenario-localdns*
+      - e2e/scenario/scenario-rcv1p*
+
       - .pipelines/scripts/verify_shell.sh
 
 pool:

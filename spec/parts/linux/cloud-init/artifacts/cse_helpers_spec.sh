@@ -259,6 +259,161 @@ Describe 'cse_helpers.sh and build helpers'
         End
     End
 
+    Describe 'getCredentialProviderVersion metadata compatibility'
+        BeforeEach 'setup_credential_provider_metadata'
+        AfterEach 'cleanup_credential_provider_metadata'
+
+        setup_credential_provider_metadata() {
+            COMPONENTS_FILEPATH=$(mktemp)
+            PACKAGE_VERSION=""
+            provider_metadata='{"Packages":[{
+                "name":"azure-acr-credential-provider",
+                "downloadURIs":{
+                    "ubuntu":{"r2204":{"versionsV2":[{"latestVersion":"1.33.20"}]}},
+                    "azurelinux":{"v3.0":{"versionsV2":[{"latestVersion":"1.33.20"}]}},
+                    "flatcar":{"current":{"versionsV2":[{"latestVersion":"v1.34.16-1-azlinux3"}]}}
+                }
+            }]}'
+            legacy_provider='{
+                "name":"azure-acr-credential-provider",
+                "downloadURIs":{
+                    "default":{"current":{
+                        "versionsV2":[{"latestVersion":"v1.33.7"}],
+                        "downloadURL":"mcr.microsoft.com/oss/binaries/kubernetes/azure-acr-credential-provider:${version}-linux-${CPU_ARCH}"
+                    }},
+                    "ubuntu":{"r2604":{"versionsV2":[]}},
+                    "flatcar":{"current":{"versionsV2":[]}}
+                }
+            }'
+        }
+
+        cleanup_credential_provider_metadata() {
+            rm -f "$COMPONENTS_FILEPATH"
+        }
+
+        resolve_provider_version() {
+            printf '%s\n' "$provider_metadata" > "$COMPONENTS_FILEPATH"
+            getCredentialProviderVersion "$@"
+        }
+
+        Describe 'supported platforms'
+            Parameters
+                "UBUNTU" "22.04" "" "1.33.0" "1.33.20"
+                "AZURELINUX" "3.0" "" "1.33.0" "1.33.20"
+                "AZURELINUX" "3.0" "OSGUARD" "1.33.0" "1.33.20"
+                "FLATCAR" "current" "" "1.34.0" "v1.34.16-1-azlinux3"
+                "AZURECONTAINERLINUX" "3.0" "" "1.34.0" "v1.34.16-1-azlinux3"
+                "AZURELINUX" "3.0" "AZURECONTAINERLINUX" "1.34.0" "v1.34.16-1-azlinux3"
+            End
+
+            It "resolves canonical packages for $1 $2 $3"
+                When call resolve_provider_version "$4" "$1" "$2" "$3"
+                The status should be success
+                The output should equal "$5"
+                The variable PACKAGE_VERSION should equal "$5"
+            End
+
+            It "uses historical PMC metadata rather than legacy canonical metadata for $1 $2 $3"
+                provider_metadata=$(jq --argjson legacy "$legacy_provider" '
+                    .Packages[0].name = "azure-acr-credential-provider-pmc" |
+                    .Packages += [$legacy]
+                ' <<< "$provider_metadata")
+                When call resolve_provider_version "$4" "$1" "$2" "$3"
+                The status should be success
+                The output should equal "$5"
+                The variable PACKAGE_VERSION should equal "$5"
+            End
+        End
+
+        It 'prefers canonical packages when historical PMC metadata is also present'
+            provider_metadata=$(jq '
+                .Packages += [(.Packages[0] |
+                    .name = "azure-acr-credential-provider-pmc" |
+                    .downloadURIs.ubuntu.r2204.versionsV2[0].latestVersion = "1.33.99")]
+            ' <<< "$provider_metadata")
+            When call resolve_provider_version "1.33.0" "UBUNTU" "22.04"
+            The status should be success
+            The output should equal "1.33.20"
+        End
+
+        It 'resolves modern packages alongside the renamed legacy entry'
+            provider_metadata=$(jq --argjson legacy "$legacy_provider" '
+                .Packages += [($legacy | .name = "azure-acr-credential-provider-legacy")]
+            ' <<< "$provider_metadata")
+            When call resolve_provider_version "1.33.0" "UBUNTU" "22.04"
+            The status should be success
+            The output should equal "1.33.20"
+            The variable PACKAGE_VERSION should equal "1.33.20"
+        End
+
+        Describe 'unchanged repository metadata'
+            Parameters
+                "UBUNTU" "20.04" "" "1.33.0"
+                "UBUNTU" "22.04" "" "1.33.0"
+                "UBUNTU" "24.04" "" "1.34.0"
+                "UBUNTU" "26.04" "" "1.36.0"
+                "AZURELINUX" "3.0" "" "1.33.0"
+                "AZURELINUX" "3.0" "OSGUARD" "1.33.0"
+            End
+
+            It "preserves the existing PMC version selection for $1 $2 $3"
+                jq '{Packages: [.Packages[] | select(
+                    .name == "azure-acr-credential-provider" or
+                    .name == "azure-acr-credential-provider-pmc"
+                )]}' parts/common/components.json > "$COMPONENTS_FILEPATH"
+                getLatestPkgVersionFromK8sVersion "$4" "azure-acr-credential-provider-pmc" "$1" "$2" "$3" > /dev/null
+                expected_version="$PACKAGE_VERSION"
+                PACKAGE_VERSION=""
+
+                When call getCredentialProviderVersion "$4" "$1" "$2" "$3"
+                The status should be success
+                The output should equal "$expected_version"
+                The variable PACKAGE_VERSION should equal "$expected_version"
+                The variable PACKAGE_VERSION should not equal ""
+            End
+        End
+
+        It 'does not use legacy OCI versions when no native package metadata exists'
+            provider_metadata=$(jq -n --argjson legacy "$legacy_provider" '{Packages: [$legacy]}')
+            When call resolve_provider_version "1.33.0" "UBUNTU" "22.04"
+            The status should be success
+            The output should include 'package versions array is either empty'
+            The variable PACKAGE_VERSION should equal ""
+        End
+
+        It 'does not resolve native packages for unsupported distros'
+            When call resolve_provider_version "1.33.0" "MARINER" "2.0"
+            The status should be success
+            The output should include 'package versions array is either empty'
+            The variable PACKAGE_VERSION should equal ""
+        End
+
+        It 'preserves explicit empty platform versions without falling back to historical metadata'
+            provider_metadata=$(jq '
+                .Packages += [(.Packages[0] | .name = "azure-acr-credential-provider-pmc")] |
+                .Packages[0].downloadURIs.ubuntu.r2204.versionsV2 = []
+            ' <<< "$provider_metadata")
+            When call resolve_provider_version "1.33.0" "UBUNTU" "22.04"
+            The status should be success
+            The output should include 'package versions array is either empty'
+            The variable PACKAGE_VERSION should equal ""
+        End
+
+        It 'reports malformed metadata'
+            provider_metadata='{invalid'
+            When call resolve_provider_version "1.33.0" "UBUNTU" "22.04"
+            The status should be failure
+            The stderr should include 'parse error'
+        End
+
+        It 'reports unreadable metadata'
+            rm -f "$COMPONENTS_FILEPATH"
+            When call getCredentialProviderVersion "1.33.0" "UBUNTU" "22.04"
+            The status should be failure
+            The stderr should include 'Could not open file'
+        End
+    End
+
     Describe 'addKubeletNodeLabel'
         It 'should perform a no-op when the specified label already exists within the label string'
             KUBELET_NODE_LABELS="kubernetes.azure.com/nodepool-type=VirtualMachineScaleSets,kubernetes.azure.com/kubelet-serving-ca=cluster,kubernetes.azure.com/agentpool=wp0"
@@ -567,89 +722,6 @@ Describe 'cse_helpers.sh and build helpers'
             When call updateKubeBinaryRegistryURL
             The variable KUBE_BINARY_REGISTRY_URL should equal "$BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER/oss/binaries/kubernetes/kubernetes-node:v1.30.0-linux-amd64"
             The output line 1 should equal "KUBE_BINARY_URL is formatted unexpectedly, will use the kubernetes version as binary version: v$KUBERNETES_VERSION"
-        End
-    End
-
-    Describe 'configureSSHService'
-        systemctl() {
-            case "$1" in
-                "is-active")
-                    if  [ "$3" = "ssh" ]; then
-                        [ "${MOCK_SSH_SERVICE_ACTIVE:-false}" = "true" ] && return 0 || return 1
-                    elif [ "$3" = "ssh.socket" ]; then
-                        [ "${MOCK_SSH_SOCKET_ACTIVE:-false}" = "true" ] && return 0 || return 1
-                    fi
-                    ;;
-                "is-enabled")
-                    if  [ "$3" = "ssh.service" ]; then
-                        [ "${MOCK_SSH_SERVICE_ENABLED:-false}" = "true" ] && return 0 || return 1
-                    elif [ "$3" = "ssh.socket" ]; then
-                        [ "${MOCK_SSH_SOCKET_ENABLED:-false}" = "true" ] && return 0 || return 1
-                    fi
-                    ;;
-                "disable")
-                    echo "systemctl disable called with: $*"
-                    return 0
-                    ;;
-                *) return 0 ;;
-            esac
-        }
-
-        systemctlEnableAndStart() {
-            echo "systemctlEnableAndStart called with: $1"
-            return 0
-        }
-
-        rm() {
-            echo "rm called with: $1"
-        }
-
-        semverCompare() {
-            # return 1 if MOCK_VERSION_COMPARE is 1, else return 0
-            if [ "$MOCK_VERSION_COMPARE" = "1" ]; then
-                return 1
-            fi
-            return 0
-        }
-
-        It 'handles non-Ubuntu OS correctly'
-            When call configureSSHService "MARINER"
-            The status should be success
-        End
-
-        It 'handles Ubuntu versions before 22.10 correctly'
-            MOCK_VERSION_COMPARE=0
-            When call configureSSHService "UBUNTU" "22.04"
-            The status should be success
-        End
-
-        It 'handles Ubuntu 24.04 when service is already enabled'
-            MOCK_VERSION_COMPARE=1
-            MOCK_SSH_SERVICE_ENABLED="true"
-            MOCK_SSH_SERVICE_ACTIVE="true"
-            When call configureSSHService "UBUNTU" "24.04"
-            The stdout should include "SSH service successfully reconfigured and started"
-            The status should be success
-        End
-
-        It 'properly configures SSH for Ubuntu 24.04 with active socket'
-            MOCK_VERSION_COMPARE=1
-            MOCK_SSH_SOCKET_ACTIVE="true"
-            MOCK_SSH_SERVICE_ENABLED="false"
-            MOCK_SSH_SERVICE_ACTIVE="true"
-            When call configureSSHService "UBUNTU" "24.04"
-            The stdout should include "systemctlEnableAndStart called with: ssh"
-            The status should be success
-        End
-
-        It 'returns error when SSH service fails to start'
-            MOCK_VERSION_COMPARE=1
-            MOCK_SSH_SOCKET_ACTIVE="true"
-            MOCK_SSH_SERVICE_ENABLED="false"
-            MOCK_SSH_SERVICE_ACTIVE="false"
-            When call configureSSHService "UBUNTU" "24.04"
-            The stdout should include "systemctlEnableAndStart called with: ssh"
-            The status should equal $ERR_SYSTEMCTL_START_FAIL
         End
     End
 

@@ -52,6 +52,7 @@ root = "{{.KubeletConfig.GetContainerDataDir}}"{{- end}}
     conf_dir = "/etc/cni/net.d"
     conf_template = "/etc/containerd/kubenet_template.conf"
   {{- end}}
+{{- template "containerd-transferConfig" . }}
 [metrics]
   address = "0.0.0.0:10257"
 {{- if .GetEnableArtifactStreaming }}

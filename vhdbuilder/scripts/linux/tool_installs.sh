@@ -1,15 +1,24 @@
 #!/bin/bash
-#{{/* BCC/BPF-related error codes */}}
-ERR_IOVISOR_KEY_DOWNLOAD_TIMEOUT=168 #{{/* Timeout waiting to download IOVisor repo key */}}
-ERR_IOVISOR_APT_KEY_TIMEOUT=169 #{{/* Timeout waiting for IOVisor apt-key */}}
-ERR_BCC_INSTALL_TIMEOUT=170 #{{/* Timeout waiting for bcc install */}}
-ERR_BPFTRACE_BIN_DOWNLOAD_FAIL=171 #{{/* Failed to download bpftrace binary */}}
-ERR_BPFTRACE_TOOLS_DOWNLOAD_FAIL=172 #{{/* Failed to download bpftrace default programs */}}
-ERR_BPFTRACE_TOOLS_INSTALL_TIMEOUT=173 #{{/* Failed to install bpftrace default programs */}}
-ERR_AZCOPY_TOOLS_DOWNLOAD_FAIL=174 #{{/* Failed to download azcopy */}}
 
 BPFTRACE_DOWNLOADS_DIR="/opt/bpftrace/downloads"
 UBUNTU_CODENAME=$(lsb_release -c -s 2>/dev/null || echo "")
+
+# Packer only prints "exit status N" for a failed provisioner script. Report the failing
+# function and command as an Azure DevOps error so the cause is visible in the build summary.
+# The ADO agent finds "##vso[" anywhere in a line, so Packer's line prefix is not a problem.
+enablePackerFailureReporting() {
+    trap 'reportPackerFailure "$?" "$BASH_COMMAND"' EXIT
+}
+
+reportPackerFailure() {
+    if [ "$1" -eq 0 ]; then
+        return 0
+    fi
+    # Without this, xtrace would echo the ##vso line a second time and ADO would report it twice.
+    { set +x; } 2>/dev/null
+    # FUNCNAME[1] is the function that was running at exit, or "main" at top level.
+    echo "##vso[task.logissue type=error]$(basename "$0") failed with exit code $1 in ${FUNCNAME[1]}: ${2//$'\n'/ } (see the '+' trace lines above)"
+}
 
 installJq() {
     # jq is not available until downloaded in install-dependencies.sh with the installDeps function
@@ -70,12 +79,12 @@ configureSSHService() {
     # For all Ubuntu versions, just make sure ssh service is enabled and running
     if ! systemctl is-enabled --quiet ssh.service; then
         echo "Enabling SSH service..."
-        systemctlEnableAndStart ssh 30 || return $ERR_SYSTEMCTL_START_FAIL
+        systemctlEnableAndStart ssh 30 || return 1
     fi
     # Verify SSH service is now running
     if ! systemctl is-active --quiet ssh; then
         echo "Error: Failed to start SSH service after configuration changes"
-        return $ERR_SYSTEMCTL_START_FAIL
+        return 1
     fi
 
     echo "SSH service successfully reconfigured and started"
@@ -94,11 +103,11 @@ installOras() {
     echo "Installing Oras version $ORAS_VERSION..."
     # Use bash builtin ## to remove all chars ("*") up to the final "/"
     ORAS_TMP=${ORAS_DOWNLOAD_URL##*/}
-    retrycmd_get_tarball 120 5 60 "$ORAS_DOWNLOAD_DIR/${ORAS_TMP}" ${ORAS_DOWNLOAD_URL} 300 || exit $ERR_ORAS_DOWNLOAD_ERROR
+    retrycmd_get_tarball 120 5 60 "$ORAS_DOWNLOAD_DIR/${ORAS_TMP}" ${ORAS_DOWNLOAD_URL} 300 || exit 1
 
     if [ ! -f "$ORAS_DOWNLOAD_DIR/${ORAS_TMP}" ]; then
         echo "File $ORAS_DOWNLOAD_DIR/${ORAS_TMP} does not exist."
-        exit $ERR_ORAS_DOWNLOAD_ERROR
+        exit 1
     fi
 
     echo "File $ORAS_DOWNLOAD_DIR/${ORAS_TMP} exists."
@@ -116,7 +125,7 @@ downloadCrictl() {
     logs_to_events "AKS.CSE.logDownloadURL" "echo $url"
     url=$(update_base_url $url)
     crictlTgzTmp=${url##*/}
-    retrycmd_curl_file 10 5 60 "$downloadDir/${crictlTgzTmp}" ${url} 300 || exit $ERR_CRICTL_DOWNLOAD_TIMEOUT
+    retrycmd_curl_file 10 5 60 "$downloadDir/${crictlTgzTmp}" ${url} 300 || exit 1
 }
 
 overrideNetworkConfig() {
@@ -132,7 +141,7 @@ EOF
 
 ensureGPUDrivers() {
     configGPUDrivers
-    systemctlEnableAndStart nvidia-modprobe 30 || exit $ERR_GPU_DRIVERS_START_FAIL
+    systemctlEnableAndStart nvidia-modprobe 30 || exit 1
 }
 
 disableSystemdResolvedCache() {
@@ -152,15 +161,15 @@ RemainAfterExit=yes
 RequiredBy=network-online.target kubelet.service
 EOF
 
-    systemctlEnableAndStart resolv-uplink-override 30 || exit $ERR_SYSTEMCTL_START_FAIL
+    systemctlEnableAndStart resolv-uplink-override 30 || exit 1
 
 }
 
 disableSystemdIptables() {
-    systemctlDisableAndStop iptables || exit $ERR_DISBALE_IPTABLES
+    systemctlDisableAndStop iptables || exit 1
 
     # Mask the iptables service to prevent it from ever re-enabling and breaking pod networking.
-    systemctl mask iptables || exit $ERR_DISBALE_IPTABLES
+    systemctl mask iptables || exit 1
 }
 
 enableCgroupV2forAzureLinux() {
@@ -184,7 +193,7 @@ getAzCopyCurrentPath() {
     local downloadedPkg="downloadazcopy"
     pkgprefix="azcopy_linux_"
 
-    retrycmd_if_failure 30 5 60 curl -fSL -k -o "$downloadedPkg" "$azcopyDownloadURL" || exit $ERR_AZCOPY_TOOLS_DOWNLOAD_FAIL &&
+    retrycmd_if_failure 30 5 60 curl -fSL -k -o "$downloadedPkg" "$azcopyDownloadURL" || exit 1 &&
     echo "$azcopySha256 $downloadedPkg" | sha256sum --check >/dev/null &&
     tar -xvf ./$downloadedPkg &&
     cp ./$pkgprefix*/azcopy ./azcopy &&
@@ -194,5 +203,135 @@ getAzCopyCurrentPath() {
     rm -rf ./$pkgprefix*/
 
     echo "get azcopy...done"
+  fi
+}
+
+VULNERABLE_KERNEL_MODULE_DENY_PATTERN='^(install[[:space:]]+(algif_aead|esp4|esp6|rxrpc)[[:space:]]+[/]bin[/]false|blacklist[[:space:]]+(algif_aead|esp4|esp6|rxrpc))([[:space:]]+.*)?$'
+
+kernelVersionGe() {
+  local version_a="$1"
+  local version_b="$2"
+  local sorted
+  local highest_version
+
+  sorted=$(printf "%s\n%s\n" "$version_a" "$version_b" | sort -V)
+  highest_version=$(printf "%s\n" "$sorted" | tail -n 1)
+  [ "$version_a" = "$highest_version" ]
+}
+
+ubuntuKernelIncludesVulnerableModuleFixes() {
+  local kernel_release
+  local fixed_kernel
+  local os_version
+
+  kernel_release="$(uname -r 2>/dev/null || true)"
+  if [ -z "$kernel_release" ]; then
+    return 1
+  fi
+
+  # Prefer the OS_VERSION env var, but fall back to /etc/os-release when it is empty.
+  # VHD build scripts run in environments where OS_VERSION is not always exported, so
+  # relying on it alone made out-of-scope releases (e.g. Ubuntu 26.04) fall through to the
+  # default bake path and ship the deny rules. Reading /etc/os-release keeps this gate
+  # consistent with cse_helpers.sh, which detect the release the same way.
+  os_version="${OS_VERSION}"
+  if [ -z "$os_version" ]; then
+    os_version="$(awk -F= '$1 == "VERSION_ID" { gsub(/"/, "", $2); print $2; exit }' /etc/os-release 2>/dev/null || true)"
+  fi
+  if [ -z "$os_version" ]; then
+    return 1
+  fi
+
+  case "$os_version" in
+    20.04)
+      printf '%s\n' "$kernel_release" | grep -Eq '^5\.4\.0-[0-9]+-azure-fips$' || return 1
+      fixed_kernel="5.4.0-1164-azure-fips"
+      ;;
+    22.04)
+      case "$kernel_release" in
+        # azure-fde (CVM) and azure-fips share the azure kernel ABI and fix threshold.
+        *-azure|*-azure-fde|*-azure-fips) fixed_kernel="5.15.0-1116-azure" ;;
+        *-generic) fixed_kernel="5.15.0-181-generic" ;;
+        *) return 1 ;;
+      esac
+      ;;
+    24.04)
+      case "$kernel_release" in
+        # azure-fde (CVM) and azure-fips share the azure kernel ABI and fix threshold.
+        *-azure|*-azure-fde|*-azure-fips) fixed_kernel="6.8.0-1058-azure" ;;
+        *-generic) fixed_kernel="6.8.0-124-generic" ;;
+        *) return 1 ;;
+      esac
+      ;;
+    # Future Ubuntu releases are not in this mitigation scope by default; if a
+    # future release needs the deny rules, add an explicit case above.
+    *) return 0 ;;
+  esac
+
+  kernelVersionGe "$kernel_release" "$fixed_kernel"
+}
+
+removeVulnerableKernelModuleDenyRulesFromModprobeDirectory() {
+  local modprobe_conf
+  local tmp_modprobe_conf
+
+  for modprobe_conf in /etc/modprobe.d/*.conf; do
+    [ -f "$modprobe_conf" ] || continue
+    tmp_modprobe_conf="${modprobe_conf}.tmp.$$"
+    sed -E "/$VULNERABLE_KERNEL_MODULE_DENY_PATTERN/d" "$modprobe_conf" > "$tmp_modprobe_conf" || {
+      rm -f "$tmp_modprobe_conf"
+      return 1
+    }
+    cat "$tmp_modprobe_conf" > "$modprobe_conf" || {
+      rm -f "$tmp_modprobe_conf"
+      return 1
+    }
+    rm -f "$tmp_modprobe_conf" || return 1
+  done
+}
+
+# CVE-2026-31431 (Copy Fail), DirtyFrag, Fragnesia mitigation: copyPackerFiles bakes the full
+# modprobe-CIS.conf, including the algif_aead / esp4 / esp6 / rxrpc deny rules. Strip only
+# those rules (and their comments) on OS streams that no longer need them; the rest of the
+# CIS module deny list (dccp/sctp/rds/tipc/cramfs/etc.) stays intact on every OS stream.
+#
+# The vulnerable-module block is removed on fixed Ubuntu 22.04 / 24.04 kernels,
+# by default on future Ubuntu releases that are not explicitly in mitigation scope,
+# and on AzureLinux 3.0 (non-OSGuard) because:
+#   1. Ubuntu 22.04 linux-azure 5.15.0-1116-azure and Ubuntu 24.04 linux-azure
+#      6.8.0-1058-azure include the fixes. The CSE still applies the deny rules
+#      at runtime if it detects an older vulnerable Ubuntu kernel.
+#   2. The upstream kernel fix in 6.6.139.1-1.azl3+ supersedes the modprobe blacklist.
+#   3. Customer workloads require those kernel modules; the bake-in actively blocks
+#      legitimate use cases on fixed kernels.
+# See https://github.com/Azure/AKS/issues/5753.
+# Other Ubuntu 20.04 kernels, Mariner / AzureLinux 2.0, and AzureLinux OSGuard keep the full bake-in.
+configureVulnerableKernelModuleDenyRules() {
+  local modprobe_cis=/etc/modprobe.d/CIS.conf
+  local context_message
+
+  if isUbuntu "$OS" && ubuntuKernelIncludesVulnerableModuleFixes; then
+    context_message="on Ubuntu ${OS_VERSION} (fixed or future Ubuntu kernels are not in mitigation scope)"
+  elif isAzureLinux "$OS" "$OS_VARIANT" && [ "${OS_VERSION}" = "3.0" ] && ! isAzureLinuxOSGuard "$OS" "$OS_VARIANT"; then
+    context_message="on AzureLinux 3.0 (kernel 6.6.139.1-1.azl3+ has upstream fix; OSGuard intentionally retains the full bake-in)"
+  else
+    return 0
+  fi
+
+  echo "Removing algif_aead / esp4 / esp6 / rxrpc deny rules from modprobe.d ${context_message}"
+  sed -i -E \
+    -e '/^# CVE-2026-31431 \(Copy Fail\):/d' \
+    -e '/^# until kernel fix is available\. See https:\/\/ubuntu\.com\/blog\/copy-fail-vulnerability-fixes-available$/d' \
+    -e '/^# DirtyFrag \/ CopyFail2:/d' \
+    -e '/^# write LPE vulnerabilities\. rxrpc path bypasses AppArmor userns restrictions\.$/d' \
+    -e '/^# AKS platform components do not require kernel IPsec ESP\/XFRM or AFS\/RxRPC\.$/d' \
+    -e '/^# Disabling these modules prevents workloads that rely on those protocols from working$/d' \
+    -e '/^# on the node\. See https:\/\/github\.com\/V4bel\/dirtyfrag$/d' \
+    "$modprobe_cis" || return 1
+  removeVulnerableKernelModuleDenyRulesFromModprobeDirectory || return 1
+  if grep -qsE "$VULNERABLE_KERNEL_MODULE_DENY_PATTERN" /etc/modprobe.d/*.conf 2>/dev/null; then
+    echo "Failed to remove vulnerable module deny rules from /etc/modprobe.d/*.conf"
+    grep -nE "$VULNERABLE_KERNEL_MODULE_DENY_PATTERN" /etc/modprobe.d/*.conf || true
+    return 1
   fi
 }

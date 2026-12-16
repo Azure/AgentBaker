@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Azure/agentbaker/aks-node-controller/common"
+	"github.com/Azure/agentbaker/aks-node-controller/config"
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
 	"github.com/Azure/agentbaker/aks-node-controller/pkg/nodeconfigutils"
 )
@@ -31,8 +32,6 @@ import (
 // endpoint resolution, the benign-vs-fatal taxonomy, and the fail-open fetch/parse/stage
 // workflow.
 const (
-	defaultNBCCmdPath = "/opt/azure/containers/aks-node-controller-nbc-cmd.sh"
-
 	// lpsALPNProto is the ALPN protocol the kube-api-proxy envoy uses to route the TLS connection
 	// to the live-patching-service (LPS) gRPC backend. The client dials the apiserver FQDN as SNI
 	// (riding the existing apiserver egress rule) and advertises this ALPN value; envoy then
@@ -139,8 +138,7 @@ func isLPSUnavailable(err error) bool {
 // rejection (InvalidArgument/ResourceExhausted) is not a reason to stage a possibly-stale
 // cold-start pointer. See mapGRPCError for the code -> fallbackAllowed classification.
 func shouldColdStartFallback(err error) bool {
-	var grpcErr *lpsGRPCStatusError
-	if errors.As(err, &grpcErr) {
+	if grpcErr, ok := errors.AsType[*lpsGRPCStatusError](err); ok {
 		return grpcErr.fallbackAllowed
 	}
 	return true
@@ -600,20 +598,28 @@ func (a *App) getNBCCmdPath() string {
 	if a.nbcCmdPath != "" {
 		return a.nbcCmdPath
 	}
-	return defaultNBCCmdPath
+	return config.NBCCmdPath
+}
+
+// nbcCmdVars reads and parses the command-scoped environment variables out of nbc-cmd.sh, and
+// returns them with the file's path.
+func (a *App) nbcCmdVars() (map[string]string, string, error) {
+	path := a.getNBCCmdPath()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, path, fmt.Errorf("reading nbc-cmd %s: %w", path, err)
+	}
+	return parseEnvVarsFromNBCCmdContent(string(raw)), path, nil
 }
 
 // lpsTargetFromNBCCmd reads the apiserver FQDN and cluster CA from the existing nbc-cmd.sh file.
 // This is the fallback path when the full AKSNodeConfig JSON is not present (e.g. Staging
 // Phase 2). Reuse the parser used by env comparison for the flattened NBC command.
 func (a *App) lpsTargetFromNBCCmd() (string, []byte, error) {
-	path := a.getNBCCmdPath()
-	raw, err := os.ReadFile(path)
+	vars, path, err := a.nbcCmdVars()
 	if err != nil {
-		return "", nil, fmt.Errorf("reading nbc-cmd %s: %w", path, err)
+		return "", nil, err
 	}
-
-	vars := parseEnvVarsFromNBCCmdContent(string(raw))
 	fqdn := vars["API_SERVER_NAME"]
 	if fqdn == "" {
 		return "", nil, fmt.Errorf("nbc-cmd %s has no API_SERVER_NAME", path)

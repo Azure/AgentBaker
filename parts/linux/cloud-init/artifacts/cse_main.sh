@@ -201,12 +201,6 @@ function basePrep {
 
     logs_to_events "AKS.CSE.installSecureTLSBootstrapClient" installSecureTLSBootstrapClient
 
-    if [ "${DISABLE_SSH}" = "true" ]; then
-        disableSSH || exit "$ERR_DISABLE_SSH"
-    elif [ "${DISABLE_PUBKEY_AUTH}" = "true" ]; then
-        logs_to_events "AKS.CSE.disableSSHPubkeyAuth" disableSSHPubkeyAuth
-    fi
-
     # This involves using proxy, log the config before fetching packages
     echo "private egress proxy address is '${PRIVATE_EGRESS_PROXY_ADDRESS}'"
     # TODO update to use proxy
@@ -248,11 +242,12 @@ function basePrep {
     export -f should_skip_binary_cleanup
 
     SKIP_BINARY_CLEANUP=$(should_skip_binary_cleanup)
-    # this needs better fix to separate logs and return value;
-    FULL_INSTALL_REQUIRED=$(getInstallModeAndCleanupContainerImages "$SKIP_BINARY_CLEANUP" "$IS_VHD" | tail -1)
-    if [ "$?" -ne 0 ]; then
-        echo "Failed to get the install mode and cleanup container images"
-        exit "$ERR_CLEANUP_CONTAINER_IMAGES"
+    local install_mode_status=0
+    # Keep pipefail local so tail cannot hide the helper's exit status.
+    FULL_INSTALL_REQUIRED=$(set -o pipefail; getInstallModeAndCleanupContainerImages "$SKIP_BINARY_CLEANUP" "$IS_VHD" | tail -1) || install_mode_status=$?
+    if [ "$install_mode_status" -ne 0 ]; then
+        echo "Failed to get the install mode and cleanup container images: ${FULL_INSTALL_REQUIRED}"
+        exit "$install_mode_status"
     fi
 
     if [ "$OS" = "$UBUNTU_OS_NAME" ] && [ "$FULL_INSTALL_REQUIRED" = "true" ]; then
@@ -404,6 +399,20 @@ EOF
         logs_to_events "AKS.CSE.ensureContainerd.ensureArtifactStreaming" ensureArtifactStreaming || exit $ERR_ARTIFACT_STREAMING_INSTALL
     fi
 
+    # Determine if GPU driver installation should be skipped
+    local skip_gpu_driver_install
+    skip_gpu_driver_install=$(should_skip_nvidia_drivers)
+    if [ "$?" -ne 0 ]; then
+        echo "Failed to determine if nvidia driver install should be skipped"
+        exit $ERR_NVIDIA_DRIVER_INSTALL
+    fi
+
+    # Clean up GPU drivers before customer customization. Derived PIS nodes skip
+    # basePrep, so their customer-installed drivers are preserved.
+    if [ "${GPU_NODE}" != "true" ] || [ "${skip_gpu_driver_install}" = "true" ]; then
+        logs_to_events "AKS.CSE.cleanUpGPUDrivers" cleanUpGPUDrivers
+    fi
+
     # Enable localdns to handle node and pod DNS traffic via a local CoreDNS instance.
     # If hosts plugin is enabled, enableAKSLocalDNSHostsSetup() was already called at the
     # very start of basePrep (before disableSystemdResolved) to give the timer a head start
@@ -425,6 +434,13 @@ EOF
 # After this stage the node should be fully integrated into the cluster.
 # IMPORTANT: This stage should only run when actually joining a node to the cluster. This step should not be run when creating a VHD image
 function nodePrep {
+    # Apply node access policy here so PIS images retain the distribution's SSH defaults.
+    if [ "${DISABLE_SSH}" = "true" ]; then
+        disableSSH || exit "$ERR_DISABLE_SSH"
+    elif [ "${DISABLE_PUBKEY_AUTH}" = "true" ]; then
+        logs_to_events "AKS.CSE.disableSSHPubkeyAuth" disableSSHPubkeyAuth
+    fi
+
     logs_to_events "AKS.CSE.configureAzureJson" configureAzureJson
     logs_to_events "AKS.CSE.ensureKubeCACert" ensureKubeCACert
 
@@ -582,7 +598,7 @@ function nodePrep {
     if ! [[ ${API_SERVER_NAME} =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         API_SERVER_CONN_RETRIES=34
         API_SERVER_DNS_RETRY_TIMEOUT=300
-        # shellcheck disable=SC3010
+        # shellcheck disable=SC3010,SC3014
         if [[ $API_SERVER_NAME == *.privatelink.* ]]; then
            API_SERVER_CONN_RETRIES=68
            API_SERVER_DNS_RETRY_TIMEOUT=600
@@ -595,7 +611,7 @@ function nodePrep {
         fi
         if [ "$STS" -ne 0 ]; then
             time nslookup ${API_SERVER_NAME}
-            # shellcheck disable=SC3010
+            # shellcheck disable=SC3010,SC3014
             if [[ $RES == *"168.63.129.16"*  ]]; then
                 VALIDATION_ERR=$ERR_K8S_API_SERVER_AZURE_DNS_LOOKUP_FAIL
             else
@@ -656,11 +672,6 @@ function nodePrep {
     logs_to_events "AKS.CSE.configureNodeExporter" configureNodeExporter
     logs_to_events "AKS.CSE.configureNodeProblemDetector" configureNodeProblemDetector
 
-
-    # Clean up GPU drivers if not a GPU node or if skipping driver install
-    if [ "${GPU_NODE}" != "true" ] || [ "${skip_nvidia_driver_install}" = "true" ]; then
-        logs_to_events "AKS.CSE.cleanUpGPUDrivers" cleanUpGPUDrivers
-    fi
 
     checkServiceHealth kubelet || exit $ERR_KUBELET_FAIL
 

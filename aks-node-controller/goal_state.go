@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -131,8 +130,8 @@ func goalStateRequest(ctx context.Context, client *http.Client, method, url stri
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("x-ms-agent-name", "WALinuxAgent")
-	req.Header.Set("x-ms-version", "2012-11-30")
+	req.Header.Set("X-Ms-Agent-Name", "WALinuxAgent")
+	req.Header.Set("X-Ms-Version", "2012-11-30")
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "text/xml; charset=utf-8")
 	}
@@ -256,13 +255,13 @@ func writeKVPRecord(path, key, value string) error {
 	record := make([]byte, kvpKeySize+kvpValueSize)
 	copy(record[:kvpKeySize], key)
 	copy(record[kvpKeySize:], value)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0666)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0644) //nolint:gosec // KVP pool is read by the Hyper-V KVP daemon
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	// Closing the file releases the lock; os.File.Write is unbuffered.
-	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err = lockFileExclusive(f); err != nil {
 		return err
 	}
 	_, err = f.Write(record)
