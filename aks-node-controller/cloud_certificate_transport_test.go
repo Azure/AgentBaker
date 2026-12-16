@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -242,5 +243,276 @@ func TestCloudCertificateNamesAndPublicContent(t *testing.T) {
 	for _, bad := range [][]byte{nil, private, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("invalid")})} {
 		_, err = publicCloudCertificates(bad)
 		require.Error(t, err)
+	}
+}
+
+func TestCloudLegacyCertificateTransport(t *testing.T) {
+	c := newTestCloudInitializer(t, cloudTestUbuntu)
+	c.run = func(*exec.Cmd) error {
+		t.Fatal("certificate retrieval must not invoke trust-store tools")
+		return nil
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		if r.URL.Path != "/machine" || query.Get("comp") != "acmspackage" ||
+			query.Get("type") != "cacertificates" || query.Get("ext") != "json" {
+			t.Errorf("unexpected legacy certificate request: %s", r.URL)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `{"Certificates":[{"Name":"root.cer","CertBody":"first\r\nsecond\r\n"},{"Name":"../escape.cer","CertBody":"ignored"}]}`)
+	}))
+	defer server.Close()
+	c.wireEndpoint = server.URL
+	certificates, err := c.legacyCertificates(t.Context())
+	require.NoError(t, err)
+	payload := []byte("first\nsecond\r\n")
+	require.Equal(t, map[string][]byte{"root.crt": payload}, certificates)
+	cached, err := os.ReadFile(c.path("/root/AzureCACertificates/root.crt"))
+	require.NoError(t, err)
+	require.Equal(t, payload, cached)
+	_, err = os.Stat(c.path("/root/escape.crt"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestCloudOperationCertificateTransport(t *testing.T) {
+	c := newTestCloudInitializer(t, "ID=azurelinux\n")
+	c.run = func(*exec.Cmd) error {
+		t.Fatal("certificate retrieval must not invoke trust-store tools")
+		return nil
+	}
+	serveCloudOperationTestResponses(t, c,
+		[]string{"missing.crt", "empty.crt", "root+ca.crt", "unfiltered.cer"},
+		[]string{"intermediate.crt"})
+	certificates, err := c.operationCertificates(t.Context())
+	require.NoError(t, err)
+	payload := []byte("certificate payload\n")
+	require.Equal(t, map[string][]byte{
+		"root+ca.crt":      payload,
+		"unfiltered.cer":   payload,
+		"intermediate.crt": payload,
+	}, certificates)
+	for name, want := range certificates {
+		cached, readErr := os.ReadFile(c.path("/root/AzureCACertificates/" + name))
+		require.NoError(t, readErr)
+		require.Equal(t, want, cached)
+	}
+	_, err = os.Stat(c.path("/etc/pki/ca-trust/source/anchors"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestCloudCertificateTransportPreservesShellQuery(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		filename       string
+		wantRequestURI string
+	}{
+		{
+			name:           "ordinary resource",
+			filename:       "root.crt",
+			wantRequestURI: "/machine?comp=acmspackage&type=root&ext=crt",
+		},
+		{
+			name:           "literal plus",
+			filename:       "root+ca.crt",
+			wantRequestURI: "/machine?comp=acmspackage&type=root+ca&ext=crt",
+		},
+		{
+			name:           "percent-escaped plus",
+			filename:       "root%2Bca.crt",
+			wantRequestURI: "/machine?comp=acmspackage&type=root%2Bca&ext=crt",
+		},
+		{
+			name:           "ampersand",
+			filename:       "root&ca.crt",
+			wantRequestURI: "/machine?comp=acmspackage&type=root&ca&ext=crt",
+		},
+		{
+			name:           "plus in extension",
+			filename:       "root.crt+ca",
+			wantRequestURI: "/machine?comp=acmspackage&type=root&ext=crt+ca",
+		},
+		{
+			name:           "percent escape in extension",
+			filename:       "root.c%2Brt",
+			wantRequestURI: "/machine?comp=acmspackage&type=root&ext=c%2Brt",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestCloudInitializer(t, cloudTestUbuntu)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.RequestURI != tc.wantRequestURI {
+					t.Errorf("certificate request differs from init-aks-cloud.sh: got %q, want %q", r.RequestURI, tc.wantRequestURI)
+				}
+				_, _ = io.WriteString(w, "raw certificate payload\n\n")
+			}))
+			defer server.Close()
+			c.wireEndpoint = server.URL
+			payload, err := c.operationCertificate(t.Context(), tc.filename)
+			require.NoError(t, err)
+			require.Equal(t, "raw certificate payload\n", string(payload))
+		})
+	}
+}
+
+func TestCloudOperationCertificateGroupJSON(t *testing.T) {
+	payloads := map[string][]byte{
+		"root.crt":   cloudTestCertificate(t),
+		"second.crt": cloudTestCertificate(t),
+	}
+	testCases := []struct {
+		name      string
+		response  string
+		wantNames []string
+		wantErr   string
+	}{
+		{
+			name:      "one space after colon",
+			response:  `{"OperationsInfo":[{"ResouceFileName": "root.crt"}]}`,
+			wantNames: []string{"root.crt"},
+		},
+		{
+			name:      "compact JSON",
+			response:  `{"OperationsInfo":[{"ResouceFileName":"root.crt"}]}`,
+			wantNames: []string{"root.crt"},
+		},
+		{
+			name: "indented JSON",
+			response: `{
+  "OperationsInfo": [
+    {
+      "ResouceFileName": "root.crt"
+    }
+  ]
+}`,
+			wantNames: []string{"root.crt"},
+		},
+		{
+			name:      "tabs CRLF and whitespace around colon",
+			response:  "\r\n{\r\n\t\"OperationsInfo\"\t:\t[\r\n\t{\"ResouceFileName\"\r\n:\t \"root.crt\"}\r\n]\r\n}\t\r\n",
+			wantNames: []string{"root.crt"},
+		},
+		{
+			name:      "JSON escaped filename",
+			response:  `{"OperationsInfo":[{"ResouceFileName":"\u0072oot.crt"}]}`,
+			wantNames: []string{"root.crt"},
+		},
+		{
+			name: "ignore filenames at other levels",
+			response: `{
+  "ResouceFileName": "wrong.crt",
+  "Metadata": {"ResouceFileName": "nested.crt"},
+  "OperationsInfo": [
+    {"ResouceFileName": "root.crt", "Metadata": {"ResouceFileName": "nested-entry.crt"}}
+  ]
+}`,
+			wantNames: []string{"root.crt"},
+		},
+		{
+			name: "skip non-string and missing names",
+			response: `{"OperationsInfo":[
+  {"ResouceFileName":42},
+  {"ResouceFileName":null},
+  {"OtherField":"ignored"},
+  {"ResouceFileName":"root.crt"}
+]}`,
+			wantNames: []string{"root.crt"},
+		},
+		{
+			name:      "multiple resources",
+			response:  `{"OperationsInfo":[{"ResouceFileName":"root.crt"},{"ResouceFileName":"second.crt"}]}`,
+			wantNames: []string{"root.crt", "second.crt"},
+		},
+		{
+			name:     "truncated JSON containing a filename",
+			response: `{"OperationsInfo":[{"ResouceFileName": "root.crt"}]`,
+			wantErr:  "decode Azure cloud",
+		},
+		{
+			name:     "filename only at the wrong level",
+			response: `{"ResouceFileName": "root.crt"}`,
+			wantErr:  "contains no certificate filenames",
+		},
+		{
+			name:     "top-level array",
+			response: `[{"ResouceFileName": "root.crt"}]`,
+			wantErr:  "decode Azure cloud",
+		},
+		{
+			name:     "OperationsInfo is not an array",
+			response: `{"OperationsInfo":{"ResouceFileName": "root.crt"}}`,
+			wantErr:  "decode Azure cloud",
+		},
+		{
+			name:     "corrected spelling is not the protocol field",
+			response: `{"OperationsInfo":[{"ResourceFileName": "root.crt"}]}`,
+			wantErr:  "contains no certificate filenames",
+		},
+		{
+			name:     "null OperationsInfo",
+			response: `{"OperationsInfo":null}`,
+			wantErr:  "contains no certificate filenames",
+		},
+		{
+			name:     "empty OperationsInfo",
+			response: `{"OperationsInfo":[]}`,
+			wantErr:  "contains no certificate filenames",
+		},
+		{
+			name:     "no string filenames",
+			response: `{"OperationsInfo":[{"ResouceFileName":42},{"ResouceFileName":null}]}`,
+			wantErr:  "contains no certificate filenames",
+		},
+	}
+	for _, kind := range []string{"operationrequestsroot", "operationrequestsintermediate"} {
+		for _, tc := range testCases {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				c := newTestCloudInitializer(t, cloudTestUbuntu)
+				manifestURI := "/machine?comp=acmspackage&type=" + kind + "&ext=json"
+				var manifests, downloads atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.Method + " " + r.RequestURI {
+					case http.MethodGet + " " + manifestURI:
+						manifests.Add(1)
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = io.WriteString(w, tc.response)
+					case http.MethodGet + " /machine?comp=acmspackage&type=root&ext=crt":
+						downloads.Add(1)
+						_, _ = w.Write(payloads["root.crt"])
+					case http.MethodGet + " /machine?comp=acmspackage&type=second&ext=crt":
+						downloads.Add(1)
+						_, _ = w.Write(payloads["second.crt"])
+					default:
+						t.Errorf("unexpected certificate request: %s %s", r.Method, r.RequestURI)
+						w.WriteHeader(http.StatusNotFound)
+					}
+				}))
+				defer server.Close()
+				c.wireEndpoint = server.URL
+
+				certificates, err := c.operationCertificateGroup(t.Context(), kind)
+				require.EqualValues(t, 1, manifests.Load())
+				require.EqualValues(t, len(tc.wantNames), downloads.Load())
+				if tc.wantErr != "" {
+					require.ErrorContains(t, err, tc.wantErr)
+					require.Nil(t, certificates)
+					_, statErr := os.Stat(c.path("/root/AzureCACertificates"))
+					require.ErrorIs(t, statErr, os.ErrNotExist)
+					return
+				}
+				require.NoError(t, err)
+				want := make(map[string][]byte, len(tc.wantNames))
+				for _, name := range tc.wantNames {
+					want[name] = payloads[name]
+					cached, readErr := os.ReadFile(c.path("/root/AzureCACertificates/" + name))
+					require.NoError(t, readErr)
+					require.Equal(t, payloads[name], cached)
+				}
+				require.Equal(t, want, certificates)
+				cached, readErr := os.ReadDir(c.path("/root/AzureCACertificates"))
+				require.NoError(t, readErr)
+				require.Len(t, cached, len(tc.wantNames))
+			})
+		}
 	}
 }
