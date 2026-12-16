@@ -2,17 +2,6 @@ package scenario
 
 import "fmt"
 
-// LocalDNS restart counter helpers, shared by the lifecycle and restart-budget scripts.
-//
-// localdns.sh counts unexpected unit stops in ExecStopPost (SERVICE_RESULT != success) and
-// writes them to /run/localdns/restarts.prom, which the exporter serves on :9353 as
-// localdns_service_restarts_total{reason="..."}. The checks scrape the exporter rather than
-// read the state files, so they cover the whole path a real scraper sees.
-//
-// Timing: systemd finishes ExecStopPost before it schedules the automatic restart, and
-// before it marks the unit 'failed'. So once a caller has seen a new MainPID, or the
-// terminal 'failed' state, the stop it caused has already been counted.
-
 // restartCounterSkipVar renders SKIP_RESTART_COUNTER for the node scripts. The callers skip
 // their counter checks with a WARNING when it is true.
 //
@@ -27,7 +16,17 @@ func restartCounterSkipVar() string {
 	return fmt.Sprintf("SKIP_RESTART_COUNTER=%t\n", laneResolvedDefaultBranchImage())
 }
 
-// localdnsRestartCounterHelpers returns the shell helpers, including SKIP_RESTART_COUNTER.
+// localdnsRestartCounterHelpers returns the LocalDNS restart counter shell helpers, shared by
+// the lifecycle and restart-budget scripts. They start with SKIP_RESTART_COUNTER.
+//
+// localdns.sh counts unexpected unit stops in ExecStopPost (SERVICE_RESULT != success) and
+// writes them to /run/localdns/restarts.prom, which the exporter serves on :9353 as
+// localdns_service_restarts_total{reason="..."}. The checks scrape the exporter rather than
+// read the state files, so they cover the whole path a real scraper sees.
+//
+// Timing: systemd finishes ExecStopPost before it schedules the automatic restart, and
+// before it marks the unit 'failed'. So once a caller has seen a new MainPID, or the
+// terminal 'failed' state, the stop it caused has already been counted.
 func localdnsRestartCounterHelpers() string {
 	return restartCounterSkipVar() + localdnsRestartCounterFunctions
 }
