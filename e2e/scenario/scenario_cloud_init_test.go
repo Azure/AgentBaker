@@ -57,11 +57,11 @@ func TestCloudInitializationScenariosSelectActualExecutionMode(t *testing.T) {
 			require.Equal(t, datamodel.AzureStackCloud, environment.Name)
 			require.Equal(t, "https://management.azure.com/", environment.ResourceManagerEndpoint)
 			require.Equal(t, "mcr.microsoft.com", environment.McrURL)
-			vm := &armcompute.VirtualMachine{Tags: map[string]*string{}}
+			vmss := &armcompute.VirtualMachineScaleSet{Tags: map[string]*string{}}
 			if mode.optIn {
 				require.NotNil(t, s.VMConfigMutator)
-				s.VMConfigMutator(vm)
-				require.Equal(t, "true", *vm.Tags[rcv1pOptInTag])
+				s.VMConfigMutator(vmss)
+				require.Equal(t, "true", *vmss.Tags[rcv1pOptInTag])
 			} else {
 				require.Nil(t, s.VMConfigMutator, "opt-out must not accidentally set the ARM opt-in tag")
 			}

@@ -553,15 +553,15 @@ func createVMSSModel(ctx context.Context, s *Scenario) (armcompute.VirtualMachin
 	switch {
 	case s.CloudInitializationFixture:
 		if !enableScriptlessCompilation(s) {
-			return armcompute.VirtualMachine{}, nil, fmt.Errorf("cloud initialization fixture requires PR-built scriptless ANC")
+			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("cloud initialization fixture requires PR-built scriptless ANC")
 		}
 		artifacts, artifactsErr := CachedCloudInitializationArtifacts(ctx, s.VHD.Arch)
 		if artifactsErr != nil {
-			return armcompute.VirtualMachine{}, nil, fmt.Errorf("build cloud initialization fixtures: %w", artifactsErr)
+			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("build cloud initialization fixtures: %w", artifactsErr)
 		}
 		customData, err = customDataWithCloudInitializationFixture(customData, artifacts)
 		if err != nil {
-			return armcompute.VirtualMachine{}, nil, fmt.Errorf("inject cloud initialization fixtures: %w", err)
+			return armcompute.VirtualMachineScaleSet{}, fmt.Errorf("inject cloud initialization fixtures: %w", err)
 		}
 	case s.ANCHotfixFlowFixture:
 		if !enableScriptlessCompilation(s) {
