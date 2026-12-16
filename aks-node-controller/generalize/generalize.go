@@ -147,21 +147,46 @@ func (g *Generalizer) Run(ctx context.Context) error {
 	return nil
 }
 
+// cmdOptions configures runCmdWithOptions. The zero value runs the command with no stdin and does not
+// copy its output to stderr.
+type cmdOptions struct {
+	// stdin is written to the command's standard input. Nil leaves stdin on /dev/null.
+	stdin []byte
+	// copyOutputToStderr copies the output to stderr and returns stdout and stderr as one stream, in the
+	// order the command wrote them. Without it, only stdout is returned, and a failure reports stderr
+	// in its error.
+	copyOutputToStderr bool
+}
+
 // runCmd runs a command, copies its output to stderr, and returns the output.
 func (g *Generalizer) runCmd(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return g.runCmdWithOptions(ctx, cmdOptions{copyOutputToStderr: true}, name, args...)
+}
+
+func (g *Generalizer) runCmdWithOptions(ctx context.Context, opts cmdOptions, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	var output bytes.Buffer
-	w := io.MultiWriter(os.Stderr, &output)
-	cmd.Stdout = w
-	cmd.Stderr = w
+	if opts.stdin != nil {
+		cmd.Stdin = bytes.NewReader(opts.stdin)
+	}
+	var stdout, stderr bytes.Buffer
+	if opts.copyOutputToStderr {
+		w := io.MultiWriter(os.Stderr, &stdout)
+		cmd.Stdout, cmd.Stderr = w, w
+	} else {
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	}
 	run := g.execCmd
 	if run == nil {
 		run = (*exec.Cmd).Run
 	}
 	if err := run(cmd); err != nil {
-		return output.Bytes(), fmt.Errorf("run %s: %w", cmd.String(), err)
+		// stderr is empty when the output was copied to stderr.
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return stdout.Bytes(), fmt.Errorf("run %s: %w: %s", cmd.String(), err, msg)
+		}
+		return stdout.Bytes(), fmt.Errorf("run %s: %w", cmd.String(), err)
 	}
-	return output.Bytes(), nil
+	return stdout.Bytes(), nil
 }
 
 // disableContainerd makes clones start containerd only after CSE configures it.
@@ -265,19 +290,7 @@ func (g *Generalizer) removeCertificateRefreshSchedule(ctx context.Context, _ ma
 
 // crontab runs crontab with input on stdin. Unlike runCmd, it does not copy the crontab to stderr.
 func (g *Generalizer) crontab(ctx context.Context, input []byte, arg string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "crontab", arg)
-	cmd.Stdin = bytes.NewReader(input)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	run := g.execCmd
-	if run == nil {
-		run = (*exec.Cmd).Run
-	}
-	if err := run(cmd); err != nil {
-		return nil, fmt.Errorf("run %s: %w: %s", cmd.String(), err, strings.TrimSpace(stderr.String()))
-	}
-	return stdout.Bytes(), nil
+	return g.runCmdWithOptions(ctx, cmdOptions{stdin: input}, "crontab", arg)
 }
 
 // deprovisionAgent runs the standard Azure Linux generalization. It also removes the last provisioned
