@@ -292,6 +292,8 @@ func TestCloudCertificateRefreshKeepsAnchorWhenResponseIsCutShort(t *testing.T) 
 	}{
 		{"first block", complete[:len(complete)/2]},
 		{"second block", append(append([]byte{}, complete...), complete[:len(complete)/2]...)},
+		{"first header", complete[:len("-----BEG")]},
+		{"second header", append(append([]byte{}, complete...), complete[:len("-----BEG")]...)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newTestCloudInitializer(t, cloudTestUbuntu)

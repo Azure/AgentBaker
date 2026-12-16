@@ -61,13 +61,21 @@ func publicCloudCertificates(data []byte) ([]byte, error) {
 
 // endsInsidePEMBlock reports whether data ends inside a PEM block, as a response cut short does.
 func endsInsidePEMBlock(data []byte) bool {
+	const begin = "-----BEGIN"
 	for {
 		block, rest := pem.Decode(data)
 		if block == nil {
-			return bytes.Contains(data, []byte("-----BEGIN"))
+			break
 		}
 		data = rest
 	}
+	if bytes.Contains(data, []byte(begin)) {
+		return true
+	}
+	// A cut inside a header leaves a prefix of "-----BEGIN" as the last line.
+	data = bytes.TrimRight(data, "\r\n")
+	lastLine := data[bytes.LastIndexByte(data, '\n')+1:]
+	return len(lastLine) > 0 && bytes.HasPrefix([]byte(begin), lastLine)
 }
 
 func (c *cloudInitializer) installCertificates(ctx context.Context, platform cloudPlatform, certificates map[string][]byte) error {
