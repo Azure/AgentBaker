@@ -3,8 +3,6 @@
 # this is $global to persist across all functions since this is dot-sourced
 $global:ContainerdInstallLocation = "$Env:ProgramFiles\containerd"
 $global:Containerdbinary = (Join-Path $global:ContainerdInstallLocation containerd.exe)
-# The minimum kubernetes version to use containerd 2.x
-$global:MinimalKubernetesVersionWithLatestContainerd2 = "1.32.0"
 $global:WindowsDataDir = "C:\AzureData\windows"
 
 # Function so it can be overridden in tests.
@@ -318,106 +316,16 @@ function Get-ContainerdVersionFromString {
   throw "Unable to parse containerd version from '$VersionString'"
 }
 
-function Install-Containerd {
-  Param(
-    [Parameter(Mandatory = $true)][string]
-    $ContainerdUrl,
-    [Parameter(Mandatory = $true)][string]
-    $CNIBinDir,
-    [Parameter(Mandatory = $true)][string]
-    $CNIConfDir,
-    [Parameter(Mandatory = $true)][string]
-    $KubeDir
-  )
-
-  $cachedPackages = $null
-  if (-not [string]::IsNullOrEmpty($global:BootstrapProfileContainerRegistryServer) -and $global:NetworkIsolatedClusterTestMode) {
-    # Network-isolated E2E tests need the ORAS pull to happen.
-    Write-Log "Network isolated cluster test mode; not using cached DALEC packages"
-  } else {
-    $cachedPackages = Get-CachedContainerdComponentPackages -ContainerdUrl $ContainerdUrl
-  }
-  if ($null -ne $cachedPackages) {
-    Write-Log "Installing containerd from cached DALEC packages instead of $ContainerdUrl. Packages: $($cachedPackages -join ', ')"
-    Logs-To-Event -TaskName "AKS.WindowsCSE.InstallContainerdFromCachedComponentPackages" -TaskMessage "Installing cached DALEC packages instead of $ContainerdUrl. Packages: $($cachedPackages -join ', ')"
-    Install-ContainerdFromLocalPackages -Packages $cachedPackages -CNIBinDir $CNIBinDir -CNIConfDir $CNIConfDir -KubeDir $KubeDir
-    return
-  }
-
-  $svc = Get-Service -Name containerd -ErrorAction SilentlyContinue
-  # TODO: check if containerd is already installed and is the same version before this.
-  if ($null -ne $svc) {
-    Write-Log "Stopping containerd service"
-    $svc | Stop-Service
-  }
-
-  # Extract the package
-  # upstream containerd package is a tar
-  $tarfile = [Io.path]::Combine($ENV:TEMP, "containerd.tar.gz")
-
-  if ([string]::IsNullOrEmpty($global:BootstrapProfileContainerRegistryServer)) {
-    # default path
-    # download containerd binaries via http if BootstrapProfileContainerRegistryServer is not set
-    DownloadFileOverHttp -Url $ContainerdUrl -DestinationPath $tarfile -ExitCode $global:WINDOWS_CSE_ERROR_DOWNLOAD_CONTAINERD_PACKAGE
-  } else {
-    # ni path
-    # download containerd binaries via oras if BootstrapProfileContainerRegistryServer is set
-    if (-not (Get-Command 'DownloadFileWithOras' -ErrorAction SilentlyContinue)) {
-      Set-ExitCode -ExitCode $global:WINDOWS_CSE_ERROR_ORAS_PULL_CONTAINERD -ErrorMessage "DownloadFileWithOras function is not available. networkisolatedclusterfunc.ps1 may not be sourced."
-    }
-
-    # Extract containerd version tag from URL for ORAS reference
-    # URL format: https://packages.aks.azure.com/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz
-    if ($ContainerdUrl -match "containerd-(v[\d.]+)-azure\.\d+-windows-amd64\.tar\.gz") {
-      $containerdVersionTag = $matches[1]
-    } else {
-      Set-ExitCode -ExitCode $global:WINDOWS_CSE_ERROR_ORAS_PULL_CONTAINERD -ErrorMessage "Failed to extract containerd version tag from URL: $ContainerdUrl"
-    }
-
-    # Sanitize the registry server value: strip scheme and trailing slash, preserve any repo prefix
-    $sanitizedRegistry = ($global:BootstrapProfileContainerRegistryServer -replace '^https?://', '').TrimEnd('/')
-
-    Logs-To-Event -TaskName "AKS.WindowsCSE.DownloadContainerdWithOras" -TaskMessage "Start to download containerd with oras. ContainerdVersionTag: $containerdVersionTag, BootstrapProfileContainerRegistryServer: $global:BootstrapProfileContainerRegistryServer"
-    $orasReference = "$sanitizedRegistry/aks/packages/containerd/containerd:$containerdVersionTag"
-    $cachedFileName = Get-FileNameFromUrl -Url $ContainerdUrl
-    try {
-      Retry-Command -Command "DownloadFileWithOras" -Args @{Reference=$orasReference; DestinationPath=$tarfile; CachedFile=$cachedFileName} -Retries 5 -RetryDelaySeconds 10
-    } catch {
-      Set-ExitCode -ExitCode $global:WINDOWS_CSE_ERROR_ORAS_PULL_CONTAINERD -ErrorMessage "Exhausted retries for oras pull $orasReference. Error: $_"
-    }
-  }
-  Create-Directory -FullPath $global:ContainerdInstallLocation -DirectoryUsage "storing containerd"
-  tar -xzf $tarfile -C $global:ContainerdInstallLocation
-  if ($LASTEXITCODE -ne 0) {
-    throw "Failed to extract the '$tarfile' archive."
-  }
-  Move-Item -Force $global:ContainerdInstallLocation\bin\* $global:ContainerdInstallLocation\
-  Remove-Item -Path $tarfile -Force
-  Remove-Item -Path $global:ContainerdInstallLocation\bin -Force -Recurse
-
-  Complete-ContainerdInstallation -CNIBinDir $CNIBinDir -CNIConfDir $CNIConfDir -KubeDir $KubeDir
-}
-
-# Combined containerd packages that RP requests by default, mapped to their containerd line. A node
-# asked for one of these installs the newest DALEC packages cached on the VHD for that line instead.
-# Any other combined package, such as a rollback or hotfix set through the windows-containerd-versions
-# toggle, is installed as requested, so pointing that toggle elsewhere opts nodes out of DALEC.
-# Packages are matched by the path under each cloud's containerd base URL, so a custom URL that
-# reuses a stock file name is still installed as requested.
-$global:DalecReplaceableContainerdPackages = @{
-  "/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz" = "1.7"
-  "/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"  = "2.0"
-}
-
-# Returns the newest cached DALEC ZIP for a package, optionally limited to one major.minor line.
+# Returns the newest cached DALEC ZIP for a package, or $null if there is none.
 function Select-NewestCachedDalecPackage {
   Param(
     [Parameter(Mandatory = $true)][string]
-    $Name,
-    [Parameter(Mandatory = $false)][string]
-    $Line = ""
+    $Name
   )
 
+  if ([string]::IsNullOrEmpty($global:CacheDir)) {
+    return $null
+  }
   $directory = [Io.path]::Combine($global:CacheDir, "containerd-packages", $Name)
   if (-not (Test-Path -LiteralPath $directory -PathType Container)) {
     return $null
@@ -431,9 +339,6 @@ function Select-NewestCachedDalecPackage {
       continue
     }
     $version = [version]$match.Groups['version'].Value
-    if ($Line -and "$($version.Major).$($version.Minor)" -ne $Line) {
-      continue
-    }
     $revision = [int]$match.Groups['revision'].Value
     if ($null -eq $selected -or $version -gt $selected.Version -or ($version -eq $selected.Version -and $revision -gt $selected.Revision)) {
       $selected = [pscustomobject]@{ Version = $version; Revision = $revision; Path = $file.FullName }
@@ -443,43 +348,6 @@ function Select-NewestCachedDalecPackage {
     return $null
   }
   return $selected.Path
-}
-
-# Returns the cached hcsshim, moby-containerd and kubernetes-cri-tools ZIPs that replace the requested
-# combined package, or $null to install the combined package.
-function Get-CachedContainerdComponentPackages {
-  Param(
-    [Parameter(Mandatory = $true)][string]
-    $ContainerdUrl
-  )
-
-  $packageUrl = $ContainerdUrl.Split('?')[0]
-  $fileName = [IO.Path]::GetFileName($packageUrl)
-  $line = $null
-  foreach ($stockPath in $global:DalecReplaceableContainerdPackages.Keys) {
-    if ($packageUrl.EndsWith($stockPath, [StringComparison]::OrdinalIgnoreCase)) {
-      $line = $global:DalecReplaceableContainerdPackages[$stockPath]
-    }
-  }
-  if ([string]::IsNullOrEmpty($line)) {
-    Write-Log "Containerd package $fileName has no DALEC replacement; installing it as requested"
-    return $null
-  }
-  if ([string]::IsNullOrEmpty($global:CacheDir)) {
-    Write-Log "No cache directory; installing $fileName"
-    return $null
-  }
-
-  $packages = @(
-    (Select-NewestCachedDalecPackage -Name "hcsshim"),
-    (Select-NewestCachedDalecPackage -Name "moby-containerd" -Line $line),
-    (Select-NewestCachedDalecPackage -Name "kubernetes-cri-tools")
-  )
-  if ($packages -contains $null) {
-    Write-Log "Cached DALEC packages for containerd $line are incomplete ($($packages -join ', ')); installing $fileName"
-    return $null
-  }
-  return $packages
 }
 
 # Gets every package into a staging directory before anything is installed, so a failed download
@@ -556,16 +424,17 @@ function Install-ContainerdFromLocalPackages {
   Complete-ContainerdInstallation -CNIBinDir $CNIBinDir -CNIConfDir $CNIConfDir -KubeDir $KubeDir
 }
 
-# Installs the DALEC packages requested by RP. If any of them can't be fetched, falls back to the
-# combined package path, which prefers the DALEC packages cached on the VHD.
+# Installs hcsshim, moby-containerd and kubernetes-cri-tools. A URL provided by RP overrides the
+# cached package for that component; otherwise the newest DALEC package cached on the VHD is used.
+# Every package is staged before anything is installed, so a failure leaves the node untouched.
 function Install-ContainerdFromComponentPackages {
   Param(
-    [Parameter(Mandatory = $true)][string]
-    $HcsshimUrl,
-    [Parameter(Mandatory = $true)][string]
-    $MobyContainerdUrl,
-    [Parameter(Mandatory = $true)][string]
-    $CrictlUrl,
+    [Parameter(Mandatory = $false)][string]
+    $HcsshimUrl = "",
+    [Parameter(Mandatory = $false)][string]
+    $MobyContainerdUrl = "",
+    [Parameter(Mandatory = $false)][string]
+    $CrictlUrl = "",
     [Parameter(Mandatory = $true)][string]
     $CNIBinDir,
     [Parameter(Mandatory = $true)][string]
@@ -574,26 +443,38 @@ function Install-ContainerdFromComponentPackages {
     $KubeDir
   )
 
+  $components = @(
+    @{ Name = "hcsshim"; Url = $HcsshimUrl },
+    @{ Name = "moby-containerd"; Url = $MobyContainerdUrl },
+    @{ Name = "kubernetes-cri-tools"; Url = $CrictlUrl }
+  )
+
   $stagingDirectory = [Io.path]::Combine($ENV:TEMP, "containerd-packages-" + [guid]::NewGuid().ToString("N"))
   try {
-    $packages = Save-ContainerdComponentPackages -Urls @($HcsshimUrl, $MobyContainerdUrl, $CrictlUrl) -StagingDirectory $stagingDirectory
-    if ($null -ne $packages) {
-      Write-Log "Installing containerd from the component packages requested by RP. Hcsshim: $HcsshimUrl, MobyContainerd: $MobyContainerdUrl, Crictl: $CrictlUrl"
-      Logs-To-Event -TaskName "AKS.WindowsCSE.InstallContainerdFromComponentPackages" -TaskMessage "Installing containerd from the component packages requested by RP. Hcsshim: $HcsshimUrl, MobyContainerd: $MobyContainerdUrl, Crictl: $CrictlUrl"
-      Install-ContainerdFromLocalPackages -Packages $packages -CNIBinDir $CNIBinDir -CNIConfDir $CNIConfDir -KubeDir $KubeDir
-      return
+    $packages = @()
+    foreach ($component in $components) {
+      if ([string]::IsNullOrWhiteSpace($component.Url)) {
+        $package = Select-NewestCachedDalecPackage -Name $component.Name
+        if ($null -eq $package) {
+          Set-ExitCode -ExitCode $global:WINDOWS_CSE_ERROR_DOWNLOAD_CONTAINERD_PACKAGE -ErrorMessage "No $($component.Name) package was requested by RP and none is cached on the VHD"
+        }
+      } else {
+        # Each component gets its own directory so packages that share a file name don't collide.
+        $staged = Save-ContainerdComponentPackages -Urls @($component.Url) -StagingDirectory ([Io.path]::Combine($stagingDirectory, $component.Name))
+        if ($null -eq $staged) {
+          Set-ExitCode -ExitCode $global:WINDOWS_CSE_ERROR_DOWNLOAD_CONTAINERD_PACKAGE -ErrorMessage "Failed to get the $($component.Name) package $($component.Url)"
+        }
+        $package = @($staged)[0]
+      }
+      $packages += $package
     }
+
+    Write-Log "Installing containerd from packages: $($packages -join ', ')"
+    Logs-To-Event -TaskName "AKS.WindowsCSE.InstallContainerdFromComponentPackages" -TaskMessage "Installing containerd from packages: $($packages -join ', '). Hcsshim: $HcsshimUrl, MobyContainerd: $MobyContainerdUrl, Crictl: $CrictlUrl"
+    Install-ContainerdFromLocalPackages -Packages $packages -CNIBinDir $CNIBinDir -CNIConfDir $CNIConfDir -KubeDir $KubeDir
   } finally {
     Remove-Item -LiteralPath $stagingDirectory -Recurse -Force -ErrorAction SilentlyContinue
   }
-
-  if ([string]::IsNullOrWhiteSpace($global:ContainerdUrl)) {
-    Set-ExitCode -ExitCode $global:WINDOWS_CSE_ERROR_DOWNLOAD_CONTAINERD_PACKAGE -ErrorMessage "Failed to get the containerd component packages and no combined containerd package to fall back to"
-  }
-  Logs-To-Event -TaskName "AKS.WindowsCSE.ContainerdComponentPackagesFallback" -TaskMessage "Failed to get the component packages requested by RP; falling back to $global:ContainerdUrl. Hcsshim: $HcsshimUrl, MobyContainerd: $MobyContainerdUrl, Crictl: $CrictlUrl"
-  # Without the component URLs, this resolves a ContainerdUrl endpoint to a package for the Kubernetes
-  # version and calls Install-Containerd.
-  Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $global:ContainerdUrl -CNIBinDir $CNIBinDir -CNIConfDir $CNIConfDir -KubeDir $KubeDir -KubernetesVersion $global:KubeBinariesVersion
 }
 
 function Complete-ContainerdInstallation {

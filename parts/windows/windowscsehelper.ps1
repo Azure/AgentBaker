@@ -188,23 +188,7 @@ $global:PreferredPackageDownloadFqdn="packages.aks.azure.com"
 # Fallback FQDN if preferred cannot be contacted
 $global:FallbackPackageDownloadFqdn="acs-mirror.azureedge.net"
 
-# NOTE: KubernetesVersion does not contain "v"
-$global:MinimalKubernetesVersionWithLatestContainerd="1.28.0" # Will change it to the correct version when we support new Windows containerd version
-# The minimum kubernetes version to use containerd 2.x
-$global:MinimalKubernetesVersionWithLatestContainerd2="1.33.0"
-# Although the contianerd package url is set in AKS RP code now, we still need to update the following variables for AgentBaker Windows E2E tests.
-
-# Define containerd version template
-$global:ContainerdPackageTemplate="v{0}-azure.1/binaries/containerd-v{0}-azure.1-windows-amd64.tar.gz"
-
-# Version numbers only - used in various places
-$global:StableContainerdVersion="1.6.35"
-$global:LatestContainerdVersion="1.7.20"
-$global:LatestContainerd2Version="2.0.4"
-
 $global:WindowsVersion2025="2025"
-
-# Full package paths are generated using [string]::Format($global:ContainerdPackageTemplate, $version) when needed
 
 $global:EventsLoggingDir="C:\WindowsAzure\Logs\Plugins\Microsoft.Compute.CustomScriptExtension\Events\"
 $global:TaskName=""
@@ -491,16 +475,18 @@ function Get-WindowsPauseVersion {
 
 function Install-Containerd-Based-On-Kubernetes-Version {
     Param(
-        [Parameter(Mandatory=$true)][string]
-        $ContainerdUrl,
+        # ContainerdUrl and KubernetesVersion are still passed by the template. Only a VHD without
+        # Install-ContainerdFromComponentPackages uses ContainerdUrl, and only as given.
+        [Parameter(Mandatory=$false)][string]
+        $ContainerdUrl = "",
         [Parameter(Mandatory=$true)][string]
         $CNIBinDir,
         [Parameter(Mandatory=$true)][string]
         $CNIConfDir,
         [Parameter(Mandatory=$true)][string]
         $KubeDir,
-        [Parameter(Mandatory=$true)][string]
-        $KubernetesVersion,
+        [Parameter(Mandatory=$false)][string]
+        $KubernetesVersion = "",
         [Parameter(Mandatory=$false)][string]
         $HcsshimUrl = "",
         [Parameter(Mandatory=$false)][string]
@@ -509,46 +495,15 @@ function Install-Containerd-Based-On-Kubernetes-Version {
         $CrictlUrl = ""
     )
 
-    if (-not [string]::IsNullOrWhiteSpace($HcsshimUrl) -and -not [string]::IsNullOrWhiteSpace($MobyContainerdUrl) -and -not [string]::IsNullOrWhiteSpace($CrictlUrl)) {
-        # containerdfunc.ps1 comes from the CSE scripts cached on the VHD, so older VHDs don't have the installer.
-        if (Get-Command -Name Install-ContainerdFromComponentPackages -ErrorAction SilentlyContinue) {
-            Write-Log "Install Containerd from component packages. Hcsshim: $HcsshimUrl, MobyContainerd: $MobyContainerdUrl, Crictl: $CrictlUrl"
-            Install-ContainerdFromComponentPackages -HcsshimUrl $HcsshimUrl -MobyContainerdUrl $MobyContainerdUrl -CrictlUrl $CrictlUrl -CNIBinDir $CNIBinDir -CNIConfDir $CNIConfDir -KubeDir $KubeDir
-            return
-        }
-        Logs-To-Event -TaskName "AKS.WindowsCSE.ContainerdComponentPackagesUnsupported" -TaskMessage "Install-ContainerdFromComponentPackages is not available on this VHD; using the combined containerd package. Hcsshim: $HcsshimUrl, MobyContainerd: $MobyContainerdUrl, Crictl: $CrictlUrl"
+    # containerdfunc.ps1 comes from the CSE scripts cached on the VHD, so older VHDs don't have the installer.
+    if (Get-Command -Name Install-ContainerdFromComponentPackages -ErrorAction SilentlyContinue) {
+        Write-Log "Install Containerd from component packages. Hcsshim: '$HcsshimUrl', MobyContainerd: '$MobyContainerdUrl', Crictl: '$CrictlUrl'"
+        Install-ContainerdFromComponentPackages -HcsshimUrl $HcsshimUrl -MobyContainerdUrl $MobyContainerdUrl -CrictlUrl $CrictlUrl -CNIBinDir $CNIBinDir -CNIConfDir $CNIConfDir -KubeDir $KubeDir
+        return
     }
 
-    # Get the current Windows version, this is interim since we are progressively supporting containerd 2.0 for all Windows version. for now only test2025
-    $windowsVersion=Get-WindowsVersion
-    Write-Log "Install Containerd with ContainerdURL: $ContainerdUrl, KubernetesVersion: $KubernetesVersion, WindowsVersion: $windowsVersion"
-    Logs-To-Event -TaskName "AKS.WindowsCSE.InstallContainerdBasedOnKubernetesVersion" -TaskMessage "Start to install ContainerD based on kubernetes version. ContainerdUrl: $global:ContainerdUrl, KubernetesVersion: $global:KubeBinariesVersion, Windows Version: $windowsVersion"
-
-    #  $global:ContainerdUrl is set from RP ContainerService.properties.orchestratorProfile.KubernetesConfig.WindowsContainerdURL
-    # it can be
-    # - a full URL. e.g.,  "https://packages.aks.azure.com/containerd/windows/v0.0.46/binaries/containerd-v0.0.46-windows-amd64.tar.gz"
-    # - an endpoint: e.g., "https://packages.aks.azure.com/containerd/windows/"
-
-    # We only set containerd package based on kubernetes version when $global:ContainerdUrl ends with "/" so we support:
-    #   1. Current behavior to set the full URL
-    #   2. Setting containerd package in toggle for test purpose or hotfix
-
-    $containerdVersion=$global:StableContainerdVersion
-    Write-Log "Install Containerd with request URL : $ContainerdUrl, Kubernetes version: $KubernetesVersion, Windows version: $windowsVersion."
-
-    if ($ContainerdUrl.EndsWith("/")) {
-        # for now we only preview containerd 2.0 for Windows 2025
-        if ($windowsVersion -eq $global:WindowsVersion2025) {
-            $containerdVersion=$global:LatestContainerd2Version
-        } elseif (([version]$KubernetesVersion).CompareTo([version]$global:MinimalKubernetesVersionWithLatestContainerd) -ge 0) {
-            $containerdVersion=$global:LatestContainerdVersion
-        }
-        $containerdPackage=[string]::Format($global:ContainerdPackageTemplate, $containerdVersion)
-        $ContainerdUrl=$ContainerdUrl + $containerdPackage
-    }
-
-    Write-Log "Install Containerd with resolved containerd pacakge url: $ContainerdUrl, Kubernetes version: $KubernetesVersion, Windows version: $windowsVersion."
-    Logs-To-Event -TaskName "AKS.WindowsCSE.InstallContainerd" -TaskMessage "Start to install ContainerD. ContainerdUrl: $ContainerdUrl"
+    # TODO: remove once no supported VHD predates Install-ContainerdFromComponentPackages.
+    Logs-To-Event -TaskName "AKS.WindowsCSE.ContainerdComponentPackagesUnsupported" -TaskMessage "Install-ContainerdFromComponentPackages is not available on this VHD; using the combined containerd package $ContainerdUrl"
     Install-Containerd -ContainerdUrl $ContainerdUrl -CNIBinDir $CNIBinDir -CNIConfDir $CNIConfDir -KubeDir $KubeDir
 }
 
