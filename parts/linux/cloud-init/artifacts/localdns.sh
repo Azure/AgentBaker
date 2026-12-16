@@ -666,6 +666,7 @@ verify_network_dropin_dir() {
 
 # Initialize network variables that may not be set during restarts or cleanup traps.
 # This function can be called both during startup and in cleanup functions to ensure variables are available.
+# Pass --no-telemetry when retrying so transient failures do not write startup failure events.
 initialize_network_variables() {
     local alternate_nameserver
     # Determine the default route interface if not already set.
@@ -674,12 +675,14 @@ initialize_network_variables() {
         DEFAULT_ROUTE_INTERFACE="$(ip -j route get "${AZURE_DNS_IP}" 2>/dev/null | jq -r 'if type == "array" and length > 0 then .[0].dev else empty end')"
         if ! verify_default_route_interface; then
             echo "Failed to determine default route interface during variable initialization."
-            alternate_nameserver=unavailable
-            if [ -n "${FIRST_DNS_SERVER:-}" ] && [ "${FIRST_DNS_SERVER}" != "${LOCALDNS_NODE_LISTENER_IP}" ]; then
-                alternate_nameserver=present
+            if [ "${1:-}" != "--no-telemetry" ]; then
+                alternate_nameserver=unavailable
+                if [ -n "${FIRST_DNS_SERVER:-}" ] && [ "${FIRST_DNS_SERVER}" != "${LOCALDNS_NODE_LISTENER_IP}" ]; then
+                    alternate_nameserver=present
+                fi
+                localdns_emit_runtime_failure startup \
+                    "Unable to determine the default route interface. alternate_nameserver=${alternate_nameserver}"
             fi
-            localdns_emit_runtime_failure startup \
-                "Unable to determine the default route interface. alternate_nameserver=${alternate_nameserver}"
             return 1
         fi
     fi
@@ -690,7 +693,9 @@ initialize_network_variables() {
         NETWORK_FILE="$(networkctl --json=short status "${DEFAULT_ROUTE_INTERFACE}" 2>/dev/null | jq -r '.NetworkFile // empty')"
         if ! verify_network_file; then
             echo "Failed to determine network file during variable initialization."
-            localdns_emit_runtime_failure startup "Failed to determine network file during variable initialization."
+            if [ "${1:-}" != "--no-telemetry" ]; then
+                localdns_emit_runtime_failure startup "Failed to determine network file during variable initialization."
+            fi
             # Clear it so a retry looks it up again instead of skipping on a bad value.
             NETWORK_FILE=""
             return 1
@@ -927,7 +932,7 @@ wait_for_upstream_network() {
     local max_wait_seconds="$1"
     local deadline=$((SECONDS + max_wait_seconds))
 
-    if initialize_network_variables && wait_for_localdns_removed_from_resolv_conf 5; then
+    if initialize_network_variables --no-telemetry && wait_for_localdns_removed_from_resolv_conf 5; then
         return 0
     fi
 
@@ -937,14 +942,19 @@ wait_for_upstream_network() {
             systemd-notify "${SYSTEMD_NOTIFY_FLAGS[@]}" EXTEND_TIMEOUT_USEC=90000000
         fi
         sleep 2
-        if { initialize_network_variables && wait_for_localdns_removed_from_resolv_conf 1; } >/dev/null 2>&1; then
+        if { initialize_network_variables --no-telemetry && wait_for_localdns_removed_from_resolv_conf 1; } >/dev/null 2>&1; then
             echo "Network is available. Default route interface: ${DEFAULT_ROUTE_INTERFACE}."
             return 0
         fi
     done
 
     echo "Timed out after ${max_wait_seconds} seconds waiting for the network."
-    initialize_network_variables && wait_for_localdns_removed_from_resolv_conf 1
+    initialize_network_variables || return 1
+    if ! wait_for_localdns_removed_from_resolv_conf 1; then
+        localdns_emit_runtime_failure startup "DNS configuration was not refreshed within timeout."
+        return 1
+    fi
+    return 0
 }
 
 # Disable DNS provided by DHCP and point the system at localdns.
@@ -1530,7 +1540,6 @@ cleanup_iptables_and_dns || exit $ERR_LOCALDNS_FAIL
 # The wait is bounded below the restart budget threshold in localdns.service.
 if ! wait_for_upstream_network 120; then
     echo "Error: default route or upstream DNS servers not available within timeout."
-    localdns_emit_runtime_failure startup "Default route or upstream DNS servers not available within timeout."
     exit $ERR_LOCALDNS_FAIL
 fi
 
