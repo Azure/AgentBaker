@@ -100,7 +100,7 @@ else
     # No stop since boot yet: /run is wiped on reboot, so a missing file means 0. Serve the
     # zero-init reasons at 0, so the first stop shows as an increase, not a new series.
     # Must match export_restart_metrics in localdns.sh with no state (a ShellSpec test checks it).
-    emit "# HELP localdns_service_restarts_total Stops of localdns.service since boot whose systemd result is not success, by result. Not every counted stop is followed by an automatic restart."
+    emit "# HELP localdns_service_restarts_total Stops of localdns.service since boot whose systemd result was not success when ExecStopPost started, by result. Not every counted stop is followed by an automatic restart."
     emit "# TYPE localdns_service_restarts_total counter"
     emit "localdns_service_restarts_total{reason=\"exit-code\"} 0"
     emit "localdns_service_restarts_total{reason=\"watchdog\"} 0"

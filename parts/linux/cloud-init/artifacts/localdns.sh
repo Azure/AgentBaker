@@ -71,7 +71,7 @@ LOCALDNS_RESTART_REASONS="exit-code watchdog timeout signal core-dump oom-kill p
 # oom-kill is not in the list: systemd never reports it for this unit (see record_localdns_unit_failure).
 LOCALDNS_RESTART_REASONS_ZERO_INIT="exit-code watchdog timeout"
 # localdns_exporter.sh prints the same HELP text in its fallback. A ShellSpec test keeps the two in sync.
-LOCALDNS_RESTARTS_HELP="# HELP localdns_service_restarts_total Stops of localdns.service since boot whose systemd result is not success, by result. Not every counted stop is followed by an automatic restart."
+LOCALDNS_RESTARTS_HELP="# HELP localdns_service_restarts_total Stops of localdns.service since boot whose systemd result was not success when ExecStopPost started, by result. Not every counted stop is followed by an automatic restart."
 
 # Path of coredns binary used by localdns.
 COREDNS_BINARY_PATH="${LOCALDNS_SCRIPT_PATH}/binary/coredns"
@@ -1300,7 +1300,9 @@ read_localdns_restart_count() {
 #              in 10 min) sends WATCHDOG=trigger and then exits 216, so it can show as watchdog or exit-code.
 #   timeout    a stop took longer than TimeoutStopSec. This includes a requested stop or restart,
 #              so a planned stop can be counted here. A timeout of this ExecStopPost itself (the
-#              cleanup hangs) is not counted: the counter already ran with the earlier result.
+#              cleanup hangs) is not counted, on purpose: the counter runs first and sees only
+#              the result at that moment. Bounding the cleanup to catch this rare case would
+#              change how DNS is restored on every stop.
 #   signal / core-dump / protocol / resources  as named by systemd. Anything else is "other".
 #   oom-kill   counted if systemd reports it, but today it never does: Delegate= in
 #              localdns-delegate.conf makes OOMPolicy default to "continue", so systemd only logs an
