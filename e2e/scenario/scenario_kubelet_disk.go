@@ -267,7 +267,7 @@ if sudo -u nobody touch /var/lib/kubelet/e2e-unprivileged-write-test; then
 fi
 systemctl is-active kubelet`, mountAssertion),
 		0,
-		"kubelet directory permissions are unsafe",
+		"kubelet directory permissions are unsafe or kubelet is not active",
 	)
 	if err != nil {
 		return err
