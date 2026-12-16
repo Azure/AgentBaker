@@ -70,6 +70,7 @@ jobs:
           $config = New-PesterConfiguration
           $config.Run.Path = "e2e/scenario/"
           $config.Run.PassThru = $true
+          $config.Run.Exit = $true
           $config.CodeCoverage.OutputPath = "coverage/e2e_scenario.xml"
           $config.CodeCoverage.Enabled = $true
           $config.CodeCoverage.ExcludeTests = $true
