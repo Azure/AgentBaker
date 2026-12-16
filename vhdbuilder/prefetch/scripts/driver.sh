@@ -1,6 +1,10 @@
 #!/bin/bash
 set -eux
 
+# This script is uploaded to Blob Storage and referenced within Azure Image Builder templates via the
+# properties.optimize.workload.scriptUri field (WORKLOAD_OPTIMIZATION_SCRIPT_URL within optimize.sh).
+# The script serves as the entry-point for the AKS Linux image workload prefetch optimization logic.
+
 CONTAINER_IMAGE_PREFETCH_SCRIPT_PATH="/opt/azure/containers/prefetch.sh"
 
 if [ ! -f "$CONTAINER_IMAGE_PREFETCH_SCRIPT_PATH" ]; then
