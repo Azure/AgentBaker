@@ -3,6 +3,45 @@
 
 # ShellSpec tests for content-test helpers and call sites
 
+Describe 'tcpdump on Linux VHDs'
+  loadCriticalTools() {
+    # shellcheck source=/dev/null
+    source <(sed -n '/^err()/,/^}/p; /^testCriticalTools()/,/^}/p' vhdbuilder/packer/test/linux-vhd-content-test.sh)
+  }
+  BeforeAll loadCriticalTools
+  curl() { :; }
+  nslookup() { :; }
+  tcpdump() { [ "$1" = "--version" ] && return "$TCPDUMP_STATUS"; }
+
+  Parameters
+    Ubuntu
+    AzureLinux
+  End
+  It "accepts a working tcpdump on $1"
+    OS_SKU="$1" TCPDUMP_STATUS=0
+    When call testCriticalTools
+    The output should include 'tcpdump is installed'
+  End
+
+  Parameters
+    Ubuntu
+    AzureLinux
+  End
+  It "reports missing tcpdump on $1"
+    OS_SKU="$1" TCPDUMP_STATUS=127
+    When call testCriticalTools
+    The stderr should include 'testCriticalTools:Error: tcpdump is not installed'
+    The output should include 'testCriticalTools:Finish'
+  End
+
+  It 'skips tcpdump on Flatcar'
+    OS_SKU=Flatcar TCPDUMP_STATUS=127
+    When call testCriticalTools
+    The stderr should be blank
+    The output should not include tcpdump
+  End
+End
+
 Describe 'Ubuntu 26.04 minimal lshw dependency'
   BeforeAll "eval \"\$(sed -n '/^testLshwInstalled()/,/^}/p' vhdbuilder/packer/test/linux-vhd-content-test.sh)\""
   err() { echo "$1:Error: $2" >&2; }

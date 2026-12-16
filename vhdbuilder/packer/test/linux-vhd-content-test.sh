@@ -1304,6 +1304,14 @@ testCriticalTools() {
     echo $test "nslookup is installed"
   fi
 
+  if [ "$OS_SKU" = "Ubuntu" ] || [ "$OS_SKU" = "AzureLinux" ]; then
+    if ! tcpdump --version 2>/dev/null; then
+      err "$test" "tcpdump is not installed or failed to run"
+    else
+      echo "$test" "tcpdump is installed"
+    fi
+  fi
+
   echo "$test:Finish"
 }
 
