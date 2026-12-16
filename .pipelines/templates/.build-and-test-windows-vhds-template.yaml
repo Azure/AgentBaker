@@ -73,7 +73,7 @@ stages:
           pwsh: true
           script: |
             $ErrorActionPreference = 'Stop'
-            function Get-WindowsSigningPipelineId {
+            function Get-WindowsSigningPipelineSelection {
               param (
                 [bool]$AllowProductionSigning,
                 [bool]$SigForProduction,
@@ -82,10 +82,25 @@ stages:
                 [string]$BuildReason
               )
               $isProductionBranch = $SourceBranch -cmatch '\Arefs/heads/(main|windows/v[0-9]{8})\z'
-              if ($AllowProductionSigning -and $SigForProduction -and -not $DryRun -and $BuildReason -ne 'PullRequest' -and $isProductionBranch) {
-                return 491013
+              $testReasons = @(
+                if (-not $AllowProductionSigning) { 'This entrypoint does not allow production signing.' }
+                if (-not $SigForProduction) { 'SIG_FOR_PRODUCTION is not true (false, missing, or unresolved).' }
+                if ($DryRun) { 'This is a dry run.' }
+                if ($BuildReason -eq 'PullRequest') { 'This is a pull request build.' }
+                if (-not $isProductionBranch) { 'The source ref is not main or windows/vYYYYMMDD (exactly eight digits).' }
+              )
+              if ($testReasons.Count -eq 0) {
+                return [PSCustomObject]@{
+                  PipelineId = 491013
+                  Mode = 'Prod'
+                  Reason = 'This entrypoint allows production signing, SIG_FOR_PRODUCTION is true, this is not a dry run or pull request build, and the source branch is main or windows/vYYYYMMDD.'
+                }
               }
-              return 491023
+              return [PSCustomObject]@{
+                PipelineId = 491023
+                Mode = 'Test'
+                Reason = $testReasons -join ' '
+              }
             }
             if ([string]::IsNullOrWhiteSpace($env:SYSTEM_ACCESSTOKEN)) {
               throw 'System.AccessToken is required to queue the signing pipeline.'
@@ -94,8 +109,9 @@ stages:
               throw 'AgentBaker source branch and commit are required to queue signing.'
             }
             $headers = @{ Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN" }
-            $signingPipelineId = Get-WindowsSigningPipelineId -AllowProductionSigning ($env:ALLOW_PRODUCTION_SIGNING -eq 'True') -SigForProduction ($env:SIG_FOR_PRODUCTION -eq 'True') -DryRun ($env:DRY_RUN -eq 'True') -SourceBranch $env:BUILD_SOURCEBRANCH -BuildReason $env:BUILD_REASON
-            Write-Host "Selected signing pipeline $signingPipelineId for $($env:BUILD_SOURCEBRANCH)."
+            $signingSelection = Get-WindowsSigningPipelineSelection -AllowProductionSigning ($env:ALLOW_PRODUCTION_SIGNING -eq 'True') -SigForProduction ($env:SIG_FOR_PRODUCTION -eq 'True') -DryRun ($env:DRY_RUN -eq 'True') -SourceBranch $env:BUILD_SOURCEBRANCH -BuildReason $env:BUILD_REASON
+            $signingPipelineId = $signingSelection.PipelineId
+            Write-Host "Selected $($signingSelection.Mode) signing pipeline $signingPipelineId for $($env:BUILD_SOURCEBRANCH). $($signingSelection.Reason)"
             $runsUri = "$($env:SYSTEM_COLLECTIONURI)$($env:SYSTEM_TEAMPROJECTID)/_apis/pipelines/$signingPipelineId/runs"
             $body = @{
               resources = @{
@@ -116,7 +132,15 @@ stages:
             Write-Host "Signing pipeline run: $($build._links.web.href) (ID: $buildId)"
             $signingRunUrl = "$($env:SYSTEM_COLLECTIONURI)$($env:SYSTEM_TEAMPROJECTID)/_build/results?buildId=$buildId"
             $summaryPath = Join-Path $env:AGENT_TEMPDIRECTORY 'windows-powershell-signing.md'
-            "[PowerShell signing run $buildId (pipeline $signingPipelineId)]($signingRunUrl)" | Set-Content -LiteralPath $summaryPath -Encoding utf8 -ErrorAction Stop
+            @(
+              "**Signing mode:** $($signingSelection.Mode)"
+              ''
+              "**Reason:** $($signingSelection.Reason)"
+              ''
+              "**Source:** ``$($env:BUILD_SOURCEBRANCH)``"
+              ''
+              "[PowerShell signing run $buildId (pipeline $signingPipelineId)]($signingRunUrl)"
+            ) | Set-Content -LiteralPath $summaryPath -Encoding utf8 -ErrorAction Stop
             Write-Host "##vso[task.addattachment type=Distributedtask.Core.Summary;name=Windows PowerShell signing;]$summaryPath"
             while ($build.state -ne 'completed') {
               Write-Host "Signing pipeline run $buildId state: $($build.state)"
