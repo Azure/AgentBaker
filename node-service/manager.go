@@ -6,35 +6,27 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
-
-const containerdNamespace = "aks-node-service"
 
 // Desired is the fleet-supplied desired state for one component.
 type Desired struct {
 	Component string `json:"component"`
 	Revision  string `json:"revision"`
 	Config    string `json:"config"`
-	// Image is empty for the host service; otherwise a digest-pinned OCI reference.
-	Image string `json:"image,omitempty"`
 }
 
-// Revision is an immutable config/image tuple that can be activated or restored.
+// Revision is an immutable configuration that can be activated or restored.
 type Revision struct {
 	Revision     string `json:"revision"`
 	Config       string `json:"config"`
 	ConfigAbsent bool   `json:"configAbsent,omitempty"`
-	Image        string `json:"image,omitempty"`
 }
 
 type Pending struct {
@@ -61,16 +53,14 @@ type State struct {
 type Runner func(ctx context.Context, name string, args ...string) ([]byte, error)
 
 type Manager struct {
-	Root              string // filesystem prefix for managed files; "" in production, a temp dir in tests
-	StateDir          string
-	Run               Runner
-	HTTP              *http.Client
-	NodeIP            string
-	HealthURL         string // overrides the URL derived from NodeIP
-	AllowedRegistries []string
-	HealthTimeout     time.Duration
-	HealthInterval    time.Duration
-	Log               io.Writer
+	Root           string // filesystem prefix for managed files; "" in production, a temp dir in tests
+	StateDir       string
+	Run            Runner
+	HTTP           *http.Client
+	HealthURL      string // overrides the component health URL (tests)
+	HealthTimeout  time.Duration
+	HealthInterval time.Duration
+	Log            io.Writer
 }
 
 func execRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -95,6 +85,14 @@ func lookup(name string) (Component, error) {
 	return c, nil
 }
 
+// owned reports whether this node's component is managed by AgentBaker (and so by us).
+func (m *Manager) owned(comp Component) error {
+	if _, err := os.Stat(m.path(comp.OwnerMarker)); err != nil {
+		return fmt.Errorf("%s is not AgentBaker-owned on this node (missing %s); no action", comp.Name, comp.OwnerMarker)
+	}
+	return nil
+}
+
 // Apply runs one stage -> validate -> activate -> health -> commit/recover transaction.
 func (m *Manager) Apply(ctx context.Context, d Desired) error {
 	comp, err := lookup(d.Component)
@@ -107,16 +105,14 @@ func (m *Manager) Apply(ctx context.Context, d Desired) error {
 	if err := comp.ValidateConfig(d.Config); err != nil {
 		return fmt.Errorf("config rejected, active configuration untouched: %w", err)
 	}
-	if d.Image != "" {
-		if err := validateImage(d.Image, m.AllowedRegistries); err != nil {
-			return fmt.Errorf("image rejected, active configuration untouched: %w", err)
-		}
+	if err := m.owned(comp); err != nil {
+		return err
 	}
 	return m.withState(comp, func(st *State) error {
 		if err := m.prepare(ctx, comp, st); err != nil {
 			return err
 		}
-		to := Revision{Revision: d.Revision, Config: d.Config, Image: d.Image}
+		to := Revision{Revision: d.Revision, Config: d.Config}
 		if *st.Applied == to {
 			m.logf("%s: revision %s already applied", comp.Name, to.Revision)
 			return nil
@@ -129,6 +125,9 @@ func (m *Manager) Apply(ctx context.Context, d Desired) error {
 func (m *Manager) Rollback(ctx context.Context, name string) error {
 	comp, err := lookup(name)
 	if err != nil {
+		return err
+	}
+	if err := m.owned(comp); err != nil {
 		return err
 	}
 	return m.withState(comp, func(st *State) error {
@@ -147,6 +146,11 @@ func (m *Manager) Recover(ctx context.Context, name string) error {
 	comp, err := lookup(name)
 	if err != nil {
 		return err
+	}
+	// Runs at boot on every node: unowned nodes are a no-op, not a failure.
+	if err := m.owned(comp); err != nil {
+		m.logf("%v", err)
+		return nil
 	}
 	return m.withState(comp, func(st *State) error { return m.prepare(ctx, comp, st) })
 }
@@ -188,13 +192,6 @@ func (m *Manager) prepare(ctx context.Context, comp Component, st *State) error 
 }
 
 func (m *Manager) transition(ctx context.Context, comp Component, st *State, to Revision) error {
-	if to.Image != "" {
-		m.logf("%s: pulling %s", comp.Name, to.Image)
-		if _, err := m.Run(ctx, "ctr", "-n", containerdNamespace, "images", "pull",
-			"--platform", "linux/"+runtime.GOARCH, to.Image); err != nil {
-			return fmt.Errorf("image pull failed, active configuration untouched: %w", err)
-		}
-	}
 	from := *st.Applied
 	st.Pending = &Pending{From: from, To: to, Started: time.Now().UTC()}
 	if err := m.save(comp, st); err != nil {
@@ -227,42 +224,18 @@ func (m *Manager) activate(ctx context.Context, comp Component, rev Revision) er
 	} else if err := atomicWrite(m.path(comp.ConfigPath), []byte(rev.Config)); err != nil {
 		return err
 	}
-	unit := comp.HostUnit
-	if rev.Image == "" {
-		// Ignore failure: the container unit may not be installed on this node.
-		_, _ = m.Run(ctx, "systemctl", "disable", "--now", comp.ContainerUnit)
-		if _, err := m.Run(ctx, "systemctl", append([]string{"enable"}, append([]string{comp.HostUnit}, comp.HostAuxUnits...)...)...); err != nil {
-			return err
-		}
-		for _, aux := range comp.HostAuxUnits {
-			if _, err := m.Run(ctx, "systemctl", "start", aux); err != nil {
-				return err
-			}
-		}
-	} else {
-		if err := atomicWrite(m.path(comp.ContainerEnvPath), []byte("IMAGE="+rev.Image+"\n")); err != nil {
-			return err
-		}
-		// Only one instance may own the metrics endpoint: stop the host service first.
-		if _, err := m.Run(ctx, "systemctl", append([]string{"disable", "--now"}, append(comp.HostAuxUnits, comp.HostUnit)...)...); err != nil {
-			return err
-		}
-		if _, err := m.Run(ctx, "systemctl", "enable", comp.ContainerUnit); err != nil {
-			return err
-		}
-		unit = comp.ContainerUnit
-	}
-	if _, err := m.Run(ctx, "systemctl", "restart", unit); err != nil {
+	if _, err := m.Run(ctx, "systemctl", "restart", comp.Unit); err != nil {
 		return err
 	}
-	return m.waitHealthy(ctx, comp, unit)
+	return m.waitHealthy(ctx, comp)
 }
 
-func (m *Manager) waitHealthy(ctx context.Context, comp Component, unit string) error {
+func (m *Manager) waitHealthy(ctx context.Context, comp Component) error {
 	url := m.HealthURL
 	if url == "" {
-		url = "http://" + net.JoinHostPort(m.NodeIP, strconv.Itoa(comp.HealthPort)) + comp.HealthPath
+		url = comp.HealthURL
 	}
+	unit := comp.Unit
 	ctx, cancel := context.WithTimeout(ctx, m.HealthTimeout)
 	defer cancel()
 	var last error
@@ -298,7 +271,7 @@ func (m *Manager) probe(ctx context.Context, url, contains string) error {
 		return fmt.Errorf("GET %s returned %d", url, resp.StatusCode)
 	}
 	if !strings.Contains(string(body), contains) {
-		return fmt.Errorf("GET %s did not return %q metrics", url, contains)
+		return fmt.Errorf("GET %s did not return %q", url, contains)
 	}
 	return nil
 }

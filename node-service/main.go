@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -39,32 +38,20 @@ func run(args []string) error {
 	cmd := args[0]
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	file := fs.String("f", "", "desired state JSON file (apply)")
-	component := fs.String("component", "node-exporter", "component name")
+	component := fs.String("component", "node-problem-detector", "component name")
 	stateDir := fs.String("state-dir", "/var/lib/aks-node-service", "state directory")
-	nodeIP := fs.String("node-ip", "", "node IP for health checks (default: first address from hostname -I)")
-	registries := fs.String("allowed-registries", "mcr.microsoft.com", "comma-separated registries allowed for images (POC only; production policy is platform-owned)")
-	timeout := fs.Duration("health-timeout", 60*time.Second, "health check deadline per activation")
+	timeout := fs.Duration("health-timeout", 90*time.Second, "health check deadline per activation")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 
 	m := &Manager{
-		StateDir:          *stateDir,
-		Run:               execRunner,
-		HTTP:              &http.Client{Timeout: 5 * time.Second},
-		NodeIP:            *nodeIP,
-		AllowedRegistries: strings.Split(*registries, ","),
-		HealthTimeout:     *timeout,
-		HealthInterval:    2 * time.Second,
-		Log:               os.Stderr,
-	}
-	if m.NodeIP == "" {
-		out, err := exec.Command("hostname", "-I").Output()
-		if fields := strings.Fields(string(out)); err == nil && len(fields) > 0 {
-			m.NodeIP = fields[0]
-		} else {
-			m.NodeIP = "127.0.0.1"
-		}
+		StateDir:       *stateDir,
+		Run:            execRunner,
+		HTTP:           &http.Client{Timeout: 5 * time.Second},
+		HealthTimeout:  *timeout,
+		HealthInterval: 2 * time.Second,
+		Log:            os.Stderr,
 	}
 	ctx := context.Background()
 

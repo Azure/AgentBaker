@@ -1,5 +1,0 @@
-{
-  "component": "node-exporter",
-  "revision": "host-systemd-collector",
-  "config": "NODE_EXPORTER_EXTRA_ARGS=--collector.systemd\n"
-}

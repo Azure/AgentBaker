@@ -1,5 +1,0 @@
-{
-  "component": "node-exporter",
-  "revision": "host-broken-collector",
-  "config": "NODE_EXPORTER_EXTRA_ARGS=--collector.does-not-exist\n"
-}

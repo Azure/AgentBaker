@@ -1,5 +1,0 @@
-{
-  "component": "node-exporter",
-  "revision": "rejected",
-  "config": "NODE_EXPORTER_EXTRA_ARGS=--web.listen-address=0.0.0.0:9999\n"
-}

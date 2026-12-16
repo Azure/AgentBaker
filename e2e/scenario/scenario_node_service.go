@@ -16,34 +16,39 @@ import (
 	"github.com/Azure/agentbaker/e2e/toolkit"
 )
 
-// NodeServiceNodeExporter exercises the aks-node-service POC (node-service/) against the
-// real node-exporter.service baked into the VHD. The manager is built from this checkout
+// NodeServiceNPD exercises the aks-node-service POC (node-service/) against the real
+// node-problem-detector.service baked into the VHD. The manager is built from this checkout
 // and uploaded at test time, so no VHD change is needed. The validation script covers a
 // committed update, a rejected update, an automatic rollback on failed health, crash
 // recovery of an interrupted transaction, and an explicit rollback to the VHD baseline.
 func init() {
 	Register(&Scenario{
-		Name:        "NodeServiceNodeExporter/Ubuntu2404",
-		Description: "Tests aks-node-service config updates, health-gated rollback and crash recovery for node-exporter",
+		Name:        "NodeServiceNPD/Ubuntu2404",
+		Description: "Tests aks-node-service config updates, health-gated rollback and crash recovery for node-problem-detector",
 		Config: Config{
 			Cluster:                ClusterKubenet,
 			VHD:                    config.VHDUbuntu2404Gen2Containerd,
 			BootstrapConfigMutator: EmptyBootstrapConfigMutator,
 			AKSNodeConfigMutator:   func(_ *Cluster, _ *aksnodeconfigv1.Configuration) {},
-			Validator:              ValidateNodeServiceNodeExporter,
+			Validator:              ValidateNodeServiceNPD,
 		},
 	})
 }
 
 var cachedCompileAndUploadNodeService = toolkit.Memoize(compileAndUploadNodeService)
 
-func ValidateNodeServiceNodeExporter(ctx context.Context, s *Scenario) error {
-	baked, err := fileExist(ctx, s, "/etc/node-exporter.d/skip_vhd_node_exporter")
+func ValidateNodeServiceNPD(ctx context.Context, s *Scenario) error {
+	baked, err := fileExist(ctx, s, "/etc/node-problem-detector.d/skip_vhd_npd")
 	if err != nil {
-		return fmt.Errorf("check node-exporter sentinel: %w", err)
+		return fmt.Errorf("check NPD skip marker: %w", err)
 	}
 	if !baked {
-		return errors.New("node-exporter is not baked into this VHD; aks-node-service has nothing to manage")
+		return errors.New("NPD is not AgentBaker-owned on this VHD (no skip_vhd_npd marker); aks-node-service has nothing to manage")
+	}
+	if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
+		"dpkg-query -W -f='${db:Status-Status}' node-problem-detector-aks-config | grep -qx installed", 0,
+		"node-problem-detector-aks-config is not installed"); err != nil {
+		return err
 	}
 	url, err := cachedCompileAndUploadNodeService(ctx, s.VHD.Arch)
 	if err != nil {
