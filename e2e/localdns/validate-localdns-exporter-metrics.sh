@@ -463,7 +463,8 @@ else
         [ -n "$RESTART_LINE" ] || continue
         RESTART_REASON=$(sed -n 's/^localdns_service_restarts_total{reason="\([^"]*\)"} .*/\1/p' <<< "$RESTART_LINE")
         RESTART_VALUE=$(awk '{print $2}' <<< "$RESTART_LINE")
-        if ! grep -qwF -- "$RESTART_REASON" <<< "$KNOWN_RESTART_REASONS" || ! grep -Eq '^[0-9]+$' <<< "$RESTART_VALUE"; then
+        # Exact match, one reason per line: grep -w would accept "code", because "-" ends a word.
+        if ! grep -qFx -- "$RESTART_REASON" <<< "${KNOWN_RESTART_REASONS// /$'\n'}" || ! grep -Eq '^[0-9]+$' <<< "$RESTART_VALUE"; then
             echo "   ❌ ERROR: unexpected localdns_service_restarts_total line: '${RESTART_LINE}'"
             print_restart_diagnostics
             exit 1
