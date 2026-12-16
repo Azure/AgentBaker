@@ -35,7 +35,7 @@ pr:
       - parts/windows
       - go.mod
       - go.sum
-      - e2e/scenario/scenario_win.go
+      - e2e/
       - staging/cse/windows/
 
     exclude:
