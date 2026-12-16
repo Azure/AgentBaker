@@ -839,6 +839,10 @@ func ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config *datamode
 		return err
 	}
 
+	if err := validateContainerdMajorVersion(config.AgentPoolProfile); err != nil {
+		return err
+	}
+
 	if config.EnableScriptlessAKSNodeConfig {
 		if err := validateScriptlessAKSNodeConfig(config); err != nil {
 			return err
@@ -934,6 +938,13 @@ func validateAndSetCustomDataOnlyProvisioning(config *datamodel.NodeBootstrappin
 		return fmt.Errorf("CustomData-only provisioning requires an Ubuntu 24.04 or 26.04 image with patched cloud-init")
 	}
 	return nil
+}
+
+func validateContainerdMajorVersion(profile *datamodel.AgentPoolProfile) error {
+	if profile == nil || profile.ContainerdMajorVersion <= 2 {
+		return nil
+	}
+	return fmt.Errorf("containerdMajorVersion must be 0 (unspecified), 1 or 2, got %d", profile.ContainerdMajorVersion)
 }
 
 func validateCustomLinuxOSConfig(config *datamodel.CustomLinuxOSConfig) error {
