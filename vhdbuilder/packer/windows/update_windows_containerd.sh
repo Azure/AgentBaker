@@ -4,12 +4,13 @@ set -euo pipefail
 # Updates the Dalec-built Windows moby-containerd, hcsshim and kubernetes-cri-tools
 # versions in parts/common/components.json to the newest patch/build available on
 # packages.aks.azure.com. Each existing major.minor line is updated in place; minor
-# versions are never bumped.
+# versions are never bumped. With --build-only, only the build number is updated and the
+# patch version stays the same.
 #
 # Prerequisites: curl and jq installed.
 #
 # Usage:
-#   ./update_windows_containerd.sh [--dry-run]
+#   ./update_windows_containerd.sh [--dry-run] [--build-only]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPONENTS_FILE="${SCRIPT_DIR}/../../../parts/common/components.json"
@@ -19,9 +20,16 @@ MAX_PATCH_AHEAD=5
 MAX_BUILD=15
 DRY_RUN=false
 
-if [ "${1:-}" = "--dry-run" ]; then
-	DRY_RUN=true
-fi
+for arg in "$@"; do
+	case "${arg}" in
+	--dry-run) DRY_RUN=true ;;
+	--build-only) MAX_PATCH_AHEAD=0 ;;
+	*)
+		echo "ERROR: unknown argument '${arg}'"
+		exit 1
+		;;
+	esac
+done
 
 if [ ! -f "${COMPONENTS_FILE}" ]; then
 	echo "ERROR: ${COMPONENTS_FILE} not found"
