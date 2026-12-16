@@ -26,17 +26,10 @@ func main() {
 }
 
 func configureLogging() func() {
-	sub := ""
-	if len(os.Args) > 1 {
-		sub = os.Args[1]
-	}
-	setStderrLogger := func() func() {
+	// generalize prepares an image for capture, so it must not leave a log file in the image.
+	if len(os.Args) > 1 && os.Args[1] == generalizeCommand {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 		return func() {}
-	}
-	// generalize prepares an image for capture, so it must not leave a log file in the image.
-	if sub == generalizeCommand {
-		return setStderrLogger()
 	}
 	logPath := setupLogPath()
 
@@ -47,9 +40,6 @@ func configureLogging() func() {
 
 	logFile, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644) //nolint:gosec // log is read for node diagnostics
 	if err != nil {
-		if sub == egressCheckCommand {
-			return setStderrLogger()
-		}
 		fmt.Printf("failed to open log file: %s\n", err)
 		os.Exit(1)
 	}

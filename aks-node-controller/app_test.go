@@ -10,14 +10,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/Azure/agentbaker/aks-node-controller/egresscheck"
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
-	"github.com/Azure/agentbaker/aks-node-controller/internal/egresscheck"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -191,9 +192,7 @@ func NewTestApp(t *testing.T, cfg TestAppConfig) *TestApp {
 			eventLogger:           eventLogger,
 			gpuComponentsFilePath: writeTestGPUComponentsFile(t),
 			readyReportMarkerPath: filepath.Join(t.TempDir(), "experimental_skip_ready_report"),
-			launchEgressCheck: func(context.Context, egresscheck.Config, egresscheck.LaunchOptions) error {
-				return nil
-			},
+			runEgressCheck:        func(context.Context, *egresscheck.Check) {},
 		},
 	}
 }
@@ -1313,4 +1312,72 @@ func TestDiffEnvMaps_IgnoresProxyVarsCompatibilityDifference(t *testing.T) {
 	}
 
 	assert.Equal(t, []string{"differs: LOCATION"}, diffEnvMaps(pcEnv, nbcEnv))
+}
+
+func TestRunProvisionCommandEgressCheckOrdering(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix shell commands")
+	}
+	for _, tc := range []struct {
+		name, tail      string
+		dryRun, missing bool
+		wantErr         bool
+		wantCalled      bool
+		wantRetained    bool
+	}{
+		{"exit 0 runs after cleanup, report, and Provision LogEvent", "true", false, false, false, true, false},
+		{"exit 50 runs after report and Provision LogEvent and preserves error", "exit 50", false, false, true, true, true},
+		{"dryRun skips", "true", true, false, false, false, true},
+		{"exit 240 validation error skips", "", false, true, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := osCfg
+			t.Cleanup(func() { osCfg = orig })
+			osCfg.ProvisionJSONFilePath = filepath.Join(t.TempDir(), "provision.json")
+			osCfg.ProvisionCompleteFilePath = filepath.Join(t.TempDir(), "provision.complete")
+			osCfg.EventsDirPath = filepath.Join(t.TempDir(), "events")
+
+			nbcPath := filepath.Join(t.TempDir(), "nbc-cmd.sh")
+			if !tc.missing {
+				content := `TARGET_ENVIRONMENT="AzurePublicCloud" LOCATION="westus2" OUTBOUND_COMMAND="nc -vz mcr.microsoft.com 443" ` + tc.tail + "\n"
+				require.NoError(t, os.WriteFile(nbcPath, []byte(content), 0o600))
+			}
+
+			tt := NewTestApp(t, TestAppConfig{RunFunc: cmdRunner})
+			require.NoError(t, os.WriteFile(tt.App.readyReportMarkerPath, nil, 0o600))
+			var order []string
+			var gotCheck *egresscheck.Check
+			var fileExistsAtEgress bool
+			var eventsAtEgress int
+			tt.App.goalStateReporter = func(context.Context, bool, string) error {
+				order = append(order, "report")
+				return nil
+			}
+			tt.App.runEgressCheck = func(_ context.Context, check *egresscheck.Check) {
+				order = append(order, "egress")
+				gotCheck = check
+				_, err := os.Stat(nbcPath)
+				fileExistsAtEgress = err == nil
+				eventsAtEgress = len(tt.eventLogger.Events())
+			}
+
+			err := tt.App.runProvisionCommand(t.Context(), ProvisionFlags{NBCCmd: nbcPath}, tc.dryRun)
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			if tc.wantCalled {
+				assert.Equal(t, []string{"report", "egress"}, order)
+				if runtime.GOOS == "linux" {
+					assert.NotNil(t, gotCheck)
+				}
+				assert.Equal(t, tc.wantRetained, fileExistsAtEgress)
+				// Starting + final Provision event must both be written before egressCheck runs.
+				assert.Equal(t, 2, eventsAtEgress)
+			} else {
+				assert.NotContains(t, order, "egress")
+			}
+		})
+	}
 }

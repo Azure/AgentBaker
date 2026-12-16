@@ -37,10 +37,7 @@ var (
 	mcrDataLabelRe      = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 )
 
-func effectiveProxyConfig(cfg Config) httpproxy.Config {
-	if cfg.ProxyResolved {
-		return httpproxy.Config{HTTPProxy: cfg.HTTPProxy, HTTPSProxy: cfg.HTTPSProxy, NoProxy: cfg.NoProxy}
-	}
+func effectiveProxyConfig(cfg config) httpproxy.Config {
 	return httpproxy.Config{
 		HTTPProxy:  cmp.Or(cfg.HTTPProxy, os.Getenv("http_proxy"), os.Getenv("HTTP_PROXY")),
 		HTTPSProxy: cmp.Or(cfg.HTTPSProxy, os.Getenv("https_proxy"), os.Getenv("HTTPS_PROXY")),
@@ -83,9 +80,6 @@ func proxyFunc(cfg httpproxy.Config) func(*http.Request) (*url.URL, error) {
 	cfg.NoProxy = normalizeNoProxy(cfg.NoProxy)
 	hpFn := cfg.ProxyFunc()
 	return func(req *http.Request) (*url.URL, error) {
-		if req == nil || req.URL == nil {
-			return nil, nil
-		}
 		u, err := hpFn(req.URL)
 		if err != nil || (u != nil && u.Hostname() == invalidProxySentinelHost) {
 			return nil, errInvalidProxyURL
@@ -148,7 +142,7 @@ func (p *prober) run(ctx context.Context, plan endpointPlan) probeResult {
 	}
 	res.checked = append(res.checked, dataRes.checked...)
 	res.blocked = append(res.blocked, dataRes.blocked...)
-	res.incomplete = append(res.incomplete, dataRes.incomplete...)
+	res.incomplete = dataRes.incomplete
 	return res
 }
 

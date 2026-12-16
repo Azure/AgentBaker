@@ -96,19 +96,22 @@ func newConnectProxy(originAddr string, gotAuth, gotHost *atomic.Value) http.Han
 }
 
 func TestProxyResolutionAndRouting(t *testing.T) {
+	t.Setenv("http_proxy", "")
 	t.Setenv("no_proxy", "")
 	t.Setenv("NO_PROXY", "*")
 	t.Setenv("HTTP_PROXY", "http://env-http:8080")
 	mcrU, _ := url.Parse("https://mcr.microsoft.com")
 
-	resolved := effectiveProxyConfig(Config{HTTPSProxy: "http://p:8443", ProxyResolved: true})
-	assert.Empty(t, resolved.HTTPProxy)
+	resolved := effectiveProxyConfig(config{HTTPSProxy: "http://p:8443", NoProxy: "localhost"})
+	assert.Equal(t, "http://env-http:8080", resolved.HTTPProxy)
+	assert.Equal(t, "http://p:8443", resolved.HTTPSProxy)
+	assert.Equal(t, "localhost", resolved.NoProxy)
 	got, err := proxyFunc(resolved)(&http.Request{URL: mcrU})
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, "p:8443", got.Host)
 
-	got, err = proxyFunc(effectiveProxyConfig(Config{HTTPSProxy: "http://p:8443"}))(&http.Request{URL: mcrU})
+	got, err = proxyFunc(effectiveProxyConfig(config{HTTPSProxy: "http://p:8443"}))(&http.Request{URL: mcrU})
 	require.NoError(t, err)
 	assert.Nil(t, got)
 

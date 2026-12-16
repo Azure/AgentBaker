@@ -80,26 +80,13 @@ func writeEvent(eventsDir string, event guestAgentEvent) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("marshal guest agent event: %w", err)
 	}
-	tmpPath, err := writeTempFile(stageDir, ".egress-check-*", data, 0o644)
+	tmp, err := os.CreateTemp(stageDir, ".egress-check-*")
 	if err != nil {
-		return "", err
-	}
-	finalPath := filepath.Join(absDir, fmt.Sprintf("%d%d.json", time.Now().UnixNano(), os.Getpid()))
-	if err = os.Rename(tmpPath, finalPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return "", fmt.Errorf("rename event file into place: %w", err)
-	}
-	return finalPath, nil
-}
-
-func writeTempFile(dir, pattern string, data []byte, perm os.FileMode) (string, error) {
-	tmp, err := os.CreateTemp(dir, pattern)
-	if err != nil {
-		return "", fmt.Errorf("create temp file in %s: %w", dir, err)
+		return "", fmt.Errorf("create temp file in %s: %w", stageDir, err)
 	}
 	tmpPath := tmp.Name()
 	if _, err = tmp.Write(data); err == nil {
-		err = tmp.Chmod(perm)
+		err = tmp.Chmod(0o644)
 	}
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
@@ -108,5 +95,10 @@ func writeTempFile(dir, pattern string, data []byte, perm os.FileMode) (string, 
 		_ = os.Remove(tmpPath)
 		return "", fmt.Errorf("write temp file %s: %w", tmpPath, err)
 	}
-	return tmpPath, nil
+	finalPath := filepath.Join(absDir, fmt.Sprintf("%d%d.json", time.Now().UnixNano(), os.Getpid()))
+	if err = os.Rename(tmpPath, finalPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("rename event file into place: %w", err)
+	}
+	return finalPath, nil
 }

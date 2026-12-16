@@ -32,7 +32,6 @@ import (
 	"text/template"
 
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
-	"github.com/Azure/agentbaker/aks-node-controller/internal/egresscheck"
 	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
 	"github.com/Azure/agentbaker/aks-node-controller/pkg/gpu"
 	"github.com/Masterminds/semver/v3"
@@ -1110,24 +1109,6 @@ func getRepoDepotEndpoint(aksnodeconfig *aksnodeconfigv1.Configuration) string {
 		return aksnodeconfig.GetCustomCloudConfig().GetRepoDepotEndpoint()
 	}
 	return ""
-}
-
-// ExtractEgressCheckSettings returns the typed cloud and proxy inputs derived from
-// config for egress-check, matching the values emitted by getCSEEnv without touching
-// unrelated or sensitive CSE environment variables.
-func ExtractEgressCheckSettings(config *aksnodeconfigv1.Configuration) egresscheck.Config {
-	return egresscheck.Config{
-		MCRRepositoryBase:                       getMCRRepositoryBase(config),
-		OutboundCommand:                         config.GetOutboundCommand(),
-		BootstrapProfileContainerRegistryServer: config.GetBootstrapProfileContainerRegistryServer(),
-		PreProvisionOnly:                        config.GetPreProvisionOnly(),
-		TargetEnvironment:                       getTargetEnvironment(config),
-		IsCustomCloud:                           getIsAksCustomCloud(config.GetCustomCloudConfig()),
-		Location:                                config.GetClusterConfig().GetLocation(),
-		HTTPProxy:                               config.GetHttpProxyConfig().GetHttpProxy(),
-		HTTPSProxy:                              config.GetHttpProxyConfig().GetHttpsProxy(),
-		NoProxy:                                 getStringifiedStringArray(config.GetHttpProxyConfig().GetNoProxyEntries(), ","),
-	}
 }
 
 // CloudInitializationSettings returns the same values used by the CSE command.
