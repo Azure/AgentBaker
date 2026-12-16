@@ -78,21 +78,28 @@ Describe 'Windows pipeline dry-run initialization'
   }
 
   Parameters
-    'True' 'False' 'False'
-    'true' 'False' 'False'
-    'True' 'True' 'True'
-    'False' 'False' 'True'
-    '' 'False' 'True'
+    'True' 'False' 'Manual' 'refs/heads/main' 'False'
+    'true' 'False' 'Manual' 'refs/heads/main' 'False'
+    'True' 'True' 'Manual' 'refs/heads/main' 'True'
+    'False' 'False' 'Manual' 'refs/heads/main' 'True'
+    '' 'False' 'Manual' 'refs/heads/main' 'True'
     # shellcheck disable=SC2288,SC2016
-    '$(SIG_FOR_PRODUCTION)' 'False' 'True'
+    '$(SIG_FOR_PRODUCTION)' 'False' 'Manual' 'refs/heads/main' 'True'
+    'True' 'False' 'Manual' 'refs/heads/windows/v20261215' 'False'
+    'True' 'False' 'PullRequest' 'refs/heads/main' 'True'
+    'True' 'False' 'Manual' 'refs/tags/main' 'True'
+    'True' 'False' 'Manual' 'refs/pull/10206/merge' 'True'
+    'True' 'False' 'Manual' '' 'True'
   End
 
-  It 'uses the runtime production variable without overriding an explicit dry run'
+  It 'respects production mode, explicit dry runs, build reason, and source ref'
     SIG_FOR_PRODUCTION="$1"
     REQUESTED_DRY_RUN="$2"
+    BUILD_REASON="$3"
+    BUILD_SOURCEBRANCH="$4"
     When call eval "$INITIALIZATION_SCRIPT"
     The status should be success
-    The output should include "##vso[task.setvariable variable=DRY_RUN]$3"
+    The output should include "##vso[task.setvariable variable=DRY_RUN]$5"
     The output should include '##vso[task.setvariable variable=MODE]windowsVhdMode'
   End
 End
