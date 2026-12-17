@@ -723,7 +723,7 @@ function ensure_sig_vhd_exists() {
 			return "${create_status}"
 		fi
 	else
-		echo "Image definition ${SIG_IMAGE_NAME} existing in gallery ${SIG_GALLERY_NAME} resource group ${AZURE_RESOURCE_GROUP_NAME}"
+		echo "Image definition ${SIG_IMAGE_NAME} already exists in gallery ${SIG_GALLERY_NAME} resource group ${AZURE_RESOURCE_GROUP_NAME}"
 		if [ "${ENABLE_TRUSTED_LAUNCH,,}" != "true" ] && [ "${TRUSTED_LAUNCH_SUPPORTED,,}" = "true" ]; then
 			ensure_sig_trusted_launch_supported "$(jq -r '.id' <<< "${id}")" || return 1
 		fi
