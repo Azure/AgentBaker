@@ -94,7 +94,9 @@ find_latest() {
 		spec_file="${spec_prefix}-${base}.yml"
 	else
 		# One spec file per patch release; the anchored pattern skips prerelease specs like 2.4.0~beta.0.
-		spec_file=$(gh api "repos/${DALEC_REPO}/contents/${spec_dir}" -q '.[].name' |
+		local names
+		names=$(gh api "repos/${DALEC_REPO}/contents/${spec_dir}" -q '.[].name') || return 1
+		spec_file=$(printf '%s\n' "${names}" |
 			grep -E "^${spec_prefix}-${line}\.[0-9]+\.yml$" | sort -V | tail -n1 || true)
 	fi
 	if [ -z "${spec_file}" ]; then
@@ -102,8 +104,8 @@ find_latest() {
 	fi
 
 	local version revision
-	version=$(spec_arg "${spec_dir}/${spec_file}" VERSION 2>/dev/null) || return 0
-	revision=$(spec_arg "${spec_dir}/${spec_file}" REVISION 2>/dev/null) || return 0
+	version=$(spec_arg "${spec_dir}/${spec_file}" VERSION) || return 1
+	revision=$(spec_arg "${spec_dir}/${spec_file}" REVISION) || return 1
 	if [ -z "${version}" ] || [ -z "${revision}" ]; then
 		echo "ERROR: no VERSION/REVISION in ${spec_dir}/${spec_file}" >&2
 		return 1
