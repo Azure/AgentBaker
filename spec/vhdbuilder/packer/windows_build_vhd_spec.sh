@@ -70,6 +70,101 @@ Describe 'stage_signed_windows_powershell_scripts'
   End
 End
 
+Describe 'Windows builder gallery cleanup'
+  BeforeAll 'load_builder_sig_cleanup_script'
+
+  load_builder_sig_cleanup_script() {
+    BUILDER_SIG_CLEANUP_SCRIPT=$(sed -n '/^capture_benchmark .*_cleanup_imported_image"$/,/^#clean up the temporary storage account/p' vhdbuilder/packer/cleanup.sh | sed '1d;$d')
+  }
+
+  setup_builder_sig_cleanup() {
+    MODE="windowsVhdMode"
+    SIG_FOR_PRODUCTION="True"
+    DRY_RUN="False"
+    ENVIRONMENT="test"
+    GENERATE_PUBLISHING_INFO="False"
+    SIG_IMAGE_NAME="windows-2022-containerd"
+    SIG_GALLERY_NAME="PackerSigGalleryEastUS"
+    AZURE_RESOURCE_GROUP_NAME="test-rg"
+    VERSION_DELETED="false"
+    DEFINITION_DELETED="false"
+  }
+
+  az() {
+    case "$1 $2 $3" in
+      'sig image-version list') echo '[{"name":"1.0.0"}]' ;;
+      'sig image-version show')
+        if [ "$VERSION_DELETED" = "false" ]; then echo '{"id":"version-id"}'; fi
+        ;;
+      'sig image-definition show')
+        if [ "$DEFINITION_DELETED" = "false" ]; then echo '{"id":"definition-id"}'; fi
+        ;;
+      'sig image-version delete') VERSION_DELETED="true" ;;
+      'sig image-definition delete') DEFINITION_DELETED="true" ;;
+      'sig image-version wait'|'sig image-definition wait') return 0 ;;
+      *) echo "Unexpected Azure CLI call: $*" >&2; return 1 ;;
+    esac
+  }
+
+  BeforeEach 'setup_builder_sig_cleanup'
+
+  Describe 'TME publishing-info builds'
+    Parameters
+      'tme' 'True'
+      'TME' 'true'
+    End
+
+    It 'retains images without changing production or dry-run mode'
+      ENVIRONMENT="$1"
+      GENERATE_PUBLISHING_INFO="$2"
+      When call eval "$BUILDER_SIG_CLEANUP_SCRIPT"
+      The status should be success
+      The output should include 'Retaining builder SIG image'
+      The variable VERSION_DELETED should eq 'false'
+      The variable DEFINITION_DELETED should eq 'false'
+      The variable SIG_FOR_PRODUCTION should eq 'True'
+      The variable DRY_RUN should eq 'False'
+    End
+  End
+
+  Describe 'other production builds'
+    Parameters
+      'test' 'True'
+      'tme' 'False'
+      '' ''
+    End
+
+    It 'still deletes production images'
+      ENVIRONMENT="$1"
+      GENERATE_PUBLISHING_INFO="$2"
+      When call eval "$BUILDER_SIG_CLEANUP_SCRIPT"
+      The status should be success
+      The output should include 'Deletion of sig image-definition windows-2022-containerd completed'
+      The variable VERSION_DELETED should eq 'true'
+      The variable DEFINITION_DELETED should eq 'true'
+    End
+  End
+
+  Describe 'dry-run, test-signing, or Linux builds'
+    Parameters
+      'windowsVhdMode' 'True' 'True'
+      'windowsVhdMode' 'False' 'False'
+      'linuxVhdMode' 'True' 'False'
+    End
+
+    It 'does not enable Windows production image deletion'
+      MODE="$1"
+      SIG_FOR_PRODUCTION="$2"
+      DRY_RUN="$3"
+      When call eval "$BUILDER_SIG_CLEANUP_SCRIPT"
+      The status should be success
+      The output should be blank
+      The variable VERSION_DELETED should eq 'false'
+      The variable DEFINITION_DELETED should eq 'false'
+    End
+  End
+End
+
 Describe 'Windows pipeline dry-run initialization'
   BeforeAll 'load_initialization_script'
 
