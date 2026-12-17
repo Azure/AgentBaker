@@ -1,6 +1,6 @@
 #!/usr/bin/env shellspec
 
-Describe 'build-acl-cvm.sh'
+Describe 'ACL CVM Packer settings'
   setup() {
     TEST_ROOT="${SHELLSPEC_TMPBASE}/build-acl-cvm"
     MOCK_BIN="${TEST_ROOT}/bin"
@@ -17,6 +17,7 @@ for argument in "$@"; do
   template=$argument
 done
 cp "$template" "$CAPTURED_TEMPLATE"
+exit "${PACKER_EXIT_CODE:-0}"
 EOF
     chmod +x "${MOCK_BIN}/packer"
     export CAPTURED_TEMPLATE
@@ -27,7 +28,10 @@ EOF
   BeforeEach 'setup'
 
   build_and_validate_cvm_template() {
-    ./vhdbuilder/packer/build-acl-cvm.sh &&
+    cp "$ACL_PACKER_TEMPLATE" "${TEST_ROOT}/original.json" &&
+      make --no-print-directory -f packer.mk build-packer \
+        ARCHITECTURE=X86_64 HYPERV_GENERATION=V2 OS_SKU=AzureContainerLinux FEATURE_FLAGS=cvm &&
+      cmp "$ACL_PACKER_TEMPLATE" "${TEST_ROOT}/original.json" &&
       jq -e '
         (.builders[0].managed_image_name == "{{user `sig_image_name`}}-{{user `captured_sig_version`}}") and
         (.builders[0].managed_image_resource_group_name == "{{user `resource_group_name`}}") and
@@ -64,8 +68,52 @@ EOF
     The output should include 'Building ACL candidate with abe2e-ignore=true at creation'
   End
 
+  build_and_validate_trusted_launch_template() {
+    jq '.builders[0] += {
+      "security_type": "TrustedLaunch",
+      "secure_boot_enabled": true,
+      "vtpm_enabled": true
+    }' "$BASE_TEMPLATE" > "${TEST_ROOT}/trusted-launch.json" &&
+      cp "${TEST_ROOT}/trusted-launch.json" "${TEST_ROOT}/original.json" &&
+      ACL_PACKER_TEMPLATE="${TEST_ROOT}/trusted-launch.json" \
+        make --no-print-directory -f packer.mk build-packer \
+          ARCHITECTURE=X86_64 HYPERV_GENERATION=V2 OS_SKU=AzureContainerLinux FEATURE_FLAGS=cvm &&
+      cmp "${TEST_ROOT}/trusted-launch.json" "${TEST_ROOT}/original.json" &&
+      jq -e --slurpfile original "${TEST_ROOT}/original.json" '
+        . == ($original[0] |
+          if env.ACL_CANDIDATE_IMAGE == "true"
+          then .builders[0].azure_tags["abe2e-ignore"] = "true"
+          else . end)
+      ' "$CAPTURED_TEMPLATE" >/dev/null
+  }
+
+  It 'keeps Trusted Launch CVM builds on gallery capture without incompatible managed-image settings'
+    When call build_and_validate_trusted_launch_template
+    The status should be success
+    The output should include 'Using Trusted Launch ACL image settings'
+  End
+
+  It 'tags Trusted Launch CVM candidates without adding incompatible managed-image settings'
+    ACL_CANDIDATE_IMAGE=true
+    export ACL_CANDIDATE_IMAGE
+    When call build_and_validate_trusted_launch_template
+    The status should be success
+    The output should include 'Using Trusted Launch ACL image settings'
+    The output should include 'Building ACL candidate with abe2e-ignore=true at creation'
+  End
+
+  It 'propagates a Packer failure when both CVM and candidate settings are applied'
+    ACL_CANDIDATE_IMAGE=true
+    PACKER_EXIT_CODE=17
+    export ACL_CANDIDATE_IMAGE PACKER_EXIT_CODE
+    When run bash vhdbuilder/packer/build-acl.sh "$BASE_TEMPLATE" --cvm
+    The status should equal 17
+    The output should include "Using pre-CPS ACL image settings derived from $BASE_TEMPLATE"
+    The output should include 'Building ACL candidate with abe2e-ignore=true at creation'
+  End
+
   validate_cvm_mglru_upload() {
-    ./vhdbuilder/packer/build-acl-cvm.sh &&
+    bash ./vhdbuilder/packer/build-acl.sh "$ACL_PACKER_TEMPLATE" --cvm &&
       jq -e '[.provisioners[] | select(.type == "file" and
         .source == "parts/linux/cloud-init/artifacts/aks-mglru.conf" and
         .destination == "/home/packer/aks-mglru.conf")] | length == 1' \
