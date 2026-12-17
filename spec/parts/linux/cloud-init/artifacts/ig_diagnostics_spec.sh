@@ -247,11 +247,14 @@ Describe 'IG diagnostics bounded recovery'
         export IG_DIAGNOSTICS_RECOVERY_DIR="${TEST_DIR}/recovery"
         export IG_DIAGNOSTICS_TRACKING_FILE="${TEST_DIR}/images"
         export IG_DIAGNOSTICS_READER="${TEST_DIR}/reader.py"
+        export IG_DIAGNOSTICS_PROVISION_COMPLETE_FILE="${TEST_DIR}/provision.complete"
+        export IG_DIAGNOSTICS_PROVISION_STATUS_FILE="${TEST_DIR}/provision.json"
         export SYS_DIR="${TEST_DIR}/sys"
         mkdir -p "${IG_DIAGNOSTICS_CONFIG_DIR}" "${IG_DIAGNOSTICS_RUNTIME_DIR}" \
             "${IG_DIAGNOSTICS_RECOVERY_DIR}" "${SYS_DIR}/fs/cgroup"
         touch "${IG_DIAGNOSTICS_CONFIG_DIR}/skip_vhd_ig" "${IG_DIAGNOSTICS_READER}" \
-            "${SYS_DIR}/fs/cgroup/cgroup.controllers"
+            "${SYS_DIR}/fs/cgroup/cgroup.controllers" "${IG_DIAGNOSTICS_PROVISION_COMPLETE_FILE}"
+        printf '{"ExitCode":"0"}\n' > "${IG_DIAGNOSTICS_PROVISION_STATUS_FILE}"
         printf '1\n' > "${IG_DIAGNOSTICS_CONFIG_DIR}/diagnostics-version"
         printf '%s\n' 'mcr.microsoft.com/oss/v2/inspektor-gadget/gadget/top_process:v0.57.0' \
             'mcr.microsoft.com/oss/v2/inspektor-gadget/gadget/top_cpu_throttle:v0.57.0' > "${IG_DIAGNOSTICS_TRACKING_FILE}"
@@ -330,6 +333,82 @@ Describe 'IG diagnostics bounded recovery'
         fi
     }
     ig_diagnostics_recovery_now() { printf '%s\n' "${TEST_UPTIME}"; }
+
+    It 'does not run health checks or spend retries while real-node provisioning is incomplete'
+        rm "${IG_DIAGNOSTICS_PROVISION_COMPLETE_FILE}"
+        When call ig_diagnostics_recover
+        The status should be success
+        The output should include 'Waiting for real-node provisioning'
+        The contents of file "${TEST_CALLS}" should equal ''
+        The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/budget" should equal '0 1000'
+    End
+
+    It 'does not mistake successful PIS base preparation for a provisioned node'
+        rm "${IG_DIAGNOSTICS_PROVISION_COMPLETE_FILE}"
+        touch "${TEST_DIR}/base_prep.complete"
+        When call ig_diagnostics_recover
+        The status should be success
+        The output should include 'Waiting for real-node provisioning'
+        The contents of file "${TEST_CALLS}" should equal ''
+    End
+
+    Describe 'unconfirmed provisioning outcomes'
+        Parameters
+            '{"ExitCode":"34"}'
+            '{"ExitCode":1}'
+            '{"ExitCode":false}'
+            '{}'
+            'broken'
+        End
+        It 'does not enable or recover diagnostics after failed or malformed provisioning'
+            printf '%s\n' "$1" > "${IG_DIAGNOSTICS_PROVISION_STATUS_FILE}"
+            When call ig_diagnostics_recover
+            The status should be failure
+            The stderr should include 'Successful node provisioning is not confirmed'
+            The contents of file "${TEST_CALLS}" should not include 'systemctl'
+            The contents of file "${TEST_CALLS}" should not include 'reader '
+            The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/budget" should equal '0 1000'
+        End
+    End
+
+    It 'waits for a readable successful status rather than trusting the completion sentinel alone'
+        rm "${IG_DIAGNOSTICS_PROVISION_STATUS_FILE}"
+        When call ig_diagnostics_recover
+        The status should be failure
+        The stderr should include 'Successful node provisioning is not confirmed'
+        The contents of file "${TEST_CALLS}" should not include 'systemctl'
+    End
+
+    complete_old_cse_provisioning() {
+        TEST_SERVICE_STATE=inactive
+        rm "${IG_DIAGNOSTICS_PROVISION_COMPLETE_FILE}" "${IG_DIAGNOSTICS_RECOVERY_DIR}/budget"
+        ig_diagnostics_recover || return
+        [ ! -e "${IG_DIAGNOSTICS_RECOVERY_DIR}/budget" ] || return 1
+        # Older script-delivered CSE writes these files without configuring IG.
+        printf '{"ExitCode":"0"}\n' > "${IG_DIAGNOSTICS_PROVISION_STATUS_FILE}"
+        touch "${IG_DIAGNOSTICS_PROVISION_COMPLETE_FILE}"
+        TEST_UPTIME=2000
+        ig_diagnostics_recover || return
+        TEST_UPTIME=2900
+        ig_diagnostics_recover
+    }
+    It 'activates a disabled daemon after old CSE completes without calling configureIGDiagnostics'
+        When call complete_old_cse_provisioning
+        The status should be success
+        The output should include 'Waiting for real-node provisioning'
+        The output should include 'deferred for a 15-minute cooldown'
+        The output should include 'Requested recovery batch 1/2'
+        The contents of file "${TEST_CALLS}" should include 'systemctl enable ig-diagnostics.service'
+        The contents of file "${TEST_CALLS}" should include '--no-block --job-mode=fail start ig-diagnostics.service'
+        The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/budget" should equal '1 2900'
+    End
+
+    It 'accepts successful numeric provisioning status after reboot without a CSE rerun'
+        printf '{"ExitCode":0}\n' > "${IG_DIAGNOSTICS_PROVISION_STATUS_FILE}"
+        When call ig_diagnostics_recover
+        The status should be success
+        The output should include 'All three collectors have fresh reports'
+    End
 
     It 'requires all three fresh reports and preserves the consumed retry budget'
         printf '2 1000\n' > "${IG_DIAGNOSTICS_RECOVERY_DIR}/budget"
@@ -560,7 +639,7 @@ Describe 'IG diagnostics bounded recovery'
         When call ig_diagnostics_recover
         The status should be failure
         The stderr should include 'requires the packaged report reader'
-        The contents of file "${TEST_CALLS}" should equal ''
+        The contents of file "${TEST_CALLS}" should not include 'systemctl'
     End
 
     recover_after_prerequisite_repair() {
@@ -597,6 +676,6 @@ Describe 'IG diagnostics bounded recovery'
         When call recover_with_lock_held
         The status should be success
         The output should include 'Another recovery check is running'
-        The contents of file "${TEST_CALLS}" should equal ''
+        The contents of file "${TEST_CALLS}" should not include 'systemctl'
     End
 End

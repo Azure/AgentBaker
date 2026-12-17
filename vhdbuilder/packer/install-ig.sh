@@ -234,6 +234,11 @@ ig_prepare_diagnostics() {
         return 0
     fi
     local unit="/usr/lib/systemd/system/ig-diagnostics.service"
+    local config="${IG_DIAGNOSTICS_CONFIG_DIR:-/etc/ig.d}"
+    if [ -e "${IG_DIAGNOSTICS_PROVISION_COMPLETE_FILE:-/opt/azure/containers/provision.complete}" ]; then
+        echo "[ig] Real-node provisioning sentinel must not be captured" >&2
+        return 1
+    fi
     if ! test -s "${unit}" ||
        ! test -s /usr/lib/systemd/system/ig-diagnostics-recovery.service ||
        ! test -s /usr/lib/systemd/system/ig-diagnostics-recovery.timer ||
@@ -244,11 +249,13 @@ ig_prepare_diagnostics() {
         return 1
     fi
     systemctl daemon-reload || return 1
-    systemctl disable --now ig-diagnostics-recovery.timer || return 1
+    systemctl stop ig-diagnostics-recovery.timer || return 1
     systemctl stop ig-diagnostics-recovery.service || return 1
     systemctl disable --now ig-diagnostics.service || return 1
-    printf '1\n' > /etc/ig.d/diagnostics-version || return 1
-    chmod 0644 /etc/ig.d/diagnostics-version
+    # Enable without starting: the next boot must not depend on new CSE code.
+    systemctl enable ig-diagnostics-recovery.timer || return 1
+    printf '1\n' > "${config}/diagnostics-version" || return 1
+    chmod 0644 "${config}/diagnostics-version"
 }
 
 installIG() {

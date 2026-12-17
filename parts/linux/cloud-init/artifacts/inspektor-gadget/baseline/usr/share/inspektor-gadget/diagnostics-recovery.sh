@@ -76,6 +76,8 @@ ig_diagnostics_recover() (
     local runtime="${IG_DIAGNOSTICS_RUNTIME_DIR:-/run/ig-diagnostics}"
     local directory="${IG_DIAGNOSTICS_RECOVERY_DIR:-/run/ig-diagnostics-recovery}"
     local reader="${IG_DIAGNOSTICS_READER:-/etc/node-problem-detector.d/plugin/ig_report_reader.py}"
+    local complete="${IG_DIAGNOSTICS_PROVISION_COMPLETE_FILE:-/opt/azure/containers/provision.complete}"
+    local provision="${IG_DIAGNOSTICS_PROVISION_STATUS_FILE:-/var/log/azure/aks/provision.json}"
     local state current attempts=0 since=0 extra="" now changed result action=start dependency
     if [ ! -f "${config}/skip_vhd_ig" ] ||
        [ ! -f "${config}/diagnostics-version" ] ||
@@ -84,12 +86,23 @@ ig_diagnostics_recover() (
         echo "[ig-diagnostics] Continuous diagnostics is unsupported; not recovering"
         return 0
     fi
+    # PIS preparation writes base_prep.complete, not this real-node sentinel.
+    # Check inside the oneshot so every timer invocation completes and re-arms.
+    if [ ! -f "${complete}" ]; then
+        echo "[ig-diagnostics] Waiting for real-node provisioning to finish"
+        return 0
+    fi
     for dependency in python3 jq ig gadgetctl flock; do
         if ! command -v "${dependency}" >/dev/null; then
             echo "[ig-diagnostics] Recovery requires ${dependency}" >&2
             return 1
         fi
     done
+    if ! timeout -k 1s 5s jq -e \
+        'type == "object" and (.ExitCode == "0" or .ExitCode == 0)' "${provision}" >/dev/null; then
+        echo "[ig-diagnostics] Successful node provisioning is not confirmed; not recovering" >&2
+        return 1
+    fi
     if [ ! -r "${reader}" ]; then
         echo "[ig-diagnostics] Recovery requires the packaged report reader" >&2
         return 1

@@ -2984,17 +2984,15 @@ testInspektorGadgetAssets() {
     else
       testIgDiagnosticsReaderCompatibility /etc/node-problem-detector.d/plugin/ig_report_reader.py
     fi
-    local unit
-    for unit in ig-diagnostics.service ig-diagnostics-recovery.timer; do
-      if systemctl is-enabled --quiet "${unit}" ||
-         systemctl is-active --quiet "${unit}"; then
-        err "$test" "Continuous diagnostics unit must be disabled and stopped for capture: ${unit}"
-      fi
-    done
-    if systemctl is-active --quiet ig-diagnostics-recovery.service; then
-      err "$test" "Continuous diagnostics recovery must be stopped for capture"
+    if systemctl is-enabled --quiet ig-diagnostics.service ||
+       systemctl is-active --quiet ig-diagnostics.service; then
+      err "$test" "Continuous diagnostics daemon must be disabled and stopped for capture"
     fi
-    if [ -e /run/ig-diagnostics/collectors.json ] ||
+    if [ "$(systemctl is-enabled ig-diagnostics-recovery.timer)" != enabled ]; then
+      err "$test" "Continuous diagnostics recovery timer must be enabled for image-owned activation"
+    fi
+    if [ -e /opt/azure/containers/provision.complete ] ||
+       [ -e /run/ig-diagnostics/collectors.json ] ||
        [ -e /run/ig-diagnostics-recovery/budget ] ||
        [ -e /run/ig-diagnostics/reports.ndjson ] ||
        compgen -G '/run/ig-diagnostics/reports-*.ndjson' >/dev/null ||

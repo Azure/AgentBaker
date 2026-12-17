@@ -71,18 +71,31 @@ marker, RP rollout field or in-place IG updater is introduced.
 AgentBaker owns `ig-diagnostics.service`, `/etc/ig.d/diagnostics.yaml` and
 `/usr/share/inspektor-gadget/diagnostics.sh`, plus the recovery script and
 `ig-diagnostics-recovery.service`/`.timer`. Packer installs these alongside the
-existing IG baseline. `install-ig.sh` stops diagnostics/recovery and disables the
-daemon and timer for capture, then writes
+existing IG baseline. `install-ig.sh` stops diagnostics/recovery, disables the
+daemon, and enables the recovery timer without starting it for capture, then writes
 `/etc/ig.d/diagnostics-version` containing `1`. No live reports or collector
 definitions may be captured. The import service remains separate;
 stopping it is not part of the diagnostics lifecycle.
 
-`nodePrep` arms the recovery timer independently, before checking daemon
-prerequisites, then enables/starts diagnostics when they are present. Activation
+The image-enabled timer starts on boot independently of the CSE version. Its
+helper waits for `/opt/azure/containers/provision.complete` and a successful
+`ExitCode` (`"0"` or `0`) in `/var/log/azure/aks/provision.json`. PIS preparation
+only writes `base_prep.complete`, so neither the timer nor successful bake-time
+status alone can activate IG. Capture checks reject a real-node completion
+sentinel, enabled/running IG, and live reports or recovery budget. The timer
+must remain enabled in the captured image; it may wake after build/PIS reboots,
+but the helper returns before health checks or retries while the gate is closed.
+
+New `nodePrep` code also arms the timer before checking daemon prerequisites,
+then enables/starts diagnostics immediately when they are present. Activation
 is bounded and nonfatal to provisioning; NPD and kubelet do not depend on these
 optional units. Enabled units return after reboot without another CSE run.
 systemd retries failed daemon starts after ten seconds, at most three starts
 within ten minutes; every start reconciles the three owned collectors.
+Older script-delivered CSE need not call `configureIGDiagnostics`: after it
+finishes successful real-node provisioning, the timer takes the existing
+bounded recovery path. Initial activation is therefore delayed by the next
+five-minute check and fifteen-minute cooldown, rather than driven by NPD.
 
 The timer checks every five minutes. On an active daemon, it invokes the
 packaged reader against `collectors.json`. Unavailable reports alone do not
