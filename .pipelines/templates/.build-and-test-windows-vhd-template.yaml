@@ -11,10 +11,6 @@ parameters:
   - name: artifactName
     type: string
     displayName: The artifact to build. Might be a duplicate of windowsSku
-  - name: dryrun
-    displayName: Dry run
-    type: boolean
-    default: False
   - name: vhddebug
     displayName: VHD Debug
     type: boolean
@@ -80,6 +76,9 @@ stages:
         dependsOn: [ ]
         timeoutInMinutes: 180
         variables:
+          MODE: windowsVhdMode
+          DRY_RUN: $[stageDependencies.Package.PackageWindowsCSE.outputs['signCSE.DRY_RUN']]
+          SIG_FOR_PRODUCTION: $[stageDependencies.Package.PackageWindowsCSE.outputs['signCSE.SIG_FOR_PRODUCTION']]
           CSE_SIGNING_PIPELINE_ID: $[stageDependencies.Package.PackageWindowsCSE.outputs['signCSE.SIGNING_PIPELINE_ID']]
           CSE_SIGNING_BUILD_ID: $[stageDependencies.Package.PackageWindowsCSE.outputs['signCSE.SIGNING_BUILD_ID']]
         steps:
@@ -94,7 +93,6 @@ stages:
               buildVmSize: ${{ parameters.buildVmSize }}
               build: ${{ parameters.build }}
               vhddebug: ${{ parameters.vhddebug }}
-              dryrun: ${{ parameters.dryrun }}
               installOpenSshServer: ${{ parameters.installOpenSshServer }}
               skipExtensionCheck: ${{ parameters.skipExtensionCheck }}
               windowsBaseImageUrl: ${{ parameters.windowsBaseImageUrl }}

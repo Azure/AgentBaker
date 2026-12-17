@@ -1,8 +1,20 @@
 name: Release_$(Date:yyyyMMdd)$(Rev:.r)_$(Build.SourceBranchName)_$(BuildID)
 trigger: none
+pr: none
 
 pool:
   name: $(POOL_NAME)
+
+# Set SIGNING_MODE on each ADO definition, not at queue time: test for test
+# builds, production for release and TME builds. Only production can publish.
+variables:
+  - name: VHD_BUILD_ID
+    value: $(Build.BuildId)
+  - name: skipExtensionCheck
+    ${{ if eq(variables.SKIP_EXTENSION_CHECK, '') }}:
+      value: false
+    ${{ else }}:
+      value: ${{ variables.SKIP_EXTENSION_CHECK }}
 
 parameters:
   - name: build2022containerd
@@ -58,24 +70,24 @@ parameters:
     type: string
     default: master
 
-# Compatibility entrypoint for existing ADO definitions using SIG_FOR_PRODUCTION.
-# New definitions should use .vsts-vhd-builder-test-windows.yaml or
-# .vsts-vhd-builder-prod-windows.yaml, which fix the signing mode in YAML.
-
-extends:
-  template: ./templates/.windows-vhd-build-entrypoint-template.yaml
-  parameters:
-    build2022containerd: ${{ parameters.build2022containerd }}
-    build2022containerdgen2: ${{ parameters.build2022containerdgen2 }}
-    build2025: ${{ parameters.build2025 }}
-    build2025gen2: ${{ parameters.build2025gen2 }}
-    build2025gen2tl: ${{ parameters.build2025gen2tl }}
-    useContainerUrlsFromJson: ${{ parameters.useContainerUrlsFromJson }}
-    windowsContainerImageJsonUrl: ${{ parameters.windowsContainerImageJsonUrl }}
-    dryrun: ${{ parameters.dryrun }}
-    vhddebug: ${{ parameters.vhddebug }}
-    installOpenSshServer: ${{ parameters.installOpenSshServer }}
-    buildVmSize: ${{ parameters.buildVmSize }}
-    useOverrides: ${{ parameters.useOverrides }}
-    overrideBranch: ${{ parameters.overrideBranch }}
-    allowProductionSigning: true
+# Link "ab-windows-ame-tenant" to AME Windows VHD definitions and
+# "ab-windows-ms-tenant" to the Msft tenant Windows VHD definition.
+stages:
+  - template: ./templates/.build-and-test-windows-vhds-template.yaml
+    parameters:
+      vhddebug: ${{ parameters.vhddebug }}
+      dryrun: ${{ parameters.dryrun }}
+      buildVmSize: ${{ parameters.buildVmSize }}
+      build2022containerd: ${{ parameters.build2022containerd }}
+      build2022containerdgen2: ${{ parameters.build2022containerdgen2 }}
+      build2025: ${{ parameters.build2025 }}
+      build2025gen2: ${{ parameters.build2025gen2 }}
+      build2025gen2tl: ${{ parameters.build2025gen2tl }}
+      skipExtensionCheck: ${{ variables.skipExtensionCheck }}
+      installOpenSshServer: ${{ parameters.installOpenSshServer }}
+      overrideBranch: ${{ parameters.overrideBranch }}
+      useOverrides: ${{ parameters.useOverrides }}
+      ${{ if eq(parameters.useContainerUrlsFromJson, true) }}:
+        windowsContainerImageJsonUrl: ${{ parameters.windowsContainerImageJsonUrl }}
+      ${{ else }}:
+        windowsContainerImageJsonUrl: ""

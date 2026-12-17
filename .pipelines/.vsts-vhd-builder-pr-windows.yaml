@@ -12,14 +12,11 @@ pr:
   paths:
     include:
       - .pipelines/.vsts-vhd-builder-release-windows.yaml
-      - .pipelines/.vsts-vhd-builder-test-windows.yaml
-      - .pipelines/.vsts-vhd-builder-prod-windows.yaml
       - .pipelines/.vsts-vhd-builder-pr-windows.yaml
       - .pipelines/scripts/
       - .pipelines/templates/.template-override-components-json.yaml
       - .pipelines/templates/.template-copy-file.yaml
       - .pipelines/templates/.build-and-test-windows-vhds-template.yaml
-      - .pipelines/templates/.windows-vhd-build-entrypoint-template.yaml
       - .pipelines/templates/.build-and-test-windows-vhd-template.yaml
       - .pipelines/templates/.builder-release-template-windows.yaml
       - .pipelines/templates/e2e-template.yaml
@@ -65,16 +62,14 @@ variables:
     value: $(Build.BuildId)
   - name: LOCATION
     value: $(PACKER_BUILD_LOCATION)
-    # if SIG_FOR_PRODUCTION is true, then the VHDs are deleted from the gallery before the e2e tests are run.
-  - name: SIG_FOR_PRODUCTION
-    value: False
+  - name: SIGNING_MODE
+    value: test
   - name: SKIP_E2E_TESTS
     value: False
 
 stages:
   - template: ./templates/.build-and-test-windows-vhds-template.yaml
     parameters:
-      allowProductionSigning: false
       vhddebug: False
       skipExtensionCheck: true
       dryrun: True

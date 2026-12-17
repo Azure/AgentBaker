@@ -7,10 +7,6 @@ parameters:
   - name: useOverrides
     displayName: Use component overrides
     type: boolean
-  - name: dryrun
-    displayName: Dry run
-    type: boolean
-    default: False
   - name: vhddebug
     displayName: VHD Debug
     type: boolean
@@ -66,18 +62,6 @@ parameters:
     displayName: Determines if the image is capable of supporting Trusted Launch
 
 steps:
-  - bash: |
-      dry_run="$REQUESTED_DRY_RUN"
-      if [ "${SIG_FOR_PRODUCTION,,}" != "true" ] || [ "${BUILD_REASON:-}" = "PullRequest" ] || [[ "${BUILD_SOURCEBRANCH:-}" != refs/heads/* ]]; then
-        dry_run="True"
-      fi
-      echo "##vso[task.setvariable variable=DRY_RUN]$dry_run"
-      echo "##vso[task.setvariable variable=MODE]windowsVhdMode"
-    displayName: Set DRY_RUN and MODE variables
-    env:
-      REQUESTED_DRY_RUN: ${{ parameters.dryrun }}
-      SIG_FOR_PRODUCTION: $(SIG_FOR_PRODUCTION)
-
   - template: ./.template-override-components-json.yaml
     parameters:
       overrideBranch: ${{ parameters.overrideBranch }}
@@ -137,7 +121,6 @@ steps:
     displayName: Build and save VHD
     env:
       WINDOWS_SKU: ${{ parameters.windowsSku }}
-      BRANCH: $(Build.SourceBranch)
       SUBSCRIPTION_ID: $(SUBSCRIPTION_ID)
       AZURE_RESOURCE_GROUP_NAME: $(AZURE_RESOURCE_GROUP_NAME)
       AZURE_LOCATION: $(AZURE_BUILD_LOCATION)
@@ -154,7 +137,6 @@ steps:
       SIG_GALLERY_NAME: $(SIG_GALLERY_NAME)
       SIG_IMAGE_NAME: $(SIG_IMAGE_NAME)
       SIG_IMAGE_VERSION: $(SIG_IMAGE_VERSION)
-      SIG_FOR_PRODUCTION: $(SIG_FOR_PRODUCTION)
       HYPERV_GENERATION: ${{ parameters.hyperVGeneration }}
       ENABLE_TRUSTED_LAUNCH: ${{ parameters.enableTrustedLaunch }}
       TRUSTED_LAUNCH_SUPPORTED: ${{ parameters.trustedLaunchSupported }}
@@ -169,10 +151,7 @@ steps:
       BUILD_DATE: $(BUILD_DATE)
       WINDOWS_CSE_PACKAGE_URI: ${{ parameters.csePackageDir }}/${{ parameters.csePackageFileName }}
       WINDOWS_SIGNED_POWERSHELL_SCRIPTS_DIR: $(Pipeline.Workspace)/windows-signed-scripts/$(CSE_SIGNING_BUILD_ID)/signed-powershell-scripts
-      DRY_RUN: $(DRY_RUN)
       ENVIRONMENT: $(ENVIRONMENT)
-      GENERATE_PUBLISHING_INFO: $(GENERATE_PUBLISHING_INFO)
-
 
   # Note: use -a to grep MANAGED_SIG_ID (packer-output should be read as a binary file in Linux)
   - task: AzureCLI@2
@@ -445,7 +424,7 @@ steps:
     condition: and(always(), ne(variables.skipping_vhd_build, 'true'))
     env:
       MODE: $(MODE)
-      DRY_RUN: $( DRY_RUN )
+      DRY_RUN: $(DRY_RUN)
       VNET_RESOURCE_GROUP_NAME: $(VNET_RESOURCE_GROUP_NAME)
       TEST_VM_RESOURCE_GROUP_NAME: $(TEST_VM_RESOURCE_GROUP_NAME)
       SKIP_EXTENSION_CHECK: ${{ parameters.skipExtensionCheck }}

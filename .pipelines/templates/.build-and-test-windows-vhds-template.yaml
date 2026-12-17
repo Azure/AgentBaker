@@ -54,9 +54,6 @@ parameters:
   - name: csePublishDir
     type: string
     default: $(Build.ArtifactStagingDirectory)/packages
-  - name: allowProductionSigning
-    type: boolean
-    default: false
 stages:
   - stage: Package
     displayName: "Sign and package Windows CSE"
@@ -64,104 +61,23 @@ stages:
     - job: PackageWindowsCSE
       timeoutInMinutes: 120
       steps:
-      - checkout: none
+      - checkout: self
+        fetchDepth: 1
+        fetchTags: false
       - task: PowerShell@2
         name: signCSE
         displayName: Run and wait for PowerShell script signing
         inputs:
-          targetType: inline
+          targetType: filePath
+          filePath: .pipelines/scripts/windows_sign_cse.ps1
           pwsh: true
-          script: |
-            $ErrorActionPreference = 'Stop'
-            function Get-WindowsSigningPipelineSelection {
-              param (
-                [bool]$AllowProductionSigning,
-                [bool]$SigForProduction,
-                [bool]$DryRun,
-                [string]$SourceBranch,
-                [string]$BuildReason
-              )
-              $isProductionBranch = $SourceBranch -cmatch '\Arefs/heads/(main|windows/v[0-9]{8})\z'
-              $testReasons = @(
-                if (-not $AllowProductionSigning) { 'This entrypoint does not allow production signing.' }
-                if (-not $SigForProduction) { 'SIG_FOR_PRODUCTION is not true (false, missing, or unresolved).' }
-                if ($DryRun) { 'This is a dry run.' }
-                if ($BuildReason -eq 'PullRequest') { 'This is a pull request build.' }
-                if (-not $isProductionBranch) { 'The source ref is not main or windows/vYYYYMMDD (exactly eight digits).' }
-              )
-              if ($testReasons.Count -eq 0) {
-                return [PSCustomObject]@{
-                  PipelineId = 491013
-                  Mode = 'Prod'
-                  Reason = 'This entrypoint allows production signing, SIG_FOR_PRODUCTION is true, this is not a dry run or pull request build, and the source branch is main or windows/vYYYYMMDD.'
-                }
-              }
-              return [PSCustomObject]@{
-                PipelineId = 491023
-                Mode = 'Test'
-                Reason = $testReasons -join ' '
-              }
-            }
-            if ([string]::IsNullOrWhiteSpace($env:SYSTEM_ACCESSTOKEN)) {
-              throw 'System.AccessToken is required to queue the signing pipeline.'
-            }
-            if ([string]::IsNullOrWhiteSpace($env:BUILD_SOURCEBRANCH) -or [string]::IsNullOrWhiteSpace($env:BUILD_SOURCEVERSION)) {
-              throw 'AgentBaker source branch and commit are required to queue signing.'
-            }
-            $headers = @{ Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN" }
-            $signingSelection = Get-WindowsSigningPipelineSelection -AllowProductionSigning ($env:ALLOW_PRODUCTION_SIGNING -eq 'True') -SigForProduction ($env:SIG_FOR_PRODUCTION -eq 'True') -DryRun ($env:DRY_RUN -eq 'True') -SourceBranch $env:BUILD_SOURCEBRANCH -BuildReason $env:BUILD_REASON
-            $signingPipelineId = $signingSelection.PipelineId
-            Write-Host "Selected $($signingSelection.Mode) signing pipeline $signingPipelineId for $($env:BUILD_SOURCEBRANCH). $($signingSelection.Reason)"
-            $runsUri = "$($env:SYSTEM_COLLECTIONURI)$($env:SYSTEM_TEAMPROJECTID)/_apis/pipelines/$signingPipelineId/runs"
-            $body = @{
-              resources = @{
-                repositories = @{
-                  agentbaker = @{
-                    refName = $env:BUILD_SOURCEBRANCH
-                    version = $env:BUILD_SOURCEVERSION
-                  }
-                }
-              }
-              templateParameters = @{ cseFileName = $env:CSE_FILE_NAME }
-            } | ConvertTo-Json -Depth 5
-            $build = Invoke-RestMethod -Method Post -Uri "${runsUri}?api-version=7.1" -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 60
-            if (-not $build.id) {
-              throw 'Queueing the signing pipeline did not return a build ID.'
-            }
-            $buildId = $build.id
-            Write-Host "Signing pipeline run: $($build._links.web.href) (ID: $buildId)"
-            $signingRunUrl = "$($env:SYSTEM_COLLECTIONURI)$($env:SYSTEM_TEAMPROJECTID)/_build/results?buildId=$buildId"
-            $summaryPath = Join-Path $env:AGENT_TEMPDIRECTORY 'windows-powershell-signing.md'
-            @(
-              "**Signing mode:** $($signingSelection.Mode)"
-              ''
-              "**Reason:** $($signingSelection.Reason)"
-              ''
-              "**Source:** ``$($env:BUILD_SOURCEBRANCH)``"
-              ''
-              "[PowerShell signing run $buildId (pipeline $signingPipelineId)]($signingRunUrl)"
-            ) | Set-Content -LiteralPath $summaryPath -Encoding utf8 -ErrorAction Stop
-            Write-Host "##vso[task.addattachment type=Distributedtask.Core.Summary;name=Windows PowerShell signing;]$summaryPath"
-            while ($build.state -ne 'completed') {
-              Write-Host "Signing pipeline run $buildId state: $($build.state)"
-              Start-Sleep -Seconds 15
-              $build = Invoke-RestMethod -Method Get -Uri "${runsUri}/${buildId}?api-version=7.1" -Headers $headers -TimeoutSec 60
-            }
-            if ($build.result -ne 'succeeded') {
-              throw "Signing pipeline run $buildId finished with result: $($build.result)"
-            }
-            if ($build.resources.repositories.agentbaker.version -ne $env:BUILD_SOURCEVERSION) {
-              throw "Signing pipeline run $buildId did not use AgentBaker commit $($env:BUILD_SOURCEVERSION)."
-            }
-            Write-Host "Signing pipeline run $buildId succeeded."
-            Write-Host "##vso[task.setvariable variable=SIGNING_PIPELINE_ID;isOutput=true]$signingPipelineId"
-            Write-Host "##vso[task.setvariable variable=SIGNING_BUILD_ID;isOutput=true]$buildId"
         env:
           SYSTEM_ACCESSTOKEN: $(System.AccessToken)
           CSE_FILE_NAME: ${{ parameters.cseFileName }}
-          ALLOW_PRODUCTION_SIGNING: ${{ parameters.allowProductionSigning }}
-          SIG_FOR_PRODUCTION: $(SIG_FOR_PRODUCTION)
+          SIGNING_MODE: $(SIGNING_MODE)
           DRY_RUN: ${{ parameters.dryrun }}
+          ENVIRONMENT: $(ENVIRONMENT)
+          GENERATE_PUBLISHING_INFO: $(GENERATE_PUBLISHING_INFO)
   - template: ./.build-and-test-windows-vhd-template.yaml
     parameters:
       stageName: win_2022_v1
@@ -172,7 +88,6 @@ stages:
       architecture: X86_64
       build: ${{ parameters.build2022containerd }}
       vhddebug: ${{ parameters.vhddebug }}
-      dryrun: ${{ parameters.dryrun }}
       buildVmSize: ${{ parameters.buildVmSize }}
       installOpenSshServer: ${{ parameters.installOpenSshServer }}
       skipExtensionCheck: ${{ parameters.skipExtensionCheck }}
@@ -196,7 +111,6 @@ stages:
       buildVmSize: ${{ parameters.buildVmSize }}
       build: ${{ parameters.build2022containerdgen2 }}
       vhddebug: ${{ parameters.vhddebug }}
-      dryrun: ${{ parameters.dryrun }}
       installOpenSshServer: ${{ parameters.installOpenSshServer }}
       skipExtensionCheck: ${{ parameters.skipExtensionCheck }}
       windowsBaseImageUrl: $(WINDOWS_2022_GEN2_BASE_IMAGE_URL)
@@ -219,7 +133,6 @@ stages:
       buildVmSize: ${{ parameters.buildVmSize }}
       build: ${{ parameters.build2025 }}
       vhddebug: ${{ parameters.vhddebug }}
-      dryrun: ${{ parameters.dryrun }}
       installOpenSshServer: ${{ parameters.installOpenSshServer }}
       skipExtensionCheck: ${{ parameters.skipExtensionCheck }}
       windowsBaseImageUrl: $(WINDOWS_2025_BASE_IMAGE_URL)
@@ -242,7 +155,6 @@ stages:
       buildVmSize: ${{ parameters.buildVmSize }}
       build: ${{ parameters.build2025gen2 }}
       vhddebug: ${{ parameters.vhddebug }}
-      dryrun: ${{ parameters.dryrun }}
       installOpenSshServer: ${{ parameters.installOpenSshServer }}
       skipExtensionCheck: ${{ parameters.skipExtensionCheck }}
       windowsBaseImageUrl: $(WINDOWS_2025_GEN2_BASE_IMAGE_URL)
@@ -267,7 +179,6 @@ stages:
       buildVmSize: ${{ parameters.buildVmSize }}
       build: ${{ parameters.build2025gen2tl }}
       vhddebug: ${{ parameters.vhddebug }}
-      dryrun: ${{ parameters.dryrun }}
       installOpenSshServer: ${{ parameters.installOpenSshServer }}
       skipExtensionCheck: ${{ parameters.skipExtensionCheck }}
       windowsBaseImageUrl: $(WINDOWS_2025_GEN2_BASE_IMAGE_URL)
@@ -300,6 +211,8 @@ stages:
               MODE: windowsVhdMode
               SUBSCRIPTION_ID: $(SUBSCRIPTION_ID)
               PROD_SUBSCRIPTION_ID: $(AZURE_PROD_SUBSCRIPTION_ID)
-              DRY_RUN: ${{ parameters.dryrun }}
+              # Backfill is explicitly enabled independently of VHD publication.
+              DRY_RUN: False
+              SIG_FOR_PRODUCTION: False
               SIG_GALLERY_NAME: $(SIG_GALLERY_NAME)
               OS_TYPE: Windows

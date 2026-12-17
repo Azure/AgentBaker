@@ -1,48 +1,5 @@
 BeforeAll {
-    $templatePath = Join-Path $PSScriptRoot '../../../.pipelines/templates/.build-and-test-windows-vhds-template.yaml'
-    $template = Get-Content -LiteralPath $templatePath -Raw
-    $match = [regex]::Match($template, '(?ms)^          script: \|\r?\n(?<script>.*?)(?=^        env:)')
-    if (-not $match.Success) {
-        throw 'Could not find the signing queue task.'
-    }
-    $script:queueScript = $match.Groups['script'].Value -replace '(?m)^ {12}', ''
-    $ast = [System.Management.Automation.Language.Parser]::ParseInput($script:queueScript, [ref]$null, [ref]$null)
-    $function = $ast.Find({ param($node)
-        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-WindowsSigningPipelineSelection'
-    }, $true)
-    if (-not $function) {
-        throw 'Could not find the signing selection function.'
-    }
-    Invoke-Expression $function.Extent.Text
-}
-
-Describe 'Get-WindowsSigningPipelineSelection' {
-    It 'selects the correct signing definition for <Scenario>' -ForEach @(
-        @{ Scenario = 'release builds'; Expected = 491013; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/windows/v20261110'; BuildReason = 'Manual' } }
-        @{ Scenario = 'PRs targeting a release branch'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/windows/v20261110'; BuildReason = 'PullRequest' } }
-        @{ Scenario = 'the PR entry point on a release branch'; Expected = 491023; Inputs = @{ SourceBranch = 'refs/heads/windows/v20261110'; BuildReason = 'Manual' } }
-        @{ Scenario = 'dry-run releases'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; DryRun = $true; SourceBranch = 'refs/heads/windows/v20261110' } }
-        @{ Scenario = 'feature-branch testing'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/aatim-sign-ps1' } }
-        @{ Scenario = 'main builds'; Expected = 491013; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/main'; BuildReason = 'Manual' } }
-        @{ Scenario = 'PR builds of main'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/main'; BuildReason = 'PullRequest' } }
-        @{ Scenario = 'dry-run main builds'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; DryRun = $true; SourceBranch = 'refs/heads/main' } }
-        @{ Scenario = 'dev builds'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/dev' } }
-        @{ Scenario = 'manual builds of PR refs'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/pull/10206/merge' } }
-        @{ Scenario = 'main tags'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/tags/main' } }
-        @{ Scenario = 'differently cased main branches'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/Main' } }
-        @{ Scenario = 'main-prefixed feature branches'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/main/feature' } }
-        @{ Scenario = 'malformed release branch names'; Expected = 491023; Inputs = @{ AllowProductionSigning = $true; SourceBranch = 'refs/heads/windows/v20261110-extra' } }
-    ) {
-        if ($Inputs.AllowProductionSigning) {
-            $Inputs.SigForProduction = $true
-        }
-        (Get-WindowsSigningPipelineSelection @Inputs).PipelineId | Should -Be $Expected
-    }
-
-    It 'uses test signing for a test-mode release even when its branch qualifies for production' {
-        (Get-WindowsSigningPipelineSelection -AllowProductionSigning $true -SigForProduction $false -SourceBranch 'refs/heads/windows/v20261110').PipelineId |
-            Should -Be 491023
-    }
+    $script:queueScript = Join-Path $PSScriptRoot '../../../.pipelines/scripts/windows_sign_cse.ps1'
 }
 
 Describe 'Signing queue artifact outputs' {
@@ -57,8 +14,8 @@ Describe 'Signing queue artifact outputs' {
             BUILD_SOURCEBRANCH = 'refs/heads/windows/v20261110'
             BUILD_REASON = 'Manual'
             CSE_FILE_NAME = 'custom-cse.zip'
-            ALLOW_PRODUCTION_SIGNING = 'True'
-            SIG_FOR_PRODUCTION = 'True'
+            SIGNING_MODE = 'production'
+            IS_RELEASE_PIPELINE = $null
             DRY_RUN = 'False'
             ENVIRONMENT = 'test'
             GENERATE_PUBLISHING_INFO = 'False'
@@ -68,7 +25,6 @@ Describe 'Signing queue artifact outputs' {
             [Environment]::SetEnvironmentVariable($name, $values[$name])
         }
         Mock Invoke-RestMethod {
-            $script:queuedBuild = $Body | ConvertFrom-Json
             [PSCustomObject]@{ id = 123; state = 'completed'; result = 'succeeded'; resources = @{ repositories = @{ agentbaker = @{ version = 'test-commit' } } }; _links = @{ web = @{ href = 'https://example.invalid/build/123' } } }
         }
     }
@@ -79,29 +35,27 @@ Describe 'Signing queue artifact outputs' {
         }
     }
 
-    It 'queues <Mode> and emits matching definition/run IDs with the original commit and ZIP name' -ForEach @(
-        @{ Mode = 'production'; Reason = 'Manual'; Production = 'True'; DryRun = 'False'; Expected = 491013; Explanation = 'This entrypoint allows production signing, SIG_FOR_PRODUCTION is true, this is not a dry run or pull request build, and the source branch is main or windows/vYYYYMMDD.' }
-        @{ Mode = 'lowercase production variable'; Reason = 'Manual'; Production = 'true'; DryRun = 'False'; Expected = 491013; Explanation = 'This entrypoint allows production signing' }
-        @{ Mode = 'test-mode release'; Reason = 'Manual'; Production = 'False'; DryRun = 'False'; Expected = 491023; Explanation = 'SIG_FOR_PRODUCTION is not true' }
-        @{ Mode = 'missing production variable'; Reason = 'Manual'; Production = ''; DryRun = 'False'; Expected = 491023; Explanation = 'SIG_FOR_PRODUCTION is not true' }
-        @{ Mode = 'unresolved production variable'; Reason = 'Manual'; Production = '$(SIG_FOR_PRODUCTION)'; DryRun = 'False'; Expected = 491023; Explanation = 'SIG_FOR_PRODUCTION is not true' }
-        @{ Mode = 'explicit dry run'; Reason = 'Manual'; Production = 'True'; DryRun = 'True'; Expected = 491023; Explanation = 'This is a dry run.' }
-        @{ Mode = 'PR'; Reason = 'PullRequest'; Production = 'True'; DryRun = 'False'; Expected = 491023; Explanation = 'This is a pull request build.' }
+    It 'queues <Mode> for a release branch and emits the matching build mode' -ForEach @(
+        @{ Mode = 'production'; Expected = 491013; Explanation = 'Production signing requested' }
+        @{ Mode = 'test'; Expected = 491023; Explanation = 'SIGNING_MODE is not production' }
+        @{ Mode = ''; Expected = 491023; Explanation = 'SIGNING_MODE is not production' }
+        @{ Mode = '$(SIGNING_MODE)'; Expected = 491023; Explanation = 'SIGNING_MODE is not production' }
     ) {
-        $env:BUILD_REASON = $Reason
-        $env:SIG_FOR_PRODUCTION = $Production
-        $env:DRY_RUN = $DryRun
-        $output = Invoke-Expression $script:queueScript 6>&1 | Out-String
+        $env:SIGNING_MODE = $Mode
+        $output = & $script:queueScript 6>&1 | Out-String
 
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
-            $Method -eq 'Post' -and $Uri -eq "https://example.invalid/test-project/_apis/pipelines/$Expected/runs?api-version=7.1"
+            $queuedBuild = $Body | ConvertFrom-Json
+            $Method -eq 'Post' -and $Uri -eq "https://example.invalid/test-project/_apis/pipelines/$Expected/runs?api-version=7.1" -and
+                $queuedBuild.resources.repositories.agentbaker.version -eq 'test-commit' -and
+                $queuedBuild.resources.repositories.agentbaker.refName -eq $env:BUILD_SOURCEBRANCH -and
+                $queuedBuild.resources.repositories.PSObject.Properties.Name -notcontains 'self' -and
+                $queuedBuild.templateParameters.cseFileName -eq 'custom-cse.zip'
         }
-        $script:queuedBuild.resources.repositories.agentbaker.version | Should -Be 'test-commit'
-        $script:queuedBuild.resources.repositories.agentbaker.refName | Should -Be $env:BUILD_SOURCEBRANCH
-        $script:queuedBuild.resources.repositories.PSObject.Properties.Name | Should -Not -Contain 'self'
-        $script:queuedBuild.templateParameters.cseFileName | Should -Be 'custom-cse.zip'
         $output | Should -Match "variable=SIGNING_PIPELINE_ID;isOutput=true\]$Expected"
         $output | Should -Match 'variable=SIGNING_BUILD_ID;isOutput=true\]123'
+        $output | Should -Match "variable=DRY_RUN;isOutput=true\]$($Expected -eq 491023)"
+        $output | Should -Match "variable=SIG_FOR_PRODUCTION;isOutput=true\]$($Expected -eq 491013)"
         $summaryPath = Join-Path $TestDrive 'windows-powershell-signing.md'
         $summary = Get-Content -LiteralPath $summaryPath -Raw
         $summary | Should -Match "\[PowerShell signing run 123 \(pipeline $Expected\)\]\(https://example.invalid/test-project/_build/results\?buildId=123\)"
@@ -112,35 +66,84 @@ Describe 'Signing queue artifact outputs' {
         $output | Should -Match ([regex]::Escape("##vso[task.addattachment type=Distributedtask.Core.Summary;name=Windows PowerShell signing;]$summaryPath"))
     }
 
-    It 'uses test signing for dev even when TME publishing is enabled' {
-        $env:BUILD_SOURCEBRANCH = 'refs/heads/dev'
+    It 'uses test signing and disables TME publication for <_>' -ForEach @(
+        'refs/heads/dev', 'refs/heads/feature', 'refs/pull/10206/merge', 'refs/tags/main',
+        'refs/heads/Main', 'refs/heads/main/feature', 'refs/heads/windows/v20261110-extra'
+    ) {
+        $env:BUILD_SOURCEBRANCH = $_
         $env:ENVIRONMENT = 'tme'
         $env:GENERATE_PUBLISHING_INFO = 'True'
 
-        $output = Invoke-Expression $script:queueScript 6>&1 | Out-String
+        $output = & $script:queueScript 6>&1 | Out-String
 
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'Post' -and $Uri -eq 'https://example.invalid/test-project/_apis/pipelines/491023/runs?api-version=7.1'
         }
         $output | Should -Match 'variable=SIGNING_PIPELINE_ID;isOutput=true\]491023'
+        $output | Should -Match 'variable=DRY_RUN;isOutput=true\]True'
+        $output | Should -Match 'variable=SIG_FOR_PRODUCTION;isOutput=true\]False'
         $summary = Get-Content -LiteralPath (Join-Path $TestDrive 'windows-powershell-signing.md') -Raw
         $summary | Should -Match ([regex]::Escape('**Signing mode:** Test'))
         $summary | Should -Match ([regex]::Escape('**Reason:** The source ref is not main or windows/vYYYYMMDD'))
     }
 
+    It 'never publishes <Scenario> on <Branch>' -ForEach @(
+        @{ Scenario = 'PR'; Branch = 'refs/heads/main'; Reason = 'PullRequest'; DryRun = 'False'; Signing = 'production' }
+        @{ Scenario = 'PR'; Branch = 'refs/heads/windows/v20261110'; Reason = 'PullRequest'; DryRun = 'False'; Signing = 'production' }
+        @{ Scenario = 'dry run'; Branch = 'refs/heads/main'; Reason = 'Manual'; DryRun = 'True'; Signing = 'production' }
+        @{ Scenario = 'dry run'; Branch = 'refs/heads/windows/v20261110'; Reason = 'Manual'; DryRun = 'True'; Signing = 'production' }
+        @{ Scenario = 'test build'; Branch = 'refs/heads/main'; Reason = 'Manual'; DryRun = 'False'; Signing = 'test' }
+    ) {
+        $env:BUILD_SOURCEBRANCH = $Branch
+        $env:BUILD_REASON = $Reason
+        $env:DRY_RUN = $DryRun
+        $env:SIGNING_MODE = $Signing
+        $env:ENVIRONMENT = 'tme'
+        $env:GENERATE_PUBLISHING_INFO = 'True'
+
+        $output = & $script:queueScript 6>&1 | Out-String
+        $output | Should -Match 'variable=SIGNING_PIPELINE_ID;isOutput=true\]491023'
+        $output | Should -Match 'variable=DRY_RUN;isOutput=true\]True'
+        $output | Should -Match 'variable=SIG_FOR_PRODUCTION;isOutput=true\]False'
+    }
+
+    It 'retains the gallery image for <Branch> in <Environment> with publishing info <Publish>' -ForEach @(
+        @{ Branch = 'refs/heads/main'; Environment = 'test'; Publish = 'False'; ExpectedDryRun = 'True' }
+        @{ Branch = 'refs/heads/main'; Environment = 'tme'; Publish = 'False'; ExpectedDryRun = 'True' }
+        @{ Branch = 'refs/heads/main'; Environment = 'tme'; Publish = 'true'; ExpectedDryRun = 'False' }
+        @{ Branch = 'refs/heads/windows/v20261110'; Environment = 'tme'; Publish = 'True'; ExpectedDryRun = 'False' }
+    ) {
+        $env:BUILD_SOURCEBRANCH = $Branch
+        $env:ENVIRONMENT = $Environment
+        $env:GENERATE_PUBLISHING_INFO = $Publish
+
+        $output = & $script:queueScript 6>&1 | Out-String
+        $output | Should -Match 'variable=SIGNING_PIPELINE_ID;isOutput=true\]491013'
+        $output | Should -Match "variable=DRY_RUN;isOutput=true\]$ExpectedDryRun"
+        $output | Should -Match 'variable=SIG_FOR_PRODUCTION;isOutput=true\]False'
+    }
+
+    It 'rejects a forced release on main in <_> before queueing signing' -ForEach @('test', 'tme') {
+        $env:BUILD_SOURCEBRANCH = 'refs/heads/main'
+        $env:IS_RELEASE_PIPELINE = 'True'
+        $env:ENVIRONMENT = $_
+        $env:GENERATE_PUBLISHING_INFO = 'True'
+
+        { & $script:queueScript } | Should -Throw '*windows/vYYYYMMDD*'
+        Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+    }
+
     It 'explains all applicable reasons for selecting test signing' {
-        $env:ALLOW_PRODUCTION_SIGNING = 'False'
-        $env:SIG_FOR_PRODUCTION = 'False'
+        $env:SIGNING_MODE = 'test'
         $env:DRY_RUN = 'True'
         $env:BUILD_REASON = 'PullRequest'
         $env:BUILD_SOURCEBRANCH = 'refs/pull/10206/merge'
 
-        $null = Invoke-Expression $script:queueScript 6>&1
+        $null = & $script:queueScript 6>&1
 
         $summary = Get-Content -LiteralPath (Join-Path $TestDrive 'windows-powershell-signing.md') -Raw
         $summary | Should -Match ([regex]::Escape('**Signing mode:** Test'))
-        $summary | Should -Match 'This entrypoint does not allow production signing'
-        $summary | Should -Match 'SIG_FOR_PRODUCTION is not true'
+        $summary | Should -Match 'SIGNING_MODE is not production'
         $summary | Should -Match 'This is a dry run'
         $summary | Should -Match 'This is a pull request build'
         $summary | Should -Match 'The source ref is not main or windows/vYYYYMMDD'
@@ -156,11 +159,11 @@ Describe 'Signing queue artifact outputs' {
             $summary = Get-Content -LiteralPath $summaryPath -Raw
             $summary | Should -Match 'buildId=123'
             $summary | Should -Match ([regex]::Escape('**Signing mode:** Prod'))
-            $summary | Should -Match ([regex]::Escape('**Reason:** This entrypoint allows production signing'))
+            $summary | Should -Match ([regex]::Escape('**Reason:** Production signing requested'))
             [PSCustomObject]@{ id = 123; state = 'completed'; result = 'succeeded'; resources = @{ repositories = @{ agentbaker = @{ version = 'test-commit' } } } }
         } -ParameterFilter { $Method -eq 'Get' }
 
-        $output = Invoke-Expression $script:queueScript 6>&1 | Out-String
+        $output = & $script:queueScript 6>&1 | Out-String
 
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'Get' -and $Uri -eq 'https://example.invalid/test-project/_apis/pipelines/491013/runs/123?api-version=7.1'
@@ -172,31 +175,29 @@ Describe 'Signing queue artifact outputs' {
         @{ Version = 'wrong-commit' }
         @{ Version = $null }
     ) {
-        $script:returnedVersion = $Version
         Mock Invoke-RestMethod {
-            [PSCustomObject]@{ id = 123; state = 'completed'; result = 'succeeded'; resources = @{ repositories = @{ agentbaker = @{ version = $script:returnedVersion } } } }
+            [PSCustomObject]@{ id = 123; state = 'completed'; result = 'succeeded'; resources = @{ repositories = @{ agentbaker = @{ version = $Version } } } }
         }
 
-        { Invoke-Expression $script:queueScript } | Should -Throw '*did not use AgentBaker commit*'
+        { & $script:queueScript } | Should -Throw '*did not use AgentBaker commit*'
     }
 
     It 'rejects a completed run with result <Result>' -ForEach @(
         @{ Result = 'failed' }
         @{ Result = 'canceled' }
     ) {
-        $script:returnedResult = $Result
         Mock Invoke-RestMethod {
-            [PSCustomObject]@{ id = 123; state = 'completed'; result = $script:returnedResult }
+            [PSCustomObject]@{ id = 123; state = 'completed'; result = $Result }
         }
 
-        { Invoke-Expression $script:queueScript } | Should -Throw "*finished with result: $Result*"
+        { & $script:queueScript } | Should -Throw "*finished with result: $Result*"
         Get-Content -LiteralPath (Join-Path $TestDrive 'windows-powershell-signing.md') -Raw | Should -Match 'buildId=123'
     }
 
     It 'rejects a queue response without a run ID' {
         Mock Invoke-RestMethod { [PSCustomObject]@{} }
 
-        { Invoke-Expression $script:queueScript } | Should -Throw '*did not return a build ID*'
+        { & $script:queueScript } | Should -Throw '*did not return a build ID*'
     }
 
     It 'does not queue signing when <Field> is missing' -ForEach @(
@@ -205,7 +206,7 @@ Describe 'Signing queue artifact outputs' {
     ) {
         [Environment]::SetEnvironmentVariable($Field, '')
 
-        { Invoke-Expression $script:queueScript } | Should -Throw '*source branch and commit are required*'
+        { & $script:queueScript } | Should -Throw '*source branch and commit are required*'
         Should -Invoke Invoke-RestMethod -Times 0 -Exactly
     }
 }
