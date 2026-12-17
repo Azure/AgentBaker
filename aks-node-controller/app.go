@@ -792,18 +792,23 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 
 	var cmd *exec.Cmd
 	var err error
+	scriptlessMode := ""
 
 	// If NBC command is provided, we prioritize it over the aks node config for provisioning.
 	if flags.NBCCmd != "" {
 		cmd, err = buildCmdFromNBCCmd(ctx, flags.NBCCmd)
 	} else if flags.ProvisionConfig != "" && flags.NBCCmd == "" {
 		cmd, err = buildCmdFromProvisionConfig(ctx, flags.ProvisionConfig, a.getGPUComponentsFilePath())
+		scriptlessMode = "phase3"
 	}
 	if err != nil {
 		provisionResult.ExitCode = strconv.Itoa(240)
 		provisionResult.Error = err.Error()
 		return provisionResult, err
 	}
+
+	// Clear inherited Phase 3 markers when executing NBC or comparison mode.
+	cmd.Env = append(cmd.Environ(), "AKS_SCRIPTLESS_MODE="+scriptlessMode)
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	cmd.Stdout = io.MultiWriter(os.Stdout, &stdoutBuf)

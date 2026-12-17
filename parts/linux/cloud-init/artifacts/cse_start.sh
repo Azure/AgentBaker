@@ -43,6 +43,11 @@ if [ -f "/opt/azure/containers/aks-node-controller-nbc-cmd.sh" ]; then
     SCRIPTLESS_MODE="nbc_cse_cmd"
 fi
 
+# The actual ANC execution mode takes precedence over artifacts from earlier attempts.
+if [ "${AKS_SCRIPTLESS_MODE:-}" = "phase3" ]; then
+    SCRIPTLESS_MODE="phase3"
+fi
+
 JSON_STRING=$( jq -n \
                   --arg ec "$EXIT_CODE" \
                   --arg op "$OUTPUT" \

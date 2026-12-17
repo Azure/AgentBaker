@@ -680,6 +680,45 @@ func TestApp_Provision(t *testing.T) {
 	})
 }
 
+func TestApp_ProvisionScriptlessMode(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		config        bool
+		nbc           bool
+		inheritedMode string
+		wantMode      string
+	}{
+		{"config only", true, false, "stale", "phase3"},
+		{"nbc only", false, true, "phase3", ""},
+		{"config and nbc compare", true, true, "phase3", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AKS_SCRIPTLESS_MODE", tc.inheritedMode)
+			flags := ProvisionFlags{}
+			if tc.config {
+				flags.ProvisionConfig = "parser/testdata/test_aksnodeconfig.json"
+			}
+			if tc.nbc {
+				flags.NBCCmd = filepath.Join(t.TempDir(), "nbc-cmd.sh")
+				require.NoError(t, os.WriteFile(flags.NBCCmd, []byte("#!/bin/bash\ntrue\n"), 0o600))
+			}
+			called := false
+			tt := NewTestApp(t, TestAppConfig{
+				RunFunc: func(cmd *exec.Cmd) error {
+					called = true
+					assert.Equal(t, tc.wantMode, envSliceToMap(cmd.Environ())["AKS_SCRIPTLESS_MODE"])
+					return nil
+				},
+			})
+
+			_, err := tt.App.Provision(t.Context(), flags)
+
+			require.NoError(t, err)
+			assert.True(t, called)
+		})
+	}
+}
+
 func TestApp_Provision_DryRun(t *testing.T) {
 	tt := NewTestApp(t, TestAppConfig{})
 	tt.App.cmdRun = cmdRunner // Use real cmdRunner to test dry-run override
