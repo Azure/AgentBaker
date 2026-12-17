@@ -247,14 +247,22 @@ replace_azurednsip_in_corefile() {
         return 1
     fi
 
-    if [ ! -f "$RESOLV_CONF" ]; then
-        echo "$RESOLV_CONF not found."
-        return 1
-    fi
-
-    # Get the upstream VNET DNS servers from /run/systemd/resolve/resolv.conf.
-    UPSTREAM_VNET_DNS_SERVERS=$(awk '/^nameserver/ {print $2}' "$RESOLV_CONF" | paste -sd' ')
-    if [ -z "${UPSTREAM_VNET_DNS_SERVERS}" ] || [ "$UPSTREAM_VNET_DNS_SERVERS" = '""' ]; then
+    # The asynchronous reload can empty or replace resolv.conf after the startup
+    # check passes. Retry the read that supplies the CoreDNS config for up to 3s.
+    local retries=0
+    while true; do
+        UPSTREAM_VNET_DNS_SERVERS=$(
+            awk '/^nameserver/ && NF >= 2 && $2 != "\"\"" {print $2}' "$RESOLV_CONF" 2>/dev/null | paste -sd' '
+        ) || UPSTREAM_VNET_DNS_SERVERS=""
+        [ -n "$UPSTREAM_VNET_DNS_SERVERS" ] && break
+        [ "$retries" -eq 12 ] && break
+        sleep 0.25
+        retries=$((retries + 1))
+    done
+    if [ -z "${UPSTREAM_VNET_DNS_SERVERS}" ]; then
+        if [ ! -f "$RESOLV_CONF" ]; then
+            echo "$RESOLV_CONF not found."
+        fi
         echo "No Upstream VNET DNS servers found in $RESOLV_CONF."
         localdns_emit_runtime_failure startup "No upstream DNS servers found in ${RESOLV_CONF}."
         return 1
