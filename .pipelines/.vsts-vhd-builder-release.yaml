@@ -12,8 +12,9 @@ parameters:
       - acg
       - acldevel
   # The Run pipeline form marks a string parameter whose default is "" as required,
-  # so these default to a single space. Leave the space to keep the pinned versions;
-  # values are trimmed where they're used.
+  # so these default to a single space. Leave the space for acg to reuse a saved
+  # version or resolve latest to a number before Packer; acldevel keeps its pins.
+  # Values are trimmed where they're used.
   - name: ACL_BASE_IMAGE_VERSION
     displayName: ACL base image version override - shared fallback
     type: string
