@@ -1491,6 +1491,24 @@ KeepConfiguration=dhcp"
                 The contents of file "${NETWORK_DROPIN_FILE}" should include "UseDNS=false"
             End
 
+            It 'should write the keep-DHCP drop-in on systemd 256'
+                NETWORKCTL_RELOAD_CMD="true"
+                MOCK_SYSTEMD_VERSION="256"
+                When call disable_dhcp_use_clusterlistener
+                The status should be success
+                The contents of file "${KEEP_DHCP_DROPIN}" should equal "[Network]
+KeepConfiguration=dhcp"
+            End
+
+            It 'should skip the keep-DHCP drop-in on systemd 257'
+                NETWORKCTL_RELOAD_CMD="true"
+                MOCK_SYSTEMD_VERSION="257"
+                When call disable_dhcp_use_clusterlistener
+                The status should be success
+                The file "${KEEP_DHCP_DROPIN}" should not be exist
+                The contents of file "${NETWORK_DROPIN_FILE}" should include "UseDNS=false"
+            End
+
             It 'should still point DNS at localdns when the keep-DHCP drop-in cannot be written'
                 NETWORKCTL_RELOAD_CMD="true"
                 mkdir -p "${LOCALDNS_KEEP_DHCP_DROPIN_ROOT}"
