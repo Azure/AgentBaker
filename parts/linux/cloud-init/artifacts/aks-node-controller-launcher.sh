@@ -45,7 +45,6 @@ if [ ! -f "$CONFIG_PATH" ] && [ ! -f "$NBC_CMD_PATH" ]; then
     exit 0
 fi
 
-skip_hotfix_acquisition=false
 config_args=()
 if [ -f "$CONFIG_PATH" ]; then
     config_args+=("--provision-config=$CONFIG_PATH")
@@ -53,17 +52,36 @@ fi
 if [ -f "$NBC_CMD_PATH" ]; then
     config_args+=("--nbc-cmd=$NBC_CMD_PATH")
 fi
-if "$BIN_PATH" init-cloud "${config_args[@]}" >> "$CLOUD_INIT_LOG" 2>&1; then
-    log "Early cloud initialization command completed"
-else
-    init_status=$?
-    # Do not download with incomplete trust; let provisioning retry initialization.
-    skip_hotfix_acquisition=true
-    log "Early cloud initialization failed with exit code ${init_status}; skipping hotfix acquisition and retrying during provisioning"
+run_early_flow() {
+    local skip_hotfix_acquisition=false
+    if "$BIN_PATH" init-cloud "${config_args[@]}" >> "$CLOUD_INIT_LOG" 2>&1; then
+        log "Early cloud initialization command completed"
+    else
+        local init_status=$?
+        skip_hotfix_acquisition=true
+        log "Early cloud initialization failed with exit code ${init_status}; skipping hotfix acquisition and retrying during provisioning"
+    fi
+    anc_run_hotfix_flow "$BIN_PATH" "$HOTFIX_BIN" "$HOTFIX_JSON" "$FEATURES_PATH" "$skip_hotfix_acquisition"
+}
+
+if [ "${1:-}" = "--early" ]; then
+    run_early_flow
+    exit 0
 fi
 
-anc_run_hotfix_flow "$BIN_PATH" "$HOTFIX_BIN" "$HOTFIX_JSON" "$FEATURES_PATH" "$skip_hotfix_acquisition"
-BIN_PATH="$ANC_HOTFIX_SELECTED_BIN"
+if [ -s "$CONFIG_PATH" ]; then
+    if ! "$BIN_PATH" early-proxy "${config_args[@]}" -- "${BASH_SOURCE[0]}" --early; then
+        log "Early proxy setup failed; skipping hotfix acquisition and retrying during provisioning"
+        anc_run_hotfix_flow "$BIN_PATH" "$HOTFIX_BIN" "$HOTFIX_JSON" "$FEATURES_PATH" true
+    fi
+else
+    # Phase 2 has no AKSNodeConfig; preserve its existing behavior.
+    run_early_flow
+fi
+
+if [ -x "$HOTFIX_BIN" ]; then
+    BIN_PATH="$HOTFIX_BIN"
+fi
 
 command=("$BIN_PATH" provision "${config_args[@]}")
 if [ -f "$CONFIG_PATH" ]; then

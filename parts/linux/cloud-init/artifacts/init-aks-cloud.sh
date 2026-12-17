@@ -125,7 +125,7 @@ function make_request_with_retry {
         # capture response body + HTTP status code; -w appends the code after the body.
         # curl stderr (connection errors) flows to the script's log naturally.
         # http_code is 000 when wireserver is unreachable (connection refused/timeout).
-        curl_output=$(curl --no-progress-meter --connect-timeout 10 --max-time 30 -w '\n%{http_code}' "$url") || true
+        curl_output=$(curl --noproxy '*' --no-progress-meter --connect-timeout 10 --max-time 30 -w '\n%{http_code}' "$url") || true
         http_code=$(echo "$curl_output" | tail -1)
         response=$(echo "$curl_output" | sed '$d')
 
@@ -270,6 +270,15 @@ function retrieve_rcv1p_certs {
     process_cert_operations "operationrequestsintermediate" || return 1
 }
 
+function extend_early_proxy_bundle {
+    local bundle="$1"
+    shift
+    local cert
+    for cert in "$@"; do
+        [ -f "$cert" ] && printf '\n' >> "$bundle" && cat "$cert" >> "$bundle" || return 1
+    done
+}
+
 function install_certs_to_trust_store {
     mkdir -p /root/AzureCACertificates
 
@@ -370,12 +379,20 @@ EOF
     echo ""
 }
 
+function repo_curl {
+    local ca_args=()
+    if [ -n "${AKS_EARLY_PROXY_CA_BUNDLE:-}" ]; then
+        ca_args=("--proxy-cacert" "$AKS_EARLY_PROXY_CA_BUNDLE")
+    fi
+    curl "${ca_args[@]}" "$@"
+}
+
 function check_url {
     local url=$1
     echo "Checking url: $url"
 
     # Use curl to check the URL and capture both stdout and stderr
-    curl_exit_code=$(curl -s --head --request GET $url)
+    curl_exit_code=$(repo_curl -s --head --request GET "$url")
     # Check the exit status of curl
     # shellcheck disable=SC3010
     if [[ $? -ne 0 ]] || echo "$curl_exit_code" | grep -E "404 Not Found" > /dev/null; then
@@ -416,10 +433,10 @@ function add_key_ubuntu {
     check_url "$key_url"
     echo "Adding $key_name key to keyring..."
     local key_data
-    key_data=$(wget -O - "$key_url")
+    key_data=$(repo_curl -fsSL "$key_url") || return 1
     local key_path
     key_path=$(derive_key_paths "$key_name")
-    echo "$key_data" | gpg --dearmor | tee "$key_path" > /dev/null
+    (set -o pipefail; printf '%s\n' "$key_data" | gpg --dearmor | tee "$key_path" > /dev/null) || return 1
     echo "$key_name key added to keyring."
 }
 
@@ -440,8 +457,8 @@ function add_ms_keys {
     # Add the Microsoft package server keys to keyring.
     echo "Adding Microsoft keys to keyring..."
 
-    add_key_ubuntu microsoft.asc "$endpoint"
-    add_key_ubuntu msopentech.asc "$endpoint"
+    add_key_ubuntu microsoft.asc "$endpoint" || return 1
+    add_key_ubuntu msopentech.asc "$endpoint" || return 1
 }
 
 function aptget_update {
@@ -546,7 +563,11 @@ function dnf_makecache {
     local dnf_makecache_output=/tmp/dnf-makecache.out
     local i
     for i in $(seq 1 $retries); do
-        dnf makecache -y > "$dnf_makecache_output" 2>&1
+        local ca_args=()
+        if [ -n "${AKS_EARLY_PROXY_CA_BUNDLE:-}" ]; then
+            ca_args=("--setopt=sslcacert=${AKS_EARLY_PROXY_CA_BUNDLE}" "--setopt=proxy_sslcacert=${AKS_EARLY_PROXY_CA_BUNDLE}")
+        fi
+        dnf "${ca_args[@]}" makecache -y > "$dnf_makecache_output" 2>&1
         cat "$dnf_makecache_output"
 
         if ! grep -Eq "^([WE]:.*)|([eE]rr.*)$" "$dnf_makecache_output"; then
@@ -667,6 +688,15 @@ elif [ "$cert_endpoint_mode" = "rcv1p" ]; then
     fi
 fi
 
+# Cloud initialization may have added trust after the launcher constructed its
+# process-local bundle. Include those certificates before RepoDepot is contacted.
+if [ -n "${AKS_EARLY_PROXY_CA_BUNDLE:-}" ] && [ "$install_ca_refresh_schedule" -eq 1 ]; then
+    if ! extend_early_proxy_bundle "$AKS_EARLY_PROXY_CA_BUNDLE" /root/AzureCACertificates/*.crt; then
+        echo "ERROR: failed to extend early proxy CA bundle" >&2
+        exit 1
+    fi
+fi
+
 # In ca-refresh mode (invoked by the scheduled cron/systemd task with the location as arg),
 # only the cert refresh above is needed; exit before running the full init path.
 # Action values:
@@ -682,7 +712,7 @@ if [ "$action" = "init" ]; then
             ubuntuRel=$(lsb_release --release | awk '{print $2}')
             ubuntuDist=$(lsb_release -c | awk '{print $2}')
             init_ubuntu_main_repo_depot ${rootRepoDepotEndpoint}
-            init_ubuntu_pmc_repo_depot ${rootRepoDepotEndpoint}
+            init_ubuntu_pmc_repo_depot "${rootRepoDepotEndpoint}" || exit 1
             echo "Running apt-get update"
             aptget_update
         elif [ "$IS_MARINER" -eq 1 ] || [ "$IS_AZURELINUX" -eq 1 ]; then
