@@ -32,7 +32,7 @@ func init() {
 		if tt.name == "Ubuntu2604Minimal" {
 			cluster = ClusterLatestKubernetesVersionKubenet
 		}
-		Register(&Scenario{
+		registered := Register(&Scenario{
 			Name:        "LocalDNS/" + tt.name,
 			Description: "Tests localdns end to end on " + tt.name + ": hosts plugin, service lifecycle, restart budget, and the pod-DNS fallback",
 			Config: Config{
@@ -60,6 +60,11 @@ func init() {
 				},
 				VMConfigMutator: tt.vmConfigMutator,
 				Validator: func(ctx context.Context, s *Scenario) error {
+					if tt.name == "Ubuntu2204" || tt.name == "AzureLinuxV3" {
+						if err := validateLocalDNSFreshNodeStart(ctx, s); err != nil {
+							return err
+						}
+					}
 					// The hosts-plugin functionality itself is covered by the scenario's
 					// default provisioning validation (ValidateCommonLocalDNS). What runs
 					// here is the failure behaviour, on the distros that carry it.
@@ -76,6 +81,12 @@ func init() {
 				},
 			},
 		})
+		if tt.name == "Ubuntu2204" || tt.name == "AzureLinuxV3" {
+			scriptless := *registered
+			scriptless.Name += "/ScriptlessNBCCSECmd"
+			scriptless.ForceScriptlessNBCCSECmd = true
+			Register(&scriptless)
+		}
 	}
 }
 

@@ -26,7 +26,7 @@ func TestCreateClusterWaitsForAnotherRunnersOperation(t *testing.T) {
 				aks, err := armcontainerservice.NewManagedClustersClient("test", &fake.TokenCredential{}, &arm.ClientOptions{
 					ClientOptions: policy.ClientOptions{
 						Retry: policy.RetryOptions{MaxRetries: -1},
-						PerCallPolicies: []policy.Policy{azureTestPolicy(func(req *http.Request) *http.Response {
+						PerCallPolicies: []policy.Policy{vmssCreationTestPolicy(func(req *http.Request) *http.Response {
 							if req.Method == http.MethodPut {
 								puts++
 								return gcResponse(req, http.StatusConflict, conflict)
