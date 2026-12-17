@@ -1030,7 +1030,7 @@ var _ = Register(&Scenario{
 	},
 	Config: Config{
 		Cluster: ClusterKubenet,
-		VHD:     config.VHDUbuntu2204Gen2FIPSTLContainerd,
+		VHD:     config.VHDUbuntu2204Gen2FIPSContainerd,
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			vmss.Properties = addTrustedLaunchToVMSS(vmss.Properties)
 			vmss.Properties.AdditionalCapabilities = &armcompute.AdditionalCapabilities{
@@ -1516,7 +1516,7 @@ var _ = Register(&Scenario{
 	Description: "tests that a new ubuntu 2204 node using artifact streaming with trusted launch can be properly bootstrapped",
 	Config: Config{
 		Cluster: ClusterKubenet,
-		VHD:     config.VHDUbuntu2204Gen2TLContainerd,
+		VHD:     config.VHDUbuntu2204Gen2Containerd,
 		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 			nbc.EnableArtifactStreaming = true
 		},
@@ -2362,6 +2362,72 @@ var _ = Register(&Scenario{
 	Config: Config{
 		Cluster: ClusterLatestKubernetesVersionAzureNetwork,
 		VHD:     config.VHDUbuntu2604MinimalGen2Containerd,
+		Validator: func(ctx context.Context, s *Scenario) error {
+			return errors.Join(
+				ValidateContainerdConfigDump(ctx, s),
+				ValidateContainerRuntimePlugins(ctx, s),
+				ValidateSSHServiceEnabled(ctx, s),
+			)
+		},
+	},
+})
+
+var _ = Register(&Scenario{
+	Name:        "AzureLinuxV3_TrustedLaunch",
+	Description: "Tests that a node using the Azure Linux V3 VHD can be properly bootstrapped using Trusted Launch",
+	Tags: Tags{
+		VMSeriesCoverageTest: true,
+	},
+	Config: Config{
+		Cluster: ClusterLatestKubernetesVersionKubenet,
+		VHD:     config.VHDAzureLinuxV2Gen2,
+		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+			vmss.Properties = addTrustedLaunchToVMSS(vmss.Properties)
+		},
+		Validator: func(ctx context.Context, s *Scenario) error {
+			return errors.Join(
+				ValidateContainerdConfigDump(ctx, s),
+				ValidateContainerRuntimePlugins(ctx, s),
+				ValidateSSHServiceEnabled(ctx, s),
+			)
+		},
+	},
+})
+
+var _ = Register(&Scenario{
+	Name:        "Ubuntu2204_TrustedLaunch",
+	Description: "Tests that a node using the Ubuntu 2204 VHD can be properly bootstrapped using Trusted Launch",
+	Tags: Tags{
+		VMSeriesCoverageTest: true,
+	},
+	Config: Config{
+		Cluster: ClusterLatestKubernetesVersionKubenet,
+		VHD:     config.VHDUbuntu2204Gen2Containerd,
+		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+			vmss.Properties = addTrustedLaunchToVMSS(vmss.Properties)
+		},
+		Validator: func(ctx context.Context, s *Scenario) error {
+			return errors.Join(
+				ValidateContainerdConfigDump(ctx, s),
+				ValidateContainerRuntimePlugins(ctx, s),
+				ValidateSSHServiceEnabled(ctx, s),
+			)
+		},
+	},
+})
+
+var _ = Register(&Scenario{
+	Name:        "Ubuntu2404_TrustedLaunch",
+	Description: "Tests that a node using the Ubuntu 2404 VHD can be properly bootstrapped using Trusted Launch",
+	Tags: Tags{
+		VMSeriesCoverageTest: true,
+	},
+	Config: Config{
+		Cluster: ClusterLatestKubernetesVersionKubenet,
+		VHD:     config.VHDUbuntu2404Gen2Containerd,
+		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+			vmss.Properties = addTrustedLaunchToVMSS(vmss.Properties)
+		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
 				ValidateContainerdConfigDump(ctx, s),
