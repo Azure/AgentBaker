@@ -75,8 +75,9 @@ fi
 log() { echo "localdns-fallback: $*" >&2; }
 report_failure() {
     log "$*"
-    if declare -F localdns_emit_runtime_failure >/dev/null; then
-        localdns_emit_runtime_failure fallback "$*"
+    if declare -F localdns_with_fallback_telemetry_lock >/dev/null; then
+        localdns_with_fallback_telemetry_lock localdns_emit_fallback_failure "$*" ||
+            log 'WARNING: Failed to write LocalDNS fallback failure event.'
     fi
 }
 die() { report_failure "$*"; exit "${EXIT_RETRY}"; }
@@ -166,7 +167,10 @@ apply_rules() {
     # restart attempts -- redirecting would silently take traffic away from a
     # listener that is about to work.
     state=$(systemctl show localdns.service -p ActiveState --value 2>/dev/null || true)
-    [ "${state}" = "failed" ] || refuse "localdns.service is '${state}', not failed; not redirecting"
+    if [ "${state}" != failed ]; then
+        log "localdns.service is '${state}', not failed; not redirecting"
+        exit "${EXIT_NO_RETRY}"
+    fi
 
     vnet_dns=$(wait_for_vnet_dns) \
         || die "no upstream nameserver other than ${NODE_IP} in ${RESOLV} after ${RESOLV_WAIT_SECONDS}s"
@@ -213,6 +217,9 @@ apply_rules() {
     # nat gets a chance at the packet.
     iptables -w -t nat -I PREROUTING 1 -j "${CHAIN}"
     iptables -w -t nat -I OUTPUT 1 -j "${CHAIN}"
+    if declare -F localdns_reset_fallback_failure >/dev/null; then
+        localdns_reset_fallback_failure
+    fi
 }
 
 # When sourced (e.g. by ShellSpec), stop here so functions can be tested without

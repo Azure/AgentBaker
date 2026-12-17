@@ -44,6 +44,7 @@ LOCALDNS_NODE_LISTENER_IP="${LOCALDNS_NODE_LISTENER_IP:-169.254.10.10}"
 # Written by CSE (cse_config_localdns.sh) from the provisioning LocalDNS profile; localdns.service loads
 # it as its EnvironmentFile.
 LOCALDNS_ENVIRONMENT_FILE="${LOCALDNS_ENVIRONMENT_FILE:-/etc/localdns/environment}"
+LOCALDNS_FALLBACK_TELEMETRY_DIR="${LOCALDNS_FALLBACK_TELEMETRY_DIR:-/run/localdns}"
 
 # Write a complete event before publishing it to the Guest Agent's event directory.
 localdns_write_guest_agent_event() {
@@ -75,6 +76,29 @@ localdns_emit_runtime_failure() {
     if ! localdns_write_guest_agent_event "AKS.Runtime.localDNS.${phase}.Failed" Error "${message:0:3000}"; then
         echo "WARNING: Failed to write LocalDNS ${phase} failure event." >&2 || true
     fi
+}
+
+# Serialize reporting and recovery across fallback retry processes. Keep the
+# lock file in place so every process locks the same inode.
+localdns_with_fallback_telemetry_lock() (
+    local dir="$LOCALDNS_FALLBACK_TELEMETRY_DIR"
+    if ! mkdir -p "$dir" || ! { exec 9>"$dir/fallback-failure.lock"; } || ! flock -w 1 9; then
+        return 1
+    fi
+    "$@" "$dir/fallback-failure-reported"
+)
+
+localdns_emit_fallback_failure() {
+    local message="$1" marker="$2"
+    local LC_ALL=C
+    [ ! -e "$marker" ] || return 0
+    localdns_write_guest_agent_event AKS.Runtime.localDNS.fallback.Failed Error "${message:0:3000}" &&
+        touch "$marker"
+}
+
+localdns_reset_fallback_failure() {
+    localdns_with_fallback_telemetry_lock rm -f ||
+        echo 'WARNING: Failed to reset LocalDNS fallback failure telemetry.' >&2
 }
 
 # Prints a CPUQuota= value (150%, 150.5%) in hundredths of a percent; max when it is empty or infinity.
