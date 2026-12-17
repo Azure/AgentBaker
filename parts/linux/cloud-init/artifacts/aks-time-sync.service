@@ -2,6 +2,7 @@
 Description=Configure AKS time synchronization sources
 After=cloud-init.service cloud-init-network.service systemd-udev-trigger.service
 Before=chrony.service chronyd.service
+PartOf=chrony.service chronyd.service
 
 [Service]
 Type=oneshot

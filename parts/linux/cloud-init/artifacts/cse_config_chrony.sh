@@ -149,10 +149,10 @@ configure_chrony_time_sync_service() {
         chrony_service="chrony"
     fi
     echo "aks-time-sync.service did not succeed during boot; running it again"
-    if ! systemctl restart aks-time-sync.service || ! systemctl restart "$chrony_service" ||
-        ! aks_time_sync_succeeded; then
-        echo "ERROR: aks-time-sync.service failed to configure Chrony" >&2
-        systemctl status aks-time-sync.service --no-pager >&2 || true
+    # Restart Chrony once: its required dependency runs the generator first.
+    if ! systemctl restart "$chrony_service" || ! aks_time_sync_succeeded; then
+        echo "ERROR: failed to configure and start ${chrony_service}" >&2
+        systemctl status aks-time-sync.service "$chrony_service" --no-pager >&2 || true
         return "$ERR_CHRONY_CONFIG_FAIL"
     fi
 }

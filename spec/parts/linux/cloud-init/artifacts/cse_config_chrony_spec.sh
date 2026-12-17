@@ -153,7 +153,6 @@ Describe 'managed Chrony time synchronization'
     End
 
     Describe 'CSE handoff'
-        # Simulated aks-time-sync.service state; restart_result controls whether a rerun succeeds.
         systemctl() {
             case "$1" in
                 show)
@@ -161,13 +160,10 @@ Describe 'managed Chrony time synchronization'
                     ;;
                 restart)
                     echo "systemctl restart $2"
-                    if [ "$2" = aks-time-sync.service ]; then
-                        [ "$restart_result" = success ] || { echo failed > "${TEST_DIR}/active_state"; echo exit-code > "${TEST_DIR}/result"; return 1; }
-                        echo active > "${TEST_DIR}/active_state"
-                        echo success > "${TEST_DIR}/result"
-                    fi
+                    [ "$restart_result" = success ] || return 1
+                    set_boot_state active success
                     ;;
-                status) echo "systemctl status $2" ;;
+                status) echo "systemctl status $2 $3" ;;
             esac
         }
 
@@ -188,19 +184,20 @@ Describe 'managed Chrony time synchronization'
             The status should be success
         End
 
-        It 'reruns the service and restarts Chrony when the boot run failed'
+        It 'retries the failed generator with one Chrony restart'
             set_boot_state failed exit-code
             When call configure_chrony_time_sync_service
             The line 1 of output should eq 'aks-time-sync.service did not succeed during boot; running it again'
-            The line 2 of output should eq 'systemctl restart aks-time-sync.service'
-            The line 3 of output should eq 'systemctl restart chrony'
+            The line 2 of output should eq 'systemctl restart chrony'
+            The lines of output should eq 2
             The status should be success
         End
 
-        It 'reruns the service when it never ran during boot'
+        It 'starts the generator through Chrony when it never ran during boot'
             set_boot_state inactive success
             When call configure_chrony_time_sync_service
-            The output should include 'systemctl restart aks-time-sync.service'
+            The line 2 of output should eq 'systemctl restart chrony'
+            The lines of output should eq 2
             The status should be success
         End
 
@@ -208,7 +205,8 @@ Describe 'managed Chrony time synchronization'
             OS=AZURELINUX
             set_boot_state failed exit-code
             When call configure_chrony_time_sync_service
-            The output should include 'systemctl restart chronyd'
+            The line 2 of output should eq 'systemctl restart chronyd'
+            The lines of output should eq 2
             The status should be success
         End
 
@@ -216,10 +214,10 @@ Describe 'managed Chrony time synchronization'
             set_boot_state failed exit-code
             restart_result=failure
             When call configure_chrony_time_sync_service
-            The output should include 'systemctl restart aks-time-sync.service'
-            The output should not include 'systemctl restart chrony'
-            The error should include 'aks-time-sync.service failed to configure Chrony'
-            The error should include 'systemctl status aks-time-sync.service'
+            The line 2 of output should eq 'systemctl restart chrony'
+            The lines of output should eq 2
+            The error should include 'failed to configure and start chrony'
+            The error should include 'systemctl status aks-time-sync.service chrony'
             The status should eq 246
         End
     End
