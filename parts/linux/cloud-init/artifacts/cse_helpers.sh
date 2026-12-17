@@ -228,6 +228,8 @@ export DOCKER_GPU_INSTALL_CMD="docker run --privileged --net=host --pid=host -v 
 APT_CACHE_DIR=/var/cache/apt/archives/
 PERMANENT_CACHE_DIR=/root/aptcache/
 EVENTS_LOGGING_DIR=/var/log/azure/Microsoft.Azure.Extensions.CustomScript/events/
+# Linux boot ID; the boot timeline query groups a boot's events by it.
+BOOT_ID_FILE=/proc/sys/kernel/random/boot_id
 CURL_OUTPUT=/tmp/curl_verbose.out
 ORAS_OUTPUT=/tmp/oras_verbose.out
 ORAS_REGISTRY_CONFIG_FILE=/etc/oras/config.yaml # oras registry auth config file, not used, but have to define to avoid error "Error: failed to get user home directory: $HOME is not defined"
@@ -919,6 +921,10 @@ isRegistryUrl() {
     return 1 # false
 }
 
+new_span_id() {
+    od -An -N8 -tx1 /dev/urandom | tr -d ' \n'
+}
+
 logs_to_events() {
     # local vars here allow for nested function tracking
     # installContainerRuntime for example
@@ -928,23 +934,40 @@ logs_to_events() {
     # processes cannot share a PID, and two forks of date cannot share a nanosecond.
     local eventsFileName="$(date +%s%N)${BASHPID}"
 
+    # Span context for the boot timeline. The enclosing call's span is exported as
+    # AKS_EVENT_PARENT_SPAN_ID, making it the parent of nested calls, including
+    # those in child processes.
+    local parentSpanId="${AKS_EVENT_PARENT_SPAN_ID:-}"
+    local spanId
+    spanId=$(new_span_id)
+    local bootId=""
+    if [ -r "${BOOT_ID_FILE}" ]; then
+        read -r bootId < "${BOOT_ID_FILE}" || true
+    fi
+
     local startTime=$(date +"%F %T.%3N")
+    local -x AKS_EVENT_PARENT_SPAN_ID="${spanId}"
     ${@}
     ret=$?
     local endTime=$(date +"%F %T.%3N")
 
     # arg names are defined by GA and all these are required to be correctly read by GA
     # EventPid, EventTid are required to be int. No use case for them at this point.
+    # GA forwards only those fields, so the boot ID and span IDs travel as a JSON
+    # string in Message (Kusto Context1).
     json_string=$( jq -n \
-        --arg Timestamp   "${startTime}" \
-        --arg OperationId "${endTime}" \
-        --arg Version     "1.23" \
-        --arg TaskName    "${task}" \
-        --arg EventLevel  "Informational" \
-        --arg Message     "Completed: $*" \
-        --arg EventPid    "0" \
-        --arg EventTid    "0" \
-        '{Timestamp: $Timestamp, OperationId: $OperationId, Version: $Version, TaskName: $TaskName, EventLevel: $EventLevel, Message: $Message, EventPid: $EventPid, EventTid: $EventTid}'
+        --arg Timestamp    "${startTime}" \
+        --arg OperationId  "${endTime}" \
+        --arg Version      "1.23" \
+        --arg TaskName     "${task}" \
+        --arg EventLevel   "Informational" \
+        --arg Message      "Completed: $*" \
+        --arg MessageBootId "${bootId}" \
+        --arg MessageSpanId "${spanId}" \
+        --arg MessageParentSpanId "${parentSpanId}" \
+        --arg EventPid     "0" \
+        --arg EventTid     "0" \
+        '{Timestamp: $Timestamp, OperationId: $OperationId, Version: $Version, TaskName: $TaskName, EventLevel: $EventLevel, Message: ({message: $Message, bootId: $MessageBootId, spanId: $MessageSpanId, parentSpanId: $MessageParentSpanId} | tojson), EventPid: $EventPid, EventTid: $EventTid}'
     )
 
     mkdir -p ${EVENTS_LOGGING_DIR}

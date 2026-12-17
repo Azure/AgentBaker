@@ -34,9 +34,20 @@ log_certificates() {
 # JSON event files to Geneva/Kusto for off-node telemetry.
 EVENTS_LOGGING_DIR="/var/log/azure/Microsoft.Azure.Extensions.CustomScript/events/"
 
+# Linux boot ID; the boot timeline query groups a boot's events by it.
+BOOT_ID_FILE="/proc/sys/kernel/random/boot_id"
+
+new_span_id() {
+    od -An -N8 -tx1 /dev/urandom | tr -d ' \n'
+}
+
 # Lightweight logs_to_events for telemetry — wraps a command, records timing,
 # and writes a JSON event file that GA picks up and ships to Kusto.
 # Does NOT suppress stdout/stderr — existing log lines are preserved.
+# GA forwards only known fields, so the boot ID and span IDs travel as a JSON
+# string in Message (Kusto Context1). The enclosing call's span is exported as
+# AKS_EVENT_PARENT_SPAN_ID, making it the parent of nested calls, including
+# those in child processes.
 logs_to_events() {
     local task=$1; shift
     local eventsFileName
@@ -45,8 +56,17 @@ logs_to_events() {
     # processes cannot share a PID, and two forks of date cannot share a nanosecond.
     eventsFileName="$(date +%s%N)${BASHPID}"
 
+    local parentSpanId="${AKS_EVENT_PARENT_SPAN_ID:-}"
+    local spanId
+    spanId=$(new_span_id)
+    local bootId=""
+    if [ -r "${BOOT_ID_FILE}" ]; then
+        read -r bootId < "${BOOT_ID_FILE}" || true
+    fi
+
     local startTime
     startTime=$(date +"%F %T.%3N")
+    local -x AKS_EVENT_PARENT_SPAN_ID="${spanId}"
     "${@}"
     local ret=$?
     local endTime
@@ -54,15 +74,18 @@ logs_to_events() {
 
     local json_string
     json_string=$(jq -n \
-        --arg Timestamp   "${startTime}" \
-        --arg OperationId "${endTime}" \
-        --arg Version     "1.23" \
-        --arg TaskName    "${task}" \
-        --arg EventLevel  "Informational" \
-        --arg Message     "Completed: $*" \
-        --arg EventPid    "0" \
-        --arg EventTid    "0" \
-        '{Timestamp: $Timestamp, OperationId: $OperationId, Version: $Version, TaskName: $TaskName, EventLevel: $EventLevel, Message: $Message, EventPid: $EventPid, EventTid: $EventTid}'
+        --arg Timestamp    "${startTime}" \
+        --arg OperationId  "${endTime}" \
+        --arg Version      "1.23" \
+        --arg TaskName     "${task}" \
+        --arg EventLevel   "Informational" \
+        --arg Message      "Completed: $*" \
+        --arg MessageBootId "${bootId}" \
+        --arg MessageSpanId "${spanId}" \
+        --arg MessageParentSpanId "${parentSpanId}" \
+        --arg EventPid     "0" \
+        --arg EventTid     "0" \
+        '{Timestamp: $Timestamp, OperationId: $OperationId, Version: $Version, TaskName: $TaskName, EventLevel: $EventLevel, Message: ({message: $Message, bootId: $MessageBootId, spanId: $MessageSpanId, parentSpanId: $MessageParentSpanId} | tojson), EventPid: $EventPid, EventTid: $EventTid}'
     )
 
     mkdir -p "${EVENTS_LOGGING_DIR}"

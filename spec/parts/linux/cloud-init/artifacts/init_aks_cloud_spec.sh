@@ -1124,3 +1124,84 @@ REPO
         End
     End
 End
+
+Describe 'init-aks-cloud.sh logs_to_events span tracing'
+    setup_tracing() {
+        TRACE_DIR="$(mktemp -d)"
+        # shellcheck disable=SC1090
+        __SOURCED__=1 . "./parts/linux/cloud-init/artifacts/init-aks-cloud.sh"
+        EVENTS_LOGGING_DIR="${TRACE_DIR}/events/"
+        BOOT_ID_FILE="${TRACE_DIR}/boot_id"
+        echo "11111111-2222-3333-4444-555555555555" > "${BOOT_ID_FILE}"
+        unset AKS_EVENT_PARENT_SPAN_ID
+    }
+
+    cleanup_tracing() {
+        rm -rf "${TRACE_DIR}"
+    }
+
+    BeforeEach 'setup_tracing'
+    AfterEach 'cleanup_tracing'
+
+    # Prints a field of the structured Message of the event with the given task name.
+    span_field() {
+        jq -rs --arg task "$1" --arg field "$2" \
+            '.[] | select(.TaskName == $task) | .Message | fromjson | .[$field]' \
+            "${EVENTS_LOGGING_DIR}"*.json
+    }
+
+    inner_step() {
+        logs_to_events "AKS.Spec.inner" true
+    }
+
+    run_nested() {
+        logs_to_events "AKS.Spec.outer" inner_step
+        local outer inner
+        outer=$(span_field "AKS.Spec.outer" spanId)
+        inner=$(span_field "AKS.Spec.inner" spanId)
+        echo "outer_parent=[$(span_field "AKS.Spec.outer" parentSpanId)]"
+        [ "$(span_field "AKS.Spec.inner" parentSpanId)" = "${outer}" ] && echo "inner_parent=outer"
+        [ "${outer}" != "${inner}" ] && echo "distinct_spans"
+        [[ "${inner}" =~ ^[0-9a-f]{16}$ ]] && echo "inner_span_is_hex16"
+        echo "boot=$(span_field "AKS.Spec.inner" bootId)"
+        echo "message=$(span_field "AKS.Spec.inner" message)"
+    }
+
+    It 'links a nested call to its enclosing span and records the boot ID'
+        When call run_nested
+        The line 1 of output should equal "outer_parent=[]"
+        The line 2 of output should equal "inner_parent=outer"
+        The line 3 of output should equal "distinct_spans"
+        The line 4 of output should equal "inner_span_is_hex16"
+        The line 5 of output should equal "boot=11111111-2222-3333-4444-555555555555"
+        The line 6 of output should equal "message=Completed: true"
+    End
+
+    run_failure_then_sibling() {
+        logs_to_events "AKS.Spec.failing" false
+        echo "status=$?"
+        echo "parent_after=[${AKS_EVENT_PARENT_SPAN_ID:-}]"
+        logs_to_events "AKS.Spec.sibling" true
+        echo "failing_events=$(span_field "AKS.Spec.failing" spanId | wc -l | tr -d ' ')"
+        echo "sibling_parent=[$(span_field "AKS.Spec.sibling" parentSpanId)]"
+    }
+
+    It 'preserves a failing exit status, still emits the event and restores the parent context'
+        When call run_failure_then_sibling
+        The line 1 of output should equal "status=1"
+        The line 2 of output should equal "parent_after=[]"
+        The line 3 of output should equal "failing_events=1"
+        The line 4 of output should equal "sibling_parent=[]"
+    End
+
+    run_child_process() {
+        local child
+        child=$(logs_to_events "AKS.Spec.child" bash -c 'echo "${AKS_EVENT_PARENT_SPAN_ID}"')
+        [ "${child}" = "$(span_field "AKS.Spec.child" spanId)" ] && echo "child_sees_span"
+    }
+
+    It 'exposes the current span to child processes as their parent'
+        When call run_child_process
+        The output should equal "child_sees_span"
+    End
+End

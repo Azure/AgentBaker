@@ -1060,3 +1060,59 @@ Describe 'GPU driver image reference resolution'
         The output should start with "mcr.microsoft.com/aks/aks-gpu-cuda-lts "
     End
 End
+
+Describe 'cse_helpers.sh logs_to_events span tracing'
+    Include "./parts/linux/cloud-init/artifacts/cse_helpers.sh"
+
+    setup_tracing() {
+        TRACE_DIR="$(mktemp -d)"
+        EVENTS_LOGGING_DIR="${TRACE_DIR}/events/"
+        BOOT_ID_FILE="${TRACE_DIR}/boot_id"
+        echo "11111111-2222-3333-4444-555555555555" > "${BOOT_ID_FILE}"
+        unset AKS_EVENT_PARENT_SPAN_ID
+    }
+
+    cleanup_tracing() {
+        rm -rf "${TRACE_DIR}"
+    }
+
+    BeforeEach 'setup_tracing'
+    AfterEach 'cleanup_tracing'
+
+    span_field() {
+        jq -rs --arg task "$1" --arg field "$2" \
+            '.[] | select(.TaskName == $task) | .Message | fromjson | .[$field]' \
+            "${EVENTS_LOGGING_DIR}"*.json
+    }
+
+    inner_step() {
+        # Callers commonly pass the command and its arguments as one string.
+        logs_to_events "AKS.Spec.inner" "test -n inner"
+    }
+
+    run_nested() {
+        logs_to_events "AKS.Spec.outer" inner_step
+        local outer
+        outer=$(span_field "AKS.Spec.outer" spanId)
+        echo "outer_parent=[$(span_field "AKS.Spec.outer" parentSpanId)]"
+        [ "$(span_field "AKS.Spec.inner" parentSpanId)" = "${outer}" ] && echo "inner_parent=outer"
+        echo "boot=$(span_field "AKS.Spec.inner" bootId)"
+        echo "message=$(span_field "AKS.Spec.inner" message)"
+        echo "parent_after=[${AKS_EVENT_PARENT_SPAN_ID:-}]"
+    }
+
+    It 'links a nested call to its enclosing span and records the boot ID'
+        When call run_nested
+        The line 1 of output should equal "outer_parent=[]"
+        The line 2 of output should equal "inner_parent=outer"
+        The line 3 of output should equal "boot=11111111-2222-3333-4444-555555555555"
+        The line 4 of output should equal "message=Completed: test -n inner"
+        The line 5 of output should equal "parent_after=[]"
+    End
+
+    It 'preserves a failing exit status and still emits the event'
+        When call logs_to_events "AKS.Spec.failing" false
+        The status should eq 1
+        The value "$(span_field "AKS.Spec.failing" spanId | wc -l | tr -d ' ')" should equal 1
+    End
+End
