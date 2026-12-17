@@ -18,7 +18,6 @@ set -uxo pipefail
 [ -z "${CAPTURED_SIG_VERSION:-}" ] && echo "CAPTURED_SIG_VERSION is not set" && exit 1
 [ -z "${HYPERV_GENERATION:-}" ] && echo "HYPERV_GENERATION is not set" && exit 1
 [ -z "${FEATURE_FLAGS:-}" ] && echo "FEATURE_FLAGS is not set" && exit 1
-[ -z "${ENABLE_TRUSTED_LAUNCH:-}" ] && echo "ENABLE_TRUSTED_LAUNCH is not set" && exit 1
 [ -z "${WORKLOAD_OPTIMIZATION_SCRIPT_URL:-}" ] && echo "WORKLOAD_OPTIMIZATION_SCRIPT_URL is not set" && exit 1
 
 IMAGE_BUILDER_API_VERSION="2025-10-01"
@@ -188,16 +187,15 @@ need_new_template() {
 }
 
 prepare_source() {
-    # TODO: remove ENABLE_TRUSTED_LAUNCH check once replaced by TRUSTED_LAUNCH_SUPPORTED
-    if [ "${ENABLE_TRUSTED_LAUNCH,,}" = "true" ] || grep -q "cvm" <<< "$FEATURE_FLAGS"; then
-        echo "image ${SKU_NAME} is a TL/CVM flavor, will create managed image source"
-        convert_specialized_sig_version_to_managed_image || return $?
+    if grep -q "cvm" <<< "$FEATURE_FLAGS"; then
+        echo "image ${SKU_NAME} is a specialized CVM flavor, will create managed image source"
+        convert_specialized_cvm_sig_version_to_managed_image || return $?
         SOURCE_TYPE="ManagedImage"
         SOURCE_ID_KEY="imageId"
         SOURCE_ID="${SOURCE_MANAGED_IMAGE_ID}"
         return 0
     fi
-    echo "image ${SKU_NAME} is NOT a TL/CVM flavor, will source from existing gallery image version: ${CAPTURED_SIG_VERSION_ID}"
+    echo "image ${SKU_NAME} is NOT a specialized CVM flavor, will source from existing gallery image version: ${CAPTURED_SIG_VERSION_ID}"
     SOURCE_TYPE="SharedImageVersion"
     SOURCE_ID_KEY="imageVersionId"
     SOURCE_ID="${CAPTURED_SIG_VERSION_ID}"
@@ -206,8 +204,8 @@ prepare_source() {
 # This function is needed to convert SIG image versions within a specialized image defintion
 # To a managed image which can be used as a source image for the image builder template.
 # This is needed since image builder templates do not support SIG image version sources that
-# have a "Specialized" OS state. As of writing, this only applies to TrustedLaunch and CVM SKUs,
-# since those SKUs must be built on special hardware, and thus must be captured within a Specialized
+# have a "Specialized" OS state. As of writing, this applies to CVM SKUs
+# they must be built on special hardware, and thus must be captured within a Specialized
 # SIG image definition after being built with Packer.
 # This function performs the following steps to create a suitable source image based on an image version
 # coming from a Specialized image definition:
@@ -215,7 +213,7 @@ prepare_source() {
 # 2. Create a managed disk in the build location from the image version produced by Packer, with the corresponding security type (CVM/TL)
 # 3. Copy the managed disk to a temporary VHD blob in the temporary storage account
 # 4. Create a new managed image in the build location from the temporary VHD blob, which will be used as the source image of the image builder template
-convert_specialized_sig_version_to_managed_image() {
+convert_specialized_cvm_sig_version_to_managed_image() {
     managed_image_name="${CAPTURED_SIG_VERSION}-template-source"
     managed_image_id="$(az image show -g "${IMAGE_BUILDER_RG_NAME}" -n "${managed_image_name}" | jq -r '.id // empty')"
     if [ -n "${managed_image_id}" ]; then
@@ -244,10 +242,6 @@ convert_specialized_sig_version_to_managed_image() {
     disk_resource_id="/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${IMAGE_BUILDER_RG_NAME}/providers/Microsoft.Compute/disks/${CAPTURED_SIG_VERSION}"
     if [ -z "$(az disk show --ids "${disk_resource_id}" | jq -r '.id')" ]; then
         security_type="ConfidentialVM_VMGuestStateOnlyEncryptedWithPlatformKey"
-        # TODO: remove ENABLE_TRUSTED_LAUNCH check once replaced by TRUSTED_LAUNCH_SUPPORTED
-        if [ "${ENABLE_TRUSTED_LAUNCH,,}" = "true" ]; then
-            security_type="TrustedLaunch"
-        fi
         disk_resource_id="/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${IMAGE_BUILDER_RG_NAME}/providers/Microsoft.Compute/disks/${CAPTURED_SIG_VERSION}"
         echo "converting $CAPTURED_SIG_VERSION_ID to ${disk_resource_id}"
         echo "will use security type: ${security_type}"
