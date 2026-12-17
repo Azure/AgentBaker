@@ -90,6 +90,10 @@ func ValidateCommonLinux(ctx context.Context, s *Scenario) error {
 	)
 }
 
+func ancHotfixValidationCommand(script string, prePublicationValidation bool) string {
+	return fmt.Sprintf("sudo /bin/bash -s -- %t <<'ANC_HOTFIX_VALIDATION'\n%s\nANC_HOTFIX_VALIDATION\n", prePublicationValidation, script)
+}
+
 func ValidateANCHotfix(ctx context.Context, s *Scenario) error {
 	if enableScriptlessCompilation(s) {
 		logging.Logf(ctx, "SKIP: ANC hotfix validation cannot inspect a downloaded hotfix because this scenario injects a test ANC binary")
@@ -105,7 +109,7 @@ func ValidateANCHotfix(ctx context.Context, s *Scenario) error {
 	if err != nil {
 		return fmt.Errorf("read ANC hotfix validation script: %w", err)
 	}
-	command := "sudo /bin/bash <<'ANC_HOTFIX_VALIDATION'\n" + string(script) + "\nANC_HOTFIX_VALIDATION\n"
+	command := ancHotfixValidationCommand(string(script), config.Config.PrePublicationValidation)
 	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, command, 0, "ANC hotfix validation failed")
 	if err != nil {
 		return err
