@@ -68,6 +68,12 @@ blobfuseFallbackPackages() {
     fi
 }
 
+# Installs the tcpdump package from apt sources - needed for AKS-managed network debugging workflows.
+installTCPDump() {
+    local -a pkg_list=(tcpdump)
+    aptGetBatchInstallPackagesWithFallback "${pkg_list[@]}"
+}
+
 # Installs any required dependencies needed to build the particular Ubuntu minimal image (currently only 26.04)
 # These dependencies are needed specifically in order to run various commands required to build the VHD.
 installMinimalBuildDeps() {
@@ -136,6 +142,8 @@ installDeps() {
     fi
 
     aptGetBatchInstallPackagesWithFallback "${pkg_list[@]}"
+
+    installTCPDump
 
     if [ "${OSVERSION}" = "22.04" ] || [ "${OSVERSION}" = "24.04" ] || [ "${OSVERSION}" = "26.04" ]; then
         # disable aznfswatchdog since aznfs install and enable aznfswatchdog and aznfswatchdogv4 services at the same time while we only need aznfswatchdogv4
