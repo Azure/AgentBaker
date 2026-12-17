@@ -72,7 +72,7 @@ parameters:
   - name: buildAzureLinuxV3gen2TrustedLaunch
     displayName: Build AzureLinuxV3 Gen2 - Trusted Launch
     type: boolean
-    default: true
+    default: false
   - name: buildAzureLinuxV3cvmgen2
     displayName: Build AzureLinuxV3 CVM Gen2
     type: boolean
@@ -100,7 +100,7 @@ parameters:
   - name: build2204fipstlgen2containerd
     displayName: Build 2204 FIPS Gen2 containerd - Trusted Launch
     type: boolean
-    default: true
+    default: false
   - name: build2204arm64gen2containerd
     displayName: Build 2204 ARM64 Gen2 containerd
     type: boolean
@@ -136,7 +136,7 @@ parameters:
   - name: build2404tlgen2containerd
     displayName: Build 2404 TL Gen2 Containerd
     type: boolean
-    default: true
+    default: false
   - name: build2004cvmgen2containerd
     displayName: Build 2004 CVM Gen2 Containerd
     type: boolean
@@ -144,7 +144,7 @@ parameters:
   - name: build2204tlgen2containerd
     displayName: Build 2204 TL Gen2 Containerd
     type: boolean
-    default: true
+    default: false
   - name: build2604minimalgen2containerd
     displayName: Build 2604 Minimal Gen2 Containerd
     type: boolean
