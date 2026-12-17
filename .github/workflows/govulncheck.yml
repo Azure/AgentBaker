@@ -30,10 +30,13 @@ jobs:
         run: |
           # govulncheck reports paths relative to the module (e.g. "go.mod", "../pkg/x.go" in e2e).
           # Make them relative to the repository root so alerts link to the correct file.
+          # govulncheck repeats a stack once per matching "affected" entry of an OSV record (e.g. GO-2026-7038),
+          # but SARIF requires unique stacks, so upload-sarif rejects the file. Remove the duplicates.
           go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -C "$MODULE" -format sarif ./... |
             jq --arg m "$MODULE" '
               def norm: split("/") | reduce .[] as $s ([]; if $s == ".." then .[:-1] elif $s == "." or $s == "" then . else . + [$s] end) | join("/");
-              (.. | objects | select(.uriBaseId? == "%SRCROOT%") | .uri) |= ("\($m)/\(.)" | norm)' > govulncheck.sarif
+              (.. | objects | select(.uriBaseId? == "%SRCROOT%") | .uri) |= ("\($m)/\(.)" | norm)
+              | (.runs[].results[] | select(.stacks) | .stacks) |= unique' > govulncheck.sarif
       - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
           sarif_file: govulncheck.sarif

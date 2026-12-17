@@ -67,9 +67,16 @@ parameters:
 
 steps:
   - bash: |
-      echo "##vso[task.setvariable variable=DRY_RUN]${{ parameters.dryrun }}"
+      dry_run="$REQUESTED_DRY_RUN"
+      if [ "${SIG_FOR_PRODUCTION,,}" != "true" ] || [ "${BUILD_REASON:-}" = "PullRequest" ] || [[ "${BUILD_SOURCEBRANCH:-}" != refs/heads/* ]]; then
+        dry_run="True"
+      fi
+      echo "##vso[task.setvariable variable=DRY_RUN]$dry_run"
       echo "##vso[task.setvariable variable=MODE]windowsVhdMode"
     displayName: Set DRY_RUN and MODE variables
+    env:
+      REQUESTED_DRY_RUN: ${{ parameters.dryrun }}
+      SIG_FOR_PRODUCTION: $(SIG_FOR_PRODUCTION)
 
   - template: ./.template-override-components-json.yaml
     parameters:
@@ -96,10 +103,27 @@ steps:
     condition: and(succeeded(), ne(variables.skipping_vhd_build, 'true'))
     displayName: Download CSE package
     inputs:
-      source: current
+      source: specific
+      project: $(System.TeamProjectId)
+      definition: $(CSE_SIGNING_PIPELINE_ID)
+      buildVersionToDownload: specific
+      pipelineId: $(CSE_SIGNING_BUILD_ID)
       artifactName: windows-cse-package
       itemPattern: '${{ parameters.csePackageFileName }}'
       targetPath: ${{ parameters.csePackageDir }}
+
+  - task: DownloadPipelineArtifact@2
+    condition: and(succeeded(), ne(variables.skipping_vhd_build, 'true'))
+    displayName: Download signed Windows Packer scripts
+    inputs:
+      source: specific
+      project: $(System.TeamProjectId)
+      definition: $(CSE_SIGNING_PIPELINE_ID)
+      buildVersionToDownload: specific
+      pipelineId: $(CSE_SIGNING_BUILD_ID)
+      artifactName: windows-cse-package
+      itemPattern: 'signed-powershell-scripts/vhdbuilder/packer/windows/*.ps1'
+      targetPath: $(Pipeline.Workspace)/windows-signed-scripts/$(CSE_SIGNING_BUILD_ID)
 
   - task: AzureCLI@2
     condition: and(succeeded(), ne(variables.skipping_vhd_build, 'true'))
@@ -144,6 +168,7 @@ steps:
       AZURE_MSI_RESOURCE_STRING: $(AZURE_MSI_RESOURCE_STRING)
       BUILD_DATE: $(BUILD_DATE)
       WINDOWS_CSE_PACKAGE_URI: ${{ parameters.csePackageDir }}/${{ parameters.csePackageFileName }}
+      WINDOWS_SIGNED_POWERSHELL_SCRIPTS_DIR: $(Pipeline.Workspace)/windows-signed-scripts/$(CSE_SIGNING_BUILD_ID)/signed-powershell-scripts
       DRY_RUN: $(DRY_RUN)
       ENVIRONMENT: $(ENVIRONMENT)
       GENERATE_PUBLISHING_INFO: $(GENERATE_PUBLISHING_INFO)
@@ -193,6 +218,8 @@ steps:
       SIG_IMAGE_VERSION: $(SIG_IMAGE_VERSION)
       ARCHITECTURE: ${{ parameters.architecture }}
       GIT_BRANCH: $(Build.SourceBranch)
+      WINDOWS_CSE_PACKAGE_FILE_NAME: ${{ parameters.csePackageFileName }}
+      CSE_SIGNING_PIPELINE_ID: $(CSE_SIGNING_PIPELINE_ID)
 
   # We can upload release notes for check-in pr and sig mode to validate whether it is expected.
   # Use jq to reformat the image-bom.json file

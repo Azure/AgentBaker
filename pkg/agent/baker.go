@@ -2558,6 +2558,7 @@ func GenerateLocalDNSCoreFile(
 // (mcr.microsoft.com, packages.aks.azure.com, etc.) are included in root domain server blocks.
 // When false, hosts blocks are omitted — used as a fallback when enableAKSLocalDNSHostsSetup fails at
 // provisioning time, following the same dual-config pattern used for containerd GPU/no-GPU configs.
+// FIPS nodes skip loadbalance to avoid blocking DNS response workers in OpenSSL randomness.
 const localDNSCoreFileTemplateString = `# ***********************************************************************************
 # WARNING: Changes to this file will be overwritten and not persisted.
 # ***********************************************************************************
@@ -2635,7 +2636,9 @@ health-check.localdns.local:53 {
         {{- end }}
         servfail 0
     }
+    {{- if not (FIPSEnabled)}}
     loadbalance
+    {{- end}}
     loop
     nsid localdns
     prometheus :9253
@@ -2716,7 +2719,9 @@ health-check.localdns.local:53 {
         {{- end }}
         servfail 0
     }
+    {{- if not (FIPSEnabled)}}
     loadbalance
+    {{- end}}
     loop
     nsid localdns-pod
     prometheus :9253

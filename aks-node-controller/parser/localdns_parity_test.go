@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
@@ -173,14 +174,15 @@ func TestLocalDNSCorefileParity(t *testing.T) {
 				file += "+HostsPlugin"
 			}
 			t.Run(file, func(t *testing.T) {
-				corefile, err := GenerateLocalDnsCorefileFromAKSNodeConfig(&aksnodeconfigv1.Configuration{
+				config := &aksnodeconfigv1.Configuration{
 					ClusterConfig: &aksnodeconfigv1.ClusterConfig{
 						ClusterNetworkConfig: &aksnodeconfigv1.ClusterNetworkConfig{
 							CoreDnsServiceIp: localDNSCorefileParityCoreDNSServiceIP,
 						},
 					},
 					LocalDnsProfile: profile,
-				}, includeHostsPlugin)
+				}
+				corefile, err := renderLocalDnsCorefile(config, includeHostsPlugin, false)
 				require.NoError(t, err)
 
 				path := filepath.Join(localDNSCorefileParityDir, file+".corefile")
@@ -192,6 +194,10 @@ func TestLocalDNSCorefileParity(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, string(want), corefile,
 					"localdns.toml.gtpl no longer renders the golden file: regenerate it with GENERATE_TEST_DATA=true and make baker.go's template render the same")
+
+				fipsCorefile, err := renderLocalDnsCorefile(config, includeHostsPlugin, true)
+				require.NoError(t, err)
+				require.Equal(t, strings.ReplaceAll(string(want), "    loadbalance\n", ""), fipsCorefile)
 			})
 		}
 	}
