@@ -1644,6 +1644,9 @@ disable_dhcp_use_clusterlistener || exit $ERR_LOCALDNS_FAIL
 wait_for_network_reload_settled "${UPSTREAM_VNET_DNS_SERVERS}" "${NETWORK_RELOAD_SETTLE_TIMEOUT}" ||
     echo "WARNING: Could not confirm the systemd-networkd reload converged, DNS queries may fail briefly."
 
+if declare -F localdns_reset_fallback_failure >/dev/null; then
+    localdns_reset_fallback_failure
+fi
 echo "Startup complete - serving node and pod DNS traffic."
 
 # Export initial resource metrics so the exporter has data before the first watchdog tick.
