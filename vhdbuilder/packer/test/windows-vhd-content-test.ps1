@@ -137,6 +137,13 @@ function Test-PowerShellScriptSignatures {
         [string[]]$ScriptDirectories = @('c:\k', $global:aksToolsDir)
     )
 
+    $scriptPaths = @(
+        'c:\k\windows-vhd-configuration.ps1'
+        'c:\k\components_json_helpers.ps1'
+        'c:\k\containerd_helpers.ps1'
+        'c:\k\expand-volume.ps1'
+    )
+    $packagePath = Join-Path $global:cacheDir $CsePackageFileName
     $ErrorActionPreference = 'Stop'
     if (-not (Test-Path -LiteralPath $PackagePath -PathType Leaf)) {
         throw "Missing cached CSE ZIP for PowerShell signature check: $PackagePath"
