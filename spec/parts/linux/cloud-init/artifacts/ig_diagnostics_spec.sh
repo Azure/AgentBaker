@@ -249,12 +249,14 @@ Describe 'IG diagnostics bounded recovery'
         export IG_DIAGNOSTICS_READER="${TEST_DIR}/reader.py"
         export IG_DIAGNOSTICS_PROVISION_COMPLETE_FILE="${TEST_DIR}/provision.complete"
         export IG_DIAGNOSTICS_PROVISION_STATUS_FILE="${TEST_DIR}/provision.json"
+        export IG_DIAGNOSTICS_BOOT_ID_FILE="${TEST_DIR}/boot-id"
         export SYS_DIR="${TEST_DIR}/sys"
         mkdir -p "${IG_DIAGNOSTICS_CONFIG_DIR}" "${IG_DIAGNOSTICS_RUNTIME_DIR}" \
             "${IG_DIAGNOSTICS_RECOVERY_DIR}" "${SYS_DIR}/fs/cgroup"
         touch "${IG_DIAGNOSTICS_CONFIG_DIR}/skip_vhd_ig" "${IG_DIAGNOSTICS_READER}" \
             "${SYS_DIR}/fs/cgroup/cgroup.controllers" "${IG_DIAGNOSTICS_PROVISION_COMPLETE_FILE}"
         printf '{"ExitCode":"0"}\n' > "${IG_DIAGNOSTICS_PROVISION_STATUS_FILE}"
+        printf 'test-boot\n' > "${IG_DIAGNOSTICS_BOOT_ID_FILE}"
         printf '1\n' > "${IG_DIAGNOSTICS_CONFIG_DIR}/diagnostics-version"
         printf '%s\n' 'mcr.microsoft.com/oss/v2/inspektor-gadget/gadget/top_process:v0.57.0' \
             'mcr.microsoft.com/oss/v2/inspektor-gadget/gadget/top_cpu_throttle:v0.57.0' > "${IG_DIAGNOSTICS_TRACKING_FILE}"
@@ -416,6 +418,10 @@ Describe 'IG diagnostics bounded recovery'
         The status should be success
         The output should include 'All three collectors have fresh reports'
         The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/budget" should equal '2 0'
+        The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/status.json" should include '"state":"healthy"'
+        The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/status.json" should include '"bootId":"test-boot"'
+        The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/status.json" should include '"observedMonotonic":2000'
+        The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/status.json" should include '"attempts":2'
         The contents of file "${TEST_CALLS}" should include "-k 1s 35s python3 ${IG_DIAGNOSTICS_READER} --check-startup ${IG_DIAGNOSTICS_RUNTIME_DIR}/collectors.json"
         The contents of file "${TEST_CALLS}" should not include 'reset-failed'
     End
@@ -447,6 +453,7 @@ Describe 'IG diagnostics bounded recovery'
             The status should be success
             The output should include 'Requested recovery batch 1/2'
             The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/budget" should equal '1 2000'
+            The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/status.json" should include '"state":"requested"'
             The contents of file "${TEST_CALLS}" should include 'systemctl enable ig-diagnostics.service'
             The contents of file "${TEST_CALLS}" should include 'systemctl reset-failed ig-diagnostics.service'
             The contents of file "${TEST_CALLS}" should include 'systemctl --no-block --job-mode=fail start ig-diagnostics.service'
@@ -477,6 +484,7 @@ Describe 'IG diagnostics bounded recovery'
         The stderr should include 'not restarting on staleness alone'
         The contents of file "${TEST_CALLS}" should not include 'reset-failed'
         The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/budget" should equal '0 1000'
+        The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/status.json" should include '"state":"reports_unavailable"'
     End
 
     Describe 'unconfirmed collector states'
@@ -495,6 +503,7 @@ Describe 'IG diagnostics bounded recovery'
             The status should be failure
             The stderr should include 'No fresh report'
             The contents of file "${TEST_CALLS}" should not include 'reset-failed'
+            The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/status.json" should include '"state":"unknown"'
         End
     End
 
@@ -505,6 +514,7 @@ Describe 'IG diagnostics bounded recovery'
         The status should be success
         The output should include 'deferred for a 15-minute cooldown'
         The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/budget" should equal '0 2000'
+        The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/status.json" should include '"state":"cooldown"'
         The contents of file "${TEST_CALLS}" should not include 'reset-failed'
     End
 
@@ -556,6 +566,7 @@ Describe 'IG diagnostics bounded recovery'
         The status should be failure
         The stderr should include 'Recovery batch 1/2 failed'
         The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/budget" should equal '1 2000'
+        The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/status.json" should include '"state":"attempt_failed"'
         The contents of file "${TEST_CALLS}" should not include '--job-mode=fail'
     End
 
@@ -590,6 +601,7 @@ Describe 'IG diagnostics bounded recovery'
         The stderr should include 'Recovery budget exhausted'
         The contents of file "${TEST_DIR}/resets" should equal 'xx'
         The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/budget" should equal '2 2800'
+        The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/status.json" should include '"state":"budget_exhausted"'
     End
 
     Describe 'invalid persisted budgets'
@@ -605,6 +617,7 @@ Describe 'IG diagnostics bounded recovery'
             The status should be failure
             The stderr should include 'Invalid recovery budget'
             The contents of file "${TEST_CALLS}" should not include 'reset-failed'
+            The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/status.json" should include '"attempts":null'
         End
     End
 
@@ -664,6 +677,17 @@ Describe 'IG diagnostics bounded recovery'
         The status should be success
         The output should include 'unsupported; not recovering'
         The contents of file "${TEST_CALLS}" should equal ''
+    End
+
+    It 'logs status persistence failures without changing successful collector health or retry policy'
+        printf '0 0\n' > "${IG_DIAGNOSTICS_RECOVERY_DIR}/budget"
+        mv() { return 1; }
+        When call ig_diagnostics_recover
+        The status should be success
+        The output should include 'All three collectors have fresh reports'
+        The stderr should include 'Cannot publish recovery status'
+        The contents of file "${IG_DIAGNOSTICS_RECOVERY_DIR}/budget" should equal '0 0'
+        The contents of file "${TEST_CALLS}" should not include 'reset-failed'
     End
 
     recover_with_lock_held() {

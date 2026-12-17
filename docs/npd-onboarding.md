@@ -118,6 +118,23 @@ cooldown but never replenish the consumed batch count. Budget exhaustion or
 ambiguous failures require operator investigation. These are conservative
 starting limits, not validated pressure-performance guarantees.
 
+After each locked recovery check, the helper atomically publishes a root-only
+`/run/ig-diagnostics-recovery/status.json` observation with its boot ID, wall-clock
+and monotonic timestamps, outcome and consumed batch count. `requested` means a
+start/restart was queued, not that recovery succeeded; only fresh reports from
+all three collectors produce `healthy`. Status-write failures are logged and do
+not change the recovery policy. Checks that cannot reach the observation stage
+leave status absent or aging, never implicitly healthy.
+
+The companion NPD reader publishes a separate `:diagnostic_health` event on
+every continuous collection attempt. Report state, last valid current-generation
+timestamp/age and fresh row count are separate from the recovery observation.
+Stale reports never become data payloads; a fresh empty array remains valid.
+Recovery observations older than ten minutes, from another boot, malformed or
+absent on older images are reported as `unknown`. These events add no Node
+condition, periodic publisher or IG startup to the pressure path. The companion
+reader/helper must be released together in the NPD config package.
+
 `Running` alone is not readiness: IG can report it before gadget initialization
 finishes. After creating the collectors, the bootstrap invokes the packaged
 reader with `--check-startup` and a private candidate manifest. It waits up to
