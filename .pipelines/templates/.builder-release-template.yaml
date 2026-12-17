@@ -1,7 +1,4 @@
 parameters:
-  - name: azureLocalCoreFeed
-    type: string
-    default: 'none'
   - name: artifactName
     type: string
     default: 2404-gen2-containerd
@@ -124,8 +121,6 @@ steps:
     displayName: Build VHD - Image Customizer
     retryCountOnTaskFailure: 3
     env:
-      ${{ if eq(parameters.artifactName, 'azurelocal-edge') }}:
-        AZURELOCAL_CORE_FEED: ${{ parameters.azureLocalCoreFeed }}
       OS_TYPE: Linux
       GIT_VERSION: $(Build.SourceVersion)
       BRANCH: $(Build.SourceBranch)

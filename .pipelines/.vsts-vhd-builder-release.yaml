@@ -58,7 +58,7 @@ parameters:
     type: boolean
     default: false
   - name: azureLocalCoreFeed
-    displayName: Azure Local Core Universal Packages source (organization/project/feed)
+    displayName: Azure Local Core Universal Packages source (project/feed)
     type: string
     default: 'none'
   - name: build2004fipscontainerd
@@ -449,12 +449,20 @@ stages:
               echo '##vso[task.setvariable variable=RUN_PREFETCH_OPTIMIZATION]False'
               echo '##vso[task.setvariable variable=SKIP_SCANNING]True'
             displayName: Setup Build Variables
+          - task: UniversalPackages@0
+            displayName: Download Azure Local Core VHDX
+            inputs:
+              command: download
+              feedsToUse: internal
+              vstsFeed: ${{ parameters.azureLocalCoreFeed }}
+              vstsFeedPackage: core_vhdx-3.0-stable
+              vstsPackageVersion: '3.0.20261207'
+              downloadDirectory: '$(Build.SourcesDirectory)/build/azurelocal'
           - template: ./templates/.builder-release-template.yaml
             parameters:
               useOverrides: ${{ parameters.useOverrides }}
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: azurelocal-edge
-              azureLocalCoreFeed: ${{ parameters.azureLocalCoreFeed }}
       - job: build2004fipscontainerd
         condition: eq('${{ parameters.build2004fipscontainerd }}', true)
         dependsOn: [ ]

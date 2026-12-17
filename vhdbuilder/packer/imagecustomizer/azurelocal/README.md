@@ -19,9 +19,10 @@ sudo tdnf --disablerepo '*' --enablerepo k8s-1.35.8 install kubelet kubeadm kube
 
 In `.pipelines/.vsts-vhd-builder-release.yaml`, enable `buildAzureLocalEdge`
 and explicitly disable the other build flags for an isolated run. Set
-`azureLocalCoreFeed` to `organization/project/feed` for the project-scoped
-Universal Packages feed containing `core_vhdx-3.0-stable`. The Azure CLI
-service connection must have read access. Do not put credentials in this value.
+`azureLocalCoreFeed` to `project/feed` in the pipeline's Azure DevOps organization.
+`UniversalPackages@0` stages `core_vhdx-3.0-stable` version `3.0.20261207` in
+`build/azurelocal` before Image Customizer verifies the VHDX digest. The build
+identity needs access to the hosting project and Feed Reader permissions.
 
 The job verifies the Core VHDX SHA-256, generates a dynamic VHDX, logs the
 virtual capacity and file sizes, and checks the ZIP before uploading
