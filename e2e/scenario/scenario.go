@@ -1030,7 +1030,7 @@ var _ = Register(&Scenario{
 	},
 	Config: Config{
 		Cluster: ClusterKubenet,
-		VHD:     config.VHDUbuntu2204Gen2FIPSTLContainerd,
+		VHD:     config.VHDUbuntu2204Gen2FIPSContainerd,
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			vmss.Properties = addTrustedLaunchToVMSS(vmss.Properties)
 			vmss.Properties.AdditionalCapabilities = &armcompute.AdditionalCapabilities{
