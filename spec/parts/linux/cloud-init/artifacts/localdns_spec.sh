@@ -94,7 +94,7 @@ EOF
             rm -rf "$LOCALDNS_SLICE_PATH"
             rm -rf "$COREDNS_BINARY_PATH"
             rm -rf "$RESOLV_CONF"
-            rm -rf "${TEST_DIR}/run" "${TEST_DIR}/var" "${TEST_DIR}/blocker"
+            rm -rf "${TEST_DIR}/run" "${TEST_DIR}/var" "${TEST_DIR}/blocker" "$LOCALDNS_EVENTS_DIR"
         }
         BeforeEach 'setup'
         AfterEach 'cleanup'
@@ -456,12 +456,45 @@ EOF
             The stdout should include ""$RESOLV_CONF" not found."
         End
 
-        It 'should fail if UpstreamDNSIP is not found in resolv.conf'
-cat <<EOF > "$RESOLV_CONF"
-invalid
-EOF
-            When run replace_azurednsip_in_corefile
-            The status should be failure
+        It 'uses the upstream DNS that returns on the last retry after the startup check passed'
+            sleep_calls=0
+            sleep() {
+                [ "$1" = 0.25 ] || return 1
+                sleep_calls=$((sleep_calls + 1))
+                if [ "$sleep_calls" -eq 12 ]; then
+                    printf 'nameserver 10.0.0.5\n' > "$RESOLV_CONF"
+                fi
+            }
+            render_after_reload() {
+                printf 'nameserver 168.63.129.16\n' > "$RESOLV_CONF"
+                wait_for_localdns_removed_from_resolv_conf 5 || return 1
+                : > "$RESOLV_CONF"
+                replace_azurednsip_in_corefile || return 1
+                echo "retries=$sleep_calls"
+            }
+            When call render_after_reload
+            The status should be success
+            The stdout should include 'retries=12'
+            The contents of file "${UPDATED_LOCALDNS_CORE_FILE}" should include 'forward . 10.0.0.5'
+            The path "$LOCALDNS_EVENTS_DIR" should not be exist
+        End
+
+        It 'reports one startup failure after exhausting retries for an empty resolv.conf'
+            : > "$RESOLV_CONF"
+            sleep_calls=0
+            sleep() { sleep_calls=$((sleep_calls + 1)); }
+            read_retry_result() {
+                local status=0
+                replace_azurednsip_in_corefile || status=$?
+                echo "retries=$sleep_calls"
+                jq -sr '"startup_events=\(length)", .[].TaskName' "$LOCALDNS_EVENTS_DIR"/*.json
+                return "$status"
+            }
+            When call read_retry_result
+            The status should equal 1
+            The stdout should include 'retries=12'
+            The stdout should include 'startup_events=1'
+            The stdout should include 'AKS.Runtime.localDNS.startup.Failed'
             The file "${UPDATED_LOCALDNS_CORE_FILE}" should be exist
             The stdout should include "No Upstream VNET DNS servers found in "$RESOLV_CONF"."
             The contents of file "${UPDATED_LOCALDNS_CORE_FILE}" should include "forward . 168.63.129.16"
