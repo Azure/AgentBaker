@@ -12,9 +12,6 @@ import (
 const cloudRefreshTimeout = 15 * time.Minute
 
 func (a *App) runCloudCertificateRefresh(ctx context.Context, location string) error {
-	if strings.TrimSpace(location) == "" {
-		return errors.New("cloud certificate refresh requires a location")
-	}
 	var err error
 	if a.refreshCloudCertificates != nil {
 		err = a.refreshCloudCertificates(ctx, location)

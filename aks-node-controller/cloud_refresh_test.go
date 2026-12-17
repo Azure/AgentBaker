@@ -20,24 +20,26 @@ func TestNormalizeCloudLocation(t *testing.T) {
 
 func TestCloudCertificateRefreshCommand(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		args      []string
-		err       error
-		wantCall  bool
-		wantError bool
+		name         string
+		args         []string
+		err          error
+		wantLocation string
+		wantCall     bool
+		wantError    bool
 	}{
-		{"valid", []string{"--location", "usnateast"}, nil, true, false},
-		{"refresh failure", []string{"--location", "usnateast"}, errors.New("refresh failed"), true, true},
-		{"missing location", nil, nil, false, true},
-		{"empty location", []string{"--location", " "}, nil, false, true},
-		{"unexpected argument", []string{"--location", "usnateast", "extra"}, nil, false, true},
+		{"valid", []string{"--location", "usnateast"}, nil, "usnateast", true, false},
+		{"refresh failure", []string{"--location", "usnateast"}, errors.New("refresh failed"), "usnateast", true, true},
+		{"missing location", nil, nil, "", false, true},
+		// The refresh schedule passes an empty location, which selects RCV1P like init-aks-cloud.sh.
+		{"empty location", []string{"--location="}, nil, "", true, false},
+		{"unexpected argument", []string{"--location", "usnateast", "extra"}, nil, "", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tt := NewTestApp(t, TestAppConfig{})
 			called := false
 			tt.App.refreshCloudCertificates = func(_ context.Context, location string) error {
 				called = true
-				require.Equal(t, "usnateast", location)
+				require.Equal(t, tc.wantLocation, location)
 				return tc.err
 			}
 			code := tt.App.Run(t.Context(), append([]string{"aks-node-controller", "refresh-cloud-certificates"}, tc.args...))

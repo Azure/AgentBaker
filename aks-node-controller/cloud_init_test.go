@@ -160,7 +160,7 @@ func TestInitializeCloudHandoff(t *testing.T) {
 					cancel()
 				}
 				cron := "5 2 * * * /usr/bin/keep-me\n" +
-					"0 19 * * * PATH=/usr/bin \"" + vhdBinaryPath + "\" refresh-cloud-certificates --location \"usnat\"\n"
+					"0 19 * * * PATH=/usr/bin \"" + vhdBinaryPath + "\" refresh-cloud-certificates --location=usnat\n"
 				app := &App{cmdRun: fakeCrontab(t, &cron), initializeNativeCloud: func(ctx context.Context, _ cloudInitConfig) error {
 					return ctx.Err()
 				}}
@@ -392,37 +392,41 @@ func TestCloudInitializationHonorsConfiguredTimeout(t *testing.T) {
 	require.Less(t, time.Since(start), time.Second)
 }
 
-func TestCloudInitializationStopsOnTrustAndScheduleFailures(t *testing.T) {
-	for _, tc := range []struct {
-		name, location, failedCommand, wantError string
-		wantCacheRefresh                         bool
-	}{
-		{name: "trust store", location: "westus2", failedCommand: "update-ca-trust", wantError: "host operation failed"},
-		// Like init-aks-cloud.sh, repositories are configured before the refresh schedule.
-		{name: "missing location", location: " \t", wantError: "requires a location", wantCacheRefresh: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c := newTestCloudInitializer(t, "ID=azurelinux\n")
-			serveCloudTestResponses(t, c, cloudTestCertificate(t), `{"IsOptedInForRootCerts":true}`)
-			cacheRefreshed := false
-			c.run = func(cmd *exec.Cmd) error {
-				switch cmd.Args[0] {
-				case tc.failedCommand:
-					return errors.New("host operation failed")
-				case "dnf":
-					cacheRefreshed = true
-				case "crontab":
-					t.Fatalf("unexpected scheduling command: %s", cmd)
-				}
-				return nil
-			}
-			err := c.initialize(t.Context(), cloudInitConfig{
-				Location: tc.location, RepoDepotEndpoint: "https://repo.example/ubuntu", Timeout: time.Minute,
-			})
-			require.ErrorContains(t, err, tc.wantError)
-			require.Equal(t, tc.wantCacheRefresh, cacheRefreshed)
-		})
+func TestCloudInitializationStopsOnTrustStoreFailure(t *testing.T) {
+	c := newTestCloudInitializer(t, "ID=azurelinux\n")
+	serveCloudTestResponses(t, c, cloudTestCertificate(t), `{"IsOptedInForRootCerts":true}`)
+	c.run = func(cmd *exec.Cmd) error {
+		switch cmd.Args[0] {
+		case "update-ca-trust":
+			return errors.New("host operation failed")
+		case "dnf", "crontab":
+			t.Fatalf("unexpected command after the trust store failure: %s", cmd)
+		}
+		return nil
 	}
+	err := c.initialize(t.Context(), cloudInitConfig{
+		Location: "westus2", RepoDepotEndpoint: "https://repo.example/ubuntu", Timeout: time.Minute,
+	})
+	require.ErrorContains(t, err, "host operation failed")
+}
+
+func TestCloudInitializationWithoutLocationUsesRCV1P(t *testing.T) {
+	// Like init-aks-cloud.sh, an empty location selects RCV1P, and the refresh schedule keeps it.
+	c := newTestCloudInitializer(t, cloudTestUbuntu)
+	requests := serveCloudTestResponses(t, c, cloudTestCertificate(t), `{"IsOptedInForRootCerts":true}`)
+	cron := ""
+	crontab := fakeCrontab(t, &cron)
+	run := c.run
+	c.run = func(cmd *exec.Cmd) error {
+		if cmd.Args[0] == "crontab" {
+			return crontab(cmd)
+		}
+		return run(cmd)
+	}
+	require.NoError(t, c.initialize(t.Context(), cloudInitConfig{Location: " \t", Timeout: time.Minute}))
+	require.Equal(t, "/acms/isOptedInForRootCerts?", <-requests)
+	require.FileExists(t, c.path("/usr/local/share/ca-certificates/root.crt"))
+	require.Contains(t, cron, "refresh-cloud-certificates --location=\n")
 }
 
 func TestCloudInitializationSchedulesRefreshAfterRepositories(t *testing.T) {

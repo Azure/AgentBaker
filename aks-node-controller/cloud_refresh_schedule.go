@@ -35,10 +35,9 @@ RandomizedDelaySec=300
 WantedBy=timers.target
 `
 
+// installRefreshSchedule takes a location from normalizeCloudLocation. Like init-aks-cloud.sh, it
+// schedules an empty location, which the refresh resolves to RCV1P.
 func (c *cloudInitializer) installRefreshSchedule(ctx context.Context, platform cloudPlatform, location string) error {
-	if location == "" {
-		return errors.New("cloud certificate refresh requires a location")
-	}
 	binary := c.executable
 	if binary == "" {
 		var err error
@@ -50,8 +49,9 @@ func (c *cloudInitializer) installRefreshSchedule(ctx context.Context, platform 
 	if !filepath.IsAbs(binary) || strings.ContainsAny(binary, "\"\\%\r\n") {
 		return errors.New("invalid executable path for Azure cloud certificate refresh")
 	}
-	// Schedule the running binary because it implements refresh-cloud-certificates.
-	command := strconv.Quote(binary) + " refresh-cloud-certificates --location " + strconv.Quote(location)
+	// Schedule the running binary because it implements refresh-cloud-certificates. A normalized
+	// location needs no quoting, and --location= keeps an empty value in cron and systemd.
+	command := strconv.Quote(binary) + " refresh-cloud-certificates --location=" + location
 	if platform.ID == config.OSReleaseIDFlatcar || platform.ID == config.OSReleaseIDAzureContainerLinux {
 		return c.installSystemdRefresh(ctx, command)
 	}

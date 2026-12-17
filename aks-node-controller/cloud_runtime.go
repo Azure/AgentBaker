@@ -137,9 +137,18 @@ func (c *cloudInitializer) withEvent(task string, action func() error) error {
 
 // event records a point-in-time informational guest agent event.
 func (c *cloudInitializer) event(task, message string) {
+	c.pointEvent(task, message, helpers.EventLevelInformational)
+}
+
+// errorEvent records a point-in-time error guest agent event.
+func (c *cloudInitializer) errorEvent(task, message string) {
+	c.pointEvent(task, message, helpers.EventLevelError)
+}
+
+func (c *cloudInitializer) pointEvent(task, message string, level helpers.EventLevel) {
 	if c.eventLogger != nil {
 		now := time.Now()
-		c.eventLogger.LogEvent(task, message, helpers.EventLevelInformational, now, now)
+		c.eventLogger.LogEvent(task, message, level, now, now)
 	}
 }
 

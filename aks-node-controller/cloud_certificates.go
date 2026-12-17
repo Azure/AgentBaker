@@ -23,11 +23,13 @@ func (c *cloudInitializer) refresh(ctx context.Context, platform cloudPlatform, 
 		mode = "legacy"
 	}
 	// Task names keep the init-aks-cloud.sh suffixes (AKS.CSE.rcv1p.*) so one Kusto filter
-	// covers both paths and can tell an opt-out apart from an installation.
+	// covers both paths and can tell an opt-out apart from an installation. Like the script,
+	// RCV1P failures also get Error events, since a periodic refresh has no shell retry.
 	c.event("rcv1p.certEndpointMode", fmt.Sprintf("mode=%s, location=%s", mode, location))
 	if !legacy {
 		optedIn, optInErr := c.isOptedInForRootCerts(ctx)
 		if optInErr != nil {
+			c.errorEvent("rcv1p.optInCheckFailed", "wireserver unreachable after retries")
 			return false, optInErr
 		}
 		if !optedIn {
@@ -41,6 +43,9 @@ func (c *cloudInitializer) refresh(ctx context.Context, platform cloudPlatform, 
 		certificates, err = c.legacyCertificates(ctx)
 	} else {
 		certificates, err = c.operationCertificates(ctx)
+		if err != nil {
+			c.errorEvent("rcv1p.retrieveCertsFailed", "failed to retrieve rcv1p certificates")
+		}
 	}
 	if err != nil {
 		return false, err
@@ -55,6 +60,9 @@ func (c *cloudInitializer) refresh(ctx context.Context, platform cloudPlatform, 
 		c.event("rcv1p.certCount", fmt.Sprintf("downloaded %d certificates", crtCount))
 	}
 	if err := c.installCertificates(ctx, platform, certificates); err != nil {
+		if !legacy {
+			c.errorEvent("rcv1p.installCertsFailed", "failed to install rcv1p CA certificates")
+		}
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}

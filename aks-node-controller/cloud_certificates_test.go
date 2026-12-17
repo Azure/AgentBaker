@@ -482,3 +482,42 @@ func TestCloudPeriodicRefreshDoesNotInitializeRepositoriesOrSchedules(t *testing
 	require.True(t, strings.HasPrefix(events[0].Message, "mode=rcv1p, location=westus2 |"), events[0].Message)
 	require.True(t, strings.HasPrefix(events[2].Message, "downloaded 2 certificates |"), events[2].Message)
 }
+
+func TestCloudCertificateRefreshReportsRCV1PFailures(t *testing.T) {
+	// A periodic refresh has no shell retry, so it emits the init-aks-cloud.sh RCV1P failure events.
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T, *cloudInitializer)
+		want  []string
+	}{
+		{"opt-in check", func(t *testing.T, c *cloudInitializer) {
+			serveCloudTestResponses(t, c, nil, "")
+		}, []string{"rcv1p.certEndpointMode", "rcv1p.optInCheckFailed", "CloudCertificateRefresh"}},
+		{"retrieval", func(t *testing.T, c *cloudInitializer) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/acms/isOptedInForRootCerts" {
+					_, _ = io.WriteString(w, `{"IsOptedInForRootCerts":true}`)
+					return
+				}
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			}))
+			t.Cleanup(server.Close)
+			c.wireEndpoint, c.wireClient = server.URL, server.Client()
+		}, []string{"rcv1p.certEndpointMode", "rcv1p.optedIn", "rcv1p.retrieveCertsFailed", "CloudCertificateRefresh"}},
+		{"installation", func(t *testing.T, c *cloudInitializer) {
+			serveCloudTestResponses(t, c, cloudTestCertificate(t), `{"IsOptedInForRootCerts":true}`)
+			c.run = func(*exec.Cmd) error { return errors.New("trust store update failed") }
+		}, []string{"rcv1p.certEndpointMode", "rcv1p.optedIn", "rcv1p.certCount", "rcv1p.installCertsFailed", "CloudCertificateRefresh"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestCloudInitializer(t, cloudTestUbuntu)
+			tc.setup(t, c)
+			require.Error(t, c.refreshCertificates(t.Context(), "westus2"))
+			require.Equal(t, tc.want, cloudEventTasks(c))
+			events := c.eventLogger.Events()
+			for _, event := range events[len(events)-2:] {
+				require.Equal(t, "Error", event.EventLevel, event.TaskName)
+			}
+		})
+	}
+}

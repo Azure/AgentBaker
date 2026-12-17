@@ -58,7 +58,23 @@ func TestCloudRefreshScheduleReplacesLegacyCron(t *testing.T) {
 	require.Contains(t, cron, "5 2 * * * /usr/bin/keep-me")
 	require.NotContains(t, cron, "init-aks-cloud.sh")
 	require.Equal(t, 1, strings.Count(cron, "refresh-cloud-certificates"))
-	require.Contains(t, cron, fmt.Sprintf(`0 19 * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "%s" refresh-cloud-certificates --location "usnateast"`, vhdBinaryPath))
+	require.Contains(t, cron, fmt.Sprintf(`0 19 * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "%s" refresh-cloud-certificates --location=usnateast`+"\n", vhdBinaryPath))
+}
+
+func TestCloudRefreshScheduleWithoutLocation(t *testing.T) {
+	// Like init-aks-cloud.sh, the schedule keeps an empty location, and the refresh resolves it to RCV1P.
+	want := fmt.Sprintf(`"%s" refresh-cloud-certificates --location=`+"\n", vhdBinaryPath)
+	c := newTestCloudInitializer(t, cloudTestUbuntu)
+	cron := ""
+	c.run = fakeCrontab(t, &cron)
+	require.NoError(t, c.installRefreshSchedule(t.Context(), cloudPlatform{ID: config.OSReleaseIDUbuntu}, ""))
+	require.Contains(t, cron, want)
+
+	c = newTestCloudInitializer(t, "ID=flatcar\n")
+	require.NoError(t, c.installRefreshSchedule(t.Context(), cloudPlatform{ID: config.OSReleaseIDFlatcar}, ""))
+	service, err := os.ReadFile(c.path("/etc/systemd/system/azure-ca-refresh.service"))
+	require.NoError(t, err)
+	require.Contains(t, string(service), "ExecStart="+want)
 }
 
 func TestCloudRefreshScheduleCrontabErrors(t *testing.T) {
