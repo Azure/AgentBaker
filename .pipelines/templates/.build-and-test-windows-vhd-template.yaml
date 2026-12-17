@@ -82,6 +82,7 @@ stages:
         variables:
           CSE_SIGNING_PIPELINE_ID: $[stageDependencies.Package.PackageWindowsCSE.outputs['signCSE.SIGNING_PIPELINE_ID']]
           CSE_SIGNING_BUILD_ID: $[stageDependencies.Package.PackageWindowsCSE.outputs['signCSE.SIGNING_BUILD_ID']]
+          BUILD_DATE: $[stageDependencies.Package.PackageWindowsCSE.outputs['signCSE.BUILD_DATE']]
         steps:
           - template: ./.builder-release-template-windows.yaml
             parameters:

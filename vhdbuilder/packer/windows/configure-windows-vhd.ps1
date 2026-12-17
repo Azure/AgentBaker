@@ -467,7 +467,7 @@ function Disable-WindowsUpdates
 
 function Get-ContainerImages
 {
-    Write-Log "Pulling images for windows server $windowsSKU"
+    Write-Log "Pulling images for windows server $windowsSKU" # The variable $windowsSKU will be "2019-containerd", "2022-containerd", ...
     foreach ($image in $imagesToPull)
     {
         Write-Host "* $image"
@@ -750,6 +750,12 @@ function Install-OpenSSH
     }
 
     Write-Log "Installing OpenSSH Server"
+
+    # Somehow openssh client got added to Windows 2019 base image.
+    if ($env:WindowsSKU -Like '2019*')
+    {
+        Remove-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
+    }
 
     Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
 

@@ -101,7 +101,7 @@ steps:
 
   - task: DownloadPipelineArtifact@2
     condition: and(succeeded(), ne(variables.skipping_vhd_build, 'true'))
-    displayName: Download CSE package
+    displayName: Download signed Windows CSE package and ANC
     inputs:
       source: specific
       project: $(System.TeamProjectId)
@@ -109,7 +109,9 @@ steps:
       buildVersionToDownload: specific
       pipelineId: $(CSE_SIGNING_BUILD_ID)
       artifactName: windows-cse-package
-      itemPattern: '${{ parameters.csePackageFileName }}'
+      itemPattern: |
+        ${{ parameters.csePackageFileName }}
+        aks-node-controller.exe
       targetPath: ${{ parameters.csePackageDir }}
 
   - task: DownloadPipelineArtifact@2
@@ -136,7 +138,7 @@ steps:
         bash ./.pipelines/scripts/windows_build_vhd.sh
     displayName: Build and save VHD
     env:
-      ARCHITECTURE: ${{ parameters.architecture }}
+      WINDOWS_ANC_PATH: ${{ parameters.csePackageDir }}/aks-node-controller.exe
       WINDOWS_SKU: ${{ parameters.windowsSku }}
       BRANCH: $(Build.SourceBranch)
       SUBSCRIPTION_ID: $(SUBSCRIPTION_ID)

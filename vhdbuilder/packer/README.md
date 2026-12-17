@@ -36,24 +36,26 @@ An explicit boundary must be valid and at or below the current build version.
 
 # Windows ANC staging
 
-The Windows pipeline builds `aks-node-controller.exe` on the agent. Set
-`BLOB_STORAGE_NAME` for test builds. TME and production can use their existing
+One `aks-rp` run signs PowerShell and `aks-node-controller.exe` from the same
+AgentBaker commit. The Package job sets the ANC version (`YYYYMM.DD.0`) from
+the VHD date. PRs and dry runs use test signing (`491023`). Publishable builds,
+including TME candidates, require official signing (`491013`) on `main` or
+`windows/vYYYYMMDD`.
+
+Set `BLOB_STORAGE_NAME` for test builds. TME and production can use their existing
 `STORAGE_ACCOUNT_NAME` and `OUTPUT_STORAGE_ACCOUNT_NAME`, respectively.
-The pipeline creates `vhd-build-temp` if missing and refuses to upload to a
-public container. The pipeline identity needs Storage Blob Data Contributor
-on the account to create the container. The build VM identity
-(`AZURE_MSI_RESOURCE_STRING`) needs Storage Blob Data Reader on the container.
-Each job uploads `<BUILD_ID>/<WINDOWS_SKU>/<SYSTEM_JOBID>/aks-node-controller.exe`.
-Azure Pipelines assigns a new `System.JobId` to each job attempt, so retries
-do not overwrite earlier uploads.
+The pipeline identity needs Storage Blob Data Contributor on the account to
+create the private `vhd-build-temp` container. Grant the build VM identity
+(`AZURE_MSI_RESOURCE_STRING`) Storage Blob Data Reader on the container.
+Configure a lifecycle rule to expire `vhd-build-temp/` block blobs seven days
+after their last modification.
 
-Configure a lifecycle rule on each staging account to delete block blobs
-with the prefix `vhd-build-temp/` seven days after their last modification.
-The pipeline does not delete uploads or manage the account policy.
-
-Packer passes the URL and the agent's SHA-256 to the VM. Phase 2 downloads
-the binary through AzCopy with managed identity and verifies the hash before
-installing it in `C:\aks-tools`. No transfer occurs during node provisioning.
+Each SKU uploads the signed executable from `windows-cse-package` to
+`<BUILD_ID>/<WINDOWS_SKU>/<SYSTEM_JOBID>/aks-node-controller.exe` so retries
+cannot overwrite earlier uploads. Packer passes only the URL and SHA-256.
+The VM downloads with AzCopy and managed identity, then verifies the hash
+before installation in `C:\aks-tools`. The VHD test checks the hash and
+embedded signature before executing ANC. Official builds also require trust.
 
 # Linux build steps
 

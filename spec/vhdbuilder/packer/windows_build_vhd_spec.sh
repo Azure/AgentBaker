@@ -104,11 +104,10 @@ Describe 'Windows pipeline dry-run initialization'
   End
 End
 
-Describe 'windows_build_vhd.sh'
-  load_build_functions() {
-    . <(sed -n '/^[a-z_]*() {$/,/^}/p' ./.pipelines/scripts/windows_build_vhd.sh)
-  }
-  BeforeAll 'load_build_functions'
+Describe 'configure_windows_build_mode'
+  WINDOWS_BUILD_SCRIPT="./.pipelines/scripts/windows_build_vhd.sh"
+
+  BeforeAll "eval \"\$(sed -n '/^configure_windows_build_mode()/,/^}/p' \"${WINDOWS_BUILD_SCRIPT}\")\""
 
   setup_environment() {
     BRANCH="refs/heads/main"
@@ -197,83 +196,111 @@ Describe 'windows_build_vhd.sh'
     The status should be failure
     The output should include "Please use a branch with the format windows/vYYYYMMDD"
   End
+End
 
-  Describe 'Windows ANC staging'
-    setup_staging() {
-      BUILD_ID=123
-      WINDOWS_SKU=2025-gen2
-      SYSTEM_JOBID=first-job
-      BLOB_STORAGE_NAME=testaccount
-      AZURE_MSI_RESOURCE_STRING=/subscriptions/test/identity
-      AZ_CALLS="${SHELLSPEC_WORKDIR}/anc-az-${SHELLSPEC_EXAMPLE_NO}"
-      create_status=0
-      upload_status=0
-      unset STORAGE_ACCOUNT_NAME OUTPUT_STORAGE_ACCOUNT_NAME AKS_NODE_CONTROLLER_URL PUBLIC_ACCESS
-    }
-    BeforeEach 'setup_staging'
+Describe 'stage_aks_node_controller'
+  load_staging() {
+    . <(sed -n '/^stage_aks_node_controller()/,/^}/p' ./.pipelines/scripts/windows_build_vhd.sh)
+  }
+  BeforeAll 'load_staging'
 
-    az() {
-      echo "$*" >> "$AZ_CALLS"
-      case "$1 $2 $3" in
-        'storage container create') return "$create_status" ;;
-        'storage container show') echo "${PUBLIC_ACCESS:-}" ;;
-        'storage blob upload') return "$upload_status" ;;
-        *) return 1 ;;
-      esac
-    }
+  setup_staging() {
+    BUILD_ID=123
+    WINDOWS_SKU=2025-gen2
+    SYSTEM_JOBID=first-job
+    BLOB_STORAGE_NAME=testaccount
+    AZURE_MSI_RESOURCE_STRING=/subscriptions/test/identity
+    AZ_CALLS="${SHELLSPEC_WORKDIR}/anc-az-${SHELLSPEC_EXAMPLE_NO}"
+    binary="${SHELLSPEC_WORKDIR}/anc-${SHELLSPEC_EXAMPLE_NO}.exe"
+    printf abc > "$binary"
+    CSE_SIGNING_PIPELINE_ID=491023
+    DRY_RUN=True
+    create_status=0
+    upload_status=0
+    unset STORAGE_ACCOUNT_NAME OUTPUT_STORAGE_ACCOUNT_NAME AKS_NODE_CONTROLLER_URL PUBLIC_ACCESS
+  }
+  BeforeEach 'setup_staging'
 
-    It 'creates private staging and publishes the digest and download URL'
-      digest=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-      When call stage_aks_node_controller /dev/null
-      The status should be success
-      The variable AKS_NODE_CONTROLLER_SHA256 should eq "$digest"
-      The variable AKS_NODE_CONTROLLER_URL should eq "https://testaccount.blob.core.windows.net/vhd-build-temp/123/2025-gen2/first-job/aks-node-controller.exe"
-      The contents of file "$AZ_CALLS" should include 'storage container create --account-name testaccount --name vhd-build-temp --auth-mode login --public-access off'
-      The contents of file "$AZ_CALLS" should not include '--fail-on-exist'
-      The contents of file "$AZ_CALLS" should include 'storage blob upload --account-name testaccount --container-name vhd-build-temp --name 123/2025-gen2/first-job/aks-node-controller.exe'
-      The contents of file "$AZ_CALLS" should include '--overwrite false'
-    End
+  az() {
+    echo "$*" >> "$AZ_CALLS"
+    case "$1 $2 $3" in
+      'storage container create') return "$create_status" ;;
+      'storage container show') echo "${PUBLIC_ACCESS:-}" ;;
+      'storage blob upload') return "$upload_status" ;;
+      *) return 1 ;;
+    esac
+  }
 
-    It 'stages a retry of the same build and SKU without replacing the first upload'
-      stage_aks_node_controller /dev/null
-      SYSTEM_JOBID=retry-job
-      When call stage_aks_node_controller /dev/null
-      The status should be success
-      The contents of file "$AZ_CALLS" should include '--name 123/2025-gen2/first-job/aks-node-controller.exe'
-      The contents of file "$AZ_CALLS" should include '--name 123/2025-gen2/retry-job/aks-node-controller.exe'
-      The variable AKS_NODE_CONTROLLER_URL should eq "https://testaccount.blob.core.windows.net/vhd-build-temp/123/2025-gen2/retry-job/aks-node-controller.exe"
-    End
+  It 'creates private staging and publishes the digest and download URL'
+    DRY_RUN=False
+    CSE_SIGNING_PIPELINE_ID=491013
+    digest=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+    When call stage_aks_node_controller "$binary"
+    The status should be success
+    The variable AKS_NODE_CONTROLLER_SHA256 should eq "$digest"
+    The variable AKS_NODE_CONTROLLER_URL should eq "https://testaccount.blob.core.windows.net/vhd-build-temp/123/2025-gen2/first-job/aks-node-controller.exe"
+    The contents of file "$AZ_CALLS" should include 'storage container create --account-name testaccount --name vhd-build-temp --auth-mode login --public-access off'
+    The contents of file "$AZ_CALLS" should not include '--fail-on-exist'
+    The contents of file "$AZ_CALLS" should include 'storage blob upload --account-name testaccount --container-name vhd-build-temp --name 123/2025-gen2/first-job/aks-node-controller.exe'
+    The contents of file "$AZ_CALLS" should include '--overwrite false'
+  End
 
-    It 'stops before upload if the container cannot be created'
-      create_status=1
-      When call stage_aks_node_controller /dev/null
-      The status should be failure
-      The contents of file "$AZ_CALLS" should not include 'storage blob upload'
-      The variable AKS_NODE_CONTROLLER_URL should be undefined
-    End
+  It 'stages a retry of the same build and SKU without replacing the first upload'
+    stage_aks_node_controller "$binary"
+    SYSTEM_JOBID=retry-job
+    When call stage_aks_node_controller "$binary"
+    The status should be success
+    The contents of file "$AZ_CALLS" should include '--name 123/2025-gen2/first-job/aks-node-controller.exe'
+    The contents of file "$AZ_CALLS" should include '--name 123/2025-gen2/retry-job/aks-node-controller.exe'
+    The variable AKS_NODE_CONTROLLER_URL should eq "https://testaccount.blob.core.windows.net/vhd-build-temp/123/2025-gen2/retry-job/aks-node-controller.exe"
+  End
 
-    It 'rejects a public container before upload'
-      PUBLIC_ACCESS=blob
-      When call stage_aks_node_controller /dev/null
-      The status should be failure
-      The output should include 'must be private'
-      The contents of file "$AZ_CALLS" should not include 'storage blob upload'
-      The variable AKS_NODE_CONTROLLER_URL should be undefined
-    End
+  It 'rejects test signing for a publishable TME candidate before contacting storage'
+    ENVIRONMENT=tme
+    GENERATE_PUBLISHING_INFO=True
+    DRY_RUN=False
+    When call stage_aks_node_controller "$binary"
+    The status should be failure
+    The output should include 'official signing'
+    The file "$AZ_CALLS" should not be exist
+  End
 
-    It 'does not expose a download URL when the upload fails'
-      upload_status=1
-      When call stage_aks_node_controller /dev/null
-      The status should be failure
-      The variable AKS_NODE_CONTROLLER_URL should be undefined
-    End
+  It 'rejects an absent signing artifact before contacting storage'
+    When call stage_aks_node_controller "$binary.missing"
+    The status should be failure
+    The output should include 'Missing signed Windows ANC executable'
+    The file "$AZ_CALLS" should not be exist
+  End
 
-    It 'does not stage a binary without a VM identity'
-      unset AZURE_MSI_RESOURCE_STRING
-      When call stage_aks_node_controller /dev/null
-      The status should be failure
-      The output should include 'AZURE_MSI_RESOURCE_STRING'
-      The variable AKS_NODE_CONTROLLER_URL should be undefined
-    End
+  It 'stops before upload if the container cannot be created'
+    create_status=1
+    When call stage_aks_node_controller "$binary"
+    The status should be failure
+    The contents of file "$AZ_CALLS" should not include 'storage blob upload'
+    The variable AKS_NODE_CONTROLLER_URL should be undefined
+  End
+
+  It 'rejects a public container before upload'
+    PUBLIC_ACCESS=blob
+    When call stage_aks_node_controller "$binary"
+    The status should be failure
+    The output should include 'must be private'
+    The contents of file "$AZ_CALLS" should not include 'storage blob upload'
+    The variable AKS_NODE_CONTROLLER_URL should be undefined
+  End
+
+  It 'does not expose a download URL when the upload fails'
+    upload_status=1
+    When call stage_aks_node_controller "$binary"
+    The status should be failure
+    The variable AKS_NODE_CONTROLLER_URL should be undefined
+  End
+
+  It 'does not stage a binary without a VM identity'
+    unset AZURE_MSI_RESOURCE_STRING
+    When call stage_aks_node_controller "$binary"
+    The status should be failure
+    The output should include 'AZURE_MSI_RESOURCE_STRING'
+    The variable AKS_NODE_CONTROLLER_URL should be undefined
   End
 End

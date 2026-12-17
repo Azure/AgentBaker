@@ -19,12 +19,14 @@ set +x
 # * BUILD_ID
 # * WINDOWS_SKU
 # * SYSTEM_JOBID - unique to each Azure Pipelines job attempt
-# * USE_RELEASE_DATE
+# * WINDOWS_ANC_PATH - executable from the same signing run as the CSE
+# * CSE_SIGNING_PIPELINE_ID - signing definition selected by the Package stage
+# * BUILD_DATE - date used for the signed executable and all Windows SKUs
 #
 # Outputs:
 # * MODE - the build mode. Is always set to "windowsVhdMode" as this is the windows pipeline.
 # * SKIPVALIDATEREOFFERUPDATE - is always set to True
-# * BUILD_DATE
+# * AKS_NODE_CONTROLLER_SHA256
 
 
 # First we validate the branch. Production VHDs must be created from branches of the form
@@ -92,9 +94,18 @@ configure_windows_build_mode() {
 }
 
 # WinRM is too slow for the ANC executable. Send only the blob URL and the
-# build agent's digest through Packer, not credentials or the binary.
+# signing artifact's digest through Packer, not credentials or the binary.
 stage_aks_node_controller() {
-  local binary="$1" public_access
+  local binary="$1" public_access digest
+  if [ "${DRY_RUN,,}" != true ] && [ "${CSE_SIGNING_PIPELINE_ID:-}" != 491013 ]; then
+    echo "##vso[task.logissue type=error]Windows release builds require official signing."
+    return 1
+  fi
+  if [ ! -s "$binary" ]; then
+    echo "##vso[task.logissue type=error]Missing signed Windows ANC executable."
+    return 1
+  fi
+  digest=$(sha256sum "$binary") || return 1
   local account="${BLOB_STORAGE_NAME:-${STORAGE_ACCOUNT_NAME:-${OUTPUT_STORAGE_ACCOUNT_NAME:-}}}"
   if [ -z "$account" ] || [ -z "${AZURE_MSI_RESOURCE_STRING:-}" ]; then
     echo "##vso[task.logissue type=error]Configure BLOB_STORAGE_NAME and AZURE_MSI_RESOURCE_STRING for Windows ANC staging."
@@ -111,13 +122,11 @@ stage_aks_node_controller() {
     return 1
   fi
 
-  AKS_NODE_CONTROLLER_SHA256=$(sha256sum "$binary") || return 1
-  AKS_NODE_CONTROLLER_SHA256="${AKS_NODE_CONTROLLER_SHA256%% *}"
   local blob_name="${BUILD_ID}/${WINDOWS_SKU}/${SYSTEM_JOBID}/aks-node-controller.exe"
   az storage blob upload --account-name "$account" --container-name vhd-build-temp \
     --name "$blob_name" --file "$binary" --overwrite false --auth-mode login \
     --output none --only-show-errors || return 1
-  export AKS_NODE_CONTROLLER_SHA256
+  export AKS_NODE_CONTROLLER_SHA256="${digest%% *}"
   export AKS_NODE_CONTROLLER_URL="https://${account}.blob.core.windows.net/vhd-build-temp/${blob_name}"
 }
 
@@ -142,23 +151,6 @@ else
     export SIG_GALLERY_NAME="PackerSigGalleryEastUS"
 
     export WS_SKU=$(echo $WINDOWS_SKU | tr '-' '_')
-fi
-
-if [ "${USE_RELEASE_DATE:-}" = "False" ]; then
-  echo "use current date as build date";  BUILD_DATE=$(date +"%y%m%d")
-else
-  echo "use release date as build date"
-  echo "${RELEASE_DATE:-}" | grep -E '[[:digit:]]{6}'
-  if (( $? != 0 )); then
-    echo "The release date ${RELEASE_DATE} is not valid date. Release date format: YYMMDD."
-    exit 1
-  fi
-  export BUILD_DATE=${RELEASE_DATE}
-fi
-echo "Default BUILD_DATE is $BUILD_DATE"
-if [ -n "${CUSTOM_BUILD_DATE:-}" ]; then
-  echo "set BUILD_DATE to ${CUSTOM_BUILD_DATE}"
-  export BUILD_DATE=${CUSTOM_BUILD_DATE}
 fi
 
 echo "Modified SIG_IMAGE_VERSION: ${SIG_IMAGE_VERSION}"
@@ -194,10 +186,7 @@ stage_signed_windows_powershell_scripts() {
 }
 
 stage_signed_windows_powershell_scripts
-
-# Stamp aks-node-controller with the release date in the Linux format (YYYYMM.DD.0).
-IMAGE_VERSION="20${BUILD_DATE:0:4}.${BUILD_DATE:4:2}.0" make -f packer.mk build-aks-node-controller-windows
-stage_aks_node_controller aks-node-controller/bin/aks-node-controller-windows-amd64.exe
+stage_aks_node_controller "$WINDOWS_ANC_PATH"
 
 # Finally, we invoke packer to build the VHD.
 packer init ./vhdbuilder/packer/packer-plugin.pkr.hcl
@@ -218,7 +207,7 @@ echo "##vso[task.setvariable variable=SIG_GALLERY_NAME]$SIG_GALLERY_NAME"
 echo "##vso[task.setvariable variable=SIG_IMAGE_NAME]$SIG_IMAGE_NAME"
 echo "##vso[task.setvariable variable=SIG_IMAGE_VERSION]$SIG_IMAGE_VERSION"
 echo "##vso[task.setvariable variable=SKIPVALIDATEREOFFERUPDATE]True"
-echo "##vso[task.setvariable variable=BUILD_DATE]$BUILD_DATE"
+echo "##vso[task.setvariable variable=AKS_NODE_CONTROLLER_SHA256]$AKS_NODE_CONTROLLER_SHA256"
 echo "##vso[task.setvariable variable=DRY_RUN]${DRY_RUN}"
 echo "##vso[task.setvariable variable=WINDOWS_CSE_PACKAGE_URI]${WINDOWS_CSE_PACKAGE_URI}"
 echo "##vso[task.setvariable variable=OS_DISK_URI]${OS_DISK_URI}"

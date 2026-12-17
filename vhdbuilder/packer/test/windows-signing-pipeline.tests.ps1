@@ -57,6 +57,9 @@ Describe 'Signing queue artifact outputs' {
             BUILD_SOURCEBRANCH = 'refs/heads/windows/v20261110'
             BUILD_REASON = 'Manual'
             CSE_FILE_NAME = 'custom-cse.zip'
+            CUSTOM_BUILD_DATE = ''
+            USE_RELEASE_DATE = 'True'
+            RELEASE_DATE = '261110'
             ALLOW_PRODUCTION_SIGNING = 'True'
             SIG_FOR_PRODUCTION = 'True'
             DRY_RUN = 'False'
@@ -100,6 +103,8 @@ Describe 'Signing queue artifact outputs' {
         $script:queuedBuild.resources.repositories.agentbaker.refName | Should -Be $env:BUILD_SOURCEBRANCH
         $script:queuedBuild.resources.repositories.PSObject.Properties.Name | Should -Not -Contain 'self'
         $script:queuedBuild.templateParameters.cseFileName | Should -Be 'custom-cse.zip'
+        $script:queuedBuild.templateParameters.ancVersion | Should -Be '202611.10.0'
+        $output | Should -Match 'variable=BUILD_DATE;isOutput=true\]261110'
         $output | Should -Match "variable=SIGNING_PIPELINE_ID;isOutput=true\]$Expected"
         $output | Should -Match 'variable=SIGNING_BUILD_ID;isOutput=true\]123'
         $summaryPath = Join-Path $TestDrive 'windows-powershell-signing.md'
@@ -110,6 +115,20 @@ Describe 'Signing queue artifact outputs' {
         $summary | Should -Match ([regex]::Escape("**Reason:** $Explanation"))
         $summary | Should -Match ([regex]::Escape("**Source:** ``$($env:BUILD_SOURCEBRANCH)``"))
         $output | Should -Match ([regex]::Escape("##vso[task.addattachment type=Distributedtask.Core.Summary;name=Windows PowerShell signing;]$summaryPath"))
+    }
+
+    It 'uses the custom date for both ANC and all VHDs even when the current date was requested' {
+        $env:USE_RELEASE_DATE = 'False'
+        $env:CUSTOM_BUILD_DATE = '270102'
+        $output = Invoke-Expression $script:queueScript 6>&1 | Out-String
+        $script:queuedBuild.templateParameters.ancVersion | Should -Be '202701.02.0'
+        $output | Should -Match 'variable=BUILD_DATE;isOutput=true\]270102'
+    }
+
+    It 'rejects an invalid build date before queueing signing' {
+        $env:RELEASE_DATE = '20261110'
+        { Invoke-Expression $script:queueScript } | Should -Throw '*YYMMDD*'
+        Should -Invoke Invoke-RestMethod -Times 0 -Exactly
     }
 
     It 'uses test signing for dev even when TME publishing is enabled' {

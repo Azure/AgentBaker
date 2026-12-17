@@ -10,7 +10,8 @@ param (
     $skipValidateReofferUpdate,
     $validatecontainerBaseImageFromUrl = $false,
     [string]$csePackageFileName = 'aks-windows-cse-scripts-current.zip',
-    [string]$signingPipelineId
+    [string]$signingPipelineId,
+    [string]$ancSHA256
 )
 
 # On a rare occasion, these functions aren't imported properly. So let's pre-define them.
@@ -757,6 +758,20 @@ function Test-WindowsExporterOnVHD {
     }
 }
 
+function Assert-AksNodeControllerArtifact($binary, $expectedHash, [ValidateSet('491013', '491023')][string]$signingPipelineId) {
+    if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expectedHash) {
+        throw "aks-node-controller SHA-256 does not match the signing artifact."
+    }
+
+    $signature = Get-AuthenticodeSignature -LiteralPath $binary -ErrorAction Stop
+    # The signer verifies the test signature before publication. The VHD does not trust its root.
+    $testSignature = $signingPipelineId -eq '491023' -and $signature.Status -in 'NotTrusted', 'UnknownError'
+    if ($signature.SignatureType -ne 'Authenticode' -or -not $signature.SignerCertificate -or
+        ($signature.Status -ne 'Valid' -and -not $testSignature)) {
+        throw "Invalid aks-node-controller signature (status: $($signature.Status))."
+    }
+}
+
 function Test-AksNodeControllerOnVHD {
     $ancBinary = Join-Path $global:aksToolsDir "aks-node-controller.exe"
     if (-not (Test-Path -Path $ancBinary)) {
@@ -764,6 +779,7 @@ function Test-AksNodeControllerOnVHD {
         exit 1
     }
 
+    Assert-AksNodeControllerArtifact $ancBinary $ancSHA256 $signingPipelineId
     $ancVersion = ((& $ancBinary version 2>&1) -join "").Trim()
     # The pipeline stamps the Windows release date in the Linux VHD format, YYYYMM.DD.PATCH.
     if ($LASTEXITCODE -ne 0 -or $ancVersion -notmatch '^[0-9]{6}\.[0-9]{2}\.[0-9]+$') {
@@ -771,17 +787,6 @@ function Test-AksNodeControllerOnVHD {
         exit 1
     }
     Write-OutputWithTimestamp "aks-node-controller version '$ancVersion' is valid"
-
-    $signature = Get-AuthenticodeSignature -FilePath $ancBinary
-    if ($signature.Status -ne "Valid") {
-        if ($signature.Status -eq "NotSigned" -and $SkipSignatureCheckForBinaries["$global:aksToolsDir\"] -contains "aks-node-controller.exe") {
-            Write-OutputWithTimestamp "aks-node-controller.exe is in the ignore list. Ignoring signature validation failure"
-        }
-        else {
-            Write-ErrorWithTimestamp "aks-node-controller binary $ancBinary is not signed (status: $($signature.Status))"
-            exit 1
-        }
-    }
 
     # ANC will run as SYSTEM, so non-admin users must not be able to replace it.
     $writeRights = [System.Security.AccessControl.FileSystemRights]'Write, Delete, ChangePermissions, TakeOwnership'
