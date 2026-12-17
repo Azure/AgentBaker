@@ -150,6 +150,7 @@ EOF
             TMPD=$(mktemp -d)
             LOCALDNS_LIMITS_SCRIPT="./parts/linux/cloud-init/artifacts/localdns-limits.sh"
             LOCALDNS_EVENTS_DIR="$TMPD/events"
+            LOCALDNS_FALLBACK_TELEMETRY_DIR="$TMPD/runtime"
             __SOURCED__=1 . "$FALLBACK"
             RESOLV="$TMPD/resolv.conf"
             RESOLV_WAIT_SECONDS=1
@@ -210,6 +211,44 @@ EOF
             The stderr should include 'Failed to write LocalDNS fallback failure event'
         End
 
+        It 'logs every retry but reports one event across concurrent attempts'
+            RESOLV_WAIT_SECONDS=0
+            : > "$RESOLV"
+            retry_fallback() {
+                (apply_rules; :) 2>"$TMPD/first.log" &
+                first=$!
+                (apply_rules; :) 2>"$TMPD/second.log" &
+                second=$!
+                wait "$first" || echo "first=$?"
+                wait "$second" || echo "second=$?"
+                jq -sr 'length' "$LOCALDNS_EVENTS_DIR"/*.json
+            }
+            When call retry_fallback
+            The output should equal "first=1
+second=1
+1"
+            The contents of file "$TMPD/first.log" should include 'no upstream nameserver'
+            The contents of file "$TMPD/second.log" should include 'no upstream nameserver'
+        End
+
+        It 'retries telemetry delivery and reports again after LocalDNS recovers'
+            RESOLV_WAIT_SECONDS=0
+            : > "$RESOLV"
+            report_after_recovery() {
+                (LOCALDNS_EVENTS_DIR="$RESOLV/events"; apply_rules) || echo "delivery failed=$?"
+                (apply_rules) || echo "reported=$?"
+                localdns_reset_fallback_failure
+                (apply_rules) || echo "reported again=$?"
+                jq -sr 'length' "$LOCALDNS_EVENTS_DIR"/*.json
+            }
+            When call report_after_recovery
+            The output should equal "delivery failed=1
+reported=1
+reported again=1
+2"
+            The stderr should include 'Failed to write LocalDNS fallback failure event'
+        End
+
         It 'fails transiently when neither kube-proxy chains nor a cilium socket are found'
             When run apply_rules
             The status should equal "$EXIT_RETRY"
@@ -220,6 +259,9 @@ EOF
     Describe 'apply_rules on a kube-proxy node'
         setup() {
             TMPD=$(mktemp -d)
+            LOCALDNS_LIMITS_SCRIPT="./parts/linux/cloud-init/artifacts/localdns-limits.sh"
+            LOCALDNS_EVENTS_DIR="$TMPD/events"
+            LOCALDNS_FALLBACK_TELEMETRY_DIR="$TMPD/runtime"
             __SOURCED__=1 . "$FALLBACK"
             RESOLV="$TMPD/resolv.conf"
             RESOLV_WAIT_SECONDS=1
@@ -274,6 +316,24 @@ EOF
             The stderr should include "applied"
             The contents of file "$RULES" should include "-I PREROUTING 1 -j LOCALDNS-FALLBACK"
             The contents of file "$RULES" should include "-I OUTPUT 1 -j LOCALDNS-FALLBACK"
+        End
+
+        It 'reports a new outage after successfully installing fallback rules'
+            RESOLV_WAIT_SECONDS=0
+            report_after_fallback_success() {
+                : > "$RESOLV"
+                (apply_rules) || echo "first outage=$?"
+                printf 'nameserver 168.63.129.16\n' > "$RESOLV"
+                apply_rules || return 1
+                : > "$RESOLV"
+                (apply_rules) || echo "second outage=$?"
+                jq -sr 'length' "$LOCALDNS_EVENTS_DIR"/*.json
+            }
+            When call report_after_fallback_success
+            The output should equal "first outage=1
+second outage=1
+2"
+            The stderr should include 'applied (kube-proxy)'
         End
     End
 
