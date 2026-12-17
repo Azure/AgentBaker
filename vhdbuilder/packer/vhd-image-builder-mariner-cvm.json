@@ -49,6 +49,7 @@
         "buildNumber": "{{user `build_number`}}",
         "buildId": "{{user `build_id`}}",
         "SkipLinuxAzSecPack": "true",
+        "ExcludeMdeAutoProvisioning": "true",
         "os": "Linux",
         "now": "{{user `create_time`}}",
         "createdBy": "aks-vhd-pipeline",

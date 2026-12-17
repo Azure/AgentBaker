@@ -42,6 +42,16 @@ script, and build the target-architecture binaries. The following VHD step runs
 in the same job and reuses those files. For local builds, run `build-tools` before
 `run-packer` or `run-imagecustomizer`.
 
+# Linux builder VM tags
+
+Every Linux `azure-arm` builder sets `ExcludeMdeAutoProvisioning` to the string
+`"true"` in `azure_tags`. Packer includes these tags on the VM in its initial ARM
+deployment, preventing automatic Defender installation from being captured in
+the image. The generated ACL CVM template inherits the tag from the ACL base.
+Do not move this tag to a post-creation step or only to a resource group/image:
+the exclusion must be present on the VM when it is created. This does not clean
+existing images or offboard an already-installed agent.
+
 # Ubuntu BCC build
 
 Ubuntu BCC remains pinned to v0.29.0, fetched with a shallow tag clone, and built
