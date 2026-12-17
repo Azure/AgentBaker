@@ -52,8 +52,11 @@ generate_chrony_time_sources() {
     else
         echo "Hyper-V PHC is unavailable"
     fi
-    ntp_sources="$(microsoft_ntp_sources)" || return 1
-    echo "Configuring Chrony with Microsoft NTP sources"
+
+    if [ -z "$phc" ]; then
+        ntp_sources="$(microsoft_ntp_sources)" || return 1
+        echo "Configuring Chrony with Microsoft NTP sources as the PHC fallback"
+    fi
 
     if ! mkdir -p "$source_dir"; then
         echo "ERROR: failed to create Chrony source directory ${source_dir}" >&2

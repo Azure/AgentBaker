@@ -66,17 +66,16 @@ Describe 'managed Chrony time synchronization'
             :
         End
 
-        It 'uses Microsoft NTP when PHC is absent'
+        It 'uses Microsoft NTP when the Hyper-V PHC is absent'
             When call generate_chrony_time_sources "$SOURCE_DIR"
             The output should include 'Hyper-V PHC is unavailable'
             The contents of file "${SOURCE_DIR}/sources.conf" should include 'server time.windows.com iburst'
             The contents of file "${SOURCE_DIR}/sources.conf" should include 'pool pool.time.windows.com iburst'
             The contents of file "${SOURCE_DIR}/sources.conf" should not include 'refclock'
-            The contents of file "${SOURCE_DIR}/sources.conf" should not include 'prefer'
             The status should be success
         End
 
-        It 'combines PHC with Microsoft NTP when both are available'
+        It 'configures only the Hyper-V PHC when it is available'
             find_hyperv_phc() {
                 echo /dev/ptp_hyperv
             }
@@ -86,7 +85,27 @@ Describe 'managed Chrony time synchronization'
             When call generate_chrony_time_sources "$SOURCE_DIR"
             The output should not include 'unexpected device wait'
             The contents of file "${SOURCE_DIR}/sources.conf" should include 'refclock PHC /dev/ptp_hyperv'
+            The contents of file "${SOURCE_DIR}/sources.conf" should not include 'time.windows.com'
+            The contents of file "${SOURCE_DIR}/sources.conf" should not include 'pool '
+            The status should be success
+        End
+
+        It 'uses the Hyper-V PHC without NTP regardless of the confidential VM platform'
+            find_hyperv_phc() { echo /dev/ptp_hyperv; }
+            When call generate_chrony_time_sources "$SOURCE_DIR"
+            The output should include 'Configuring Chrony with Hyper-V PHC /dev/ptp_hyperv'
+            The contents of file "${SOURCE_DIR}/sources.conf" should include 'refclock PHC /dev/ptp_hyperv'
+            The contents of file "${SOURCE_DIR}/sources.conf" should not include 'time.windows.com'
+            The status should be success
+        End
+
+        It 'falls back to Microsoft NTP when the Hyper-V PHC is unavailable'
+            When call generate_chrony_time_sources "$SOURCE_DIR"
+            The output should include 'Hyper-V PHC is unavailable'
+            The output should include 'Configuring Chrony with Microsoft NTP sources as the PHC fallback'
             The contents of file "${SOURCE_DIR}/sources.conf" should include 'server time.windows.com'
+            The contents of file "${SOURCE_DIR}/sources.conf" should include 'pool pool.time.windows.com'
+            The contents of file "${SOURCE_DIR}/sources.conf" should not include 'refclock'
             The status should be success
         End
 
@@ -99,18 +118,20 @@ Describe 'managed Chrony time synchronization'
                 [ "$*" = 'settle --timeout=30' ] || return 1
                 touch "${TEST_DIR}/settled"
             }
+            detect_confidential_vm_platform() { return 1; }
             When call generate_chrony_time_sources "$SOURCE_DIR"
             The output should include 'Configuring Chrony with Hyper-V PHC /dev/ptp1'
             The contents of file "${SOURCE_DIR}/sources.conf" should include 'refclock PHC /dev/ptp1'
+            The contents of file "${SOURCE_DIR}/sources.conf" should not include 'time.windows.com'
             The status should be success
         End
 
-        It 'falls back to Microsoft NTP after the bounded device wait fails'
+        It 'uses Microsoft NTP when PHC detection times out'
             Mock udevadm
                 return 1
             End
             When call generate_chrony_time_sources "$SOURCE_DIR"
-            The output should include 'Configuring Chrony with Microsoft NTP sources'
+            The output should include 'Hyper-V PHC is unavailable'
             The error should include 'timed out waiting for Hyper-V PHC'
             The contents of file "${SOURCE_DIR}/sources.conf" should include 'server time.windows.com'
             The status should be success
@@ -127,9 +148,10 @@ Describe 'managed Chrony time synchronization'
         End
 
         It 'reports configuration write failures'
+            find_hyperv_phc() { echo /dev/ptp_hyperv; }
             touch "$SOURCE_DIR"
             When call generate_chrony_time_sources "$SOURCE_DIR"
-            The output should include 'Hyper-V PHC is unavailable'
+            The output should include 'Configuring Chrony with Hyper-V PHC /dev/ptp_hyperv'
             The error should include 'failed to create Chrony source directory'
             The status should be failure
         End
