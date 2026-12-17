@@ -2,15 +2,11 @@ Describe 'managed Chrony time synchronization'
     setup() {
         TEST_DIR="$(mktemp -d)"
         SOURCE_DIR="${TEST_DIR}/sources"
-        POLICY_FILE="${TEST_DIR}/policy"
         UBUNTU_OS_NAME=UBUNTU
         OS=UBUNTU
-        IS_CUSTOM_CLOUD=false
-        BLOCK_OUTBOUND_NETWORK=false
         ERR_CHRONY_CONFIG_FAIL=246
         ERR_CHRONY_NTP_SYNC_FAIL=245
         . ./parts/linux/cloud-init/artifacts/cse_config_chrony.sh
-        printf 'ALLOW_PUBLIC_NTP=true\n' > "$POLICY_FILE"
     }
 
     cleanup() {
@@ -71,7 +67,7 @@ Describe 'managed Chrony time synchronization'
         End
 
         It 'uses Microsoft NTP when PHC is absent'
-            When call generate_chrony_time_sources "$SOURCE_DIR" "$POLICY_FILE"
+            When call generate_chrony_time_sources "$SOURCE_DIR"
             The output should include 'Hyper-V PHC is unavailable'
             The contents of file "${SOURCE_DIR}/sources.conf" should include 'server time.windows.com iburst'
             The contents of file "${SOURCE_DIR}/sources.conf" should include 'pool pool.time.windows.com iburst'
@@ -87,7 +83,7 @@ Describe 'managed Chrony time synchronization'
             Mock udevadm
                 echo 'unexpected device wait'
             End
-            When call generate_chrony_time_sources "$SOURCE_DIR" "$POLICY_FILE"
+            When call generate_chrony_time_sources "$SOURCE_DIR"
             The output should not include 'unexpected device wait'
             The contents of file "${SOURCE_DIR}/sources.conf" should include 'refclock PHC /dev/ptp_hyperv'
             The contents of file "${SOURCE_DIR}/sources.conf" should include 'server time.windows.com'
@@ -103,7 +99,7 @@ Describe 'managed Chrony time synchronization'
                 [ "$*" = 'settle --timeout=30' ] || return 1
                 touch "${TEST_DIR}/settled"
             }
-            When call generate_chrony_time_sources "$SOURCE_DIR" "$POLICY_FILE"
+            When call generate_chrony_time_sources "$SOURCE_DIR"
             The output should include 'Configuring Chrony with Hyper-V PHC /dev/ptp1'
             The contents of file "${SOURCE_DIR}/sources.conf" should include 'refclock PHC /dev/ptp1'
             The status should be success
@@ -113,7 +109,7 @@ Describe 'managed Chrony time synchronization'
             Mock udevadm
                 return 1
             End
-            When call generate_chrony_time_sources "$SOURCE_DIR" "$POLICY_FILE"
+            When call generate_chrony_time_sources "$SOURCE_DIR"
             The output should include 'Configuring Chrony with Microsoft NTP sources'
             The error should include 'timed out waiting for Hyper-V PHC'
             The contents of file "${SOURCE_DIR}/sources.conf" should include 'server time.windows.com'
@@ -123,56 +119,16 @@ Describe 'managed Chrony time synchronization'
         It 'removes stale PHC configuration when the clock is absent on a later boot'
             mkdir -p "$SOURCE_DIR"
             echo 'refclock PHC /dev/ptp0' > "${SOURCE_DIR}/sources.conf"
-            When call generate_chrony_time_sources "$SOURCE_DIR" "$POLICY_FILE"
+            When call generate_chrony_time_sources "$SOURCE_DIR"
             The output should include 'Hyper-V PHC is unavailable'
             The contents of file "${SOURCE_DIR}/sources.conf" should not include 'refclock'
+            The contents of file "${SOURCE_DIR}/sources.conf" should include 'server time.windows.com'
             The status should be success
-        End
-
-        It 'omits public sources when node policy forbids them'
-            printf 'ALLOW_PUBLIC_NTP=false\n' > "$POLICY_FILE"
-            find_hyperv_phc() {
-                echo /dev/ptp_hyperv
-            }
-            When call generate_chrony_time_sources "$SOURCE_DIR" "$POLICY_FILE"
-            The output should include 'Public NTP sources are disabled'
-            The contents of file "${SOURCE_DIR}/sources.conf" should include 'refclock PHC'
-            The contents of file "${SOURCE_DIR}/sources.conf" should not include 'time.windows.com'
-            The status should be success
-        End
-
-        It 'fails explicitly and removes stale sources when no permitted source exists'
-            mkdir -p "$SOURCE_DIR"
-            echo 'server time.windows.com' > "${SOURCE_DIR}/sources.conf"
-            printf 'ALLOW_PUBLIC_NTP=false\n' > "$POLICY_FILE"
-            When call generate_chrony_time_sources "$SOURCE_DIR" "$POLICY_FILE"
-            The output should include 'Public NTP sources are disabled'
-            The error should include 'no Hyper-V PHC is available and public NTP is disabled'
-            The contents of file "${SOURCE_DIR}/sources.conf" should not include 'time.windows.com'
-            The status should be failure
-        End
-
-        It 'does not enable public NTP without a policy file'
-            rm "$POLICY_FILE"
-            find_hyperv_phc() {
-                echo /dev/ptp1
-            }
-            When call generate_chrony_time_sources "$SOURCE_DIR" "$POLICY_FILE"
-            The output should include 'Chrony source policy is unavailable'
-            The contents of file "${SOURCE_DIR}/sources.conf" should not include 'time.windows.com'
-            The status should be success
-        End
-
-        It 'rejects invalid policy instead of enabling a fallback'
-            printf 'ALLOW_PUBLIC_NTP=invalid\n' > "$POLICY_FILE"
-            When call generate_chrony_time_sources "$SOURCE_DIR" "$POLICY_FILE"
-            The error should include 'invalid ALLOW_PUBLIC_NTP'
-            The status should be failure
         End
 
         It 'reports configuration write failures'
             touch "$SOURCE_DIR"
-            When call generate_chrony_time_sources "$SOURCE_DIR" "$POLICY_FILE"
+            When call generate_chrony_time_sources "$SOURCE_DIR"
             The output should include 'Hyper-V PHC is unavailable'
             The error should include 'failed to create Chrony source directory'
             The status should be failure
@@ -197,111 +153,74 @@ Describe 'managed Chrony time synchronization'
     End
 
     Describe 'CSE handoff'
-        Mock systemctl
-            echo "systemctl $*"
-        End
+        # Simulated aks-time-sync.service state; restart_result controls whether a rerun succeeds.
+        systemctl() {
+            case "$1" in
+                show)
+                    if [ "$3" = ActiveState ]; then cat "${TEST_DIR}/active_state"; else cat "${TEST_DIR}/result"; fi
+                    ;;
+                restart)
+                    echo "systemctl restart $2"
+                    if [ "$2" = aks-time-sync.service ]; then
+                        [ "$restart_result" = success ] || { echo failed > "${TEST_DIR}/active_state"; echo exit-code > "${TEST_DIR}/result"; return 1; }
+                        echo active > "${TEST_DIR}/active_state"
+                        echo success > "${TEST_DIR}/result"
+                    fi
+                    ;;
+                status) echo "systemctl status $2" ;;
+            esac
+        }
+
+        set_boot_state() {
+            echo "$1" > "${TEST_DIR}/active_state"
+            echo "$2" > "${TEST_DIR}/result"
+        }
 
         setup_handoff() {
-            find_hyperv_phc() { echo /dev/ptp_hyperv; }
-            logs_to_events() { shift; "$@"; }
+            restart_result=success
         }
         BeforeEach 'setup_handoff'
 
-        It 'retains boot-managed configuration instead of rewriting the main file'
-            When call configure_chrony_time_sync_service "$POLICY_FILE"
-            The contents of file "$POLICY_FILE" should include 'ALLOW_PUBLIC_NTP=true'
-            The line 1 of output should eq 'systemctl restart aks-time-sync.service'
-            The line 2 of output should eq 'systemctl restart chrony'
+        It 'leaves Chrony alone when the service succeeded during boot'
+            set_boot_state active success
+            When call configure_chrony_time_sync_service
+            The output should eq 'aks-time-sync.service configured Chrony during boot'
             The status should be success
         End
 
-        Describe 'restricted egress'
-            Parameters
-                IS_CUSTOM_CLOUD
-                BLOCK_OUTBOUND_NETWORK
-            End
-
-            It "disables public NTP for $1"
-                export "$1=true"
-                When call configure_chrony_time_sync_service "$POLICY_FILE"
-                The contents of file "$POLICY_FILE" should include 'ALLOW_PUBLIC_NTP=false'
-                The output should include 'systemctl restart aks-time-sync.service'
-                The status should be success
-            End
+        It 'reruns the service and restarts Chrony when the boot run failed'
+            set_boot_state failed exit-code
+            When call configure_chrony_time_sync_service
+            The line 1 of output should eq 'aks-time-sync.service did not succeed during boot; running it again'
+            The line 2 of output should eq 'systemctl restart aks-time-sync.service'
+            The line 3 of output should eq 'systemctl restart chrony'
+            The status should be success
         End
 
-        It 'preserves the boot policy when ANC omits legacy environment flags'
-            unset IS_CUSTOM_CLOUD BLOCK_OUTBOUND_NETWORK
-            printf 'ALLOW_PUBLIC_NTP=false\n' > "$POLICY_FILE"
-            When call configure_chrony_time_sync_service "$POLICY_FILE"
-            The contents of file "$POLICY_FILE" should include 'ALLOW_PUBLIC_NTP=false'
+        It 'reruns the service when it never ran during boot'
+            set_boot_state inactive success
+            When call configure_chrony_time_sync_service
             The output should include 'systemctl restart aks-time-sync.service'
             The status should be success
         End
 
-        It 'derives policy from known legacy flags for an older RP'
-            rm "$POLICY_FILE"
-            When call configure_chrony_time_sync_service "$POLICY_FILE"
-            The contents of file "$POLICY_FILE" should include 'ALLOW_PUBLIC_NTP=true'
-            The output should include 'systemctl restart aks-time-sync.service'
-            The status should be success
-        End
-
-        It 'creates a restricted policy when the older RP did not create its directory'
-            BLOCK_OUTBOUND_NETWORK=true
-            POLICY_FILE="${TEST_DIR}/default/aks-time-sync"
-            When call configure_chrony_time_sync_service "$POLICY_FILE"
-            The contents of file "$POLICY_FILE" should include 'ALLOW_PUBLIC_NTP=false'
-            The output should include 'systemctl restart aks-time-sync.service'
-            The status should be success
-        End
-
-        It 'disables public NTP when neither boot policy nor legacy flags are available'
-            rm "$POLICY_FILE"
-            unset IS_CUSTOM_CLOUD BLOCK_OUTBOUND_NETWORK
-            When call configure_chrony_time_sync_service "$POLICY_FILE"
-            The contents of file "$POLICY_FILE" should include 'ALLOW_PUBLIC_NTP=false'
-            The output should include 'systemctl restart aks-time-sync.service'
-            The status should be success
-        End
-
-        It 'does not capture node policy during PIS preparation'
-            PRE_PROVISION_ONLY=true
-            When call configure_chrony_time_sync_service "$POLICY_FILE"
-            The output should eq 'Deferring node time synchronization policy until real-node provisioning'
-            The path "$POLICY_FILE" should not be exist
-            The status should be success
-        End
-
-        It 'uses the native Azure Linux service'
+        It 'restarts the native Azure Linux Chrony service'
             OS=AZURELINUX
-            When call configure_chrony_time_sync_service "$POLICY_FILE"
+            set_boot_state failed exit-code
+            When call configure_chrony_time_sync_service
             The output should include 'systemctl restart chronyd'
             The status should be success
         End
 
-        It 'stops provisioning when source generation fails'
-            Mock systemctl
-                return 1
-            End
-            When call configure_chrony_time_sync_service "$POLICY_FILE"
-            The error should include 'failed to configure Chrony time synchronization service'
+        It 'fails provisioning when the rerun fails'
+            set_boot_state failed exit-code
+            restart_result=failure
+            When call configure_chrony_time_sync_service
+            The output should include 'systemctl restart aks-time-sync.service'
+            The output should not include 'systemctl restart chrony'
+            The error should include 'aks-time-sync.service failed to configure Chrony'
+            The error should include 'systemctl status aks-time-sync.service'
             The status should eq 246
-        End
-
-        It 'requires synchronization when only network sources are available'
-            find_hyperv_phc() {
-                return 1
-            }
-            Mock chronyc
-                [ "$1" != waitsync ] || exit 1
-                echo "diagnostics: $1"
-            End
-            When call configure_chrony_time_sync_service "$POLICY_FILE"
-            The output should include 'systemctl restart chrony'
-            The error should include 'Chrony failed to synchronize'
-            The error should include 'diagnostics: sources'
-            The status should eq 245
         End
     End
 End

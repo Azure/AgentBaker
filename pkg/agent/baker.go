@@ -207,18 +207,12 @@ func (t *TemplateGenerator) getScriptlessBoothook(config *datamodel.NodeBootstra
 		encodedEnabledFeatures = getBase64EncodedGzippedCustomScriptFromStr(content)
 	}
 
-	var encodedChronyTimeSyncPolicy string
-	if content := getChronyTimeSyncPolicy(config); content != "" {
-		encodedChronyTimeSyncPolicy = getBase64EncodedGzippedCustomScriptFromStr(content)
-	}
-
 	// Use an ordered slice (not a map) so the rendered customData is deterministic
 	// across runs/tests instead of depending on Go's randomized map iteration order.
 	encodedFiles := []encodedFile{
 		{aksNodeCustomDataFilepath, encodedNodeCustomData},
 		{aksHotfixJSONFilepath, encodedHotfixJSON},
 		{enabledFeaturesFilepath, encodedEnabledFeatures},
-		{"/etc/default/aks-time-sync", encodedChronyTimeSyncPolicy},
 	}
 
 	var customData, encodedCustomData string
@@ -321,15 +315,6 @@ func (t *TemplateGenerator) getScriptlessConfiguration(config *datamodel.NodeBoo
 
 func supportsScriptlessProvisioning(config *datamodel.NodeBootstrappingConfiguration) bool {
 	return config.EnableScriptlessNBCCSECmd || config.EnableScriptlessAKSNodeConfig || config.IsCustomDataOnlyProvisioningEnabled()
-}
-
-func getChronyTimeSyncPolicy(config *datamodel.NodeBootstrappingConfiguration) string {
-	if config.PreProvisionOnly || config.IsACL() || config.IsFlatcar() {
-		return ""
-	}
-	allowPublicNTP := !config.ContainerService.IsAKSCustomCloud() &&
-		config.OutboundType != datamodel.OutboundTypeNone && config.OutboundType != datamodel.OutboundTypeBlock
-	return fmt.Sprintf("ALLOW_PUBLIC_NTP=%t\n", allowPublicNTP)
 }
 
 func validateScriptlessAKSNodeConfig(config *datamodel.NodeBootstrappingConfiguration) error {
@@ -1657,9 +1642,6 @@ func getContainerServiceFuncMap(config *datamodel.NodeBootstrappingConfiguration
 				return true
 			}
 			return false
-		},
-		"GetChronyTimeSyncPolicy": func() string {
-			return getChronyTimeSyncPolicy(config)
 		},
 		"GPUNeedsFabricManager": func() bool {
 			return GPUNeedsFabricManager(profile.VMSize)

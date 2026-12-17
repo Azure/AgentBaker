@@ -34,29 +34,10 @@ find_hyperv_phc() {
 
 generate_chrony_time_sources() {
     local source_dir="${1:-/run/aks-time-sync}"
-    local policy_file="${2:-/etc/default/aks-time-sync}"
-    local ALLOW_PUBLIC_NTP=false
     local phc=""
     local phc_source=""
     local ntp_sources=""
     local temporary_file
-
-    if [ -f "$policy_file" ]; then
-        # The root-owned policy is supplied by CustomData, before Chrony starts.
-        if ! . "$policy_file"; then
-            echo "ERROR: failed to load Chrony source policy from ${policy_file}" >&2
-            return 1
-        fi
-    else
-        echo "Chrony source policy is unavailable; public NTP sources are disabled"
-    fi
-    case "$ALLOW_PUBLIC_NTP" in
-        true|false) ;;
-        *)
-            echo "ERROR: invalid ALLOW_PUBLIC_NTP value in ${policy_file}" >&2
-            return 1
-            ;;
-    esac
 
     if ! phc="$(find_hyperv_phc /sys/class/ptp /dev)"; then
         # Settle pending device events, rather than delaying every PHC-less boot.
@@ -71,12 +52,8 @@ generate_chrony_time_sources() {
     else
         echo "Hyper-V PHC is unavailable"
     fi
-    if [ "$ALLOW_PUBLIC_NTP" = "true" ]; then
-        ntp_sources="$(microsoft_ntp_sources)" || return 1
-        echo "Configuring Chrony with Microsoft NTP sources"
-    else
-        echo "Public NTP sources are disabled by node policy"
-    fi
+    ntp_sources="$(microsoft_ntp_sources)" || return 1
+    echo "Configuring Chrony with Microsoft NTP sources"
 
     if ! mkdir -p "$source_dir"; then
         echo "ERROR: failed to create Chrony source directory ${source_dir}" >&2
@@ -91,11 +68,6 @@ generate_chrony_time_sources() {
         ! mv -f "$temporary_file" "${source_dir}/sources.conf"; then
         echo "ERROR: failed to write Chrony source configuration" >&2
         rm -f "$temporary_file"
-        return 1
-    fi
-
-    if [ -z "$phc" ] && [ "$ALLOW_PUBLIC_NTP" = "false" ]; then
-        echo "ERROR: no Hyper-V PHC is available and public NTP is disabled" >&2
         return 1
     fi
 }
@@ -159,47 +131,29 @@ EOF
         "${root}/etc/systemd/system/chronyd.service.d/wait-for-ptp-hyperv.conf"
 }
 
+aks_time_sync_succeeded() {
+    # RemainAfterExit keeps a successful run active; a unit that never ran is inactive.
+    [ "$(systemctl show -p ActiveState --value aks-time-sync.service)" = "active" ] &&
+        [ "$(systemctl show -p Result --value aks-time-sync.service)" = "success" ]
+}
+
 configure_chrony_time_sync_service() {
-    local policy_file="${1:-/etc/default/aks-time-sync}"
-    local allow_public_ntp=false
     local chrony_service="chronyd"
 
-    if [ "${PRE_PROVISION_ONLY:-false}" = "true" ]; then
-        echo "Deferring node time synchronization policy until real-node provisioning"
-        rm -f "$policy_file" || return "$ERR_CHRONY_CONFIG_FAIL"
+    if aks_time_sync_succeeded; then
+        echo "aks-time-sync.service configured Chrony during boot"
         return 0
-    fi
-    if ! mkdir -p "$(dirname "$policy_file")"; then
-        echo "ERROR: failed to create Chrony source policy directory" >&2
-        return "$ERR_CHRONY_CONFIG_FAIL"
-    fi
-    if [ "${IS_CUSTOM_CLOUD:-false}" = "true" ] || [ "${BLOCK_OUTBOUND_NETWORK:-false}" = "true" ]; then
-        printf 'ALLOW_PUBLIC_NTP=false\n' > "$policy_file" || {
-            echo "ERROR: failed to restrict Chrony source policy in ${policy_file}" >&2
-            return "$ERR_CHRONY_CONFIG_FAIL"
-        }
-    fi
-    # Older RP versions do not deliver this file. ANC can omit the legacy
-    # environment flags, so preserve an existing policy and fail closed otherwise.
-    if [ ! -f "$policy_file" ]; then
-        if [ "${IS_CUSTOM_CLOUD:-}" = "false" ] && [ "${BLOCK_OUTBOUND_NETWORK:-}" = "false" ]; then
-            allow_public_ntp=true
-        fi
-        if ! printf 'ALLOW_PUBLIC_NTP=%s\n' "$allow_public_ntp" > "$policy_file"; then
-            echo "ERROR: failed to write Chrony source policy to ${policy_file}" >&2
-            return "$ERR_CHRONY_CONFIG_FAIL"
-        fi
     fi
 
     if [ "$OS" = "$UBUNTU_OS_NAME" ]; then
         chrony_service="chrony"
     fi
-    if ! systemctl restart aks-time-sync.service || ! systemctl restart "$chrony_service"; then
-        echo "ERROR: failed to configure Chrony time synchronization service" >&2
+    echo "aks-time-sync.service did not succeed during boot; running it again"
+    if ! systemctl restart aks-time-sync.service || ! systemctl restart "$chrony_service" ||
+        ! aks_time_sync_succeeded; then
+        echo "ERROR: aks-time-sync.service failed to configure Chrony" >&2
+        systemctl status aks-time-sync.service --no-pager >&2 || true
         return "$ERR_CHRONY_CONFIG_FAIL"
-    fi
-    if ! find_hyperv_phc /sys/class/ptp /dev >/dev/null; then
-        logs_to_events "AKS.CSE.verifyChronyServiceSync" verify_chrony_ntp_sync
     fi
 }
 
@@ -413,7 +367,7 @@ verify_chrony_ntp_sync() {
     local retry_interval_seconds=5
 
     if chronyc waitsync "$max_attempts" 0 0 "$retry_interval_seconds"; then
-        echo "Synchronization confirmed through the configured Chrony sources"
+        echo "NTP synchronization confirmed through the Ubuntu NTP pools"
         return 0
     fi
 
@@ -493,7 +447,7 @@ configure_node_time_sync_or_report_error() {
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     case "${1:-}" in
-        --generate-sources) generate_chrony_time_sources /run/aks-time-sync /etc/default/aks-time-sync ;;
+        --generate-sources) generate_chrony_time_sources /run/aks-time-sync ;;
         *) echo "ERROR: expected --generate-sources" >&2; exit 1 ;;
     esac
 fi
