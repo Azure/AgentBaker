@@ -19,7 +19,7 @@ set -euo pipefail
 #   ./update_windows_containerd.sh "windows hcsshim dalec" hcsshim specs/microsoft/hcsshim hcsshim
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COMPONENTS_FILE="${SCRIPT_DIR}/../../../parts/common/components.json"
+COMPONENTS_FILE="${SCRIPT_DIR}/../../parts/common/components.json"
 BASE_URL="https://packages.aks.azure.com/dalec-packages"
 DALEC_REPO="Azure/dalec-build-defs"
 DRY_RUN=false
