@@ -69,10 +69,6 @@ parameters:
     displayName: Build AzureLinuxV3 Gen2 - FIPS+ARM64
     type: boolean
     default: true
-  - name: buildAzureLinuxV3gen2TrustedLaunch
-    displayName: Build AzureLinuxV3 Gen2 - Trusted Launch
-    type: boolean
-    default: false
   - name: buildAzureLinuxV3cvmgen2
     displayName: Build AzureLinuxV3 CVM Gen2
     type: boolean
@@ -97,10 +93,6 @@ parameters:
     displayName: Build 2204 FIPS Gen2 containerd
     type: boolean
     default: true
-  - name: build2204fipstlgen2containerd
-    displayName: Build 2204 FIPS Gen2 containerd - Trusted Launch
-    type: boolean
-    default: false
   - name: build2204arm64gen2containerd
     displayName: Build 2204 ARM64 Gen2 containerd
     type: boolean
@@ -133,18 +125,10 @@ parameters:
     displayName: Build 2404 Gen2 Containerd
     type: boolean
     default: true
-  - name: build2404tlgen2containerd
-    displayName: Build 2404 TL Gen2 Containerd
-    type: boolean
-    default: false
   - name: build2004cvmgen2containerd
     displayName: Build 2004 CVM Gen2 Containerd
     type: boolean
     default: true
-  - name: build2204tlgen2containerd
-    displayName: Build 2204 TL Gen2 Containerd
-    type: boolean
-    default: false
   - name: build2604minimalgen2containerd
     displayName: Build 2604 Minimal Gen2 Containerd
     type: boolean
@@ -218,7 +202,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]false'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
@@ -242,7 +225,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]false'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
@@ -266,7 +248,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]True'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
@@ -290,7 +271,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]True'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
@@ -314,7 +294,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]ARM64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]false'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
@@ -338,7 +317,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]ARM64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]True'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
@@ -362,7 +340,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]kata'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]false'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
@@ -388,7 +365,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]kata,kata-cc'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]false'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
@@ -398,32 +374,6 @@ stages:
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: azurelinuxv3-gen2-kata-cc
               kataCC: true
-      - job: buildAzureLinuxV3gen2TrustedLaunch
-        condition: eq('${{ parameters.buildAzureLinuxV3gen2TrustedLaunch }}', true)
-        dependsOn: [ ]
-        timeoutInMinutes: 360
-        steps:
-          - bash: |
-              echo '##vso[task.setvariable variable=OS_SKU]AzureLinux'
-              echo '##vso[task.setvariable variable=OS_VERSION]V3'
-              echo '##vso[task.setvariable variable=IMG_PUBLISHER]MicrosoftCBLMariner'
-              echo '##vso[task.setvariable variable=IMG_OFFER]azure-linux-3'
-              echo '##vso[task.setvariable variable=IMG_SKU]azure-linux-3-gen2'
-              echo '##vso[task.setvariable variable=IMG_VERSION]latest'
-              echo '##vso[task.setvariable variable=HYPERV_GENERATION]V2'
-              echo '##vso[task.setvariable variable=AZURE_VM_SIZE]Standard_D16ds_v5'
-              echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
-              echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
-              echo '##vso[task.setvariable variable=ENABLE_FIPS]false'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]True'
-              echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
-              echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
-            displayName: Setup Build Variables
-          - template: ./templates/.builder-release-template.yaml
-            parameters:
-              useOverrides: ${{ parameters.useOverrides }}
-              overrideBranch: ${{ parameters.overrideBranch }}
-              artifactName: azurelinuxv3-gen2-trustedlaunch
       - job: buildAzureLinuxV3cvmgen2
         condition: eq('${{ parameters.buildAzureLinuxV3cvmgen2 }}', true)
         dependsOn: [ ]
@@ -441,7 +391,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]cvm'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
@@ -469,7 +418,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]True'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]True'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
               echo '##vso[task.setvariable variable=SGX_INSTALL]False'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
@@ -496,7 +444,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]True'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
             displayName: Setup Build Variables
           - template: ./templates/.builder-release-template.yaml
@@ -521,7 +468,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]True'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
             displayName: Setup Build Variables
           - template: ./templates/.builder-release-template.yaml
@@ -546,7 +492,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]True'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
               echo '##vso[task.setvariable variable=IMG_VERSION]latest'
             displayName: Setup Build Variables
@@ -572,7 +517,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]True'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
               echo '##vso[task.setvariable variable=IMG_VERSION]latest'
             displayName: Setup Build Variables
@@ -581,32 +525,6 @@ stages:
               useOverrides: ${{ parameters.useOverrides }}
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2204-fips-gen2-containerd
-      - job: build2204fipstlgen2containerd
-        condition: eq('${{ parameters.build2204fipstlgen2containerd }}', true)
-        dependsOn: [ ]
-        timeoutInMinutes: 360
-        steps:
-          - bash: |
-              echo '##vso[task.setvariable variable=OS_SKU]Ubuntu'
-              echo '##vso[task.setvariable variable=OS_VERSION]22.04'
-              echo '##vso[task.setvariable variable=IMG_PUBLISHER]Canonical'
-              echo '##vso[task.setvariable variable=IMG_OFFER]0001-com-ubuntu-server-jammy'
-              echo '##vso[task.setvariable variable=IMG_SKU]22_04-lts-gen2'
-              echo '##vso[task.setvariable variable=IMG_VERSION]latest'
-              echo '##vso[task.setvariable variable=HYPERV_GENERATION]V2'
-              echo '##vso[task.setvariable variable=AZURE_VM_SIZE]Standard_D16ds_v5'
-              echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
-              echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
-              echo '##vso[task.setvariable variable=ENABLE_FIPS]True'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]True'
-              echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
-              echo '##vso[task.setvariable variable=IMG_VERSION]latest'
-            displayName: Setup Build Variables
-          - template: ./templates/.builder-release-template.yaml
-            parameters:
-              useOverrides: ${{ parameters.useOverrides }}
-              overrideBranch: ${{ parameters.overrideBranch }}
-              artifactName: 2204-fips-tl-gen2-containerd
       - job: build2204arm64gen2containerd
         condition: eq('${{ parameters.build2204arm64gen2containerd }}', true)
         dependsOn: [ ]
@@ -624,7 +542,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]ARM64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
             displayName: Setup Build Variables
           - template: ./templates/.builder-release-template.yaml
@@ -649,7 +566,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]ARM64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
             displayName: Setup Build Variables
           - template: ./templates/.builder-release-template.yaml
@@ -674,7 +590,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
             displayName: Setup Build Variables
           - template: ./templates/.builder-release-template.yaml
@@ -699,7 +614,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
             displayName: Setup Build Variables
           - template: ./templates/.builder-release-template.yaml
@@ -724,7 +638,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
             displayName: Setup Build Variables
           - template: ./templates/.builder-release-template.yaml
@@ -749,7 +662,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]cvm'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
             displayName: Setup Build Variables
           - template: ./templates/.builder-release-template.yaml
@@ -774,7 +686,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
             displayName: Setup Build Variables
           - template: ./templates/.builder-release-template.yaml
@@ -782,31 +693,6 @@ stages:
               useOverrides: ${{ parameters.useOverrides }}
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2404-gen2-containerd
-      - job: build2404tlgen2containerd
-        condition: eq('${{ parameters.build2404tlgen2containerd }}', true)
-        dependsOn: [ ]
-        timeoutInMinutes: 360
-        steps:
-          - bash: |
-              echo '##vso[task.setvariable variable=OS_SKU]Ubuntu'
-              echo '##vso[task.setvariable variable=OS_VERSION]24.04'
-              echo '##vso[task.setvariable variable=IMG_PUBLISHER]Canonical'
-              echo '##vso[task.setvariable variable=IMG_OFFER]ubuntu-24_04-lts'
-              echo '##vso[task.setvariable variable=IMG_SKU]server'
-              echo '##vso[task.setvariable variable=IMG_VERSION]latest'
-              echo '##vso[task.setvariable variable=HYPERV_GENERATION]V2'
-              echo '##vso[task.setvariable variable=AZURE_VM_SIZE]Standard_D16ds_v5'
-              echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
-              echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
-              echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]True'
-              echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
-            displayName: Setup Build Variables
-          - template: ./templates/.builder-release-template.yaml
-            parameters:
-              useOverrides: ${{ parameters.useOverrides }}
-              overrideBranch: ${{ parameters.overrideBranch }}
-              artifactName: 2404-tl-gen2-containerd
       - job: build2004cvmgen2containerd
         condition: eq('${{ parameters.build2004cvmgen2containerd }}', true)
         dependsOn: [ ]
@@ -824,7 +710,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]cvm'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
             displayName: Setup Build Variables
           - template: ./templates/.builder-release-template.yaml
@@ -832,31 +717,6 @@ stages:
               useOverrides: ${{ parameters.useOverrides }}
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: 2004-cvm-gen2-containerd
-      - job: build2204tlgen2containerd
-        condition: eq('${{ parameters.build2204tlgen2containerd }}', true)
-        dependsOn: [ ]
-        timeoutInMinutes: 360
-        steps:
-          - bash: |
-              echo '##vso[task.setvariable variable=OS_SKU]Ubuntu'
-              echo '##vso[task.setvariable variable=OS_VERSION]22.04'
-              echo '##vso[task.setvariable variable=IMG_PUBLISHER]Canonical'
-              echo '##vso[task.setvariable variable=IMG_OFFER]0001-com-ubuntu-server-jammy'
-              echo '##vso[task.setvariable variable=IMG_SKU]22_04-lts-gen2'
-              echo '##vso[task.setvariable variable=IMG_VERSION]latest'
-              echo '##vso[task.setvariable variable=HYPERV_GENERATION]V2'
-              echo '##vso[task.setvariable variable=AZURE_VM_SIZE]Standard_D16ds_v5'
-              echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
-              echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
-              echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]True'
-              echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
-            displayName: Setup Build Variables
-          - template: ./templates/.builder-release-template.yaml
-            parameters:
-              useOverrides: ${{ parameters.useOverrides }}
-              overrideBranch: ${{ parameters.overrideBranch }}
-              artifactName: 2204-tl-gen2-containerd
       - job: build2604minimalgen2containerd
         condition: eq('${{ parameters.build2604minimalgen2containerd }}', true)
         dependsOn: [ ]
@@ -874,7 +734,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]minimal'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
             displayName: Setup Build Variables
           - template: ./templates/.builder-release-template.yaml
@@ -899,7 +758,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]minimal'
               echo '##vso[task.setvariable variable=ARCHITECTURE]ARM64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
             displayName: Setup Build Variables
           - template: ./templates/.builder-release-template.yaml
@@ -924,7 +782,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]minimal,cvm'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
             displayName: Setup Build Variables
           - template: ./templates/.builder-release-template.yaml
             parameters:
@@ -944,7 +801,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]false'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]True'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
@@ -973,7 +829,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]cvm'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
           # As before, an acldevel run builds CVM from ACG defaults; acg and
@@ -1002,7 +857,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]cvm'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]True'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
           # As before, an acldevel run builds CVM from ACG defaults; acg and
@@ -1030,7 +884,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]ARM64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]false'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]True'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
@@ -1058,7 +911,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]X86_64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]True'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]True'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
@@ -1086,7 +938,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]None'
               echo '##vso[task.setvariable variable=ARCHITECTURE]ARM64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]True'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]True'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]True'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
@@ -1152,7 +1003,6 @@ stages:
               echo '##vso[task.setvariable variable=FEATURE_FLAGS]NVIDIA_GB'
               echo '##vso[task.setvariable variable=ARCHITECTURE]ARM64'
               echo '##vso[task.setvariable variable=ENABLE_FIPS]False'
-              echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=TRUSTED_LAUNCH_SUPPORTED]False'
             displayName: Setup Build Variables
           - template: ./templates/.builder-release-template.yaml

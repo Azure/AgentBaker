@@ -14,7 +14,7 @@ Describe 'convert-sig-to-classic-storage-account-blob.sh'
     export AZURE_MSI_RESOURCE_STRING=test-identity SUBSCRIPTION_ID=test-subscription
     export RESOURCE_GROUP_NAME=test-rg CAPTURED_SIG_VERSION=1.2.3
     export OS_TYPE=Linux SIG_IMAGE_NAME=test-image PACKER_BUILD_LOCATION=eastus
-    export ENABLE_TRUSTED_LAUNCH=false FEATURE_FLAGS=None
+    export TRUSTED_LAUNCH_SUPPORTED=false FEATURE_FLAGS=None
     export DESTINATION_STORAGE_CONTAINER=https://storage.invalid/vhd
     export MOCK_AZCOPY_STATUS=0
     unset PERFORMANCE_DATA_FILE SIG_IMAGE_VERSION SIG_GALLERY_NAME

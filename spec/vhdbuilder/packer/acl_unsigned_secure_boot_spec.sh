@@ -1,36 +1,52 @@
 #!/bin/bash
-# shellcheck disable=SC2016,SC2034
 
-Describe 'Trusted Launch Secure Boot for unsigned ACL base images'
-  run_test_options() (
-    set -eu
-    ENABLE_TRUSTED_LAUNCH=True TARGET_COMMAND_STRING="--size Standard_D2pds_v5"
-    eval "$(sed -n '/^if \[ "${ENABLE_TRUSTED_LAUNCH,,}" = "true" \]; then$/,/^fi$/p' vhdbuilder/packer/test/run-test.sh)"
-    printf '%s\n' "$TARGET_COMMAND_STRING"
-  )
-  vhd_scanning_options() (
-    set -eu
-    OS_TYPE=Linux ENABLE_TRUSTED_LAUNCH=True VM_OPTIONS="--size Standard_D8pds_v6"
-    eval "$(sed -n '/^if \[ "${OS_TYPE}" = "Linux" \] && \[ "${ENABLE_TRUSTED_LAUNCH,,}" = "true" \]; then$/,/^fi$/p' vhdbuilder/packer/vhd-scanning.sh)"
-    printf '%s\n' "$VM_OPTIONS"
+Describe 'Trusted Launch and Secure Boot for Linux test and scanning VMs'
+  vm_options() (
+    set -euo pipefail
+    export OS_TYPE=Linux OS_SKU="$2" ARCHITECTURE=ARM64 FEATURE_FLAGS=None
+    # Run the VM sizing and security options without creating a VM.
+    unset TARGET_COMMAND_STRING VM_OPTIONS
+    # shellcheck disable=SC1090
+    source <(awk '
+      /^VM_SIZE="Standard_D[28]ds_v5"/ { capture = 1 }
+      capture { block = block $0 ORS }
+      capture && /--security-type TrustedLaunch/ { found = 1 }
+      found && /^fi$/ { print block; exit }
+    ' "vhdbuilder/packer/$1")
+    printf '%s\n' "${TARGET_COMMAND_STRING:-${VM_OPTIONS}}"
   )
 
-  Parameters
-    run_test_options unset 'enable-secure-boot true'
-    run_test_options true 'enable-secure-boot true'
-    run_test_options false 'enable-secure-boot false'
-    vhd_scanning_options unset 'enable-secure-boot true'
-    vhd_scanning_options true 'enable-secure-boot true'
-    vhd_scanning_options false 'enable-secure-boot false'
+  Context 'Azure Container Linux'
+    Parameters
+      test/run-test.sh unset true Standard_D2pds_v6
+      test/run-test.sh true true Standard_D2pds_v6
+      test/run-test.sh false false Standard_D2pds_v6
+      vhd-scanning.sh unset true Standard_D8pds_v6
+      vhd-scanning.sh true true Standard_D8pds_v6
+      vhd-scanning.sh false false Standard_D8pds_v6
+    End
+    It "$1 with ACL_BASE_IMAGE_SIGNED=$2 uses Trusted Launch and Secure Boot=$3"
+      if [ "$2" = unset ]; then
+        unset ACL_BASE_IMAGE_SIGNED
+      else
+        export ACL_BASE_IMAGE_SIGNED="$2"
+      fi
+      When run vm_options "$1" AzureContainerLinux
+      The status should be success
+      The output should equal "--size $4 --security-type TrustedLaunch --enable-secure-boot $3 --enable-vtpm true"
+    End
   End
-  It "$1 with ACL_BASE_IMAGE_SIGNED=$2 uses --$3"
-    if [ "$2" = unset ]; then
-      unset ACL_BASE_IMAGE_SIGNED
-    else
-      export ACL_BASE_IMAGE_SIGNED="$2"
-    fi
-    When run "$1"
-    The status should be success
-    The output should include "--security-type TrustedLaunch --$3 --enable-vtpm true"
+
+  Context 'Azure Linux'
+    Parameters
+      test/run-test.sh Standard_D2pds_v5
+      vhd-scanning.sh Standard_D8pds_v5
+    End
+    It "$1 does not enable Trusted Launch just because the image supports it"
+      export TRUSTED_LAUNCH_SUPPORTED=True
+      When run vm_options "$1" AzureLinux
+      The status should be success
+      The output should equal "--size $2"
+    End
   End
 End

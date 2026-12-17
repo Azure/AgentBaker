@@ -176,20 +176,7 @@ steps:
     retryCountOnTaskFailure: 3
 
   - bash: |
-      SKU_NAME=${OS_VERSION} && \
-      if grep -q "minimal" <<< "$FEATURE_FLAGS"; then SKU_NAME="${SKU_NAME}minimal"; fi && \
-      if [[ "${HYPERV_GENERATION,,}" == "v2" ]]; then SKU_NAME="${SKU_NAME}gen2"; fi && \
-      if [[ "${ARCHITECTURE,,}" == "arm64" ]]; then SKU_NAME="${SKU_NAME}arm64"; fi && \
-      if grep -q "NVIDIA_GB" <<< "$FEATURE_FLAGS"; then SKU_NAME="${SKU_NAME}gb"; fi && \
-      if [[ "${ENABLE_FIPS,,}" == "true" ]]; then SKU_NAME="${SKU_NAME}fips"; fi && \
-      if grep -q "cvm" <<< "$FEATURE_FLAGS"; then SKU_NAME="${SKU_NAME}CVM"; fi && \
-      if [[ "${ENABLE_TRUSTED_LAUNCH}" == "True" ]]; then SKU_NAME="${SKU_NAME}TL"; fi && \
-      if [[ ${OS_SKU} != "CBLMariner" && ${OS_SKU} != "AzureLinux" && ${OS_SKU} != "AzureLinuxOSGuard" && ${OS_SKU} != "Flatcar" && ${OS_SKU} != "AzureContainerLinux" ]]; then SKU_NAME="${SKU_NAME}containerd"; fi && \
-      SKU_NAME=$(echo ${SKU_NAME} | tr -d '.') && \
-      echo "##vso[task.setvariable variable=SKU_NAME]$SKU_NAME" && \
-      echo "##vso[task.setvariable variable=SKU_NAME;isOutput=true]$SKU_NAME"
-      echo "Set SKU_NAME to $SKU_NAME"
-    name: setSkuName
+      /bin/bash vhdbuilder/packer/set-linux-sku-name.sh
     displayName: Set SKU Name
 
   - bash: make -f packer.mk -j4 build-tools
@@ -469,7 +456,6 @@ steps:
       CAPTURED_SIG_VERSION: $(CAPTURED_SIG_VERSION)
       HYPERV_GENERATION: $(HYPERV_GENERATION)
       FEATURE_FLAGS: $(FEATURE_FLAGS)
-      ENABLE_TRUSTED_LAUNCH: $(ENABLE_TRUSTED_LAUNCH)
       WORKLOAD_OPTIMIZATION_SCRIPT_URL: $(PREFETCH_WORKLOAD_OPTIMIZATION_SCRIPT_URL)
 
   - task: AzureCLI@2

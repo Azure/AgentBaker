@@ -41,13 +41,9 @@ function produce_ua_token() {
 }
 
 function resolve_security_type_feature() {
-	if [ "${ENABLE_TRUSTED_LAUNCH,,}" = "true" ]; then
-		# TODO: remove once all relevant images have been updated to TrustedLaunchSupported
-		# Note that ordering matters here - ENABLE_TRUSTED_LAUNCH -> TrustedLaunch takes precedence over TRUSTED_LAUNCH_SUPPORTED -> TrustedLaunchSupported
-		SECURITY_TYPE_FEATURE="TrustedLaunch"
-	elif [ "${TRUSTED_LAUNCH_SUPPORTED,,}" = "true" ]; then
+	if [ "${TRUSTED_LAUNCH_SUPPORTED,,}" = "true" ]; then
 		SECURITY_TYPE_FEATURE="TrustedLaunchSupported"
-	elif grep -q "cvm" <<<"$FEATURE_FLAGS"; then
+	elif grep -q "cvm" <<< "$FEATURE_FLAGS"; then
 		SECURITY_TYPE_FEATURE="ConfidentialVMSupported"
 	else
 		SECURITY_TYPE_FEATURE="Standard"
@@ -595,21 +591,7 @@ function ensure_sig_vhd_exists() {
 			if [ "${ARCHITECTURE,,}" = "arm64" ]; then
 				# This path must be used for images that are built on VMs with TrustedLaunch enabled (e.g. images that ONLY are designed to run on VMs with TrustedLaunch enabled).
 				# At the time of writing, all "TL" images are built using the "Standard" security type, and thus can be snapshotted into image definitions with the "TrustedLaunchSupported" security type.
-				# TODO: revisit whether we can remove this image definition creation path if we plan on continuing to always build trusted launch capable images on standard VMs.
-				if [ "${ENABLE_TRUSTED_LAUNCH,,}" = "true" ]; then
-					az sig image-definition create \
-						--resource-group ${AZURE_RESOURCE_GROUP_NAME} \
-						--gallery-name ${SIG_GALLERY_NAME} \
-						--gallery-image-definition ${SIG_IMAGE_NAME} \
-						--publisher microsoft-aks \
-						--offer ${SIG_GALLERY_NAME} \
-						--sku ${SIG_IMAGE_NAME} \
-						--os-type ${OS_TYPE} \
-						--hyper-v-generation ${HYPERV_GENERATION} \
-						--location ${AZURE_LOCATION} \
-						--architecture Arm64 \
-						--features "DiskControllerTypes=SCSI,NVMe SecurityType=TrustedLaunch"
-				elif [ "${TRUSTED_LAUNCH_SUPPORTED,,}" = "true" ]; then
+				if [ "${TRUSTED_LAUNCH_SUPPORTED,,}" = "true" ]; then
 					az sig image-definition create \
 						--resource-group ${AZURE_RESOURCE_GROUP_NAME} \
 						--gallery-name ${SIG_GALLERY_NAME} \
@@ -678,20 +660,7 @@ function ensure_sig_vhd_exists() {
 			# TL can only be enabled on Gen2 VMs, therefore if TL enabled = true, mark features for both TL and NVMe
 			# This path must be used for images that are built on VMs with TrustedLaunch enabled (e.g. images that ONLY are designed to run on VMs with TrustedLaunch enabled).
 			# At the time of writing, all "TL" images are built using the "Standard" security type, and thus can be snapshotted into image definitions with the "TrustedLaunchSupported" security type.
-			# TODO: revisit whether we can remove this image definition creation path if we plan on continuing to always build trusted launch capable images on standard VMs.
-			if [ "${ENABLE_TRUSTED_LAUNCH,,}" = "true" ]; then
-				az sig image-definition create \
-					--resource-group ${AZURE_RESOURCE_GROUP_NAME} \
-					--gallery-name ${SIG_GALLERY_NAME} \
-					--gallery-image-definition ${SIG_IMAGE_NAME} \
-					--publisher microsoft-aks \
-					--offer ${SIG_GALLERY_NAME} \
-					--sku ${SIG_IMAGE_NAME} \
-					--os-type ${OS_TYPE} \
-					--hyper-v-generation ${HYPERV_GENERATION} \
-					--location ${AZURE_LOCATION} \
-					--features "DiskControllerTypes=SCSI,NVMe SecurityType=TrustedLaunch"
-			elif [ "${TRUSTED_LAUNCH_SUPPORTED,,}" = "true" ]; then
+			if [ "${TRUSTED_LAUNCH_SUPPORTED,,}" = "true" ]; then
 				az sig image-definition create \
 					--resource-group ${AZURE_RESOURCE_GROUP_NAME} \
 					--gallery-name ${SIG_GALLERY_NAME} \
