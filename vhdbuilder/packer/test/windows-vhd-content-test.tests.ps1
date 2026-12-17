@@ -14,6 +14,135 @@ BeforeAll {
     Invoke-Expression $content
 }
 
+Describe 'Test-PowerShellScriptSignatures' {
+    BeforeAll {
+        if (-not (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue)) {
+            function Get-AuthenticodeSignature { param($LiteralPath) throw 'Expected a mock' }
+        }
+    }
+
+    BeforeEach {
+        $root = Join-Path $TestDrive (New-Guid)
+        New-Item -ItemType File -Force -Path "$root/k/expand-volume.ps1", "$root/k/components.json",
+            "$root/aks-tools/nested/new-tool.psm1", "$root/cse/helper.ps1", "$root/cse/helper.psm1" | Out-Null
+        $signatureParams = @{
+            ScriptDirectories = @("$root/k", "$root/aks-tools")
+            PackagePath = "$root/custom-cse.zip"
+            SigningPipelineId = '491023'
+        }
+        Compress-Archive -Path "$root/cse/*" -DestinationPath $signatureParams.PackagePath
+
+        Mock Write-OutputWithTimestamp {}
+        Mock Get-AuthenticodeSignature {
+            [PSCustomObject]@{ SignerCertificate = $true; Status = 'Valid' }
+        }
+    }
+
+    It 'checks baked scripts and both CSE script types without requiring validity (<Status>)' -ForEach @(
+        @{ Status = 'Valid' }
+        @{ Status = 'NotTrusted' }
+        @{ Status = 'HashMismatch' }
+    ) {
+        $script:signatureStatus = $Status
+        Mock Get-AuthenticodeSignature {
+            [PSCustomObject]@{ SignerCertificate = $true; Status = $script:signatureStatus }
+        }
+
+        Test-PowerShellScriptSignatures @signatureParams
+
+        Should -Invoke Get-AuthenticodeSignature -Times 4 -Exactly
+        Should -Invoke Get-AuthenticodeSignature -Times 1 -Exactly -ParameterFilter { $LiteralPath.EndsWith('expand-volume.ps1') }
+        Should -Invoke Get-AuthenticodeSignature -Times 1 -Exactly -ParameterFilter { $LiteralPath.EndsWith('new-tool.psm1') }
+        Should -Invoke Get-AuthenticodeSignature -Times 1 -Exactly -ParameterFilter { $LiteralPath.EndsWith('helper.psm1') }
+    }
+
+    It 'rejects unsigned <File>' -ForEach @(
+        @{ File = 'helper.ps1' }
+        @{ File = 'helper.psm1' }
+        @{ File = 'new-tool.psm1' }
+    ) {
+        $script:unsignedFile = $File
+        Mock Get-AuthenticodeSignature {
+            $script:unsignedPath = $LiteralPath
+            [PSCustomObject]@{ SignerCertificate = $null; Status = 'NotSigned' }
+        } -ParameterFilter { $LiteralPath.EndsWith($script:unsignedFile) }
+
+        { Test-PowerShellScriptSignatures @signatureParams } | Should -Throw "*Missing Authenticode signature*$File"
+        if ($File -like 'helper.*') {
+            Test-Path -LiteralPath (Split-Path $script:unsignedPath) | Should -BeFalse
+        }
+    }
+
+    It 'checks the startup copy if it has not deleted itself yet' {
+        Copy-Item "$root/k/expand-volume.ps1" "$root/aks-tools"
+
+        Test-PowerShellScriptSignatures @signatureParams
+
+        Should -Invoke Get-AuthenticodeSignature -Times 2 -Exactly -ParameterFilter { $LiteralPath.EndsWith('expand-volume.ps1') }
+    }
+
+    It 'fails if a script directory cannot be read' {
+        $signatureParams.ScriptDirectories += Join-Path $TestDrive 'missing-directory'
+
+        { Test-PowerShellScriptSignatures @signatureParams } | Should -Throw '*missing-directory*'
+    }
+
+    It 'rejects a missing cached CSE ZIP' {
+        Remove-Item -LiteralPath $signatureParams.PackagePath
+
+        { Test-PowerShellScriptSignatures @signatureParams } |
+            Should -Throw '*Missing cached CSE ZIP*custom-cse.zip'
+    }
+
+    It 'rejects a cached CSE ZIP without PowerShell modules' {
+        Compress-Archive -LiteralPath "$root/cse/helper.ps1" -DestinationPath $signatureParams.PackagePath -Force
+
+        { Test-PowerShellScriptSignatures @signatureParams } |
+            Should -Throw '*No .psm1 files found in cached CSE ZIP*'
+    }
+
+    It 'propagates signature inspection errors' {
+        Mock Get-AuthenticodeSignature { throw 'Signature inspection failed' }
+
+        { Test-PowerShellScriptSignatures @signatureParams } |
+            Should -Throw '*Signature inspection failed*'
+    }
+
+    It 'requires valid production signatures on every baked and CSE script' {
+        $signatureParams.SigningPipelineId = '491013'
+        Test-PowerShellScriptSignatures @signatureParams
+
+        Should -Invoke Get-AuthenticodeSignature -Times 4 -Exactly
+        Should -Invoke Write-OutputWithTimestamp -Times 1 -Exactly -ParameterFilter { $Message -like 'Validated production signatures*' }
+    }
+
+    It 'rejects production signature status <Status> on <File>' -ForEach @(
+        @{ Status = 'NotTrusted'; File = 'expand-volume.ps1' }
+        @{ Status = 'HashMismatch'; File = 'helper.psm1' }
+        @{ Status = 'UnknownError'; File = 'helper.ps1' }
+    ) {
+        $script:invalidStatus = $Status
+        $script:invalidFile = $File
+        Mock Get-AuthenticodeSignature {
+            [PSCustomObject]@{ SignerCertificate = $true; Status = $script:invalidStatus; StatusMessage = 'Invalid signature' }
+        } -ParameterFilter { $LiteralPath.EndsWith($script:invalidFile) }
+
+        $signatureParams.SigningPipelineId = '491013'
+        { Test-PowerShellScriptSignatures @signatureParams } |
+            Should -Throw "*Invalid production Authenticode signature*$File*${Status}*"
+    }
+
+    It 'rejects missing or unknown signing pipeline IDs rather than falling back to presence-only checks' -ForEach @(
+        @{ PipelineId = '' }
+        @{ PipelineId = 'unknown' }
+    ) {
+        $signatureParams.SigningPipelineId = $PipelineId
+        { Test-PowerShellScriptSignatures @signatureParams } |
+            Should -Throw '*SigningPipelineId*'
+        Should -Invoke Get-AuthenticodeSignature -Times 0 -Exactly
+    }
+}
+
 Describe 'Test-PrivatePackageSignature' {
     BeforeEach {
         Mock Write-ErrorWithTimestamp {}
