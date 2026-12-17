@@ -724,12 +724,8 @@ function ensure_sig_vhd_exists() {
 		fi
 	else
 		echo "Image definition ${SIG_IMAGE_NAME} existing in gallery ${SIG_GALLERY_NAME} resource group ${AZURE_RESOURCE_GROUP_NAME}"
-		if [ "${MODE}" = "windowsVhdMode" ] &&
-			[ "${ENABLE_TRUSTED_LAUNCH,,}" != "true" ] &&
-			[ "${TRUSTED_LAUNCH_SUPPORTED,,}" = "true" ]; then
-			local definition_id
-			definition_id=$(jq -r '.id' <<<"${id}")
-			ensure_sig_trusted_launch_supported "${definition_id}" || return 1
+		if [ "${ENABLE_TRUSTED_LAUNCH,,}" != "true" ] && [ "${TRUSTED_LAUNCH_SUPPORTED,,}" = "true" ]; then
+			ensure_sig_trusted_launch_supported "$(jq -r '.id' <<< "${id}")" || return 1
 		fi
 	fi
 }
