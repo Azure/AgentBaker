@@ -2536,6 +2536,7 @@ EOF
         setup() {
             Include "./parts/linux/cloud-init/artifacts/localdns.sh"
             TEST_DIR="$(mktemp -d)"
+            LOCALDNS_EVENTS_DIR="${TEST_DIR}/events"
             GOOD_NETWORK_FILE="${TEST_DIR}/10-netplan-eth0.network"
             touch "${GOOD_NETWORK_FILE}"
             NETWORKCTL_STATUS_JSON="{\"NetworkFile\":\"${TEST_DIR}/not-there-yet.network\"}"
