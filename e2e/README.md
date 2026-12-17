@@ -187,9 +187,12 @@ Common ANC hotfix validation requires the exact requested patch by default.
 `E2E_PREPUBLICATION_VALIDATION=true` (or `--pre-publication-validation`) skips
 only the missing or non-executable hotfix assertion; malformed pointers and
 incorrect installed versions still fail. This does not verify delivery,
-installation, or fallback. VHD builder PRs targeting `official/*` enable this
-mode without a label; missing target metadata fails detection. Other runs remain
-strict. The standalone hotfix orchestration E2E verifies delivery.
+installation, or fallback. Only PR validation runs of the
+[Linux VHD-builder pipeline](../.pipelines/.vsts-vhd-builder.yaml) targeting
+`official/*` enable this mode automatically, without a label. PR validation in
+that pipeline fails if target branch metadata is missing. All other pipeline
+runs stay strict, including the post-publication hotfix orchestration E2E run
+that verifies delivery.
 
 The existing `Ubuntu2204_CustomLinuxOSConfig_Taints_ANC` and
 `AzureLinuxV3_CustomLinuxOSConfig_ANC_Reboot` scenarios exercise explicit internal
