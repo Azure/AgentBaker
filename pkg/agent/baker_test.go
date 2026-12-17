@@ -1644,6 +1644,34 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 		Expect(string(decodedPayload)).To(ContainSubstring(encodedEnabledFeatures))
 	})
 
+	It("should write the prefer-hostgaplugin marker in node custom data only when PREFER_HOSTGAPLUGIN is enabled", func() {
+		templateGenerator := InitializeTemplateGenerator()
+
+		config := newConfig(false)
+		Expect(templateGenerator.getLinuxNodeCustomData(config)).NotTo(ContainSubstring(preferHostGAPluginMarkerFilepath))
+
+		config = newConfig(false)
+		config.EnabledFeatures = map[string]string{"ENABLE_PROVISIONING_HOTFIX": "true"}
+		Expect(templateGenerator.getLinuxNodeCustomData(config)).NotTo(ContainSubstring(preferHostGAPluginMarkerFilepath))
+
+		config = newConfig(false)
+		config.EnabledFeatures = map[string]string{preferHostGAPluginFeature: "true"}
+		Expect(templateGenerator.getLinuxNodeCustomData(config)).To(ContainSubstring("- path: " + preferHostGAPluginMarkerFilepath))
+	})
+
+	It("should render the default node custom data unchanged unless PREFER_HOSTGAPLUGIN is the literal true", func() {
+		templateGenerator := InitializeTemplateGenerator()
+		withoutFeature := templateGenerator.getLinuxNodeCustomData(newConfig(false))
+
+		// The VHD hook only accepts the literal "true" in enabled_features.sh, so the marker must not
+		// be written for other spellings either.
+		for _, value := range []string{"false", "TRUE"} {
+			config := newConfig(false)
+			config.EnabledFeatures = map[string]string{preferHostGAPluginFeature: value}
+			Expect(templateGenerator.getLinuxNodeCustomData(config)).To(Equal(withoutFeature), "PREFER_HOSTGAPLUGIN=%s", value)
+		}
+	})
+
 	It("should render multiple enabled features as sorted KEY=VALUE lines", func() {
 		templateGenerator := InitializeTemplateGenerator()
 		config := newConfig(false)

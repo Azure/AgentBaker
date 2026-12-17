@@ -129,6 +129,33 @@ may finish). Reconfiguration can briefly disrupt connectivity; validate live
 link-flap recovery on a canary before broad rollout. Existing nodes need a
 node-image upgrade. OSGuard, Ubuntu, Mariner 2.0, and ACL are unchanged.
 
+# WALinuxAgent HostGAPlugin preference
+
+Images built with `copyPackerFiles` (Ubuntu, Mariner/Azure Linux, and ACL) install
+`/opt/azure/containers/aks-waagent-prefer-hostgaplugin.py` and run it as an
+`ExecStartPre=-` drop-in of `walinuxagent.service` (Ubuntu) and `waagent.service`
+(elsewhere). The hook exits immediately unless custom data enables
+`PREFER_HOSTGAPLUGIN`: either the `/opt/azure/containers/prefer_hostgaplugin` marker
+(traditional custom data) or the `PREFER_HOSTGAPLUGIN=true` line in
+`enabled_features.sh` (scriptless). AKS RP sets it for network isolated clusters,
+where direct downloads from storage are blocked.
+
+When enabled, the hook changes the initial `HostPluginProtocol.is_default_channel`
+from `False` to `True` in the installed agent and in the pinned agent egg under
+`/var/lib/waagent`. WALinuxAgent then downloads the artifacts profile, manifests,
+and extension packages through HostGAPlugin (168.63.129.16:32526) first, instead of
+waiting for each agent process's direct download to fail. Each file is replaced
+atomically, and failures are logged without blocking the agent start. WALinuxAgent
+has no setting for the initial channel; remove the hook once it gains one.
+
+OSGuard images (`azlosguard.yml`) do not ship the hook. ACL ships it, but its agent
+lives under immutable `/usr` and ACL has no pinned egg, so the hook cannot patch the
+agent that provisions a new ACL node. The VHD content test checks that the patch
+pattern still matches every agent copy baked into the image, so a WALinuxAgent bump
+that renames the field fails the test instead of silently disabling the hook.
+Turning the RP toggle off only affects new nodes; existing nodes keep their patched
+agent until they are reimaged.
+
 # Linux CSE configuration modules
 
 `parts/linux/cloud-init/artifacts/cse_config.sh` is installed as
