@@ -175,8 +175,8 @@ steps:
     displayName: Setup Cue
     retryCountOnTaskFailure: 3
 
-  - bash: |
-      /bin/bash vhdbuilder/packer/set-linux-sku-name.sh
+  - bash: /bin/bash vhdbuilder/packer/set-linux-sku-name.sh
+    name: setSkuName
     displayName: Set SKU Name
 
   - bash: make -f packer.mk -j4 build-tools
