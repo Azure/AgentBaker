@@ -265,6 +265,14 @@ unit-tests:
 update-windows-base-versions:
 	./vhdbuilder/packer/windows/update_windows_base_versions.sh
 
+.PHONY: update-windows-containerd-patch
+update-windows-containerd-patch:
+	./vhdbuilder/packer/windows/update_windows_containerd.sh
+
+.PHONY: update-windows-containerd-build
+update-windows-containerd-build:
+	./vhdbuilder/packer/windows/update_windows_containerd.sh --build-only
+
 .PHONY: validate-components
 validate-components:
 	@./hack/tools/bin/cue vet -c ./schemas/components.cue ./parts/common/components.json

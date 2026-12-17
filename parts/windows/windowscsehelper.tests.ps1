@@ -17,154 +17,39 @@ BeforeAll {
 }
 
 Describe 'Install-Containerd-Based-On-Kubernetes-Version' {
-  BeforeAll{
-      Mock Install-Containerd -MockWith {
-        Param(
-          [Parameter(Mandatory = $true)][string]
-          $ContainerdUrl,
-          [Parameter(Mandatory = $true)][string]
-          $CNIBinDir,
-          [Parameter(Mandatory = $true)][string]
-          $CNIConfDir,
-          [Parameter(Mandatory = $true)][string]
-          $KubeDir,
-          [Parameter(Mandatory = $false)][string]
-          $KubernetesVersion,
-          [Parameter(Mandatory = $false)][string]
-          $WindowsVersion
-        )
-        Write-Host $ContainerdUrl
-    } -Verifiable
-
-    $ContainerdWindowsPackageDownloadURL = "https://packages.aks.azure.com/containerd/windows/"
-    $StableContainerdPackage = [string]::Format($global:ContainerdPackageTemplate, $global:StableContainerdVersion)
-    $LatestContainerdPackage = [string]::Format($global:ContainerdPackageTemplate, $global:LatestContainerdVersion)
-    $LatestContainerd2Package = [string]::Format($global:ContainerdPackageTemplate, $global:LatestContainerd2Version)
-
-    $ContainerdWindowsPackageDownloadURL = "https://packages.aks.azure.com/containerd/windows/"
-    $StableContainerdPackage = [string]::Format($global:ContainerdPackageTemplate, $global:StableContainerdVersion)
-    $LatestContainerdPackage = [string]::Format($global:ContainerdPackageTemplate, $global:LatestContainerdVersion)
-    $LatestContainerd2Package = [string]::Format($global:ContainerdPackageTemplate, $global:LatestContainerd2Version)
+  BeforeAll {
+    # Only VHDs that predate component packages still have Install-Containerd.
+    function Install-Containerd { Param($ContainerdUrl, $CNIBinDir, $CNIConfDir, $KubeDir) }
+    Mock Write-Log
+    Mock Logs-To-Event
+    Mock Install-Containerd
+    Mock Install-ContainerdFromComponentPackages
   }
 
-  Context 'Windows Server 2022 (ltsc2022)' {
-    # for windows versions other than test2025, containerd version is not changed and should not include containerd2
-    BeforeAll {
-      Mock Get-WindowsVersion -MockWith { return "ltsc2022" }
+  It 'passes the RP-provided component URLs through to the component installer' {
+    & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl "https://example.com/legacy.tar.gz" -KubernetesVersion "1.38.0" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir" -HcsshimUrl "https://example.com/hcsshim.zip" -MobyContainerdUrl "https://example.com/moby-containerd.zip" -CrictlUrl "https://example.com/crictl.zip"
+    Assert-MockCalled -CommandName "Install-ContainerdFromComponentPackages" -Exactly -Times 1 -ParameterFilter {
+      $HcsshimUrl -ceq "https://example.com/hcsshim.zip" -and $MobyContainerdUrl -ceq "https://example.com/moby-containerd.zip" -and $CrictlUrl -ceq "https://example.com/crictl.zip" -and
+      $CNIBinDir -eq "cniBinPath" -and $CNIConfDir -eq "cniConfigPath" -and $KubeDir -eq "kubeDir"
     }
-
-    It 'k8s version is less than MinimalKubernetesVersionWithLatestContainerd' {
-      $expectedURL = $ContainerdWindowsPackageDownloadURL + $StableContainerdPackage
-      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $ContainerdWindowsPackageDownloadURL -KubernetesVersion "1.27.0" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
-      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
-    }
-
-    It 'k8s version is equal to MinimalKubernetesVersionWithLatestContainerd' {
-      $expectedURL = $ContainerdWindowsPackageDownloadURL + $LatestContainerdPackage
-      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $ContainerdWindowsPackageDownloadURL -KubernetesVersion "1.28.0" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
-      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
-    }
-
-    It 'k8s version is greater than MinimalKubernetesVersionWithLatestContainerd' {
-      $expectedURL = $ContainerdWindowsPackageDownloadURL + $LatestContainerdPackage
-      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $ContainerdWindowsPackageDownloadURL -KubernetesVersion "1.28.1" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
-      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
-    }
-
-    It 'k8s version is greater than MinimalKubernetesVersionWithLatestContainerd2' {
-      $expectedURL = $ContainerdWindowsPackageDownloadURL + $LatestContainerdPackage
-      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $ContainerdWindowsPackageDownloadURL -KubernetesVersion "1.33.1" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
-      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
-    }
-
-    It 'full URL is set' {
-      $expectedURL = "https://privatecotnainer.com/windows-containerd-v1.2.3.tar.gz"
-      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl "https://privatecotnainer.com/windows-containerd-v1.2.3.tar.gz" -KubernetesVersion "1.32.1" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
-      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
-    }
+    Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 0
   }
 
-  Context 'Windows Server 2025 (2025)' {
-    # for windows versions other than test2025, containerd version is not changed and should not include containerd2
-    BeforeAll {
-      Mock Get-WindowsVersion -MockWith {
-        return $global:WindowsVersion2025
-      }
+  It 'uses the cached packages when RP provides no component URLs' {
+    & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl "https://example.com/legacy.tar.gz" -KubernetesVersion "1.38.0" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
+    Assert-MockCalled -CommandName "Install-ContainerdFromComponentPackages" -Exactly -Times 1 -ParameterFilter {
+      [string]::IsNullOrEmpty($HcsshimUrl) -and [string]::IsNullOrEmpty($MobyContainerdUrl) -and [string]::IsNullOrEmpty($CrictlUrl)
     }
-
-    It 'k8s version is less to MinimalKubernetesVersionWithLatestContainerd2' {
-      $expectedURL = $ContainerdWindowsPackageDownloadURL + $LatestContainerd2Package
-      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $ContainerdWindowsPackageDownloadURL -KubernetesVersion "1.31.0" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
-      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
-    }
-
-    It 'k8s version is equal to MinimalKubernetesVersionWithLatestContainerd2' {
-      $expectedURL = $ContainerdWindowsPackageDownloadURL + $LatestContainerd2Package
-      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $ContainerdWindowsPackageDownloadURL -KubernetesVersion "1.32.0" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
-      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
-    }
-
-    It 'k8s version is greater than MinimalKubernetesVersionWithLatestContainerd2' {
-      $expectedURL = $ContainerdWindowsPackageDownloadURL + $LatestContainerd2Package
-      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $ContainerdWindowsPackageDownloadURL -KubernetesVersion "1.33.0" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
-      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
-    }
-
-    It 'preserves the full URL for containerd <Version>' -ForEach @(
-      @{ Version = '1.7.0-azure.1' }
-      @{ Version = '2.0.14-azure.1' }
-      @{ Version = '2.0.4-azure.2' }
-    ) {
-      $expectedURL = "https://privatecontainer.com/v${Version}/binaries/containerd-v${Version}-windows-amd64.tar.gz"
-      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $expectedURL -KubernetesVersion "1.32.1" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
-      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
-    }
-
-    It 'full URL is set however not matching the template, use as passed in we need to handle' {
-      $expectedURL = "https://privatecontainer.com/v1.2.3-windows-amd64.tar.gz"
-      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $expectedURL -KubernetesVersion "1.32.1" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
-      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
-    }
+    Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 0
   }
 
-  Context 'containerd component package URLs' {
-    BeforeAll {
-      Mock Get-WindowsVersion -MockWith { return $global:WindowsVersion2025 }
-      Mock Install-ContainerdFromComponentPackages
-      $expectedHcsshimUrl = "https://packages.aks.azure.com/dalec-packages/hcsshim/0.15.0/windows/amd64/hcsshim_0.15.0-1_amd64.zip"
-      $expectedMobyContainerdUrl = "https://packages.aks.azure.com/dalec-packages/moby-containerd/2.3.7/windows/amd64/moby-containerd_2.3.7-4_amd64.zip"
-      $expectedCrictlUrl = "https://packages.aks.azure.com/dalec-packages/kubernetes-cri-tools/1.37.0/windows/amd64/kubernetes-cri-tools_1.37.0-6_amd64.zip"
-    }
-
-    It 'installs from the component packages when all three URLs are set' {
-      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $ContainerdWindowsPackageDownloadURL -KubernetesVersion "1.38.0" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir" -HcsshimUrl $expectedHcsshimUrl -MobyContainerdUrl $expectedMobyContainerdUrl -CrictlUrl $expectedCrictlUrl
-      Assert-MockCalled -CommandName "Install-ContainerdFromComponentPackages" -Exactly -Times 1 -ParameterFilter {
-        $HcsshimUrl -ceq $expectedHcsshimUrl -and $MobyContainerdUrl -ceq $expectedMobyContainerdUrl -and $CrictlUrl -ceq $expectedCrictlUrl -and
-        $CNIBinDir -eq "cniBinPath" -and $CNIConfDir -eq "cniConfigPath" -and $KubeDir -eq "kubeDir"
-      }
-      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 0
-    }
-
-    It 'uses the combined package when the VHD has no component package installer' {
-      Mock Logs-To-Event
-      Mock Get-Command -MockWith { $null } -ParameterFilter { $Name -eq 'Install-ContainerdFromComponentPackages' }
-      $expectedURL = $ContainerdWindowsPackageDownloadURL + $LatestContainerd2Package
-      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $ContainerdWindowsPackageDownloadURL -KubernetesVersion "1.38.0" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir" -HcsshimUrl $expectedHcsshimUrl -MobyContainerdUrl $expectedMobyContainerdUrl -CrictlUrl $expectedCrictlUrl
-      Assert-MockCalled -CommandName "Install-ContainerdFromComponentPackages" -Exactly -Times 0
-      Assert-MockCalled -CommandName "Logs-To-Event" -Exactly -Times 1 -ParameterFilter { $TaskName -eq 'AKS.WindowsCSE.ContainerdComponentPackagesUnsupported' }
-      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
-    }
-
-    It 'uses the combined package when <Case>' -ForEach @(
-      @{ Case = 'no URLs are set'; Hcsshim = ''; Moby = ''; Crictl = '' }
-      @{ Case = 'only some URLs are set'; Hcsshim = 'https://example.com/hcsshim.zip'; Moby = 'https://example.com/moby-containerd.zip'; Crictl = '' }
-      @{ Case = 'a URL is whitespace'; Hcsshim = 'https://example.com/hcsshim.zip'; Moby = 'https://example.com/moby-containerd.zip'; Crictl = '   ' }
-    ) {
-      $expectedURL = $ContainerdWindowsPackageDownloadURL + $LatestContainerd2Package
-      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $ContainerdWindowsPackageDownloadURL -KubernetesVersion "1.38.0" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir" -HcsshimUrl $Hcsshim -MobyContainerdUrl $Moby -CrictlUrl $Crictl
-      Assert-MockCalled -CommandName "Install-ContainerdFromComponentPackages" -Exactly -Times 0
-      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
-    }
+  It 'uses the requested combined package as is when the VHD has no component package installer' {
+    Mock Get-Command -MockWith { $null } -ParameterFilter { $Name -eq 'Install-ContainerdFromComponentPackages' }
+    $expectedURL = "https://packages.aks.azure.com/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"
+    & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $expectedURL -KubernetesVersion "1.38.0" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
+    Assert-MockCalled -CommandName "Install-ContainerdFromComponentPackages" -Exactly -Times 0
+    Assert-MockCalled -CommandName "Logs-To-Event" -Exactly -Times 1 -ParameterFilter { $TaskName -eq 'AKS.WindowsCSE.ContainerdComponentPackagesUnsupported' }
+    Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
   }
 }
 

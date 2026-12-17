@@ -679,7 +679,7 @@ function Install-ContainerD
     # installing containerd during VHD building is to cache container images into the VHD,
     # and the containerd to managed customer containers after provisioning the vm is not necessary
     # the one used here, considering containerd version/package is configurable, and the first one
-    # is expected to override the later one
+    # (the newest moby-containerd Dalec package) is expected to override the later one
     Write-Log "Getting containerD binaries from $global:defaultContainerdPackageUrl"
 
     $installDir = "c:\program files\containerd"

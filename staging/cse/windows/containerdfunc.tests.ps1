@@ -412,271 +412,6 @@ Describe "Containerd Functions Tests" {
     }
   }
 
-  Describe 'Install-Containerd' {
-    BeforeEach {
-      Mock Logs-To-Event
-      Mock Get-Service -MockWith { $null }
-      Mock Create-Directory
-      Mock Add-SystemPathEntry
-      Mock ProcessAndWriteContainerdConfig
-      Mock RegisterContainerDService
-      Mock Enable-Logging
-      Mock Remove-Item
-      Mock Move-Item
-      Mock Push-Location
-      Mock Pop-Location
-      Mock Set-ExitCode
-
-      $global:ContainerdInstallLocation = [Io.path]::Combine($ENV:TEMP, "containerd")
-      $global:BootstrapProfileContainerRegistryServer = $null
-      $global:CacheDir = Join-Path $TestDrive "no-cache"
-    }
-
-    Context 'DALEC packages cached on the VHD' {
-      BeforeEach {
-        $global:CacheDir = Join-Path $TestDrive "cache"
-        Remove-Item -LiteralPath $global:CacheDir -Recurse -Force -ErrorAction SilentlyContinue
-        $cached = @{
-          "hcsshim"              = @("hcsshim_0.15.0-1_amd64.zip")
-          "moby-containerd"      = @("moby-containerd_2.3.7-6_amd64.zip", "moby-containerd_2.0.14-6_amd64.zip", "moby-containerd_2.0.9-2_amd64.zip", "moby-containerd_1.7.36-7_amd64.zip", "moby-containerd_1.7.36-10_amd64.zip")
-          "kubernetes-cri-tools" = @("kubernetes-cri-tools_1.37.0-8_amd64.zip")
-        }
-        foreach ($name in $cached.Keys) {
-          $dir = [Io.path]::Combine($global:CacheDir, "containerd-packages", $name)
-          New-Item -ItemType Directory -Path $dir -Force | Out-Null
-          foreach ($file in $cached[$name]) {
-            New-Item -ItemType File -Path (Join-Path $dir $file) -Force | Out-Null
-          }
-        }
-        $script:packageDir = [Io.path]::Combine($global:CacheDir, "containerd-packages")
-        Mock Install-ContainerdFromLocalPackages
-        Mock DownloadFileOverHttp
-        Mock DownloadFileWithOras
-        Mock tar -MockWith { $global:LASTEXITCODE = 0 }
-      }
-
-      It "Should install the newest cached <Line> packages instead of <Package> from <BaseUrl>" -ForEach @(
-        @{ BaseUrl = "https://packages.aks.azure.com/containerd/windows/"; Package = "v1.7.20-azure.1"; Line = "1.7"; Containerd = "moby-containerd_1.7.36-10_amd64.zip" }
-        @{ BaseUrl = "https://packages.aks.azure.com/containerd/windows/"; Package = "v2.0.4-azure.1"; Line = "2.0"; Containerd = "moby-containerd_2.0.14-6_amd64.zip" }
-        @{ BaseUrl = "https://aksteleportusnat.blob.core.eaglex.ic.gov/aksteleportusnat/upstream/containerd/windows/"; Package = "v1.7.20-azure.1"; Line = "1.7"; Containerd = "moby-containerd_1.7.36-10_amd64.zip" }
-      ) {
-        $containerdUrl = "$BaseUrl$Package/binaries/containerd-$Package-windows-amd64.tar.gz"
-        Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-
-        $expected = @(
-          [Io.path]::Combine($script:packageDir, "hcsshim", "hcsshim_0.15.0-1_amd64.zip"),
-          [Io.path]::Combine($script:packageDir, "moby-containerd", $Containerd),
-          [Io.path]::Combine($script:packageDir, "kubernetes-cri-tools", "kubernetes-cri-tools_1.37.0-8_amd64.zip")
-        )
-        Assert-MockCalled -CommandName 'Install-ContainerdFromLocalPackages' -Exactly -Times 1 -ParameterFilter {
-          ($Packages -join '|') -eq ($expected -join '|') -and $CNIBinDir -eq "cniBin" -and $CNIConfDir -eq "cniConf" -and $KubeDir -eq "kubeDir"
-        }
-        Assert-MockCalled -CommandName 'DownloadFileOverHttp' -Exactly -Times 0
-      }
-
-      It "Should use the cache instead of ORAS in network-isolated clusters" {
-        $global:BootstrapProfileContainerRegistryServer = "myregistry.azurecr.io"
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"
-        Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-        $global:BootstrapProfileContainerRegistryServer = $null
-
-        Assert-MockCalled -CommandName 'Install-ContainerdFromLocalPackages' -Exactly -Times 1
-        Assert-MockCalled -CommandName 'DownloadFileWithOras' -Exactly -Times 0
-      }
-
-      It "Should pull with ORAS instead of using the cache in network isolated test mode" {
-        Mock Set-PodInfraContainerImage
-        $global:BootstrapProfileContainerRegistryServer = "myregistry.azurecr.io"
-        $global:NetworkIsolatedClusterTestMode = $true
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"
-        Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-        $global:BootstrapProfileContainerRegistryServer = $null
-        $global:NetworkIsolatedClusterTestMode = $false
-
-        Assert-MockCalled -CommandName 'Install-ContainerdFromLocalPackages' -Exactly -Times 0
-        Assert-MockCalled -CommandName 'DownloadFileWithOras' -Exactly -Times 1
-      }
-
-      It "Should install the requested <Description> as is" -ForEach @(
-        @{ Description = "containerd 1.6 package"; RequestedUrl = "https://packages.aks.azure.com/containerd/windows/v1.6.35-azure.1/binaries/containerd-v1.6.35-azure.1-windows-amd64.tar.gz" }
-        @{ Description = "rollback package"; RequestedUrl = "https://packages.aks.azure.com/containerd/windows/v1.7.17-azure.1/binaries/containerd-v1.7.17-azure.1-windows-amd64.tar.gz" }
-        @{ Description = "custom package"; RequestedUrl = "https://example.com/containerd/windows/hotfix/containerd-v2.0.4-azure.2-windows-amd64.tar.gz" }
-        @{ Description = "custom package with a stock file name"; RequestedUrl = "https://example.com/hotfix/containerd-v2.0.4-azure.1-windows-amd64.tar.gz" }
-      ) {
-        Install-Containerd -ContainerdUrl $RequestedUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-
-        Assert-MockCalled -CommandName 'Install-ContainerdFromLocalPackages' -Exactly -Times 0
-        Assert-MockCalled -CommandName 'DownloadFileOverHttp' -Exactly -Times 1 -ParameterFilter { $Url -eq $RequestedUrl }
-      }
-
-      It "Should install the requested package when a cached <Name> package is missing" -ForEach @(
-        @{ Name = "hcsshim" }
-        @{ Name = "kubernetes-cri-tools" }
-      ) {
-        # Remove-Item is mocked for Install-Containerd, so delete the fixture directly.
-        [System.IO.Directory]::Delete((Join-Path $script:packageDir $Name), $true)
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"
-        Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-
-        Assert-MockCalled -CommandName 'Install-ContainerdFromLocalPackages' -Exactly -Times 0
-        Assert-MockCalled -CommandName 'DownloadFileOverHttp' -Exactly -Times 1 -ParameterFilter { $Url -eq $containerdUrl }
-      }
-
-      It "Should install the requested package when no cached package matches the containerd line" {
-        Get-ChildItem -LiteralPath (Join-Path $script:packageDir "moby-containerd") -Filter "moby-containerd_2.0.*" | ForEach-Object { [System.IO.File]::Delete($_.FullName) }
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"
-        Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-
-        Assert-MockCalled -CommandName 'Install-ContainerdFromLocalPackages' -Exactly -Times 0
-        Assert-MockCalled -CommandName 'DownloadFileOverHttp' -Exactly -Times 1 -ParameterFilter { $Url -eq $containerdUrl }
-      }
-    }
-
-    Context 'BootstrapProfileContainerRegistryServer is set - downloads with ORAS' {
-      BeforeEach {
-        Mock DownloadFileWithOras -MockWith {}
-        Mock tar -MockWith { $global:LASTEXITCODE = 0 }
-        Mock Set-PodInfraContainerImage
-
-        $global:BootstrapProfileContainerRegistryServer = "myregistry.azurecr.io"
-      }
-
-      AfterEach {
-        $global:BootstrapProfileContainerRegistryServer = $null
-      }
-
-      It "Should not call DownloadFileOverHttp when BootstrapProfileContainerRegistryServer is set" {
-        Mock DownloadFileOverHttp
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz"
-        Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-        Assert-MockCalled -CommandName 'DownloadFileOverHttp' -Exactly -Times 0
-      }
-
-      It "Should call DownloadFileWithOras with correct reference when BootstrapProfileContainerRegistryServer is set" {
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz"
-        Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-        Assert-MockCalled -CommandName 'DownloadFileWithOras' -Exactly -Times 1 -ParameterFilter {
-          $Reference -eq 'myregistry.azurecr.io/aks/packages/containerd/containerd:v1.7.20' -and
-          $DestinationPath -like '*containerd.tar.gz'
-        }
-      }
-
-      It "Should call Logs-To-Event with ORAS task name when BootstrapProfileContainerRegistryServer is set" {
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz"
-        Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-        Assert-MockCalled -CommandName 'Logs-To-Event' -ParameterFilter { $TaskName -eq 'AKS.WindowsCSE.DownloadContainerdWithOras' }
-      }
-
-      It "Should extract correct version tag for containerd 2.x" {
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"
-        Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-        Assert-MockCalled -CommandName 'DownloadFileWithOras' -Exactly -Times 1 -ParameterFilter {
-          $Reference -eq 'myregistry.azurecr.io/aks/packages/containerd/containerd:v2.0.4'
-        }
-      }
-
-      It "Should strip https:// scheme from BootstrapProfileContainerRegistryServer in ORAS reference" {
-        $global:BootstrapProfileContainerRegistryServer = "https://myregistry.azurecr.io"
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz"
-        Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-        Assert-MockCalled -CommandName 'DownloadFileWithOras' -Exactly -Times 1 -ParameterFilter {
-          $Reference -eq 'myregistry.azurecr.io/aks/packages/containerd/containerd:v1.7.20'
-        }
-      }
-
-      It "Should strip http:// scheme and trailing slash from BootstrapProfileContainerRegistryServer in ORAS reference" {
-        $global:BootstrapProfileContainerRegistryServer = "http://myregistry.azurecr.io/"
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz"
-        Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-        Assert-MockCalled -CommandName 'DownloadFileWithOras' -Exactly -Times 1 -ParameterFilter {
-          $Reference -eq 'myregistry.azurecr.io/aks/packages/containerd/containerd:v1.7.20'
-        }
-      }
-
-      It "Should preserve repo prefix in BootstrapProfileContainerRegistryServer when constructing ORAS reference" {
-        $global:BootstrapProfileContainerRegistryServer = "https://myregistry.azurecr.io/some/prefix/"
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz"
-        Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-        Assert-MockCalled -CommandName 'DownloadFileWithOras' -Exactly -Times 1 -ParameterFilter {
-          $Reference -eq 'myregistry.azurecr.io/some/prefix/aks/packages/containerd/containerd:v1.7.20'
-        }
-      }
-
-      It "Should call Set-ExitCode after exhausting retries when DownloadFileWithOras keeps failing" {
-        Mock DownloadFileWithOras -MockWith { throw "oras pull failed" }
-        Mock Start-Sleep -MockWith {}
-        Mock Set-ExitCode -MockWith {
-          Param($ExitCode, $ErrorMessage)
-          throw "Set-ExitCode: $ExitCode - $ErrorMessage"
-        }
-
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz"
-        { Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir" } | Should -Throw "*Exhausted retries for oras pull*"
-        Assert-MockCalled -CommandName 'DownloadFileWithOras' -Exactly -Times 5
-      }
-    }
-
-    Context 'BootstrapProfileContainerRegistryServer is set but DownloadFileWithOras is not available' {
-      BeforeEach {
-        Mock Set-ExitCode -MockWith {
-          Param($ExitCode, $ErrorMessage)
-          throw "Set-ExitCode: $ExitCode - $ErrorMessage"
-        }
-        Mock Get-Command -MockWith { return $null } -ParameterFilter { $Name -eq 'DownloadFileWithOras' }
-
-        $global:BootstrapProfileContainerRegistryServer = "myregistry.azurecr.io"
-      }
-
-      AfterEach {
-        $global:BootstrapProfileContainerRegistryServer = $null
-      }
-
-      It "Should call Set-ExitCode when DownloadFileWithOras function is not available" {
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz"
-        { Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir" } | Should -Throw "*DownloadFileWithOras function is not available*"
-      }
-    }
-
-    Context 'BootstrapProfileContainerRegistryServer is set but URL does not match expected pattern' {
-      BeforeEach {
-        Mock Set-ExitCode -MockWith {
-          Param($ExitCode, $ErrorMessage)
-          throw "Set-ExitCode: $ExitCode - $ErrorMessage"
-        }
-
-        $global:BootstrapProfileContainerRegistryServer = "myregistry.azurecr.io"
-      }
-
-      AfterEach {
-        $global:BootstrapProfileContainerRegistryServer = $null
-      }
-
-      It "Should call Set-ExitCode when URL does not contain expected containerd version pattern" {
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/some-unknown-format.tar.gz"
-        { Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir" } | Should -Throw "*Failed to extract containerd version tag from URL*"
-      }
-    }
-
-    Context 'BootstrapProfileContainerRegistryServer is not set - falls back to HTTP download' {
-      BeforeEach {
-        $global:BootstrapProfileContainerRegistryServer = $null
-        Mock DownloadFileOverHttp
-        Mock tar -MockWith { $global:LASTEXITCODE = 0 }
-        Mock Push-Location
-        Mock Pop-Location
-        Mock Set-ExitCode
-      }
-
-      It "Should call DownloadFileOverHttp when BootstrapProfileContainerRegistryServer is not set" {
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz"
-        Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-        Assert-MockCalled -CommandName 'DownloadFileOverHttp' -Exactly -Times 1 -ParameterFilter {
-          $Url -eq $containerdUrl
-        }
-      }
-    }
-  }
-
   Describe 'Install-ContainerdFromComponentPackages' {
     BeforeAll {
       $script:hcsshimUrl = "https://packages.aks.azure.com/dalec-packages/hcsshim/0.15.0/windows/amd64/hcsshim_0.15.0-1_amd64.zip"
@@ -703,8 +438,6 @@ Describe "Containerd Functions Tests" {
       $global:ContainerdInstallLocation = Join-Path $TestDrive "containerd"
       Remove-Item -LiteralPath $global:ContainerdInstallLocation -Recurse -Force -ErrorAction SilentlyContinue
       $global:CacheDir = Join-Path $TestDrive "no-cache"
-      $global:ContainerdUrl = "https://packages.aks.azure.com/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"
-      $global:KubeBinariesVersion = "1.33.2"
 
       $script:packages = @{
         $script:hcsshimUrl        = New-TestPackage -Name "hcsshim" -Files @("LICENSE", "containerd-shim-runhcs-v1.exe", "runhcs-LICENSE", "runhcs-NOTICE", "runhcs.exe", "shimdiag.exe", "wclayer.exe", "zapdir.exe")
@@ -716,7 +449,7 @@ Describe "Containerd Functions Tests" {
       Mock Get-Service -MockWith { $null }
       Mock Logs-To-Event
       Mock Complete-ContainerdInstallation
-      Mock Install-Containerd-Based-On-Kubernetes-Version
+      Mock Set-ExitCode -MockWith { throw "Set-ExitCode $ExitCode`: $ErrorMessage" }
       Mock Start-Sleep
       Mock Update-BaseUrl -MockWith { $InitialUrl }
       Mock Create-Directory -MockWith { New-Item -ItemType Directory -Path $FullPath -Force | Out-Null }
@@ -742,7 +475,6 @@ Describe "Containerd Functions Tests" {
       Assert-MockCalled -CommandName 'Complete-ContainerdInstallation' -Exactly -Times 1 -ParameterFilter {
         $CNIBinDir -eq "cniBin" -and $CNIConfDir -eq "cniConf" -and $KubeDir -eq "kubeDir"
       }
-      Assert-MockCalled -CommandName 'Install-Containerd-Based-On-Kubernetes-Version' -Exactly -Times 0
       Get-ChildItem -LiteralPath $ENV:TEMP -Filter "containerd-packages*" | Should -BeNullOrEmpty
     }
 
@@ -761,51 +493,81 @@ Describe "Containerd Functions Tests" {
       }
     }
 
-    It 'falls back to the combined package before touching containerd when a download fails (<Description>)' -ForEach @(
-      @{ Description = "package URL"; RequestedContainerdUrl = "https://packages.aks.azure.com/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz" }
-      @{ Description = "endpoint URL"; RequestedContainerdUrl = "https://packages.aks.azure.com/containerd/windows/" }
-    ) {
-      $global:ContainerdUrl = $RequestedContainerdUrl
+    It 'fails before touching containerd when a requested package cannot be downloaded' {
       $script:failingUrl = $script:crictlUrl
 
-      Install-ContainerdFromComponentPackages -HcsshimUrl $script:hcsshimUrl -MobyContainerdUrl $script:mobyContainerdUrl -CrictlUrl $script:crictlUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
+      { Install-ContainerdFromComponentPackages -HcsshimUrl $script:hcsshimUrl -MobyContainerdUrl $script:mobyContainerdUrl -CrictlUrl $script:crictlUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir" } | Should -Throw "*kubernetes-cri-tools*"
 
-      Assert-MockCalled -CommandName 'Install-Containerd-Based-On-Kubernetes-Version' -Exactly -Times 1 -ParameterFilter {
-        $ContainerdUrl -eq $RequestedContainerdUrl -and $KubernetesVersion -eq "1.33.2" -and -not $PesterBoundParameters.ContainsKey("MobyContainerdUrl") -and
-        $CNIBinDir -eq "cniBin" -and $CNIConfDir -eq "cniConf" -and $KubeDir -eq "kubeDir"
-      }
-      Assert-MockCalled -CommandName 'Logs-To-Event' -Exactly -Times 1 -ParameterFilter { $TaskName -eq 'AKS.WindowsCSE.ContainerdComponentPackagesFallback' }
       Assert-MockCalled -CommandName 'Get-Service' -Exactly -Times 0
       Assert-MockCalled -CommandName 'Complete-ContainerdInstallation' -Exactly -Times 0
       $global:ContainerdInstallLocation | Should -Not -Exist
-    }
-
-    It 'uses a requested package cached on the VHD without downloading it' {
-      $cacheDir = Join-Path $TestDrive "cache/containerd-packages/kubernetes-cri-tools"
-      New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
-      Copy-Item -LiteralPath $script:packages[$script:crictlUrl] -Destination (Join-Path $cacheDir "kubernetes-cri-tools_1.37.0-6_amd64.zip")
-      $global:CacheDir = Join-Path $TestDrive "cache"
-
-      Install-ContainerdFromComponentPackages -HcsshimUrl $script:hcsshimUrl -MobyContainerdUrl $script:mobyContainerdUrl -CrictlUrl $script:crictlUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-
-      Assert-MockCalled -CommandName 'Invoke-RestMethod' -Exactly -Times 2
-      Assert-MockCalled -CommandName 'Invoke-RestMethod' -Exactly -Times 0 -ParameterFilter { [string]$Uri -eq $script:crictlUrl }
-      Join-Path $global:ContainerdInstallLocation "crictl.exe" | Should -Exist
-    }
-
-    It 'falls back before touching containerd when copying a cached package fails' {
-      $cacheDir = Join-Path $TestDrive "cache/containerd-packages/kubernetes-cri-tools"
-      New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
-      Copy-Item -LiteralPath $script:packages[$script:crictlUrl] -Destination (Join-Path $cacheDir "kubernetes-cri-tools_1.37.0-6_amd64.zip")
-      $global:CacheDir = Join-Path $TestDrive "cache"
-      Mock Copy-Item -ParameterFilter { $LiteralPath -like "*cache*" } -MockWith { Write-Error "copy failed" }
-
-      Install-ContainerdFromComponentPackages -HcsshimUrl $script:hcsshimUrl -MobyContainerdUrl $script:mobyContainerdUrl -CrictlUrl $script:crictlUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-
-      Assert-MockCalled -CommandName 'Install-Containerd-Based-On-Kubernetes-Version' -Exactly -Times 1
-      Assert-MockCalled -CommandName 'Get-Service' -Exactly -Times 0
-      $global:ContainerdInstallLocation | Should -Not -Exist
       Get-ChildItem -LiteralPath $ENV:TEMP -Filter "containerd-packages*" | Should -BeNullOrEmpty
+    }
+
+    Context 'packages cached on the VHD' {
+      BeforeEach {
+        $global:CacheDir = Join-Path $TestDrive "cache"
+        Remove-Item -LiteralPath $global:CacheDir -Recurse -Force -ErrorAction SilentlyContinue
+        function Add-CachedPackage($Name, $FileName, $Files) {
+          $dir = Join-Path $global:CacheDir "containerd-packages/$Name"
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          Copy-Item -LiteralPath (New-TestPackage -Name "$Name-$FileName" -Files $Files) -Destination (Join-Path $dir $FileName)
+        }
+        Add-CachedPackage "hcsshim" "hcsshim_0.15.0-1_amd64.zip" @("containerd-shim-runhcs-v1.exe")
+        Add-CachedPackage "kubernetes-cri-tools" "kubernetes-cri-tools_1.37.0-8_amd64.zip" @("crictl.exe")
+        Add-CachedPackage "moby-containerd" "moby-containerd_2.3.7-6_amd64.zip" @("containerd.exe", "older.exe")
+        Add-CachedPackage "moby-containerd" "moby-containerd_2.3.8-1_amd64.zip" @("containerd.exe", "newer.exe")
+      }
+
+      It 'installs the newest cached packages when RP provides no URLs' {
+        Install-ContainerdFromComponentPackages -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
+
+        Assert-MockCalled -CommandName 'Invoke-RestMethod' -Exactly -Times 0
+        Join-Path $global:ContainerdInstallLocation "newer.exe" | Should -Exist
+        Join-Path $global:ContainerdInstallLocation "older.exe" | Should -Not -Exist
+        Join-Path $global:ContainerdInstallLocation "crictl.exe" | Should -Exist
+        Join-Path $global:ContainerdInstallLocation "containerd-shim-runhcs-v1.exe" | Should -Exist
+        Assert-MockCalled -CommandName 'Complete-ContainerdInstallation' -Exactly -Times 1
+      }
+
+      It 'prefers a package URL from RP over the cached package for that component only' {
+        Install-ContainerdFromComponentPackages -MobyContainerdUrl $script:mobyContainerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
+
+        Assert-MockCalled -CommandName 'Invoke-RestMethod' -Exactly -Times 1 -ParameterFilter { [string]$Uri -eq $script:mobyContainerdUrl }
+        Join-Path $global:ContainerdInstallLocation "ctr.exe" | Should -Exist
+        Join-Path $global:ContainerdInstallLocation "newer.exe" | Should -Not -Exist
+        Join-Path $global:ContainerdInstallLocation "crictl.exe" | Should -Exist
+      }
+
+      It 'uses a requested package cached under the same file name without downloading it' {
+        Add-CachedPackage "kubernetes-cri-tools" "kubernetes-cri-tools_1.37.0-6_amd64.zip" @("crictl.exe")
+
+        Install-ContainerdFromComponentPackages -CrictlUrl $script:crictlUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
+
+        Assert-MockCalled -CommandName 'Invoke-RestMethod' -Exactly -Times 0
+        Join-Path $global:ContainerdInstallLocation "crictl.exe" | Should -Exist
+      }
+
+      It 'fails before touching containerd when a component is neither requested nor cached' {
+        Remove-Item -LiteralPath (Join-Path $global:CacheDir "containerd-packages/hcsshim") -Recurse -Force
+
+        { Install-ContainerdFromComponentPackages -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir" } | Should -Throw "*hcsshim*"
+
+        Assert-MockCalled -CommandName 'Get-Service' -Exactly -Times 0
+        $global:ContainerdInstallLocation | Should -Not -Exist
+      }
+    }
+  }
+
+  Describe 'Install-Containerd' {
+    It 'ignores the legacy URL and installs the cached packages' {
+      Mock Install-ContainerdFromComponentPackages
+
+      Install-Containerd -ContainerdUrl "https://example.com/containerd/windows/" -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
+
+      Assert-MockCalled -CommandName 'Install-ContainerdFromComponentPackages' -Exactly -Times 1 -ParameterFilter {
+        $CNIBinDir -eq "cniBin" -and $CNIConfDir -eq "cniConf" -and $KubeDir -eq "kubeDir"
+      }
     }
   }
 

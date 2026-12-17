@@ -395,7 +395,7 @@ function Retry-Command {
 
 function Install-Containerd {
     $containerdFileName = [IO.Path]::GetFileName($global:defaultContainerdPackageUrl)
-    $dest = [IO.Path]::Combine("c:\akse-cache\containerd\", $containerdFileName)
+    $dest = [IO.Path]::Combine("c:\akse-cache\containerd-packages\moby-containerd\", $containerdFileName)
 
     $installDir = "c:\program files\containerd"
     if (!(Test-Path $installDir)) {
