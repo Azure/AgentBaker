@@ -8,12 +8,15 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/e2e/logging"
 )
 
 // preferHostGAPluginFeature mirrors the EnabledFeatures key consumed by the VHD-baked
 // aks-waagent-prefer-hostgaplugin.py hook.
 const preferHostGAPluginFeature = "PREFER_HOSTGAPLUGIN"
+
+const waagentPreferHostGAPluginHook = "/opt/azure/containers/aks-waagent-prefer-hostgaplugin.py"
 
 // waagentAllowedDestinations are the only endpoints WALinuxAgent may connect to when it uses the
 // HostGAPlugin channel: WireServer/HostGAPlugin and IMDS.
@@ -46,23 +49,28 @@ DROPIN="/run/systemd/system/$UNIT.d/99-e2e-egress-capture.conf"
 cleanup() {
   sudo rm -f "$DROPIN"
   sudo systemctl daemon-reload
-  while sudo "$IPT" -C $RULE 2>/dev/null; do sudo "$IPT" -D $RULE; done
+  # bounded, so a rule that cannot be deleted cannot hang the validator
+  for _ in 1 2 3 4 5; do
+    sudo "$IPT" -w 10 -C $RULE 2>/dev/null || break
+    sudo "$IPT" -w 10 -D $RULE || break
+  done
 }
 trap cleanup EXIT
 sudo mkdir -p "$(dirname "$DROPIN")"
-printf '[Service]\nExecStartPre=-%s -I %s\n' "$IPT" "${RULE/OUTPUT/OUTPUT 1}" | sudo tee "$DROPIN" >/dev/null
+printf '[Service]\nExecStartPre=-%s -w 10 -I %s\n' "$IPT" "${RULE/OUTPUT/OUTPUT 1}" | sudo tee "$DROPIN" >/dev/null
 sudo systemctl daemon-reload
 OFFSET=$(sudo stat -c %s "$LOG")
 START=$(date +%s)
 sudo systemctl restart "$UNIT"
-if ! sudo "$IPT" -C $RULE 2>/dev/null; then
+if ! sudo "$IPT" -w 10 -C $RULE 2>/dev/null; then
   echo "iptables cgroup LOG rule for $CG was not installed by the ExecStartPre drop-in" >&2
   sudo systemctl status "$UNIT" --no-pager >&2 || true
   exit 2
 fi
 READY=0
 for _ in $(seq 1 72); do
-  if sudo tail -c +$((OFFSET + 1)) "$LOG" | grep -q "Goal state initialization completed"; then READY=1; break; fi
+  # no grep -q: an early exit would SIGPIPE tail and fail the pipeline under pipefail
+  if sudo tail -c +$((OFFSET + 1)) "$LOG" | grep -F "Goal state initialization completed" >/dev/null; then READY=1; break; fi
   sleep 5
 done
 if [ "$READY" != 1 ]; then
@@ -138,15 +146,19 @@ func parseWaagentEgress(stdout string) waagentEgress {
 //  3. across an agent restart, every TCP connection attempt from the agent cgroup goes to
 //     WireServer/HostGAPlugin (168.63.129.16) or IMDS only.
 func ValidateWaagentUsesHostGAPluginOnly(ctx context.Context, s *Scenario) error {
-	// VHDs built before the hook existed (e.g. the standalone E2E pipeline running against the
-	// latest released images) cannot honor PREFER_HOSTGAPLUGIN.
-	hookCheck, err := execScriptOnVMForScenario(ctx, s, "test -f /opt/azure/containers/aks-waagent-prefer-hostgaplugin.py")
+	// The hook is baked into the VHD, so a lane that resolves the latest default-branch image may run
+	// an image built before the hook existed. Drop this skip once default-branch images carry it.
+	if laneResolvedDefaultBranchImage() {
+		logging.Logf(ctx, "SKIPPING ValidateWaagentUsesHostGAPluginOnly: this lane selected a default-branch image (%s=%s), which may predate the prefer-hostgaplugin hook baked into the VHD; run against the PR's VHD build to exercise it",
+			config.Config.SIGVersionTagName, config.Config.SIGVersionTagValue)
+		return nil
+	}
+	hookCheck, err := execScriptOnVMForScenario(ctx, s, "test -f "+waagentPreferHostGAPluginHook)
 	if err != nil {
 		return fmt.Errorf("check for prefer-hostgaplugin hook: %w", err)
 	}
 	if hookCheck.exitCode != "0" {
-		logging.Logf(ctx, "SKIPPING ValidateWaagentUsesHostGAPluginOnly: VHD does not contain the prefer-hostgaplugin hook")
-		return nil
+		return fmt.Errorf("%s is missing; run against a VHD built from a commit that bakes the prefer-hostgaplugin hook", waagentPreferHostGAPluginHook)
 	}
 
 	var errs []error

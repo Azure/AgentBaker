@@ -1644,7 +1644,7 @@ func getContainerServiceFuncMap(config *datamodel.NodeBootstrappingConfiguration
 			return false
 		},
 		"ShouldPreferHostGAPlugin": func() bool {
-			return strings.EqualFold(config.EnabledFeatures[preferHostGAPluginFeature], "true")
+			return config.EnabledFeatures[preferHostGAPluginFeature] == "true"
 		},
 		"GetPreferHostGAPluginMarkerFilepath": func() string {
 			return preferHostGAPluginMarkerFilepath

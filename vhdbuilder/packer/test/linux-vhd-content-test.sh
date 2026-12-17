@@ -3060,6 +3060,12 @@ testWaagentPreferHostGAPluginHook() {
   local test="testWaagentPreferHostGAPluginHook"
   local script="/opt/azure/containers/aks-waagent-prefer-hostgaplugin.py"
   echo "$test: Start"
+  # OSGuard is built from azlosguard.yml and does not ship the hook: its agent lives under the
+  # read-only /usr and there is no pinned agent egg, so the hook would have nothing to patch.
+  if [ "$OS_SKU" = "AzureLinuxOSGuard" ]; then
+    echo "$test: Skipping on $OS_SKU, which does not ship the hook"
+    return 0
+  fi
   if [ "$(stat -c '%a' "$script" 2>/dev/null)" != "755" ]; then
     err "$test" "$script must exist with mode 0755"
     return 1
@@ -3080,11 +3086,10 @@ spec = importlib.util.spec_from_file_location("hook", sys.argv[1])
 hook = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hook)
 sources = []
-try:
-    import azurelinuxagent.common.protocol.hostplugin as m
-    sources.append(open(m.__file__, "rb").read())
-except ImportError:
-    pass
+module = hook.installed_module_path()
+if module:
+    with open(module, "rb") as f:
+        sources.append(f.read())
 for egg in glob.glob(hook.EGG_GLOB):
     with zipfile.ZipFile(egg) as z:
         if hook.MODULE_PATH in z.namelist():

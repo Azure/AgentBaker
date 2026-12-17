@@ -136,6 +136,7 @@ const (
 	// preferHostGAPluginFeature is the EnabledFeatures key that makes the VHD-baked
 	// aks-waagent-prefer-hostgaplugin.py switch WALinuxAgent to the HostGAPlugin download
 	// channel. It is read from enabled_features.sh (scriptless) or preferHostGAPluginMarkerFilepath.
+	// Only the literal value "true" enables it, on both paths.
 	preferHostGAPluginFeature        = "PREFER_HOSTGAPLUGIN"
 	preferHostGAPluginMarkerFilepath = "/opt/azure/containers/prefer_hostgaplugin"
 )
