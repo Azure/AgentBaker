@@ -1204,4 +1204,50 @@ Describe 'init-aks-cloud.sh logs_to_events span tracing'
         When call run_child_process
         The output should equal "child_sees_span"
     End
+
+    # Runs the certificate refresh span from the script with wireserver calls stubbed;
+    # $1 is the exit status of retrieve_rcv1p_certs.
+    run_cert_refresh() {
+        local retrieve_status=$1
+        (
+            is_opted_in_for_root_certs() { return 0; }
+            retrieve_rcv1p_certs() { return "${retrieve_status}"; }
+            install_certs_to_trust_store() { return 0; }
+            emit_event() { :; }
+            install_ca_refresh_schedule=0
+            cert_endpoint_mode=rcv1p
+            # shellcheck disable=SC1090
+            . <(sed -n '/^refresh_ca_certificates() {$/,/^logs_to_events "AKS.CSE.rcv1p" /p' \
+                ./parts/linux/cloud-init/artifacts/init-aks-cloud.sh) > /dev/null 2>&1
+            echo "schedule=${install_ca_refresh_schedule}"
+        )
+        echo "status=$?"
+        local parent
+        parent=$(span_field "AKS.CSE.rcv1p" spanId)
+        [ -n "${parent}" ] && echo "parent_emitted"
+        local task
+        for task in isOptedIn retrieveCerts installCertsToTrustStore; do
+            [ "$(span_field "AKS.CSE.rcv1p.${task}" parentSpanId)" = "${parent}" ] && echo "${task}=child"
+        done
+        return 0
+    }
+
+    It 'groups the certificate refresh steps under one parent span'
+        When call run_cert_refresh 0
+        The line 1 of output should equal "schedule=1"
+        The line 2 of output should equal "status=0"
+        The line 3 of output should equal "parent_emitted"
+        The line 4 of output should equal "isOptedIn=child"
+        The line 5 of output should equal "retrieveCerts=child"
+        The line 6 of output should equal "installCertsToTrustStore=child"
+    End
+
+    It 'still emits the parent span and fails provisioning when certificates cannot be retrieved'
+        When call run_cert_refresh 1
+        The line 1 of output should equal "status=1"
+        The line 2 of output should equal "parent_emitted"
+        The line 3 of output should equal "isOptedIn=child"
+        The line 4 of output should equal "retrieveCerts=child"
+        The lines of output should equal 4
+    End
 End

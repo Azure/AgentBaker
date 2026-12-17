@@ -648,47 +648,57 @@ cert_endpoint_mode=$(determine_cert_endpoint_mode "$refresh_location")
 echo "Using custom cloud certificate endpoint mode: ${cert_endpoint_mode}"
 emit_event "AKS.CSE.rcv1p.certEndpointMode" "mode=${cert_endpoint_mode}, location=${location_normalized}"
 install_ca_refresh_schedule=0
-mkdir -p /root/AzureCACertificates
-rm -f /root/AzureCACertificates/*
-if [ "$cert_endpoint_mode" = "legacy" ]; then
-    install_ca_refresh_schedule=1
-    if logs_to_events "AKS.CSE.rcv1p.retrieveLegacyCerts" retrieve_legacy_certs; then
-        logs_to_events "AKS.CSE.rcv1p.installCertsToTrustStore" install_certs_to_trust_store
-    else
-        echo "ERROR: failed to retrieve legacy certificates from wireserver after retries"
-        exit 1
-    fi
-elif [ "$cert_endpoint_mode" = "rcv1p" ]; then
-    logs_to_events "AKS.CSE.rcv1p.isOptedIn" is_opted_in_for_root_certs
-    opt_in_result=$?
-    if [ $opt_in_result -eq 2 ]; then
-        # Fatal: wireserver was unreachable after retries. We cannot determine whether
-        # the node should use hardened certs or the default trust store. Silently
-        # falling back to the distro trust store would be a security hole if the
-        # customer intended hardened certs, so we fail hard here.
-        echo "ERROR: cannot provision node — wireserver unreachable for cert opt-in check"
-        emit_event "AKS.CSE.rcv1p.optInCheckFailed" "wireserver unreachable after retries" "Error"
-        exit 1
-    elif [ $opt_in_result -eq 0 ]; then
+# Downloads and installs the CA certificates for the given endpoint mode. A failure
+# that must stop provisioning returns 1; the caller exits so the span is still emitted.
+# Sets the script-level install_ca_refresh_schedule for eligible modes.
+refresh_ca_certificates() {
+    local mode=$1
+    mkdir -p /root/AzureCACertificates
+    rm -f /root/AzureCACertificates/*
+    if [ "$mode" = "legacy" ]; then
         install_ca_refresh_schedule=1
-        emit_event "AKS.CSE.rcv1p.optedIn" "IsOptedInForRootCerts=true"
-        if logs_to_events "AKS.CSE.rcv1p.retrieveCerts" retrieve_rcv1p_certs; then
-            cert_count=$(find /root/AzureCACertificates -name '*.crt' 2>/dev/null | wc -l)
-            emit_event "AKS.CSE.rcv1p.certCount" "downloaded ${cert_count} certificates"
-            logs_to_events "AKS.CSE.rcv1p.installCertsToTrustStore" install_certs_to_trust_store || {
-                echo "ERROR: failed to install rcv1p CA certificates into trust store" >&2
-                emit_event "AKS.CSE.rcv1p.installCertsFailed" "failed to install rcv1p CA certificates" "Error"
-                exit 1
-            }
+        if logs_to_events "AKS.CSE.rcv1p.retrieveLegacyCerts" retrieve_legacy_certs; then
+            logs_to_events "AKS.CSE.rcv1p.installCertsToTrustStore" install_certs_to_trust_store
         else
-            echo "ERROR: failed to retrieve rcv1p certificates from wireserver after retries"
-            emit_event "AKS.CSE.rcv1p.retrieveCertsFailed" "failed to retrieve rcv1p certificates" "Error"
-            exit 1
+            echo "ERROR: failed to retrieve legacy certificates from wireserver after retries"
+            return 1
         fi
-    else
-        emit_event "AKS.CSE.rcv1p.notOptedIn" "IsOptedInForRootCerts=false, skipping cert installation"
+    elif [ "$mode" = "rcv1p" ]; then
+        logs_to_events "AKS.CSE.rcv1p.isOptedIn" is_opted_in_for_root_certs
+        local opt_in_result=$?
+        if [ $opt_in_result -eq 2 ]; then
+            # Fatal: wireserver was unreachable after retries. We cannot determine whether
+            # the node should use hardened certs or the default trust store. Silently
+            # falling back to the distro trust store would be a security hole if the
+            # customer intended hardened certs, so we fail hard here.
+            echo "ERROR: cannot provision node — wireserver unreachable for cert opt-in check"
+            emit_event "AKS.CSE.rcv1p.optInCheckFailed" "wireserver unreachable after retries" "Error"
+            return 1
+        elif [ $opt_in_result -eq 0 ]; then
+            install_ca_refresh_schedule=1
+            emit_event "AKS.CSE.rcv1p.optedIn" "IsOptedInForRootCerts=true"
+            if logs_to_events "AKS.CSE.rcv1p.retrieveCerts" retrieve_rcv1p_certs; then
+                local cert_count
+                cert_count=$(find /root/AzureCACertificates -name '*.crt' 2>/dev/null | wc -l)
+                emit_event "AKS.CSE.rcv1p.certCount" "downloaded ${cert_count} certificates"
+                logs_to_events "AKS.CSE.rcv1p.installCertsToTrustStore" install_certs_to_trust_store || {
+                    echo "ERROR: failed to install rcv1p CA certificates into trust store" >&2
+                    emit_event "AKS.CSE.rcv1p.installCertsFailed" "failed to install rcv1p CA certificates" "Error"
+                    return 1
+                }
+            else
+                echo "ERROR: failed to retrieve rcv1p certificates from wireserver after retries"
+                emit_event "AKS.CSE.rcv1p.retrieveCertsFailed" "failed to retrieve rcv1p certificates" "Error"
+                return 1
+            fi
+        else
+            emit_event "AKS.CSE.rcv1p.notOptedIn" "IsOptedInForRootCerts=false, skipping cert installation"
+        fi
     fi
-fi
+    return 0
+}
+
+logs_to_events "AKS.CSE.rcv1p" refresh_ca_certificates "$cert_endpoint_mode" || exit 1
 
 # In ca-refresh mode (invoked by the scheduled cron/systemd task with the location as arg),
 # only the cert refresh above is needed; exit before running the full init path.
