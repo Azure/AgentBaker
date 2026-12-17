@@ -92,9 +92,20 @@ fi
 cat << EOF
 smbios --type 4 --get-string 7 --set cpu_manufacturer
 
-if [ x\$cpu_manufacturer = xNVIDIA ]; then
+if [ "x\$cpu_manufacturer" = xNVIDIA ]; then
 	set default="gnulinux-${NVIDIA}-advanced-${boot_device_id}"
-	set nvidia_args="iommu.passthrough=1 irqchip.gicv3_nolpi=y arm_smmu_v3.disable_msipolling=1"
+	set nvidia_args="iommu.passthrough=1"
+	set cpu_version=""
+	smbios --type 4 --get-string 16 --set cpu_version
+	# Grace requires GICv3 LPI and SMMUv3 MSI polling workarounds; Vera uses standard GICv3 ITS LPIs.
+	for cpu_word in \$cpu_version; do
+		if [ "x\$cpu_word" = xGrace ]; then
+			set nvidia_args="iommu.passthrough=1 irqchip.gicv3_nolpi=y arm_smmu_v3.disable_msipolling=1"
+			break
+		fi
+	done
+	unset cpu_word
+	unset cpu_version
 else
 	set default="gnulinux-${OTHER}-advanced-${boot_device_id}"
 fi

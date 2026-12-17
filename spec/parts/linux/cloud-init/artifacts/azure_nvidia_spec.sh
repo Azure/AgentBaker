@@ -51,11 +51,16 @@ EOF
     BeforeEach 'setup'
     AfterEach 'cleanup'
 
-    It 'selects the newest RPM-owned kernel from each Azure Linux track'
+    It 'selects the newest RPM-owned kernel from each Azure Linux track and scopes Grace errata args'
         When run script "$SCRIPT"
         The status should be success
         The output should include 'set default="gnulinux-2.0.10-test-advanced-test-device"'
         The output should include 'set default="gnulinux-1.0.10-test-advanced-test-device"'
+        The output should include 'smbios --type 4 --get-string 16 --set cpu_version'
+        The output should include 'for cpu_word in $cpu_version; do'
+        The output should include 'if [ "x$cpu_word" = xGrace ]; then'
+        The output should include 'set nvidia_args="iommu.passthrough=1 irqchip.gicv3_nolpi=y arm_smmu_v3.disable_msipolling=1"'
+        The output should include 'set nvidia_args="iommu.passthrough=1"'
         The output should not include '9.0.0-unowned'
         The stderr should include 'Default NVIDIA image: 2.0.10-test, non-NVIDIA image: 1.0.10-test'
     End
