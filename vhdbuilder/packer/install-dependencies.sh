@@ -1272,6 +1272,11 @@ echo "VHD will be built with containerd as the container runtime"
 # Cache packages and binaries declared within components.json
 cachePackageAndBinaryComponents
 
+# Packages take their tdnf locks while being cached above; disableDNFAutomatic runs before that.
+if isMarinerOrAzureLinux "$OS" && ! isAzureLinuxOSGuard "$OS" "$OS_VARIANT"; then
+  excludeTdnfLockedPackagesFromDNFAutomatic || exit 1
+fi
+
 # Delegate ACL AMD64 image fetching to the host containerd Transfer service.
 export IMAGE_FETCHER_USE_TRANSFER="false"
 if isACL "$OS" "$OS_VARIANT" && [ "$CPU_ARCH" = "amd64" ]; then
