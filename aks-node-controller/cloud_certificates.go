@@ -24,10 +24,15 @@ func (c *cloudInitializer) refresh(ctx context.Context, platform cloudPlatform, 
 	}
 	// Task names keep the init-aks-cloud.sh suffixes (AKS.CSE.rcv1p.*) so one Kusto filter
 	// covers both paths and can tell an opt-out apart from an installation. Like the script,
-	// RCV1P failures also get Error events, since a periodic refresh has no shell retry.
+	// steps get timing events and RCV1P failures get Error events, since a periodic refresh has
+	// no shell retry.
 	c.event("rcv1p.certEndpointMode", fmt.Sprintf("mode=%s, location=%s", mode, location))
 	if !legacy {
-		optedIn, optInErr := c.isOptedInForRootCerts(ctx)
+		var optedIn bool
+		optInErr := c.timedEvent("rcv1p.isOptedIn", func() (err error) {
+			optedIn, err = c.isOptedInForRootCerts(ctx)
+			return err
+		})
 		if optInErr != nil {
 			c.errorEvent("rcv1p.optInCheckFailed", "wireserver unreachable after retries")
 			return false, optInErr
@@ -40,9 +45,15 @@ func (c *cloudInitializer) refresh(ctx context.Context, platform cloudPlatform, 
 	}
 	var certificates map[string][]byte
 	if legacy {
-		certificates, err = c.legacyCertificates(ctx)
+		err = c.timedEvent("rcv1p.retrieveLegacyCerts", func() (err error) {
+			certificates, err = c.legacyCertificates(ctx)
+			return err
+		})
 	} else {
-		certificates, err = c.operationCertificates(ctx)
+		err = c.timedEvent("rcv1p.retrieveCerts", func() (err error) {
+			certificates, err = c.operationCertificates(ctx)
+			return err
+		})
 		if err != nil {
 			c.errorEvent("rcv1p.retrieveCertsFailed", "failed to retrieve rcv1p certificates")
 		}
@@ -59,7 +70,9 @@ func (c *cloudInitializer) refresh(ctx context.Context, platform cloudPlatform, 
 		}
 		c.event("rcv1p.certCount", fmt.Sprintf("downloaded %d certificates", crtCount))
 	}
-	if err := c.installCertificates(ctx, platform, certificates); err != nil {
+	if err := c.timedEvent("rcv1p.installCertsToTrustStore", func() error {
+		return c.installCertificates(ctx, platform, certificates)
+	}); err != nil {
 		if !legacy {
 			c.errorEvent("rcv1p.installCertsFailed", "failed to install rcv1p CA certificates")
 		}

@@ -62,7 +62,7 @@ func TestCloudPlatform(t *testing.T) {
 			c := newTestCloudInitializer(t, tc.release)
 			platform, err := c.platform()
 			if tc.want == "" {
-				require.Error(t, err)
+				require.ErrorIs(t, err, errUnsupportedCloudOS)
 			} else {
 				require.NoError(t, err)
 				require.Equal(t, tc.want, platform.ID)

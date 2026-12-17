@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -137,6 +138,27 @@ func TestInitializeCloudHandoff(t *testing.T) {
 			return nil
 		}}
 		require.NoError(t, app.initializeCloud(t.Context(), ProvisionFlags{ProvisionConfig: configPath}, "/initializer", markerPath, filepath.Join(dir, "missing_features.sh")))
+		require.FileExists(t, markerPath)
+		require.NoError(t, os.Remove(markerPath))
+	})
+	t.Run("unsupported native OS runs the shell and creates marker", func(t *testing.T) {
+		shellRuns := 0
+		app := &App{
+			initializeNativeCloud: func(context.Context, cloudInitConfig) error {
+				return fmt.Errorf("%w %q", errUnsupportedCloudOS, "mariner")
+			},
+			cmdRun: func(cmd *exec.Cmd) error {
+				shellRuns++
+				env := envSliceToMap(cmd.Env)
+				require.Equal(t, "/initializer", cmd.Path)
+				require.Equal(t, "usnat", env["LOCATION"])
+				require.Equal(t, "https://repo", env["REPO_DEPOT_ENDPOINT"])
+				require.NoFileExists(t, markerPath)
+				return nil
+			},
+		}
+		require.NoError(t, app.initializeCloud(t.Context(), ProvisionFlags{ProvisionConfig: configPath}, "/initializer", markerPath, featuresPath))
+		require.Equal(t, 1, shellRuns)
 		require.FileExists(t, markerPath)
 		require.NoError(t, os.Remove(markerPath))
 	})
@@ -318,8 +340,9 @@ func TestCloudCertificateOptInNonTrueResponsesSkip(t *testing.T) {
 	}
 	require.NoError(t, c.initialize(t.Context(), cloudInitConfig{Location: "westus2", Timeout: time.Minute}))
 	require.Len(t, requests, 1)
-	require.Equal(t, []string{"rcv1p.certEndpointMode", "rcv1p.notOptedIn", "CloudRepositoryInitialization", "CloudInitialization"},
-		cloudEventTasks(c))
+	require.Equal(t, []string{
+		"rcv1p.certEndpointMode", "rcv1p.isOptedIn", "rcv1p.notOptedIn", "CloudRepositoryInitialization", "CloudInitialization",
+	}, cloudEventTasks(c))
 	events := c.eventLogger.Events()
 	require.Equal(t, string(helpers.EventLevelInformational), events[len(events)-1].EventLevel)
 }

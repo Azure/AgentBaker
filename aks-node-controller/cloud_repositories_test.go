@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"runtime"
@@ -65,9 +67,19 @@ func TestCloudRepositoryCacheRetriesAndFailsExplicitly(t *testing.T) {
 					require.ErrorContains(t, err, "refresh RepoDepot package cache")
 					require.ErrorIs(t, err, errCloudRepositoryCacheRefresh)
 					require.Equal(t, cloudRequestAttempts, attempts)
+					// Initialization continues after this failure, so it reports the init-aks-cloud.sh event.
+					task, message := "customCloudRepoInit.aptgetUpdateFailed", "apt-get update failed after 10 attempts |"
+					if name == "dnf" {
+						task, message = "customCloudRepoInit.dnfMakecacheFailed", "dnf_makecache failed after retries |"
+					}
+					require.Equal(t, []string{task}, cloudEventTasks(c))
+					event := c.eventLogger.Events()[0]
+					require.Equal(t, "Error", event.EventLevel)
+					require.True(t, strings.HasPrefix(event.Message, message), event.Message)
 				} else {
 					require.NoError(t, err)
 					require.Equal(t, recoverAfter, attempts)
+					require.Empty(t, cloudEventTasks(c))
 				}
 			})
 		}
@@ -83,7 +95,43 @@ func TestCloudRepositoryCacheRetriesAndFailsExplicitly(t *testing.T) {
 		err := c.updateRepositoryCache(ctx, "apt-get", "update")
 		require.ErrorIs(t, err, context.Canceled)
 		require.NotErrorIs(t, err, errCloudRepositoryCacheRefresh)
+		require.Empty(t, cloudEventTasks(c))
 	})
+}
+
+func TestCloudUbuntuRepositoryReportsUnreachableURLs(t *testing.T) {
+	// Like check_url in init-aks-cloud.sh, a RepoDepot URL that stops initialization emits checkUrlFailed.
+	for _, tc := range []struct {
+		name, path string
+		closed     bool
+	}{
+		{"Microsoft repository not found", "/microsoft/ubuntu/22.04/prod", false},
+		{"Microsoft repository connection failure", "/microsoft/ubuntu/22.04/prod", true},
+		{"key not found", "/keys/microsoft.asc", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestCloudInitializer(t, cloudTestUbuntu)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == tc.path {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = io.WriteString(w, "available")
+			}))
+			t.Cleanup(server.Close)
+			c.repoClient = server.Client()
+			if tc.closed {
+				server.Close()
+			}
+			platform, err := c.platform()
+			require.NoError(t, err)
+			require.Error(t, c.initializeRepositories(t.Context(), platform, server.URL))
+			require.Equal(t, []string{"customCloudRepoInit.checkUrlFailed"}, cloudEventTasks(c))
+			event := c.eventLogger.Events()[0]
+			require.Equal(t, "Error", event.EventLevel)
+			require.True(t, strings.HasPrefix(event.Message, "url="+server.URL+tc.path+" not reachable |"), event.Message)
+		})
+	}
 }
 
 func TestCloudRepositoryCacheRefreshOutlivesCommandTimeout(t *testing.T) {
