@@ -47,7 +47,7 @@ generate_chrony_time_sources() {
         phc="$(find_hyperv_phc /sys/class/ptp /dev)" || phc=""
     fi
     if [ -n "$phc" ]; then
-        phc_source="refclock PHC ${phc} poll 3 dpoll -2 offset 0 stratum 3 delay 0.1"
+        phc_source="refclock PHC ${phc} poll 3 dpoll -2 stratum 3 delay 0.1"
         echo "Configuring Chrony with Hyper-V PHC ${phc}"
     else
         echo "Hyper-V PHC is unavailable"

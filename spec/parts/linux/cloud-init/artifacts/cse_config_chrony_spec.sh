@@ -332,7 +332,7 @@ Describe 'managed Chrony time synchronization'
 
         Describe 'time source reporting'
             It 'reports the Hyper-V PHC device Chrony uses'
-                printf '%s\n' 'refclock PHC /dev/ptp_hyperv poll 3 dpoll -2 offset 0 stratum 3 delay 0.1' '' > "${TEST_DIR}/sources.conf"
+                printf '%s\n' 'refclock PHC /dev/ptp_hyperv poll 3 dpoll -2 stratum 3 delay 0.1' '' > "${TEST_DIR}/sources.conf"
                 When call log_chrony_time_source chrony "${TEST_DIR}/sources.conf"
                 The line 1 of output should eq 'Chrony time source: PHC /dev/ptp_hyperv'
                 The line 2 of output should eq 'event AKS.CSE.chronyTimeSource.PHC'
