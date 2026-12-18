@@ -152,16 +152,23 @@ setup-golang:
 	@echo "Setting up Go environment"
 	@bash ./hack/setup_golang.sh
 
-generate-prefetch-scripts build-image-fetcher build-aks-node-controller: setup-golang
+generate-prefetch-scripts build-image-fetcher build-aks-node-controller build-windows-aks-node-controller: setup-golang
 
-build-aks-node-controller:
+build-aks-node-controller: ANC_OS = linux
+build-aks-node-controller: ANC_OUTPUT = aks-node-controller-linux-$(GOARCH)
+build-windows-aks-node-controller: ANC_OS = windows
+build-windows-aks-node-controller: ANC_OUTPUT = aks-node-controller.exe
+build-windows-aks-node-controller: ANC_ENV = GOTOOLCHAIN=local GOWORK=off
+build-windows-aks-node-controller: ANC_FLAGS = -mod=readonly -buildvcs=false
+
+build-aks-node-controller build-windows-aks-node-controller:
 	@echo "Building aks-node-controller binaries"
 	@bash -c 'set -euo pipefail; \
 	cd aks-node-controller; \
 	ANC_VERSION="$${IMAGE_VERSION:-$$(date +%Y%m.%d.0)}"; \
 	ANC_LDFLAGS="-X main.Version=$${ANC_VERSION}"; \
 	echo "Stamping ANC version: $${ANC_VERSION}"; \
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) go build -ldflags "$${ANC_LDFLAGS}" -o bin/aks-node-controller-linux-$(GOARCH)'
+	$(ANC_ENV) CGO_ENABLED=0 GOOS=$(ANC_OS) GOARCH=$(GOARCH) go build $(ANC_FLAGS) -ldflags "$${ANC_LDFLAGS}" -o bin/$(ANC_OUTPUT)'
 
 build-image-fetcher:
 	@echo "Building image-fetcher binaries"

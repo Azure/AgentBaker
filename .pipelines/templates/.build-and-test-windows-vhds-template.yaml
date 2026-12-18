@@ -61,7 +61,36 @@ stages:
   - stage: Package
     displayName: "Sign Windows CSE and ANC"
     jobs:
+    - job: BuildWindowsANC
+      steps:
+      - checkout: self
+        fetchDepth: 1
+        fetchTags: false
+        fetchFilter: blob:none
+        sparseCheckoutDirectories: aks-node-controller hack
+      - pwsh: |
+          # Resolve the date once so ANC and all SKU jobs agree across midnight.
+          $buildDate = if ($env:CUSTOM_BUILD_DATE) { $env:CUSTOM_BUILD_DATE }
+                       elseif ($env:USE_RELEASE_DATE -eq 'False') { [DateTime]::UtcNow.ToString('yyMMdd') }
+                       else { $env:RELEASE_DATE }
+          if ($buildDate -notmatch '\A[0-9]{6}\z') {
+            throw 'Windows build date must be YYMMDD.'
+          }
+          $ancVersion = '20{0}.{1}.0' -f $buildDate.Substring(0, 4), $buildDate.Substring(4)
+          make -f packer.mk build-windows-aks-node-controller "IMAGE_VERSION=$ancVersion"
+          if ($LASTEXITCODE -ne 0) { throw "Windows ANC build failed with exit code $LASTEXITCODE." }
+          $info = go version -m -json aks-node-controller/bin/aks-node-controller.exe | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not ($info.Settings | Where-Object { $_.Key -eq 'microsoft_systemcrypto' -and $_.Value -eq '1' })) {
+            throw 'Windows ANC must be built with Microsoft Go system crypto.'
+          }
+          Write-Host "##vso[task.setvariable variable=BUILD_DATE;isOutput=true]$buildDate"
+        name: buildANC
+        displayName: Build Windows aks-node-controller
+      - publish: aks-node-controller/bin/aks-node-controller.exe
+        artifact: unsigned-windows-anc-$(System.JobId)
+        displayName: Publish unsigned Windows aks-node-controller
     - job: PackageWindowsCSE
+      dependsOn: BuildWindowsANC
       timeoutInMinutes: 120
       steps:
       - checkout: none
@@ -108,14 +137,9 @@ stages:
             if ([string]::IsNullOrWhiteSpace($env:BUILD_SOURCEBRANCH) -or [string]::IsNullOrWhiteSpace($env:BUILD_SOURCEVERSION)) {
               throw 'AgentBaker source branch and commit are required to queue signing.'
             }
-            # Resolve the date once so signing and all SKU jobs agree across midnight.
-            $buildDate = if ($env:CUSTOM_BUILD_DATE) { $env:CUSTOM_BUILD_DATE }
-                         elseif ($env:USE_RELEASE_DATE -eq 'False') { [DateTime]::UtcNow.ToString('yyMMdd') }
-                         else { $env:RELEASE_DATE }
-            if ($buildDate -notmatch '\A[0-9]{6}\z') {
-              throw 'Windows build date must be YYMMDD.'
+            if ($env:BUILD_BUILDID -notmatch '\A[1-9][0-9]*\z') {
+              throw 'AgentBaker build ID is required to queue signing.'
             }
-            $ancVersion = '20{0}.{1}.0' -f $buildDate.Substring(0, 4), $buildDate.Substring(4)
             $headers = @{ Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN" }
             $signingSelection = Get-WindowsSigningPipelineSelection -AllowProductionSigning ($env:ALLOW_PRODUCTION_SIGNING -eq 'True') -SigForProduction ($env:SIG_FOR_PRODUCTION -eq 'True') -DryRun ($env:DRY_RUN -eq 'True') -SourceBranch $env:BUILD_SOURCEBRANCH -BuildReason $env:BUILD_REASON
             $signingPipelineId = $signingSelection.PipelineId
@@ -130,7 +154,7 @@ stages:
                   }
                 }
               }
-              templateParameters = @{ cseFileName = $env:CSE_FILE_NAME; ancVersion = $ancVersion }
+              templateParameters = @{ cseFileName = $env:CSE_FILE_NAME; ancBuildId = $env:BUILD_BUILDID }
             } | ConvertTo-Json -Depth 5
             $build = Invoke-RestMethod -Method Post -Uri "${runsUri}?api-version=7.1" -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 60
             if (-not $build.id) {
@@ -162,7 +186,6 @@ stages:
               throw "Signing pipeline run $buildId did not use AgentBaker commit $($env:BUILD_SOURCEVERSION)."
             }
             Write-Host "Signing pipeline run $buildId succeeded."
-            Write-Host "##vso[task.setvariable variable=BUILD_DATE;isOutput=true]$buildDate"
             Write-Host "##vso[task.setvariable variable=SIGNING_PIPELINE_ID;isOutput=true]$signingPipelineId"
             Write-Host "##vso[task.setvariable variable=SIGNING_BUILD_ID;isOutput=true]$buildId"
         env:
