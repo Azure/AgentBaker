@@ -1215,6 +1215,7 @@ fi
 
 install_chrony_time_sync_service || exit 1
 systemctl daemon-reload
+verify_chrony_time_sync_service || exit 1
 
 # ACL inherits Azure Linux behaviors but isMarinerOrAzureLinux returns false,
 # so these must be called separately (mirrored in the Mariner/AzureLinux block below).

@@ -113,6 +113,9 @@ GLOBS+=(/etc/hostname)
 GLOBS+=(/etc/waagent.conf)
 GLOBS+=(/etc/resolv.conf)
 GLOBS+=(/run/systemd/resolve/stub-resolv.conf)
+GLOBS+=(/etc/chrony.conf)
+GLOBS+=(/etc/chrony/chrony.conf)
+GLOBS+=(/run/aks-time-sync/sources.conf)
 
 # Key log files
 GLOBS+=(/var/log/dmesg*)
@@ -240,6 +243,12 @@ collectToZip collect/journalctl_nvidia-device-plugin.txt journalctl -u nvidia-de
 # Collect logs of LocalDNS and hosts-setup services if present
 collectToZip collect/journalctl_localdns.txt journalctl -u localdns.service --no-pager
 collectToZip collect/journalctl_aks-localdns-hosts-setup.txt journalctl -u aks-localdns-hosts-setup.service --no-pager
+
+# Collect time synchronization state
+collectToZip collect/journalctl_aks-time-sync.txt journalctl -u aks-time-sync.service --no-pager
+collectToZip collect/journalctl_chrony.txt journalctl -u chrony.service -u chronyd.service --no-pager
+collectToZip collect/chronyc_sources.txt timeout 5 chronyc -n sources -v
+collectToZip collect/chronyc_tracking.txt timeout 5 chronyc -n tracking
 
 # Collect container runtime information
 collectToZip collect/crictl_version.txt crictl version

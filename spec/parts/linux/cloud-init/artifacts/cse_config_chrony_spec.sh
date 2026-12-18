@@ -1,9 +1,12 @@
 Describe 'managed Chrony time synchronization'
+    Include "./parts/linux/cloud-init/artifacts/cse_helpers.sh"
+
     setup() {
         TEST_DIR="$(mktemp -d)"
         SOURCE_DIR="${TEST_DIR}/sources"
         UBUNTU_OS_NAME=UBUNTU
         OS=UBUNTU
+        OS_VARIANT=""
         ERR_CHRONY_CONFIG_FAIL=246
         ERR_CHRONY_NTP_SYNC_FAIL=245
         . ./parts/linux/cloud-init/artifacts/cse_config_chrony.sh
@@ -174,44 +177,107 @@ Describe 'managed Chrony time synchronization'
         End
     End
 
+    Describe 'image installation exclusions'
+        It 'keeps the ACL time synchronization baked into chronyd'
+            OS=AZURELINUX
+            OS_VARIANT=AZURECONTAINERLINUX
+            When call install_chrony_time_sync_service "$TEST_DIR"
+            The output should eq 'Keeping the existing time synchronization setup for AZURELINUX'
+            The path "${TEST_DIR}/etc/chrony.conf" should not be exist
+            The path "${TEST_DIR}/etc/systemd/system/chronyd.service.d/10-aks-time-sync.conf" should not be exist
+            The status should be success
+        End
+    End
+
+    Describe 'Ubuntu AppArmor profile'
+        setup_apparmor() {
+            mkdir -p "${TEST_DIR}/etc/apparmor.d/local"
+            touch "${TEST_DIR}/etc/apparmor.d/usr.sbin.chronyd"
+        }
+        BeforeEach 'setup_apparmor'
+
+        It 'allows Chrony to read the generated time sources'
+            When call install_chrony_time_sync_service "$TEST_DIR"
+            The contents of file "${TEST_DIR}/etc/apparmor.d/local/usr.sbin.chronyd" should eq '@{run}/aks-time-sync/{,*} r,'
+            The status should be success
+        End
+
+        It 'does not duplicate the AppArmor rule on reinstall'
+            install_chrony_time_sync_service "$TEST_DIR"
+            When call install_chrony_time_sync_service "$TEST_DIR"
+            The lines of contents of file "${TEST_DIR}/etc/apparmor.d/local/usr.sbin.chronyd" should eq 1
+            The status should be success
+        End
+
+        It 'leaves AppArmor alone on images without a Chrony profile'
+            rm "${TEST_DIR}/etc/apparmor.d/usr.sbin.chronyd"
+            When call install_chrony_time_sync_service "$TEST_DIR"
+            The path "${TEST_DIR}/etc/apparmor.d/local/usr.sbin.chronyd" should not be exist
+            The status should be success
+        End
+    End
+
     Describe 'CSE handoff'
         systemctl() {
             case "$1" in
                 show)
                     if [ "$3" = ActiveState ]; then cat "${TEST_DIR}/active_state"; else cat "${TEST_DIR}/result"; fi
                     ;;
+                is-active)
+                    [ "$(cat "${TEST_DIR}/chrony_state")" = active ]
+                    ;;
                 restart)
                     echo "systemctl restart $2"
                     [ "$restart_result" = success ] || return 1
-                    set_boot_state active success
+                    set_boot_state active success "$chrony_state_after_restart"
                     ;;
                 status) echo "systemctl status $2 $3" ;;
             esac
         }
 
+        journalctl() {
+            echo "journalctl $*"
+        }
+
+        logs_to_events() {
+            echo "event $1"
+        }
+
+        timeout() {
+            shift
+            echo "$*"
+        }
+
         set_boot_state() {
             echo "$1" > "${TEST_DIR}/active_state"
             echo "$2" > "${TEST_DIR}/result"
+            echo "${3:-active}" > "${TEST_DIR}/chrony_state"
         }
 
         setup_handoff() {
             restart_result=success
+            chrony_state_after_restart=active
         }
         BeforeEach 'setup_handoff'
 
         It 'leaves Chrony alone when the service succeeded during boot'
             set_boot_state active success
             When call configure_chrony_time_sync_service
-            The output should eq 'aks-time-sync.service configured Chrony during boot'
+            The line 1 of output should eq 'aks-time-sync.service configured Chrony during boot'
+            The line 2 of output should eq 'Chrony time source: Unknown'
+            The line 3 of output should eq 'event AKS.CSE.chronyTimeSource.Unknown'
+            The line 4 of output should eq 'chronyc -n sources'
+            The lines of output should eq 4
             The status should be success
         End
 
         It 'retries the failed generator with one Chrony restart'
             set_boot_state failed exit-code
             When call configure_chrony_time_sync_service
-            The line 1 of output should eq 'aks-time-sync.service did not succeed during boot; running it again'
+            The line 1 of output should eq 'Chrony time synchronization is not running after boot; restarting chrony'
             The line 2 of output should eq 'systemctl restart chrony'
-            The lines of output should eq 2
+            The line 3 of output should eq 'Chrony time source: Unknown'
+            The lines of output should eq 5
             The status should be success
         End
 
@@ -219,7 +285,17 @@ Describe 'managed Chrony time synchronization'
             set_boot_state inactive success
             When call configure_chrony_time_sync_service
             The line 2 of output should eq 'systemctl restart chrony'
-            The lines of output should eq 2
+            The line 3 of output should eq 'Chrony time source: Unknown'
+            The lines of output should eq 5
+            The status should be success
+        End
+
+        It 'restarts Chrony when the generator succeeded but Chrony is not running'
+            set_boot_state active success activating
+            When call configure_chrony_time_sync_service
+            The line 2 of output should eq 'systemctl restart chrony'
+            The line 3 of output should eq 'Chrony time source: Unknown'
+            The lines of output should eq 5
             The status should be success
         End
 
@@ -228,7 +304,8 @@ Describe 'managed Chrony time synchronization'
             set_boot_state failed exit-code
             When call configure_chrony_time_sync_service
             The line 2 of output should eq 'systemctl restart chronyd'
-            The lines of output should eq 2
+            The line 4 of output should eq 'event AKS.CSE.chronyTimeSource.Unknown'
+            The lines of output should eq 5
             The status should be success
         End
 
@@ -240,7 +317,71 @@ Describe 'managed Chrony time synchronization'
             The lines of output should eq 2
             The error should include 'failed to configure and start chrony'
             The error should include 'systemctl status aks-time-sync.service chrony'
+            The error should include 'journalctl -u aks-time-sync.service -u chrony -b --no-pager'
             The status should eq 246
+        End
+
+        It 'fails provisioning when Chrony stops after the restart'
+            set_boot_state active success activating
+            chrony_state_after_restart=activating
+            When call configure_chrony_time_sync_service
+            The line 2 of output should eq 'systemctl restart chrony'
+            The error should include 'failed to configure and start chrony'
+            The status should eq 246
+        End
+
+        Describe 'time source reporting'
+            It 'reports the Hyper-V PHC device Chrony uses'
+                printf '%s\n' 'refclock PHC /dev/ptp_hyperv poll 3 dpoll -2 offset 0 stratum 3 delay 0.1' '' > "${TEST_DIR}/sources.conf"
+                When call log_chrony_time_source chrony "${TEST_DIR}/sources.conf"
+                The line 1 of output should eq 'Chrony time source: PHC /dev/ptp_hyperv'
+                The line 2 of output should eq 'event AKS.CSE.chronyTimeSource.PHC'
+                The status should be success
+            End
+
+            It 'reports the Microsoft NTP fallback'
+                printf '%s\n' '' "$(microsoft_ntp_sources)" > "${TEST_DIR}/sources.conf"
+                When call log_chrony_time_source chrony "${TEST_DIR}/sources.conf"
+                The line 1 of output should eq 'Chrony time source: MicrosoftNTP'
+                The line 2 of output should eq 'event AKS.CSE.chronyTimeSource.MicrosoftNTP'
+                The status should be success
+            End
+
+            It 'does not fail provisioning when Chrony sources are unavailable'
+                timeout() { return 1; }
+                When call log_chrony_time_source chrony "${TEST_DIR}/missing.conf"
+                The line 1 of output should eq 'Chrony time source: Unknown'
+                The line 3 of output should eq 'WARNING: unable to retrieve Chrony sources'
+                The status should be success
+            End
+        End
+
+        Describe 'VHD build verification'
+            It 'restarts Chrony with the generated sources'
+                set_boot_state inactive success inactive
+                When call verify_chrony_time_sync_service
+                The line 1 of output should eq 'Verifying chrony starts with aks-time-sync sources'
+                The line 2 of output should eq 'systemctl restart chrony'
+                The status should be success
+            End
+
+            It 'fails the build when Chrony cannot start'
+                set_boot_state inactive success inactive
+                restart_result=failure
+                When call verify_chrony_time_sync_service
+                The line 2 of output should eq 'systemctl restart chrony'
+                The error should include 'failed to configure and start chrony'
+                The error should include 'journalctl -u aks-time-sync.service -u chrony -b --no-pager'
+                The status should eq 1
+            End
+
+            It 'skips images that keep their existing time synchronization'
+                OS=AZURELINUX
+                OS_VARIANT=AZURECONTAINERLINUX
+                When call verify_chrony_time_sync_service
+                The output should be blank
+                The status should be success
+            End
         End
     End
 End

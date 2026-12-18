@@ -75,6 +75,48 @@ generate_chrony_time_sources() {
     fi
 }
 
+uses_aks_time_sync_service() {
+    case "$OS" in
+        UBUNTU|MARINER|MARINERKATA|AZURELINUX|AZURELINUXKATA) ;;
+        *) return 1 ;;
+    esac
+    # ACL reports OS=AZURELINUX but bakes its PTP clock into chronyd.
+    ! isACL "$OS" "$OS_VARIANT"
+}
+
+chrony_service_name() {
+    if [ "$OS" = "$UBUNTU_OS_NAME" ]; then
+        echo "chrony"
+    else
+        echo "chronyd"
+    fi
+}
+
+allow_chrony_apparmor_time_sources() {
+    local root="${1:-}"
+    local profile="${root}/etc/apparmor.d/usr.sbin.chronyd"
+    local local_profile="${root}/etc/apparmor.d/local/usr.sbin.chronyd"
+    local rule='@{run}/aks-time-sync/{,*} r,'
+
+    [ -f "$profile" ] || return 0
+
+    if ! mkdir -p "$(dirname "$local_profile")"; then
+        echo "ERROR: failed to create Chrony AppArmor local profile directory" >&2
+        return 1
+    fi
+    if ! grep -qxF "$rule" "$local_profile" 2>/dev/null &&
+        ! printf '%s\n' "$rule" >> "$local_profile"; then
+        echo "ERROR: failed to allow Chrony to read generated time sources" >&2
+        return 1
+    fi
+    if [ -z "$root" ] && [ -d /sys/kernel/security/apparmor ] && command -v apparmor_parser >/dev/null 2>&1; then
+        if ! apparmor_parser -r "$profile"; then
+            echo "ERROR: failed to reload Chrony AppArmor profile" >&2
+            return 1
+        fi
+    fi
+}
+
 install_chrony_time_sync_service() {
     local root="${1:-}"
     local chrony_service="chronyd"
@@ -82,19 +124,17 @@ install_chrony_time_sync_service() {
     local keyfile="/etc/chrony.keys"
     local driftfile="/var/lib/chrony/drift"
 
-    case "$OS" in
-        UBUNTU)
-            chrony_service="chrony"
-            chrony_conf="${root}/etc/chrony/chrony.conf"
-            keyfile="/etc/chrony/chrony.keys"
-            driftfile="/var/lib/chrony/chrony.drift"
-            ;;
-        MARINER|MARINERKATA|AZURELINUX|AZURELINUXKATA) ;;
-        *)
-            echo "Keeping the existing time synchronization setup for ${OS}"
-            return 0
-            ;;
-    esac
+    if ! uses_aks_time_sync_service; then
+        echo "Keeping the existing time synchronization setup for ${OS}"
+        return 0
+    fi
+
+    if [ "$OS" = "UBUNTU" ]; then
+        chrony_service="chrony"
+        chrony_conf="${root}/etc/chrony/chrony.conf"
+        keyfile="/etc/chrony/chrony.keys"
+        driftfile="/var/lib/chrony/chrony.drift"
+    fi
 
     if ! mkdir -p "$(dirname "$chrony_conf")" "${root}/etc/systemd/system/${chrony_service}.service.d"; then
         echo "ERROR: failed to create Chrony configuration directories" >&2
@@ -132,6 +172,11 @@ EOF
     # Replace the image's unbounded device wait with the bounded source detector.
     rm -f "${root}/etc/systemd/system/chrony.service.d/wait-for-ptp-hyperv.conf" \
         "${root}/etc/systemd/system/chronyd.service.d/wait-for-ptp-hyperv.conf"
+
+    # Chrony's AppArmor profile does not otherwise allow reading /run/aks-time-sync.
+    if [ "$OS" = "UBUNTU" ]; then
+        allow_chrony_apparmor_time_sources "$root" || return 1
+    fi
 }
 
 aks_time_sync_succeeded() {
@@ -140,24 +185,80 @@ aks_time_sync_succeeded() {
         [ "$(systemctl show -p Result --value aks-time-sync.service)" = "success" ]
 }
 
-configure_chrony_time_sync_service() {
-    local chrony_service="chronyd"
+chrony_time_sync_running() {
+    local chrony_service="$1"
 
-    if aks_time_sync_succeeded; then
+    aks_time_sync_succeeded && systemctl is-active --quiet "$chrony_service"
+}
+
+report_chrony_time_sync_failure() {
+    local chrony_service="$1"
+
+    echo "ERROR: failed to configure and start ${chrony_service}" >&2
+    systemctl status aks-time-sync.service "$chrony_service" --no-pager >&2 || true
+    journalctl -u aks-time-sync.service -u "$chrony_service" -b --no-pager 2>/dev/null | tail -n 50 >&2 || true
+}
+
+chrony_time_source() {
+    local sources_file="${1:-/run/aks-time-sync/sources.conf}"
+
+    if grep -q '^refclock PHC ' "$sources_file" 2>/dev/null; then
+        echo "PHC"
+    elif grep -q '^server time.windows.com ' "$sources_file" 2>/dev/null; then
+        echo "MicrosoftNTP"
+    else
+        echo "Unknown"
+    fi
+}
+
+log_chrony_time_source() {
+    local chrony_service="$1"
+    local sources_file="${2:-/run/aks-time-sync/sources.conf}"
+    local time_source
+    local phc_device
+
+    time_source="$(chrony_time_source "$sources_file")"
+    if [ "$time_source" = "PHC" ]; then
+        phc_device="$(awk '$1 == "refclock" && $2 == "PHC" { print $3; exit }' "$sources_file")"
+        echo "Chrony time source: ${time_source} ${phc_device}"
+    else
+        echo "Chrony time source: ${time_source}"
+    fi
+    # Guest Agent events only record the task name and command, so the task name carries the source.
+    logs_to_events "AKS.CSE.chronyTimeSource.${time_source}" echo "${chrony_service} selected ${time_source} ${phc_device:-}" || true
+    timeout 5 chronyc -n sources 2>&1 || echo "WARNING: unable to retrieve Chrony sources"
+}
+
+# Run during the VHD build so a Chrony configuration that cannot start fails the build.
+verify_chrony_time_sync_service() {
+    local chrony_service
+
+    uses_aks_time_sync_service || return 0
+    chrony_service="$(chrony_service_name)"
+    echo "Verifying ${chrony_service} starts with aks-time-sync sources"
+    if ! systemctl restart "$chrony_service" || ! chrony_time_sync_running "$chrony_service"; then
+        report_chrony_time_sync_failure "$chrony_service"
+        return 1
+    fi
+}
+
+configure_chrony_time_sync_service() {
+    local chrony_service
+
+    chrony_service="$(chrony_service_name)"
+    if chrony_time_sync_running "$chrony_service"; then
         echo "aks-time-sync.service configured Chrony during boot"
+        log_chrony_time_source "$chrony_service"
         return 0
     fi
 
-    if [ "$OS" = "$UBUNTU_OS_NAME" ]; then
-        chrony_service="chrony"
-    fi
-    echo "aks-time-sync.service did not succeed during boot; running it again"
+    echo "Chrony time synchronization is not running after boot; restarting ${chrony_service}"
     # Restart Chrony once: its required dependency runs the generator first.
-    if ! systemctl restart "$chrony_service" || ! aks_time_sync_succeeded; then
-        echo "ERROR: failed to configure and start ${chrony_service}" >&2
-        systemctl status aks-time-sync.service "$chrony_service" --no-pager >&2 || true
+    if ! systemctl restart "$chrony_service" || ! chrony_time_sync_running "$chrony_service"; then
+        report_chrony_time_sync_failure "$chrony_service"
         return "$ERR_CHRONY_CONFIG_FAIL"
     fi
+    log_chrony_time_source "$chrony_service"
 }
 
 is_ubuntu_2604_or_later() {
