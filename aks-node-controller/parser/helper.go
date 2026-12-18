@@ -44,6 +44,8 @@ var (
 	kubenetTemplateContent []byte
 	//go:embed templates/containerd_transfer_config.toml.gtpl
 	containerdTransferConfigTemplateText string
+	//go:embed templates/containerd_v2_defaults.toml.gtpl
+	containerdV2DefaultsTemplateText string
 	//go:embed  templates/containerd.toml.gtpl
 	containerdConfigTemplateText string
 	containerdConfigTemplate     = template.Must(
@@ -57,12 +59,12 @@ var (
 	//go:embed  templates/containerd_v2.toml.gtpl
 	containerdV2ConfigTemplateText string
 	containerdV2ConfigTemplate     = template.Must(
-		template.Must(template.New("containerdv2config").Funcs(getFuncMapForContainerdConfigTemplate()).Parse(containerdTransferConfigTemplateText)).Parse(containerdV2ConfigTemplateText),
+		template.Must(template.New("containerdv2config").Funcs(getFuncMapForContainerdConfigTemplate()).Parse(containerdV2DefaultsTemplateText + containerdTransferConfigTemplateText)).Parse(containerdV2ConfigTemplateText),
 	)
 	//go:embed  templates/containerd_v2_no_GPU.toml.gtpl
 	containerdV2ConfigNoGPUTemplateText string
 	containerdV2ConfigNoGPUTemplate     = template.Must(
-		template.Must(template.New("nogpucontainerdv2config").Funcs(getFuncMapForContainerdConfigTemplate()).Parse(containerdTransferConfigTemplateText)).Parse(containerdV2ConfigNoGPUTemplateText),
+		template.Must(template.New("nogpucontainerdv2config").Funcs(getFuncMapForContainerdConfigTemplate()).Parse(containerdV2DefaultsTemplateText + containerdTransferConfigTemplateText)).Parse(containerdV2ConfigNoGPUTemplateText),
 	)
 
 	//go:embed templates/localdns.toml.gtpl

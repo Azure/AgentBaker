@@ -96,7 +96,12 @@ echo "containerd containerd.io %s test"
 				require.NoError(t, err)
 				require.Contains(t, string(content), "image_pull_with_sync_fs = false")
 				require.Contains(t, string(content), `image_pull_progress_timeout = "0s"`)
-				require.Contains(t, string(content), "[plugins.\"io.containerd.transfer.v1.local\"]\n  max_concurrent_downloads = 1\n[metrics]")
+				require.Contains(t, string(content), "[plugins.\"io.containerd.transfer.v1.local\"]\n  max_concurrent_downloads = 1\n")
+				if isContainerdV2(version) {
+					require.Contains(t, string(content), "  max_concurrent_unpacks = 1\n[metrics]")
+				} else {
+					require.Contains(t, string(content), "  max_concurrent_downloads = 1\n[metrics]")
+				}
 			}
 			require.NotContains(t, env, "ANC_CONFIGURE_CONTAINERD_BINARY")
 			require.NotContains(t, env, "CONTAINERD_IMAGE_PULL_WITH_SYNC_FS")
@@ -956,7 +961,7 @@ func TestBuildCSECmd_DetectsContainerdV2FromSystem(t *testing.T) {
 					assert.NotContains(t, containerdConfig, `plugins."io.containerd.cri.v1.runtime"`)
 				} else {
 					assert.Contains(t, containerdConfig, `plugins."io.containerd.cri.v1.images"`)
-					assert.NotContains(t, containerdConfig, `plugins."io.containerd.grpc.v1.cri"`)
+					assert.NotContains(t, containerdConfig, `[plugins."io.containerd.grpc.v1.cri".containerd]`)
 				}
 			}
 		})
