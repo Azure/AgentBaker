@@ -83,19 +83,6 @@ installMinimalBuildDeps() {
     exit 1
 }
 
-getUbuntuKernelModulesPackage() {
-    local kernel_version="${1}"
-    case "${kernel_version}" in
-        7.*-azure-64k)
-            # The Azure 7.x 64K kernel bundles its modules without a separate modules-extra package.
-            echo "linux-modules-${kernel_version}"
-            ;;
-        *)
-            echo "linux-modules-extra-${kernel_version}"
-            ;;
-    esac
-}
-
 installUbuntu2604MinimalBuildDeps() {
     wait_for_apt_locks
     retrycmd_silent 120 5 25 curl -fsSL https://packages.microsoft.com/config/ubuntu/${UBUNTU_RELEASE}/packages-microsoft-prod.deb > /tmp/packages-microsoft-prod.deb || exit $ERR_MS_PROD_DEB_DOWNLOAD_TIMEOUT
@@ -116,10 +103,11 @@ installDeps() {
     holdWALinuxAgent hold
     apt_get_update || exit $ERR_APT_UPDATE_TIMEOUT
 
-    local OSVERSION
+    local OSVERSION kernel_version
     OSVERSION=$(grep DISTRIB_RELEASE /etc/*-release| cut -f 2 -d "=")
+    kernel_version=$(uname -r)
 
-    pkg_list=(apparmor-utils bind9-dnsutils ca-certificates ceph-common cgroup-lite cifs-utils conntrack cracklib-runtime ebtables ethtool glusterfs-client htop init-system-helpers inotify-tools iotop iproute2 ipset iptables nftables jq libpam-pwquality libpwquality-tools mount nfs-common pigz socat sysfsutils sysstat util-linux xz-utils netcat-openbsd zip rng-tools kmod gcc make dkms initramfs-tools linux-headers-$(uname -r))
+    pkg_list=(apparmor-utils bind9-dnsutils ca-certificates ceph-common cgroup-lite cifs-utils conntrack cracklib-runtime ebtables ethtool glusterfs-client htop init-system-helpers inotify-tools iotop iproute2 ipset iptables nftables jq libpam-pwquality libpwquality-tools mount nfs-common pigz socat sysfsutils sysstat util-linux xz-utils netcat-openbsd zip rng-tools kmod gcc make dkms initramfs-tools "linux-headers-${kernel_version}")
 
     if [ "${OSVERSION}" = "26.04" ]; then
         if isMinimalImage; then
@@ -132,8 +120,10 @@ installDeps() {
             pkg_list+=(cron)
         fi
     else
-        # The Azure 7.x 64K kernel bundles modules without a separate modules-extra package; handle both cases.
-        pkg_list+=("$(getUbuntuKernelModulesPackage "$(uname -r)")")
+        case "${kernel_version}" in
+            7.*-azure-64k) ;;
+            *) pkg_list+=("linux-modules-extra-${kernel_version}") ;;
+        esac
     fi
 
     while IFS= read -r fallback_pkg; do
