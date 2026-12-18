@@ -421,8 +421,8 @@ steps:
   # IMPORTED_IMAGE_NAME: Build output for windowsVhdMode is SIG. Packer does not support building a SIG from raw
   #                      VHD blob directly. Will use this as an intermediate sig to import from raw VHD url.
   #                      Can be deleted after building.
-  # SIG_IMAGE_NAME:      Packer-generated SIG image for windowsVhdMode. (Gen 2 included) If SIG_FOR_PRODUCTION = True
-  #                      This image should be deleted. Otherwise, we keep it.
+  # SIG_IMAGE_NAME:      Packer-generated SIG image for windowsVhdMode. (Gen 2 included) Production builds
+  #                      delete it after export, except TME publishing-info builds retain it for downstream E2Es.
   #                      Used to define the IMAGE_NAME below.
   # IMAGE_NAME:          Managed image created by packer: ManagedImageName in log. No longer used.
   #                      Can be cleaned up in this step.
@@ -453,6 +453,8 @@ steps:
       SIG_GALLERY_NAME: $(SIG_GALLERY_NAME)
       SIG_IMAGE_VERSION: $(SIG_IMAGE_VERSION)
       SIG_FOR_PRODUCTION: $(SIG_FOR_PRODUCTION)
+      ENVIRONMENT: $(ENVIRONMENT)
+      GENERATE_PUBLISHING_INFO: $(GENERATE_PUBLISHING_INFO)
       OS_TYPE: "Windows"
 
   # Set VHD_NAME and SKU_NAME which will be published.
