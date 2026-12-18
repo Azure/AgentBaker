@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
+	"github.com/Azure/agentbaker/aks-node-controller/pkg/nodeconfigutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,7 +41,7 @@ func TestBuildCmdFromProvisionConfigValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.json")
 			require.NoError(t, os.WriteFile(path, []byte(tc.input), 0o600))
-			cmd, err := buildCmdFromProvisionConfig(t.Context(), path, "unused-gpu-path")
+			cmd, _, err := buildCmdFromProvisionConfig(t.Context(), path, "unused-gpu-path")
 			require.ErrorContains(t, err, tc.want)
 			require.Nil(t, cmd)
 		})
@@ -64,7 +67,7 @@ func TestBuildCmdFromProvisionConfigValidation(t *testing.T) {
 			}
 		}`
 		require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
-		cmd, err := buildCmdFromProvisionConfig(t.Context(), path, writeTestGPUComponentsFile(t))
+		cmd, _, err := buildCmdFromProvisionConfig(t.Context(), path, writeTestGPUComponentsFile(t))
 		require.NoError(t, err)
 		env := envSliceToMap(cmd.Env)
 		require.NotContains(t, env["KUBELET_FLAGS"], "docker-endpoint")
@@ -686,17 +689,55 @@ func TestApp_ProvisionScriptlessMode(t *testing.T) {
 		config        bool
 		nbc           bool
 		inheritedMode string
+		intent        string
 		wantMode      string
 	}{
-		{"config only", true, false, "stale", "phase3"},
-		{"nbc only", false, true, "phase3", ""},
-		{"config and nbc compare", true, true, "phase3", ""},
+		{"explicit phase3", true, false, "stale", "phase3", "phase3"},
+		{"config only without intent", true, false, "phase3", "", ""},
+		{"NBC missing for explicit NBC intent", true, false, "phase3", "nbc", ""},
+		{"stale intent for another config", true, false, "phase3", "stale", ""},
+		{"stale intent for identical config", true, false, "phase3", "stale-same-config", ""},
+		{"unverifiable intent write order", true, false, "phase3", "same-timestamp", ""},
+		{"unrecognized intent", true, false, "phase3", "unknown", ""},
+		{"unreadable intent", true, false, "phase3", "directory", ""},
+		{"nbc only", false, true, "phase3", "", ""},
+		{"config and nbc compare", true, true, "phase3", "phase3", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AKS_SCRIPTLESS_MODE", tc.inheritedMode)
 			flags := ProvisionFlags{}
 			if tc.config {
-				flags.ProvisionConfig = "parser/testdata/test_aksnodeconfig.json"
+				config, err := os.ReadFile("parser/testdata/test_aksnodeconfig.json")
+				require.NoError(t, err)
+				flags.ProvisionConfig = filepath.Join(t.TempDir(), "config.json")
+				require.NoError(t, os.WriteFile(flags.ProvisionConfig, config, 0o600))
+				modePath := flags.ProvisionConfig + nodeconfigutils.ProvisioningModeFileSuffix
+				intent := ""
+				switch tc.intent {
+				case "phase3", "stale-same-config", "same-timestamp":
+					intent = nodeconfigutils.Phase3ProvisioningIntent(config)
+				case "nbc":
+					intent = fmt.Sprintf("nbc:%x\n", sha256.Sum256(config))
+				case "stale":
+					intent = nodeconfigutils.Phase3ProvisioningIntent([]byte("previous config"))
+				case "unknown":
+					intent = "unexpected-mode\n"
+				case "directory":
+					require.NoError(t, os.Mkdir(modePath, 0o700))
+				}
+				if intent != "" {
+					require.NoError(t, os.WriteFile(modePath, []byte(intent), 0o600))
+					configTime := time.Unix(100, 0)
+					intentTime := configTime.Add(time.Second)
+					switch tc.intent {
+					case "stale-same-config":
+						intentTime = configTime.Add(-time.Second)
+					case "same-timestamp":
+						intentTime = configTime
+					}
+					require.NoError(t, os.Chtimes(flags.ProvisionConfig, configTime, configTime))
+					require.NoError(t, os.Chtimes(modePath, intentTime, intentTime))
+				}
 			}
 			if tc.nbc {
 				flags.NBCCmd = filepath.Join(t.TempDir(), "nbc-cmd.sh")
@@ -737,16 +778,33 @@ func TestRemoveProvisioningInputs(t *testing.T) {
 	}
 	require.NoError(t, os.WriteFile(flags.NBCCmd, []byte(`TLS_BOOTSTRAP_TOKEN="bootstrap-secret" /bin/true`), 0o600))
 	require.NoError(t, os.WriteFile(flags.ProvisionConfig, []byte(`{"bootstrapping_config":`), 0o600))
+	modePath := flags.ProvisionConfig + nodeconfigutils.ProvisioningModeFileSuffix
+	require.NoError(t, os.WriteFile(modePath, []byte("phase3:stale\n"), 0o600))
 
 	for range 2 {
 		require.NoError(t, removeProvisioningInputs(flags))
 		require.NoFileExists(t, flags.NBCCmd)
 		require.NoFileExists(t, flags.ProvisionConfig)
+		require.NoFileExists(t, modePath)
 	}
 	require.NoError(t, removeProvisioningInputs(ProvisionFlags{}))
 }
 
-func TestRemoveProvisioningInputsAttemptsBothFiles(t *testing.T) {
+func TestReadProvisioningModeUsesExecutedConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	executedConfig := []byte(`{"version":"v1"}`)
+	replacement := []byte(`{"version":"v1","pre_provision_only":true}`)
+	require.NoError(t, os.WriteFile(path, replacement, 0o600))
+	require.NoError(t, os.WriteFile(path+nodeconfigutils.ProvisioningModeFileSuffix,
+		[]byte(nodeconfigutils.Phase3ProvisioningIntent(replacement)), 0o600))
+
+	mode, err := readProvisioningMode(path, executedConfig)
+	require.ErrorContains(t, err, "mismatched")
+	require.Empty(t, mode)
+}
+
+func TestRemoveProvisioningInputsAttemptsAllFiles(t *testing.T) {
 	dir := t.TempDir()
 	flags := ProvisionFlags{
 		NBCCmd:          filepath.Join(dir, "nbc.sh"),
@@ -756,10 +814,26 @@ func TestRemoveProvisioningInputsAttemptsBothFiles(t *testing.T) {
 	child := filepath.Join(flags.NBCCmd, "must-not-be-removed")
 	require.NoError(t, os.WriteFile(child, nil, 0o600))
 	require.NoError(t, os.WriteFile(flags.ProvisionConfig, []byte("{}"), 0o600))
+	modePath := flags.ProvisionConfig + nodeconfigutils.ProvisioningModeFileSuffix
+	require.NoError(t, os.WriteFile(modePath, []byte("phase3:stale\n"), 0o600))
 
 	require.ErrorContains(t, removeProvisioningInputs(flags), flags.NBCCmd)
 	require.FileExists(t, child)
 	require.NoFileExists(t, flags.ProvisionConfig)
+	require.NoFileExists(t, modePath)
+}
+
+func TestRemoveProvisioningInputsIntentCleanupFailureIsNonfatal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
+	modePath := path + nodeconfigutils.ProvisioningModeFileSuffix
+	require.NoError(t, os.Mkdir(modePath, 0o700))
+	child := filepath.Join(modePath, "must-not-be-removed")
+	require.NoError(t, os.WriteFile(child, nil, 0o600))
+
+	require.NoError(t, removeProvisioningInputs(ProvisionFlags{ProvisionConfig: path}))
+	require.NoFileExists(t, path)
+	require.FileExists(t, child)
 }
 
 func TestWriteProvisioningFileCleansUpTemporaryFileOnFailure(t *testing.T) {
@@ -1070,7 +1144,7 @@ func TestParseEnvVarsFromNBCCmdContent(t *testing.T) {
 // filtering out OS env vars (same as compareEnvs does).
 func compareEnvsConfigEnv(t *testing.T) map[string]string {
 	t.Helper()
-	cmd, err := buildCmdFromProvisionConfig(context.Background(), "parser/testdata/test_aksnodeconfig.json", writeTestGPUComponentsFile(t))
+	cmd, _, err := buildCmdFromProvisionConfig(context.Background(), "parser/testdata/test_aksnodeconfig.json", writeTestGPUComponentsFile(t))
 	require.NoError(t, err)
 	osEnv := envSliceToMap(os.Environ())
 	allEnv := envSliceToMap(cmd.Env)

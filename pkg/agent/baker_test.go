@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -49,13 +50,19 @@ func TestScriptlessAKSNodeConfigSkipsNBCRendering(t *testing.T) {
 					AKSNodeConfigJSON:             " {\"version\":\"v1\"}\n",
 				}
 				files := InitializeTemplateGenerator().getScriptlessConfiguration(config)
-				require.Len(t, files, 1)
+				require.Len(t, files, 2)
 				require.Equal(t, aksNodeConfigFilepath, files[0].path)
 				compressed, err := base64.StdEncoding.DecodeString(files[0].content)
 				require.NoError(t, err)
 				decoded, err := getGzipDecodedValue(compressed)
 				require.NoError(t, err)
 				require.Equal(t, config.AKSNodeConfigJSON, string(decoded))
+				require.Equal(t, aksNodeConfigFilepath+".mode", files[1].path)
+				compressed, err = base64.StdEncoding.DecodeString(files[1].content)
+				require.NoError(t, err)
+				intent, err := getGzipDecodedValue(compressed)
+				require.NoError(t, err)
+				require.Equal(t, fmt.Sprintf("phase3:%x\n", sha256.Sum256(decoded)), string(intent))
 				require.True(t, supportsScriptlessProvisioning(config))
 				config.PreProvisionOnly = true
 				require.True(t, supportsScriptlessProvisioning(config))
@@ -72,13 +79,19 @@ func TestScriptlessNBCCloudInitHandoff(t *testing.T) {
 		Name: "akscustom", RepoDepotEndpoint: `https://repo/'$(echo injected)`,
 	}
 	files := InitializeTemplateGenerator().getScriptlessConfiguration(config)
-	require.Len(t, files, 2)
+	require.Len(t, files, 3)
 	require.Equal(t, aksNbcCmdFilepath, files[0].path)
 	compressed, err := base64.StdEncoding.DecodeString(files[0].content)
 	require.NoError(t, err)
 	content, err := getGzipDecodedValue(compressed)
 	require.NoError(t, err)
 	cmd := string(content)
+	require.Equal(t, aksNodeConfigFilepath+".mode", files[2].path)
+	compressed, err = base64.StdEncoding.DecodeString(files[2].content)
+	require.NoError(t, err)
+	intent, err := getGzipDecodedValue(compressed)
+	require.NoError(t, err)
+	require.Equal(t, fmt.Sprintf("nbc:%x\n", sha256.Sum256([]byte(config.AKSNodeConfigJSON))), string(intent))
 	require.Contains(t, cmd, `if [ -f "${INIT_AKS_CLOUD_FILEPATH}" ] && [ ! -f "/run/aks/init-aks-cloud.done" ]; then`)
 	require.Contains(t, cmd, `REPO_DEPOT_ENDPOINT=`+shellQuote(config.ContainerService.Properties.CustomCloudEnv.RepoDepotEndpoint)+
 		` LOCATION=`+shellQuote(config.ContainerService.Location)+` "${INIT_AKS_CLOUD_FILEPATH}"`)
@@ -1490,6 +1503,9 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 					Expect(cmd).To(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
 				}
 				Expect(provisioningPayload).To(ContainSubstring(aksNodeConfigFilepath))
+				Expect(provisioningPayload).To(ContainSubstring(aksNodeConfigFilepath + ".mode"))
+				Expect(provisioningPayload).To(ContainSubstring(getBase64EncodedGzippedCustomScriptFromStr(
+					fmt.Sprintf("phase3:%x\n", sha256.Sum256([]byte(config.AKSNodeConfigJSON))))))
 				Expect(provisioningPayload).NotTo(ContainSubstring("/opt/azure/containers/init-aks-cloud.env"))
 				Expect(provisioningPayload).To(ContainSubstring(getBase64EncodedGzippedCustomScriptFromStr(config.AKSNodeConfigJSON)))
 				Expect(provisioningPayload).NotTo(ContainSubstring(aksNbcCmdFilepath))
@@ -1594,7 +1610,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 		decodedPayload, err := base64.StdEncoding.DecodeString(payload)
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(string(decodedPayload)).NotTo(ContainSubstring(aksNodeConfigFilepath))
+		Expect(string(decodedPayload)).NotTo(ContainSubstring(">" + aksNodeConfigFilepath + "\n"))
 	})
 
 	It("should not embed a hotfix JSON file entry when the parts FS does not ship one", func() {
@@ -1725,7 +1741,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 
 		files, ok := storage["files"].([]any)
 		Expect(ok).To(BeTrue())
-		expectedCount := 3
+		expectedCount := 4
 		foundHotfix := false
 		for _, f := range files {
 			if file, ok := f.(map[string]any); ok {
@@ -1738,7 +1754,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 		if foundHotfix {
 			expectedCount++
 		}
-		Expect(len(files)).To(Equal(expectedCount)) // nbc-cmd, nodecustomdata, aks-node-config (optional hotfix file present)
+		Expect(len(files)).To(Equal(expectedCount)) // NBC, custom data, config, mode (and optional hotfix)
 		Expect(string(decodedPayload)).NotTo(ContainSubstring("/opt/azure/containers/init-aks-cloud.env"))
 
 		payload = templateGenerator.getScriptlessNBCCmd(config)

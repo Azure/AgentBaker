@@ -2,6 +2,7 @@ package nodeconfigutils
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"mime/multipart"
@@ -19,6 +20,8 @@ const (
 	CSE = "/opt/azure/containers/aks-node-controller provision-wait"
 
 	AKSNodeConfigFilePath = "/opt/azure/containers/aks-node-controller-config.json"
+	// ProvisioningModeFileSuffix identifies intent metadata bound to the exact config bytes.
+	ProvisioningModeFileSuffix = ".mode"
 
 	// EnabledFeaturesFilePath is read by the wrapper; must match its FEATURES_PATH.
 	EnabledFeaturesFilePath = "/opt/azure/containers/enabled_features.sh"
@@ -37,6 +40,8 @@ cat <<'EOF' | base64 -d >%[2]s
 %[3]s
 EOF
 chmod 0600 %[2]s
+printf '%%s\n' '%[5]s' >%[2]s.mode
+chmod 0600 %[2]s.mode
 %[4]s
 logger -t aks-boothook "launching aks-node-controller $(date -Ins)"
 if [ -f /opt/azure/containers/aks-node-controller-launcher.sh ]; then
@@ -74,6 +79,10 @@ fi`
          "path": "/opt/azure/containers/aks-node-controller-config.json",
          "mode": 384,
          "contents": { "source": "data:;base64,%[1]s" }
+       }, {
+         "path": "/opt/azure/containers/aks-node-controller-config.json.mode",
+         "mode": 384,
+         "contents": { "source": "data:;base64,%[2]s" }
        }]
      }
     }`
@@ -96,6 +105,7 @@ func CustomData(cfg *aksnodeconfigv1.Configuration) (string, error) {
 		AKSNodeConfigFilePath,
 		encodedAksNodeConfigJSON,
 		enabledFeaturesBlock(cfg),
+		strings.TrimSuffix(Phase3ProvisioningIntent(aksNodeConfigJSON), "\n"),
 	)
 
 	if cfg.GetCustomDataOnlyProvisioning() {
@@ -161,8 +171,14 @@ func CustomDataFlatcar(cfg *aksnodeconfigv1.Configuration) (string, error) {
 	}
 
 	encodedAksNodeConfigJSON := base64.StdEncoding.EncodeToString(aksNodeConfigJSON)
-	customDataYAML := fmt.Sprintf(flatcarTemplate, encodedAksNodeConfigJSON)
+	customDataYAML := fmt.Sprintf(flatcarTemplate, encodedAksNodeConfigJSON,
+		base64.StdEncoding.EncodeToString([]byte(Phase3ProvisioningIntent(aksNodeConfigJSON))))
 	return base64.StdEncoding.EncodeToString([]byte(customDataYAML)), nil
+}
+
+// Phase3ProvisioningIntent records the producer's config-only selection without changing the config.
+func Phase3ProvisioningIntent(config []byte) string {
+	return fmt.Sprintf("phase3:%x\n", sha256.Sum256(config))
 }
 
 // writeMIMEPart writes a single part to a MIME multipart message. Cloud-init expects custom data

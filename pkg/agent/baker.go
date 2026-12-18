@@ -7,6 +7,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -293,9 +294,16 @@ func (t *TemplateGenerator) getScriptlessNBCCmd(config *datamodel.NodeBootstrapp
 func (t *TemplateGenerator) getScriptlessConfiguration(config *datamodel.NodeBootstrappingConfiguration) []encodedFile {
 	config.DisableCustomData = true
 	config.EnableScriptlessCSECmd = true
+	mode := "nbc"
+	if config.EnableScriptlessAKSNodeConfig {
+		mode = "phase3"
+	}
+	modeFile := encodedFile{aksNodeConfigFilepath + ".mode", getBase64EncodedGzippedCustomScriptFromStr(
+		fmt.Sprintf("%s:%x\n", mode, sha256.Sum256([]byte(config.AKSNodeConfigJSON))))}
 	if config.EnableScriptlessAKSNodeConfig {
 		return []encodedFile{
 			{aksNodeConfigFilepath, getBase64EncodedGzippedCustomScriptFromStr(config.AKSNodeConfigJSON)},
+			modeFile,
 		}
 	}
 	nbcCMD := t.getLinuxNodeCSECommand(config)
@@ -310,6 +318,7 @@ func (t *TemplateGenerator) getScriptlessConfiguration(config *datamodel.NodeBoo
 	return []encodedFile{
 		{aksNbcCmdFilepath, encodedNBCCMD},
 		{aksNodeConfigFilepath, encodedAKSNodeConfig},
+		modeFile,
 	}
 }
 

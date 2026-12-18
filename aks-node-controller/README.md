@@ -94,6 +94,21 @@ the provisioning config in CustomData; the automatic size fallback uses the same
 config-only payload. Leaving the new flag false preserves legacy, Phase 2, and
 Phase 2.5 behavior.
 
+CSE telemetry reports `ScriptlessMode=phase3` only when config-only execution also has
+matching producer intent. AgentBaker writes `<config path>.mode` as
+`phase3:<SHA-256 of exact config bytes>\n` when `EnableScriptlessAKSNodeConfig` is enabled,
+and `nbc:<SHA-256 of exact config bytes>\n` otherwise. Direct config delivery through
+`nodeconfigutils.CustomData` or `CustomDataFlatcar` also writes Phase 3 intent.
+The config JSON itself is unchanged. ANC verifies the sidecar before passing the Phase 3
+telemetry marker to the CSE wrapper, and removes it when cleaning up the config.
+The sidecar must also have a modification time strictly later than the config, rejecting
+leftovers even when a later delivery writes identical config bytes. Equal timestamps or
+unverifiable write ordering (including parallel file delivery) retain legacy reporting.
+Missing, unreadable, malformed or mismatched intent never enables Phase 3 attribution;
+losing the NBC command alone is not evidence of Phase 3 selection. Intent verification
+does not change provisioning behavior. Old producers without intent retain legacy CSE
+mode reporting, so accurate coverage requires the updated producer, ANC and VHD wrapper.
+
 The VHD launcher calls `init-cloud` before acquiring a hotfix. ANC uses the NBC
 command when present, otherwise AKSNodeConfig, and records successful initialization
 in `/run/aks/init-aks-cloud.done` so provisioning does not repeat it. Older NBC
