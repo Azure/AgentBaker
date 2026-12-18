@@ -26,10 +26,21 @@ func TestCloudCertificateRefreshModes(t *testing.T) {
 		{"Flatcar", "ID=flatcar\n", "/etc/ssl/certs", "root.pem", "update-ca-certificates"},
 		{"ACL", "ID=azurecontainerlinux\n", "/etc/pki/ca-trust/source/anchors", "root.crt", "update-ca-trust"},
 	} {
-		for _, mode := range []struct{ name, location, optIn string }{
-			{"opt-out", "westus2", `{"IsOptedInForRootCerts":false}`},
-			{"rcv1p", "westus2", `{"IsOptedInForRootCerts":true}`},
-			{"legacy", " US NAT East ", "not used"},
+		// Events match init-aks-cloud.sh: logs_to_events times each step, and emit_event marks outcomes.
+		for _, mode := range []struct {
+			name, location, optIn string
+			tasks                 []string
+		}{
+			{"opt-out", "westus2", `{"IsOptedInForRootCerts":false}`, []string{
+				"rcv1p.certEndpointMode", "rcv1p.isOptedIn", "rcv1p.notOptedIn", "CloudCertificateRefresh",
+			}},
+			{"rcv1p", "westus2", `{"IsOptedInForRootCerts":true}`, []string{
+				"rcv1p.certEndpointMode", "rcv1p.isOptedIn", "rcv1p.optedIn", "rcv1p.retrieveCerts", "rcv1p.certCount",
+				"rcv1p.installCertsToTrustStore", "CloudCertificateRefresh",
+			}},
+			{"legacy", " US NAT East ", "not used", []string{
+				"rcv1p.certEndpointMode", "rcv1p.retrieveLegacyCerts", "rcv1p.installCertsToTrustStore", "CloudCertificateRefresh",
+			}},
 		} {
 			t.Run(platform.name+"/"+mode.name, func(t *testing.T) {
 				c := newTestCloudInitializer(t, platform.release)
@@ -40,6 +51,7 @@ func TestCloudCertificateRefreshModes(t *testing.T) {
 					return nil
 				}
 				require.NoError(t, c.refreshCertificates(t.Context(), mode.location))
+				require.Equal(t, mode.tasks, cloudEventTasks(c))
 				if mode.name == "opt-out" {
 					require.Empty(t, commands)
 					return
@@ -476,11 +488,13 @@ func TestCloudPeriodicRefreshDoesNotInitializeRepositoriesOrSchedules(t *testing
 	require.Len(t, requests, 5)
 	_, err := os.Stat(c.path(defaultAptSourcesDir))
 	require.ErrorIs(t, err, os.ErrNotExist)
-	require.Equal(t, []string{"rcv1p.certEndpointMode", "rcv1p.optedIn", "rcv1p.certCount", "CloudCertificateRefresh"},
-		cloudEventTasks(c))
+	require.Equal(t, []string{
+		"rcv1p.certEndpointMode", "rcv1p.isOptedIn", "rcv1p.optedIn", "rcv1p.retrieveCerts", "rcv1p.certCount",
+		"rcv1p.installCertsToTrustStore", "CloudCertificateRefresh",
+	}, cloudEventTasks(c))
 	events := c.eventLogger.Events()
 	require.True(t, strings.HasPrefix(events[0].Message, "mode=rcv1p, location=westus2 |"), events[0].Message)
-	require.True(t, strings.HasPrefix(events[2].Message, "downloaded 2 certificates |"), events[2].Message)
+	require.True(t, strings.HasPrefix(events[4].Message, "downloaded 2 certificates |"), events[4].Message)
 }
 
 func TestCloudCertificateRefreshReportsRCV1PFailures(t *testing.T) {
@@ -492,7 +506,7 @@ func TestCloudCertificateRefreshReportsRCV1PFailures(t *testing.T) {
 	}{
 		{"opt-in check", func(t *testing.T, c *cloudInitializer) {
 			serveCloudTestResponses(t, c, nil, "")
-		}, []string{"rcv1p.certEndpointMode", "rcv1p.optInCheckFailed", "CloudCertificateRefresh"}},
+		}, []string{"rcv1p.certEndpointMode", "rcv1p.isOptedIn", "rcv1p.optInCheckFailed", "CloudCertificateRefresh"}},
 		{"retrieval", func(t *testing.T, c *cloudInitializer) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/acms/isOptedInForRootCerts" {
@@ -503,11 +517,17 @@ func TestCloudCertificateRefreshReportsRCV1PFailures(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			c.wireEndpoint, c.wireClient = server.URL, server.Client()
-		}, []string{"rcv1p.certEndpointMode", "rcv1p.optedIn", "rcv1p.retrieveCertsFailed", "CloudCertificateRefresh"}},
+		}, []string{
+			"rcv1p.certEndpointMode", "rcv1p.isOptedIn", "rcv1p.optedIn", "rcv1p.retrieveCerts", "rcv1p.retrieveCertsFailed",
+			"CloudCertificateRefresh",
+		}},
 		{"installation", func(t *testing.T, c *cloudInitializer) {
 			serveCloudTestResponses(t, c, cloudTestCertificate(t), `{"IsOptedInForRootCerts":true}`)
 			c.run = func(*exec.Cmd) error { return errors.New("trust store update failed") }
-		}, []string{"rcv1p.certEndpointMode", "rcv1p.optedIn", "rcv1p.certCount", "rcv1p.installCertsFailed", "CloudCertificateRefresh"}},
+		}, []string{
+			"rcv1p.certEndpointMode", "rcv1p.isOptedIn", "rcv1p.optedIn", "rcv1p.retrieveCerts", "rcv1p.certCount",
+			"rcv1p.installCertsToTrustStore", "rcv1p.installCertsFailed", "CloudCertificateRefresh",
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newTestCloudInitializer(t, cloudTestUbuntu)
@@ -515,6 +535,10 @@ func TestCloudCertificateRefreshReportsRCV1PFailures(t *testing.T) {
 			require.Error(t, c.refreshCertificates(t.Context(), "westus2"))
 			require.Equal(t, tc.want, cloudEventTasks(c))
 			events := c.eventLogger.Events()
+			// Like logs_to_events, timed steps stay informational when they fail.
+			for _, event := range events[:len(events)-2] {
+				require.Equal(t, "Informational", event.EventLevel, event.TaskName)
+			}
 			for _, event := range events[len(events)-2:] {
 				require.Equal(t, "Error", event.EventLevel, event.TaskName)
 			}

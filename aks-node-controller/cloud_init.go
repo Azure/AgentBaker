@@ -99,6 +99,11 @@ func (a *App) initializeCloud(ctx context.Context, flags ProvisionFlags, scriptP
 		if err == nil && writeCloudInitMarker(markerPath) {
 			return nil
 		}
+		if errors.Is(err, errUnsupportedCloudOS) {
+			// Native initialization changed nothing, so run the script now and keep hotfix acquisition.
+			slog.Info("native cloud initialization does not support this OS; running init-aks-cloud.sh", "error", err)
+			return a.runCloudInitScript(ctx, scriptPath, markerPath, config.Location, config.RepoDepotEndpoint)
+		}
 		// Without the marker, provisioning runs init-aks-cloud.sh, which replaces only its own refresh
 		// cron entry. Remove the native entry even if ctx is canceled, because the script still runs.
 		cleanup := &cloudInitializer{run: a.cmdRun}
