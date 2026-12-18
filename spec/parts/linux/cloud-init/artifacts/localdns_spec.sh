@@ -1439,20 +1439,9 @@ EOF
             LOCALDNS_NODE_LISTENER_IP="169.254.10.10"
 
             Include "./parts/linux/cloud-init/artifacts/localdns.sh"
-
-            NETWORK_FILE="/run/systemd/network/10-netplan-eth0.network"
-            LOCALDNS_KEEP_DHCP_DROPIN_ROOT="/tmp/test-etc-systemd-network"
-            KEEP_DHCP_DROPIN="${LOCALDNS_KEEP_DHCP_DROPIN_ROOT}/10-netplan-eth0.network.d/60-localdns-keep-dhcp.conf"
-            MOCK_SYSTEMD_VERSION="255"
-            networkctl() {
-                if [ "$1" = "--version" ] && [ -n "${MOCK_SYSTEMD_VERSION}" ]; then
-                    echo "systemd ${MOCK_SYSTEMD_VERSION} (${MOCK_SYSTEMD_VERSION}-1)"
-                fi
-                return 0
-            }
         }
         cleanup() {
-            rm -rf "$NETWORK_DROPIN_DIR" "/tmp/test-etc-systemd-network"
+            rm -rf "$NETWORK_DROPIN_DIR"
         }
         BeforeEach 'setup'
         AfterEach 'cleanup'
@@ -1471,53 +1460,6 @@ EOF
                 When call disable_dhcp_use_clusterlistener
                 The status should be failure
                 The output should include "Failed to reload networkctl."
-            End
-
-            It 'should write the keep-DHCP drop-in under /etc in the same reload as the DNS drop-in'
-                NETWORKCTL_RELOAD_CMD="true"
-                When call disable_dhcp_use_clusterlistener
-                The status should be success
-                The contents of file "${KEEP_DHCP_DROPIN}" should equal "[Network]
-KeepConfiguration=dhcp"
-                The file "${NETWORK_DROPIN_FILE}" should be exist
-            End
-
-            It 'should skip the keep-DHCP drop-in on systemd 249'
-                NETWORKCTL_RELOAD_CMD="true"
-                MOCK_SYSTEMD_VERSION="249"
-                When call disable_dhcp_use_clusterlistener
-                The status should be success
-                The file "${KEEP_DHCP_DROPIN}" should not be exist
-                The contents of file "${NETWORK_DROPIN_FILE}" should include "UseDNS=false"
-            End
-
-            It 'should write the keep-DHCP drop-in on systemd 256'
-                NETWORKCTL_RELOAD_CMD="true"
-                MOCK_SYSTEMD_VERSION="256"
-                When call disable_dhcp_use_clusterlistener
-                The status should be success
-                The contents of file "${KEEP_DHCP_DROPIN}" should equal "[Network]
-KeepConfiguration=dhcp"
-            End
-
-            It 'should skip the keep-DHCP drop-in on systemd 257'
-                NETWORKCTL_RELOAD_CMD="true"
-                MOCK_SYSTEMD_VERSION="257"
-                When call disable_dhcp_use_clusterlistener
-                The status should be success
-                The file "${KEEP_DHCP_DROPIN}" should not be exist
-                The contents of file "${NETWORK_DROPIN_FILE}" should include "UseDNS=false"
-            End
-
-            It 'should still point DNS at localdns when the keep-DHCP drop-in cannot be written'
-                NETWORKCTL_RELOAD_CMD="true"
-                mkdir -p "${LOCALDNS_KEEP_DHCP_DROPIN_ROOT}"
-                touch "${KEEP_DHCP_DROPIN%/*}" # a file where the directory should be makes mkdir fail
-                When call disable_dhcp_use_clusterlistener
-                The status should be success
-                The output should include "WARNING: Failed to write"
-                The error should be present
-                The contents of file "${NETWORK_DROPIN_FILE}" should include "UseDNS=false"
             End
 
     End
@@ -3382,18 +3324,6 @@ EOF
             The stdout should include "Successfully removed network drop-in file."
             The stdout should include "Reloading network configuration succeeded."
             The path "$NETWORK_DROPIN_FILE" should not be exist
-        End
-
-        It 'leaves the keep-DHCP drop-in in place so the reload keeps the lease'
-            LOCALDNS_KEEP_DHCP_DROPIN_ROOT="${TEST_DIR}/etc/systemd/network"
-            keep_dhcp_dropin="${LOCALDNS_KEEP_DHCP_DROPIN_ROOT}/eth0.network.d/60-localdns-keep-dhcp.conf"
-            mkdir -p "${keep_dhcp_dropin%/*}"
-            printf '[Network]\nKeepConfiguration=dhcp\n' > "${keep_dhcp_dropin}"
-            When call cleanup_iptables_and_dns
-            The status should be success
-            The stdout should include "Successfully removed network drop-in file."
-            The path "$NETWORK_DROPIN_FILE" should not be exist
-            The path "${keep_dhcp_dropin}" should be exist
         End
 
         It 'removes existing localdns iptables rules and reports success'
