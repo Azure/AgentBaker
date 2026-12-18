@@ -60,6 +60,10 @@ CILIUM_SOCK="${CILIUM_SOCK:-/var/run/cilium/cilium.sock}"
 # bigger problem than DNS fallback.
 RESOLV_WAIT_SECONDS="${RESOLV_WAIT_SECONDS:-10}"
 
+# Exit codes. EXIT_NO_RETRY must match RestartPreventExitStatus= in localdns-fallback.service.
+EXIT_RETRY=1
+EXIT_NO_RETRY=2
+
 # The image installs the shared LocalDNS helpers next to this script. Fallback
 # must still work when the telemetry helper is unavailable.
 LOCALDNS_LIMITS_SCRIPT="${LOCALDNS_LIMITS_SCRIPT:-/opt/azure/containers/localdns/localdns-limits.sh}"
@@ -69,13 +73,15 @@ if [ -r "$LOCALDNS_LIMITS_SCRIPT" ]; then
 fi
 
 log() { echo "localdns-fallback: $*" >&2; }
-die() {
+report_failure() {
     log "$*"
-    if declare -F localdns_emit_runtime_failure >/dev/null; then
-        localdns_emit_runtime_failure fallback "$*"
+    if declare -F localdns_with_fallback_telemetry_lock >/dev/null; then
+        localdns_with_fallback_telemetry_lock localdns_emit_fallback_failure "$*" ||
+            log 'WARNING: Failed to write LocalDNS fallback failure event.'
     fi
-    exit 1
 }
+die() { report_failure "$*"; exit "${EXIT_RETRY}"; }
+refuse() { report_failure "$*"; exit "${EXIT_NO_RETRY}"; }
 
 clear_rules() {
     local hook
@@ -130,11 +136,9 @@ cilium_agent_present() {
     [ -S "${CILIUM_SOCK}" ]
 }
 
-# With eBPF host routing, pod egress is redirected past netfilter entirely, so a
-# nat rule would never see the packet. AKS defaults to legacy host routing.
-cilium_legacy_host_routing() {
-    curl -sf --max-time 5 --unix-socket "${CILIUM_SOCK}" http://localhost/v1/config 2>/dev/null \
-        | jq -e '.status.daemonConfigurationMap.EnableHostLegacyRouting == true' >/dev/null
+# The local Cilium agent's runtime config; fails if the agent does not answer.
+cilium_config() {
+    curl -sf --max-time 5 --unix-socket "${CILIUM_SOCK}" http://localhost/v1/config 2>/dev/null
 }
 
 # Even probability across backends, the same 1/(n-i) ladder kube-proxy uses: the
@@ -157,13 +161,16 @@ add_spread() {
 }
 
 apply_rules() {
-    local state vnet_dns udp_chain tcp_chain mode udp_backends tcp_backends proto
+    local state vnet_dns udp_chain tcp_chain mode config udp_backends tcp_backends proto
 
     # Terminal 'failed' only. While localdns is active -- or starting, or between
     # restart attempts -- redirecting would silently take traffic away from a
     # listener that is about to work.
     state=$(systemctl show localdns.service -p ActiveState --value 2>/dev/null || true)
-    [ "${state}" = "failed" ] || die "localdns.service is '${state}', not failed; not redirecting"
+    if [ "${state}" != failed ]; then
+        log "localdns.service is '${state}', not failed; not redirecting"
+        exit "${EXIT_NO_RETRY}"
+    fi
 
     vnet_dns=$(wait_for_vnet_dns) \
         || die "no upstream nameserver other than ${NODE_IP} in ${RESOLV} after ${RESOLV_WAIT_SECONDS}s"
@@ -173,8 +180,11 @@ apply_rules() {
     if [ -n "${udp_chain}" ] && [ -n "${tcp_chain}" ]; then
         mode=kube-proxy
     elif cilium_agent_present; then
-        cilium_legacy_host_routing \
-            || die "Cilium eBPF host routing: pod traffic bypasses netfilter, cannot redirect ${CLUSTER_IP}"
+        config=$(cilium_config) || die "Cilium agent did not answer on ${CILIUM_SOCK}"
+        # With eBPF host routing, pod egress is redirected past netfilter entirely, so a
+        # nat rule would never see the packet. AKS defaults to legacy host routing.
+        jq -e '.status.daemonConfigurationMap.EnableHostLegacyRouting == true' >/dev/null <<< "${config}" \
+            || refuse "Cilium eBPF host routing: pod traffic bypasses netfilter, cannot redirect ${CLUSTER_IP}"
         udp_backends=$(cilium_kube_dns_backends UDP)
         tcp_backends=$(cilium_kube_dns_backends TCP)
         [ -n "${udp_backends}" ] && [ -n "${tcp_backends}" ] \
@@ -207,6 +217,9 @@ apply_rules() {
     # nat gets a chance at the packet.
     iptables -w -t nat -I PREROUTING 1 -j "${CHAIN}"
     iptables -w -t nat -I OUTPUT 1 -j "${CHAIN}"
+    if declare -F localdns_reset_fallback_failure >/dev/null; then
+        localdns_reset_fallback_failure
+    fi
 }
 
 # When sourced (e.g. by ShellSpec), stop here so functions can be tested without
