@@ -73,9 +73,6 @@ NETWORKCTL_RELOAD_CMD="networkctl reload"
 # reload on the cleanup path.
 NETWORK_RELOAD_SETTLE_TIMEOUT=5
 
-LOCALDNS_KEEP_DHCP_DROPIN_NAME="60-localdns-keep-dhcp.conf"
-LOCALDNS_KEEP_DHCP_DROPIN_ROOT="${LOCALDNS_KEEP_DHCP_DROPIN_ROOT:-/etc/systemd/network}"
-
 START_LOCALDNS_TIMEOUT=10
 
 # DNS health check timeout.
@@ -917,22 +914,6 @@ wait_for_localdns_removed_from_resolv_conf() {
     return 1
 }
 
-# Adding or removing 70-localdns.conf makes networkd drop the DHCP lease, deleting the node's IP and routes for a
-# moment. KeepConfiguration=dhcp prevents that on systemd 255-256 (249 drops it anyway, 257+ keeps it by default).
-# Never removed: networkd reads it from the config it is switching away from.
-write_keep_dhcp_dropin() {
-    local systemd_version dropin_dir
-    systemd_version="$(networkctl --version | awk 'NR == 1 {print $2}')"
-    if [ "${systemd_version}" != "255" ] && [ "${systemd_version}" != "256" ]; then
-        return 0
-    fi
-    dropin_dir="${LOCALDNS_KEEP_DHCP_DROPIN_ROOT}/${NETWORK_FILE##*/}.d"
-    if ! mkdir -p "${dropin_dir}" ||
-        ! printf '[Network]\nKeepConfiguration=dhcp\n' > "${dropin_dir}/${LOCALDNS_KEEP_DHCP_DROPIN_NAME}"; then
-        echo "WARNING: Failed to write ${dropin_dir}/${LOCALDNS_KEEP_DHCP_DROPIN_NAME}; a networkd reload may briefly drop the DHCP lease."
-    fi
-}
-
 # Wait for a default route and upstream DNS servers, extending the systemd start timeout meanwhile.
 # Arguments:
 #   $1: max_wait_seconds - Maximum time to wait for the network.
@@ -970,8 +951,6 @@ disable_dhcp_use_clusterlistener() {
     mkdir -p "${NETWORK_DROPIN_DIR}"
     # verify that the network drop-in directory was created successfully.
     verify_network_dropin_dir || return 1
-
-    write_keep_dhcp_dropin
 
 cat > "${NETWORK_DROPIN_FILE}" <<EOF
 # Set DNS server to localdns cluster listernerIP.
@@ -1117,7 +1096,6 @@ cleanup_iptables_and_dns() {
     # failed cgroup teardown, removing the interface would break a listener
     # that may still be serving pods. The service-recovery path handles the
     # next-start interface lifecycle separately.
-    # The keep-DHCP drop-in under /etc stays (see write_keep_dhcp_dropin).
     local network_dropin_file
     for network_dropin_file in "${NETWORK_DROPIN_FILE:-}" /run/systemd/network/*.d/70-localdns.conf; do
         [ -e "$network_dropin_file" ] || continue
