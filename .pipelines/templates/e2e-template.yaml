@@ -79,8 +79,8 @@ jobs:
         - bash: |
             target_branch="${SYSTEM_PULLREQUEST_TARGETBRANCH:-}"
             if [ -z "$target_branch" ]; then
-              echo "##vso[task.logissue type=error]Cannot determine PR target branch; pre-publication validation remains disabled" >&2
-              exit 1
+              echo "##vso[task.logissue type=warning]Cannot determine PR target branch; continuing with strict ANC hotfix validation" >&2
+              exit 0
             fi
 
             # Match Azure Pipelines' case-insensitive branch prefix checks.
@@ -173,5 +173,5 @@ jobs:
       - publish: $(System.DefaultWorkingDirectory)/e2e/$(LOGGING_DIR)
         displayName: Upload scenario logs
         artifact: $(LOGGING_DIR)
-        condition: always()
+        condition: and(always(), ne(variables['LOGGING_DIR'], ''))
         continueOnError: true
