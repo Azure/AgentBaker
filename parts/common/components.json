@@ -737,6 +737,10 @@
         {
           "renovateTag": "registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kube-proxy",
           "latestVersion": "v1.36.4-4"
+        },
+        {
+          "renovateTag": "registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kube-proxy",
+          "latestVersion": "v1.37.2-103"
         }
       ],
       "windowsVersions": []
@@ -1577,6 +1581,12 @@
                 "renovateTag": "name=kubelet, repository=production, os=ubuntu, release=26.04",
                 "latestVersion": "1.36.5",
                 "previousLatestVersion": "1.36.4"
+              },
+              {
+                "k8sVersion": "1.37",
+                "renovateTag": "name=kubelet, repository=production, os=ubuntu, release=26.04",
+                "latestVersion": "1.37.4",
+                "previousLatestVersion": "1.37.2"
               }
             ]
           },
@@ -1599,6 +1609,12 @@
                 "renovateTag": "name=kubelet, repository=production, os=ubuntu, release=24.04",
                 "latestVersion": "1.36.5",
                 "previousLatestVersion": "1.36.4"
+              },
+              {
+                "k8sVersion": "1.37",
+                "renovateTag": "name=kubelet, repository=production, os=ubuntu, release=24.04",
+                "latestVersion": "1.37.4",
+                "previousLatestVersion": "1.37.2"
               }
             ]
           },
@@ -1621,6 +1637,12 @@
                 "renovateTag": "name=kubelet, repository=production, os=ubuntu, release=22.04",
                 "latestVersion": "1.36.5",
                 "previousLatestVersion": "1.36.4"
+              },
+              {
+                "k8sVersion": "1.37",
+                "renovateTag": "name=kubelet, repository=production, os=ubuntu, release=22.04",
+                "latestVersion": "1.37.4",
+                "previousLatestVersion": "1.37.2"
               }
             ]
           },
@@ -1655,6 +1677,12 @@
                 "renovateTag": "RPM_registry=https://packages.microsoft.com/azurelinux/3.0/prod/cloud-native/x86_64/repodata, name=kubelet, os=azurelinux, release=3.0",
                 "latestVersion": "1.36.5",
                 "previousLatestVersion": "1.36.4"
+              },
+              {
+                "k8sVersion": "1.37",
+                "renovateTag": "RPM_registry=https://packages.microsoft.com/azurelinux/3.0/prod/cloud-native/x86_64/repodata, name=kubelet, os=azurelinux, release=3.0",
+                "latestVersion": "1.37.4",
+                "previousLatestVersion": "1.37.2"
               }
             ]
           }
@@ -1679,6 +1707,12 @@
                 "renovateTag": "OCI_registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kubelet-sysext",
                 "latestVersion": "v1.36.5-5-azlinux3",
                 "previousLatestVersion": "v1.36.4-10-azlinux3"
+              },
+              {
+                "k8sVersion": "1.37",
+                "renovateTag": "OCI_registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kubelet-sysext",
+                "latestVersion": "v1.37.4-6-azlinux3",
+                "previousLatestVersion": "v1.37.2-18-azlinux3"
               }
             ],
             "downloadURL": "mcr.microsoft.com/oss/v2/kubernetes/kubelet-sysext:${version}-${SYSTEMD_ARCH}"
@@ -1699,6 +1733,12 @@
                 "renovateTag": "name=kubectl, repository=production, os=ubuntu, release=26.04",
                 "latestVersion": "1.36.5",
                 "previousLatestVersion": "1.36.4"
+              },
+              {
+                "k8sVersion": "1.37",
+                "renovateTag": "name=kubectl, repository=production, os=ubuntu, release=26.04",
+                "latestVersion": "1.37.4",
+                "previousLatestVersion": "1.37.2"
               }
             ]
           },
@@ -1721,6 +1761,12 @@
                 "renovateTag": "name=kubectl, repository=production, os=ubuntu, release=24.04",
                 "latestVersion": "1.36.5",
                 "previousLatestVersion": "1.36.4"
+              },
+              {
+                "k8sVersion": "1.37",
+                "renovateTag": "name=kubectl, repository=production, os=ubuntu, release=24.04",
+                "latestVersion": "1.37.4",
+                "previousLatestVersion": "1.37.2"
               }
             ]
           },
@@ -1743,6 +1789,12 @@
                 "renovateTag": "name=kubectl, repository=production, os=ubuntu, release=22.04",
                 "latestVersion": "1.36.5",
                 "previousLatestVersion": "1.36.4"
+              },
+              {
+                "k8sVersion": "1.37",
+                "renovateTag": "name=kubectl, repository=production, os=ubuntu, release=22.04",
+                "latestVersion": "1.37.4",
+                "previousLatestVersion": "1.37.2"
               }
             ]
           },
@@ -1777,6 +1829,12 @@
                 "renovateTag": "RPM_registry=https://packages.microsoft.com/azurelinux/3.0/prod/cloud-native/x86_64/repodata, name=kubectl, os=azurelinux, release=3.0",
                 "latestVersion": "1.36.5",
                 "previousLatestVersion": "1.36.4"
+              },
+              {
+                "k8sVersion": "1.37",
+                "renovateTag": "RPM_registry=https://packages.microsoft.com/azurelinux/3.0/prod/cloud-native/x86_64/repodata, name=kubectl, os=azurelinux, release=3.0",
+                "latestVersion": "1.37.4",
+                "previousLatestVersion": "1.37.2"
               }
             ]
           }
@@ -1801,6 +1859,12 @@
                 "renovateTag": "OCI_registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kubectl-sysext",
                 "latestVersion": "v1.36.5-5-azlinux3",
                 "previousLatestVersion": "v1.36.4-10-azlinux3"
+              },
+              {
+                "k8sVersion": "1.37",
+                "renovateTag": "OCI_registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kubectl-sysext",
+                "latestVersion": "v1.37.4-6-azlinux3",
+                "previousLatestVersion": "v1.37.2-18-azlinux3"
               }
             ],
             "downloadURL": "mcr.microsoft.com/oss/v2/kubernetes/kubectl-sysext:${version}-${SYSTEMD_ARCH}"
