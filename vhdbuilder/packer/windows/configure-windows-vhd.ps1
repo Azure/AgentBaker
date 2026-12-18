@@ -151,8 +151,7 @@ function Download-FileWithAzCopy
     param (
         $URL,
         $Dest,
-        # RequireMSILogin: only the new windowsDownloadRequiresAzCopy component path (via
-        # Invoke-PackageDownload) sets this - that path is explicitly MSI-only, so a failed login
+        # ANC and windowsDownloadRequiresAzCopy components require MSI, so a failed login
         # must stop the download outright. Pre-existing callers (Get-PrivatePackagesToCacheOnVHD,
         # the servercore/nanoserver base image override in Get-ContainerImages) may pass a
         # SAS-bearing URL that `azcopy copy` can still authenticate with directly even if
@@ -641,6 +640,27 @@ function Register-ExpandVolumeTask
     $definition = New-ScheduledTask -Action $action -Principal $principal -Trigger $trigger -Description "aks-expand-volume"
     Register-ScheduledTask -TaskName "aks-expand-volume" -InputObject $definition
     Write-Log "Registered ScheduledTask aks-expand-volume"
+}
+
+function Install-AksNodeControllerOnVHD
+{
+    if ([string]::IsNullOrWhiteSpace($env:AksNodeControllerURL) -or $env:AksNodeControllerSHA256 -notmatch '^[a-f0-9]{64}$')
+    {
+        throw "The Windows build must supply AksNodeControllerURL and AksNodeControllerSHA256."
+    }
+
+    New-Item -ItemType Directory -Path $global:aksToolsDir -Force | Out-Null
+    icacls.exe $global:aksToolsDir /inheritance:r /grant:r 'SYSTEM:(OI)(CI)(F)' 'BUILTIN\Administrators:(OI)(CI)(F)' 'BUILTIN\Users:(OI)(CI)(RX)'
+    if ($LASTEXITCODE -ne 0) { throw "icacls.exe failed on $global:aksToolsDir (exit code $LASTEXITCODE)" }
+
+    $binary = Join-Path $global:aksToolsDir "aks-node-controller.exe"
+    $download = "$binary.download"
+    Download-FileWithAzCopy -URL $env:AksNodeControllerURL -Dest $download -RequireMSILogin
+    if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $env:AksNodeControllerSHA256)
+    {
+        throw "The aks-node-controller SHA-256 does not match the build output."
+    }
+    Move-Item -LiteralPath $download -Destination $binary -Force
 }
 
 function Get-PrivatePackagesToCacheOnVHD
@@ -1212,6 +1232,7 @@ try
             Get-ContainerImages
             Get-FilesToCacheOnVHD
             Get-PrivatePackagesToCacheOnVHD
+            Install-AksNodeControllerOnVHD
             Install-WindowsCiliumNetworking
             Install-WindowsExporterOnVHD
             # Update all the registry keys again in case the steps in between reset them. Ok, some of the steps in between do reset them. But there's a risk that the steps also need

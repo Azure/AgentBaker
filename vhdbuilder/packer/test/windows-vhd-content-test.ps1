@@ -10,7 +10,8 @@ param (
     $skipValidateReofferUpdate,
     $validatecontainerBaseImageFromUrl = $false,
     [string]$csePackageFileName = 'aks-windows-cse-scripts-current.zip',
-    [string]$signingPipelineId
+    [string]$signingPipelineId,
+    [string]$ancSHA256
 )
 
 # On a rare occasion, these functions aren't imported properly. So let's pre-define them.
@@ -757,6 +758,50 @@ function Test-WindowsExporterOnVHD {
     }
 }
 
+function Assert-AksNodeControllerArtifact($binary, $expectedHash, [ValidateSet('491013', '491023')][string]$signingPipelineId) {
+    if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expectedHash) {
+        throw "aks-node-controller SHA-256 does not match the signing artifact."
+    }
+
+    $signature = Get-AuthenticodeSignature -LiteralPath $binary -ErrorAction Stop
+    # The signer verifies the test signature before publication. The VHD does not trust its root.
+    $testSignature = $signingPipelineId -eq '491023' -and $signature.Status -in 'NotTrusted', 'UnknownError'
+    if ($signature.SignatureType -ne 'Authenticode' -or -not $signature.SignerCertificate -or
+        ($signature.Status -ne 'Valid' -and -not $testSignature)) {
+        throw "Invalid aks-node-controller signature (status: $($signature.Status))."
+    }
+}
+
+function Test-AksNodeControllerOnVHD {
+    $ancBinary = Join-Path $global:aksToolsDir "aks-node-controller.exe"
+    if (-not (Test-Path -Path $ancBinary)) {
+        Write-ErrorWithTimestamp "aks-node-controller binary does not exist at $ancBinary"
+        exit 1
+    }
+
+    Assert-AksNodeControllerArtifact $ancBinary $ancSHA256 $signingPipelineId
+    $ancVersion = ((& $ancBinary version 2>&1) -join "").Trim()
+    # The pipeline stamps the Windows release date in the Linux VHD format, YYYYMM.DD.PATCH.
+    if ($LASTEXITCODE -ne 0 -or $ancVersion -notmatch '^[0-9]{6}\.[0-9]{2}\.[0-9]+$') {
+        Write-ErrorWithTimestamp "aks-node-controller version check failed (exit code $LASTEXITCODE): '$ancVersion'"
+        exit 1
+    }
+    Write-OutputWithTimestamp "aks-node-controller version '$ancVersion' is valid"
+
+    # ANC will run as SYSTEM, so non-admin users must not be able to replace it.
+    $writeRights = [System.Security.AccessControl.FileSystemRights]'Write, Delete, ChangePermissions, TakeOwnership'
+    $nonAdminSids = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545') # Everyone, Authenticated Users, BUILTIN\Users
+    $writableBy = (Get-Acl -Path $ancBinary).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object {
+        $_.AccessControlType -eq 'Allow' -and
+        ($_.FileSystemRights -band $writeRights) -and
+        $nonAdminSids -contains $_.IdentityReference.Value
+    }
+    if ($writableBy) {
+        Write-ErrorWithTimestamp "aks-node-controller binary is writable by non-admin users: $(($writableBy | ForEach-Object { "$($_.IdentityReference)=$($_.FileSystemRights)" }) -join ', ')"
+        exit 1
+    }
+}
+
 function Test-ExpandVolumeTask {
     $osDrive = ((Get-WmiObject Win32_OperatingSystem -ErrorAction Stop).SystemDrive).TrimEnd(":")
     $osDisk = Get-Partition -DriveLetter $osDrive | Get-Disk
@@ -911,6 +956,9 @@ Test-WindowsDefenderPlatformUpdate
 
 Write-OutputWithTimestamp "Test: WindowsExporterOnVHD"
 Test-WindowsExporterOnVHD
+
+Write-OutputWithTimestamp "Test: AksNodeControllerOnVHD"
+Test-AksNodeControllerOnVHD
 
 Write-OutputWithTimestamp "Test: ExpandVolumeTask"
 Test-ExpandVolumeTask

@@ -24,6 +24,8 @@ pr:
       - .pipelines/templates/.builder-release-template-windows.yaml
       - .pipelines/templates/e2e-template.yaml
       - packer.mk
+      - hack/setup_golang.sh
+      - aks-node-controller/**
       - vhdbuilder/packer/packer-plugin.pkr.hcl
       - vhdbuilder/packer/*.ps1
       - vhdbuilder/packer/test/*.ps1
@@ -33,6 +35,7 @@ pr:
       - vhdbuilder/packer/convert-sig-to-classic-storage-account-blob.sh
       - vhdbuilder/packer/generate-vhd-publishing-info.sh
       - vhdbuilder/packer/produce-packer-settings.sh
+      - vhdbuilder/packer/produce-packer-settings-functions.sh
       - vhdbuilder/packer/windows/
       - parts/common/components.json
       - parts/windows

@@ -234,7 +234,10 @@ if [ "${OS_TYPE,,}" = "windows" ]; then
     --resource-group "$TEST_VM_RESOURCE_GROUP_NAME" \
     --scripts "@$SCRIPT_PATH" \
     --output json \
-    --parameters "windowsSKU=${WINDOWS_SKU}" "skipValidateReofferUpdate=${SKIPVALIDATEREOFFERUPDATE}" "validatecontainerBaseImageFromUrl=${CONTAINTER_BASE_URLS_EXISTING}" "csePackageFileName=${WINDOWS_CSE_PACKAGE_FILE_NAME:-aks-windows-cse-scripts-current.zip}" "signingPipelineId=${CSE_SIGNING_PIPELINE_ID:?CSE_SIGNING_PIPELINE_ID must identify the pipeline that signed the scripts}")
+    --parameters "windowsSKU=${WINDOWS_SKU}" "skipValidateReofferUpdate=${SKIPVALIDATEREOFFERUPDATE}" "validatecontainerBaseImageFromUrl=${CONTAINTER_BASE_URLS_EXISTING}" \
+      "csePackageFileName=${WINDOWS_CSE_PACKAGE_FILE_NAME:-aks-windows-cse-scripts-current.zip}" \
+      "signingPipelineId=${CSE_SIGNING_PIPELINE_ID:?CSE_SIGNING_PIPELINE_ID must identify the signing pipeline}" \
+      "ancSHA256=${AKS_NODE_CONTROLLER_SHA256:?}")
   # An example of failed run-command output:
   # {
   #   "value": [

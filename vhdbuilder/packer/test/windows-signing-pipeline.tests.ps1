@@ -1,6 +1,11 @@
 BeforeAll {
     $templatePath = Join-Path $PSScriptRoot '../../../.pipelines/templates/.build-and-test-windows-vhds-template.yaml'
     $template = Get-Content -LiteralPath $templatePath -Raw
+    $build = [regex]::Match($template, '(?ms)^      - pwsh: \|\r?\n(?<script>.*?)(?=^        name: buildANC)')
+    if (-not $build.Success) {
+        throw 'Could not find the Windows ANC build task.'
+    }
+    $script:buildScript = $build.Groups['script'].Value -replace '(?m)^ {10}', ''
     $match = [regex]::Match($template, '(?ms)^          script: \|\r?\n(?<script>.*?)(?=^        env:)')
     if (-not $match.Success) {
         throw 'Could not find the signing queue task.'
@@ -45,7 +50,7 @@ Describe 'Get-WindowsSigningPipelineSelection' {
     }
 }
 
-Describe 'Signing queue artifact outputs' {
+Describe 'Windows ANC build and signing' {
     BeforeEach {
         $script:originalEnvironment = @{}
         $values = @{
@@ -53,10 +58,14 @@ Describe 'Signing queue artifact outputs' {
             SYSTEM_COLLECTIONURI = 'https://example.invalid/'
             SYSTEM_TEAMPROJECTID = 'test-project'
             AGENT_TEMPDIRECTORY = $TestDrive
+            BUILD_BUILDID = '456'
             BUILD_SOURCEVERSION = 'test-commit'
             BUILD_SOURCEBRANCH = 'refs/heads/windows/v20261110'
             BUILD_REASON = 'Manual'
             CSE_FILE_NAME = 'custom-cse.zip'
+            CUSTOM_BUILD_DATE = ''
+            USE_RELEASE_DATE = 'True'
+            RELEASE_DATE = '261110'
             ALLOW_PRODUCTION_SIGNING = 'True'
             SIG_FOR_PRODUCTION = 'True'
             DRY_RUN = 'False'
@@ -100,6 +109,7 @@ Describe 'Signing queue artifact outputs' {
         $script:queuedBuild.resources.repositories.agentbaker.refName | Should -Be $env:BUILD_SOURCEBRANCH
         $script:queuedBuild.resources.repositories.PSObject.Properties.Name | Should -Not -Contain 'self'
         $script:queuedBuild.templateParameters.cseFileName | Should -Be 'custom-cse.zip'
+        $script:queuedBuild.templateParameters.ancBuildId | Should -Be '456'
         $output | Should -Match "variable=SIGNING_PIPELINE_ID;isOutput=true\]$Expected"
         $output | Should -Match 'variable=SIGNING_BUILD_ID;isOutput=true\]123'
         $summaryPath = Join-Path $TestDrive 'windows-powershell-signing.md'
@@ -110,6 +120,35 @@ Describe 'Signing queue artifact outputs' {
         $summary | Should -Match ([regex]::Escape("**Reason:** $Explanation"))
         $summary | Should -Match ([regex]::Escape("**Source:** ``$($env:BUILD_SOURCEBRANCH)``"))
         $output | Should -Match ([regex]::Escape("##vso[task.addattachment type=Distributedtask.Core.Summary;name=Windows PowerShell signing;]$summaryPath"))
+    }
+
+    It 'uses the same <Source> date for ANC and all VHDs' -ForEach @(
+        @{ Source = 'release'; Custom = ''; UseRelease = 'True'; Date = '261110'; Version = '202611.10.0' }
+        @{ Source = 'custom'; Custom = '270102'; UseRelease = 'False'; Date = '270102'; Version = '202701.02.0' }
+    ) {
+        $env:USE_RELEASE_DATE = $UseRelease
+        $env:CUSTOM_BUILD_DATE = $Custom
+        function make { "make $args"; $script:LASTEXITCODE = 0 }
+        function go { '{"Settings":[{"Key":"microsoft_systemcrypto","Value":"1"}]}' }
+        $output = Invoke-Expression $script:buildScript 6>&1 | Out-String
+        $output | Should -Match ([regex]::Escape("make -f packer.mk build-windows-aks-node-controller IMAGE_VERSION=$Version"))
+        $output | Should -Match "variable=BUILD_DATE;isOutput=true\]$Date"
+    }
+
+    It 'stops before publication if the compiler fails' {
+        function make { $script:LASTEXITCODE = 7 }
+        { Invoke-Expression $script:buildScript } | Should -Throw '*build failed with exit code 7*'
+    }
+
+    It 'rejects a Windows binary without Microsoft Go system crypto' {
+        function make { $script:LASTEXITCODE = 0 }
+        function go { '{"Settings":[{"Key":"GOOS","Value":"windows"}]}' }
+        { Invoke-Expression $script:buildScript } | Should -Throw '*Microsoft Go system crypto*'
+    }
+
+    It 'rejects an invalid build date before queueing signing' {
+        $env:RELEASE_DATE = '20261110'
+        { Invoke-Expression $script:buildScript } | Should -Throw '*YYMMDD*'
     }
 
     It 'uses test signing for dev even when TME publishing is enabled' {
