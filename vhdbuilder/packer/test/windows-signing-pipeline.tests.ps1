@@ -151,12 +151,6 @@ Describe 'Windows ANC build and signing' {
         { Invoke-Expression $script:buildScript } | Should -Throw '*YYMMDD*'
     }
 
-    It 'does not queue a scripts-only signing run when the build ID is missing' {
-        $env:BUILD_BUILDID = ''
-        { Invoke-Expression $script:queueScript } | Should -Throw '*build ID is required*'
-        Should -Invoke Invoke-RestMethod -Times 0 -Exactly
-    }
-
     It 'uses test signing for dev even when TME publishing is enabled' {
         $env:BUILD_SOURCEBRANCH = 'refs/heads/dev'
         $env:ENVIRONMENT = 'tme'

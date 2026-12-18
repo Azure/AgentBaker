@@ -137,9 +137,6 @@ stages:
             if ([string]::IsNullOrWhiteSpace($env:BUILD_SOURCEBRANCH) -or [string]::IsNullOrWhiteSpace($env:BUILD_SOURCEVERSION)) {
               throw 'AgentBaker source branch and commit are required to queue signing.'
             }
-            if ($env:BUILD_BUILDID -notmatch '\A[1-9][0-9]*\z') {
-              throw 'AgentBaker build ID is required to queue signing.'
-            }
             $headers = @{ Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN" }
             $signingSelection = Get-WindowsSigningPipelineSelection -AllowProductionSigning ($env:ALLOW_PRODUCTION_SIGNING -eq 'True') -SigForProduction ($env:SIG_FOR_PRODUCTION -eq 'True') -DryRun ($env:DRY_RUN -eq 'True') -SourceBranch $env:BUILD_SOURCEBRANCH -BuildReason $env:BUILD_REASON
             $signingPipelineId = $signingSelection.PipelineId

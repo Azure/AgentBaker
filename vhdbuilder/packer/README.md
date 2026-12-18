@@ -43,9 +43,9 @@ The `BuildWindowsANC` job publishes `unsigned-windows-anc-<job ID>`. The next
 job passes the AgentBaker run ID (`ancBuildId`) to `aks-rp`. The signer checks
 the producer and source revision, then signs ANC and the PowerShell scripts
 from that commit. PRs and dry runs use test signing (`491023`). Publishable builds,
-including TME candidates, require official signing (`491013`) from the current
-tip of `main` or `windows/vYYYYMMDD`. If the branch advances before signing,
-start a new VHD run from the new tip.
+including TME candidates, require official signing (`491013`) from a commit
+on `main` or `windows/vYYYYMMDD`. Signing can use an active or successful VHD
+run even after the branch advances. The ANC job must have succeeded.
 
 Set `BLOB_STORAGE_NAME` for test builds. TME and production can use their existing
 `STORAGE_ACCOUNT_NAME` and `OUTPUT_STORAGE_ACCOUNT_NAME`, respectively.
