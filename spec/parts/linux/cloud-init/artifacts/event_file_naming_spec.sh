@@ -2,7 +2,7 @@
 
 Describe 'WALinuxAgent event file naming'
     ARTIFACTS_DIR="./parts/linux/cloud-init/artifacts"
-    COMPLIANT_NAME='="\$\(date \+%s%N\)\$\{BASHPID\}(\.json)?"$'
+    COMPLIANT_NAME='="\$\(date \+%s%N\)\$\{BASHPID(:-\$\$)?\}(\.json)?"[;]?$'
 
     emitters() {
         grep -rlE --include='*.sh' 'EVENTS_LOGGING_(DIR|PATH)|events_logging_dir' "${ARTIFACTS_DIR}" | sort
@@ -41,7 +41,7 @@ Describe 'WALinuxAgent event file naming'
 
     It 'covers all known emission sites'
         When call compliant_name_count
-        The output should equal 16
+        The output should equal 17
     End
 
     Describe 'repeated emission from a single process'
