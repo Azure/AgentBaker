@@ -188,6 +188,85 @@ func newNodeCustomDataRenderConfig(distro datamodel.Distro) *datamodel.NodeBoots
 	}
 }
 
+func TestContainerdV2Templates(t *testing.T) {
+	const goldenPath = "testdata/containerd-v2-default.toml"
+	config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2404Gen2)
+	config.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion = "1.34.0"
+	encoded, err := containerdConfigFromTemplate(config, config.AgentPoolProfile, containerdV2ConfigTemplate)
+	require.NoError(t, err)
+	rendered, err := base64.StdEncoding.DecodeString(encoded)
+	require.NoError(t, err)
+	if os.Getenv("GENERATE_TEST_DATA") == "true" {
+		require.NoError(t, os.MkdirAll(filepath.Dir(goldenPath), 0755))
+		require.NoError(t, os.WriteFile(goldenPath, rendered, 0644))
+	}
+	baseline, err := os.ReadFile(goldenPath)
+	require.NoError(t, err)
+	require.Equal(t, string(baseline), string(rendered))
+
+	for _, noGPU := range []bool{false, true} {
+		for _, gpu := range []bool{false, true} {
+			t.Run(fmt.Sprintf("noGPU=%t/gpu=%t", noGPU, gpu), func(t *testing.T) {
+				config.EnableNvidia = gpu
+				tmpl := containerdV2ConfigTemplate
+				if noGPU {
+					tmpl = containerdV2NoGPUConfigTemplate
+				}
+				got, err := containerdConfigFromTemplate(config, config.AgentPoolProfile, tmpl)
+				require.NoError(t, err)
+				want := string(baseline)
+				if gpu && !noGPU {
+					want = strings.NewReplacer(
+						`default_runtime_name = "runc"`, `default_runtime_name = "nvidia-container-runtime"`,
+						`.runtimes.runc`, `.runtimes.nvidia-container-runtime`,
+						`BinaryName = "/usr/bin/runc"`, `BinaryName = "/usr/bin/nvidia-container-runtime"`,
+					).Replace(want)
+				}
+				decoded, err := base64.StdEncoding.DecodeString(got)
+				require.NoError(t, err)
+				require.Equal(t, want, string(decoded))
+			})
+		}
+	}
+}
+
+func TestContainerdV2AKSOverrides(t *testing.T) {
+	for _, tmpl := range []ContainerdConfigTemplate{containerdV2ConfigTemplate, containerdV2NoGPUConfigTemplate} {
+		for _, calico := range []bool{false, true} {
+			t.Run(fmt.Sprintf("noGPU=%t/calico=%t", tmpl == containerdV2NoGPUConfigTemplate, calico), func(t *testing.T) {
+				config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2404Gen2)
+				kc := config.ContainerService.Properties.OrchestratorProfile.KubernetesConfig
+				kc.NetworkPlugin = NetworkPluginKubenet
+				if calico {
+					kc.NetworkPolicy = "calico"
+				}
+				kc.ContainerRuntimeConfig[datamodel.ContainerDataDirKey] = "/mnt/containerd"
+				config.K8sComponents.PodInfraContainerImageURL = "mcr.microsoft.com/oss/v2/kubernetes/pause:3.10.2"
+				config.EnableArtifactStreaming = true
+				encoded, err := containerdConfigFromTemplate(config, config.AgentPoolProfile, tmpl)
+				require.NoError(t, err)
+				rendered, err := base64.StdEncoding.DecodeString(encoded)
+				require.NoError(t, err)
+				for _, want := range []string{
+					`root = "/mnt/containerd"`,
+					`sandbox = "mcr.microsoft.com/oss/v2/kubernetes/pause:3.10.2"`,
+					`snapshotter = "overlaybd"`,
+					`disable_snapshot_annotations = false`,
+					`[proxy_plugins.overlaybd]`,
+					`address = "/run/overlaybd-snapshotter/overlaybd.sock"`,
+					`X-Meta-Source-Client = ["azure/aks"]`,
+					`config_path = "/etc/containerd/certs.d"`,
+					`SystemdCgroup = true`,
+					`address = "0.0.0.0:10257"`,
+				} {
+					require.Contains(t, string(rendered), want)
+				}
+				require.Equal(t, !calico, strings.Contains(string(rendered), `conf_template = "/etc/containerd/kubenet_template.conf"`))
+			})
+		}
+	}
+}
+
 func TestLinuxNodeBootstrappingPayloadSizeBudget(t *testing.T) {
 	for _, distro := range []datamodel.Distro{
 		datamodel.AKSUbuntuContainerd2204Gen2,
