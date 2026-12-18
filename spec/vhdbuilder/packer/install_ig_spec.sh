@@ -18,6 +18,68 @@ Describe 'ig_extract_upstream_version function'
   End
 End
 
+Describe 'IG diagnostics capture prerequisites'
+  Include './vhdbuilder/packer/install-ig.sh'
+
+  setup_capture() {
+    TEST_DIR="$(mktemp -d)"
+    IG_DIAGNOSTICS_CONFIG_DIR="${TEST_DIR}"
+    IG_DIAGNOSTICS_PROVISION_COMPLETE_FILE="${TEST_DIR}/provision.complete"
+    MISSING_ASSET=""
+    OS=UBUNTU
+    IS_KATA=false
+  }
+  cleanup_capture() { rm -rf "${TEST_DIR}"; }
+  BeforeEach setup_capture
+  AfterEach cleanup_capture
+
+  test() {
+    case "$2" in
+      /usr/lib/systemd/system/ig-diagnostics*|/usr/share/inspektor-gadget/diagnostics*|/etc/ig.d/diagnostics.yaml)
+        [ "$2" != "${MISSING_ASSET}" ]
+        ;;
+      *) builtin test "$@" ;;
+    esac
+  }
+  systemctl() { echo 'Unexpected service change before asset validation' >&2; return 1; }
+
+  Describe 'incomplete recovery assets'
+    Parameters
+      /usr/lib/systemd/system/ig-diagnostics-recovery.service
+      /usr/lib/systemd/system/ig-diagnostics-recovery.timer
+      /usr/share/inspektor-gadget/diagnostics-recovery.sh
+    End
+    It 'rejects incomplete recovery assets before preparing an image for capture'
+      MISSING_ASSET="$1"
+      When call ig_prepare_diagnostics
+      The status should be failure
+      The stderr should include 'Required continuous diagnostics assets are missing'
+      The stderr should not include 'Unexpected service change'
+    End
+  End
+
+  It 'enables only the timer for the next boot and leaves every diagnostics unit stopped for capture'
+    systemctl() { printf 'systemctl %s\n' "$*"; }
+    When call ig_prepare_diagnostics
+    The status should be success
+    The output should include 'systemctl stop ig-diagnostics-recovery.timer'
+    The output should include 'systemctl stop ig-diagnostics-recovery.service'
+    The output should include 'systemctl disable --now ig-diagnostics.service'
+    The output should include 'systemctl enable ig-diagnostics-recovery.timer'
+    The output should not include 'systemctl start'
+    The output should not include 'enable --now'
+    The contents of file "${TEST_DIR}/diagnostics-version" should equal '1'
+  End
+
+  It 'rejects a real-node completion sentinel instead of baking an open activation gate'
+    touch "${IG_DIAGNOSTICS_PROVISION_COMPLETE_FILE}"
+    When call ig_prepare_diagnostics
+    The status should be failure
+    The stderr should include 'Real-node provisioning sentinel must not be captured'
+    The stderr should not include 'Unexpected service change'
+  End
+End
+
 Describe 'ig-gadgets pinned versions'
   Include './vhdbuilder/packer/install-ig.sh'
 
