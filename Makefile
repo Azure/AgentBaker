@@ -263,7 +263,15 @@ unit-tests:
 
 .PHONY: update-windows-base-versions
 update-windows-base-versions:
-	./vhdbuilder/packer/windows/update_windows_base_versions.sh
+	./.pipelines/scripts/update_windows_base_versions.sh
+# Updates the Dalec-built Windows binaries in components.json: the newest patch of moby-containerd,
+# and the newest minor of hcsshim and kubernetes-cri-tools.
+# Arguments: components.json name, package name, spec dir in Azure/dalec-build-defs, spec file prefix.
+.PHONY: update-windows-dalec-binaries
+update-windows-dalec-binaries:
+	./.pipelines/scripts/update_windows_containerd.sh --patch "windows moby-containerd dalec" moby-containerd specs/moby/containerd moby-containerd
+	./.pipelines/scripts/update_windows_containerd.sh --minor "windows hcsshim dalec" hcsshim specs/microsoft/hcsshim hcsshim
+	./.pipelines/scripts/update_windows_containerd.sh --minor "windows kubernetes-cri-tools dalec" kubernetes-cri-tools specs/cri-tools cri-tools
 
 .PHONY: validate-components
 validate-components:
