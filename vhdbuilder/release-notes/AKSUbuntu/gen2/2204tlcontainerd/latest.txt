@@ -1,53 +1,53 @@
-Starting build on  Thu Dec 10 16:56:40 UTC 2026
+Starting build on  Thu Dec 17 00:36:30 UTC 2026
 Components downloaded in this VHD build (some of the below components might get deleted during cluster provisioning if they are not needed):
   - az-oras package version 1.4.0-ubuntu22.04u2 (requested 1.4.0)
   - oras version 1.4.0
   - aks-secure-tls-bootstrap-client package version 1.1.6-ubuntu22.04u1 (requested 1.1.6)
   - aks-secure-tls-bootstrap-client version 1.1.6
-  - moby-runc package version 1.4.4-ubuntu22.04u2 (requested 1.4.4)
+  - moby-runc package version 1.4.4-ubuntu22.04u3 (requested 1.4.4)
   - runc version 1.4.4
   - moby-containerd package version 1.7.36-ubuntu22.04u7 (requested 1.7.36)
   - containerd version 1.7.36
   - CNI plugin version 1.6.2
-  - containernetworking-plugins package version 1.9.1-ubuntu22.04u81 (requested 1.9.1)
+  - containernetworking-plugins package version 1.9.1-ubuntu22.04u83 (requested 1.9.1)
   - containernetworking-plugins version 1.9.1
   - Azure CNI version 1.5.38
   - Azure CNI version 1.6.21
   - kubernetes-cri-tools package version 1.34.0-ubuntu22.04u51 (requested 1.34.0)
-  - kubelet package version 1.34.12-ubuntu22.04u24 (requested 1.34.12)
+  - kubelet package version 1.34.12-ubuntu22.04u103 (requested 1.34.12)
   - cached kubelet binary at /opt/bin/kubelet-1.34.12
   - kubelet version 1.34.12
-  - kubelet package version 1.34.11-ubuntu22.04u29 (requested 1.34.11)
+  - kubelet package version 1.34.11-ubuntu22.04u103 (requested 1.34.11)
   - cached kubelet binary at /opt/bin/kubelet-1.34.11
   - kubelet version 1.34.11
-  - kubelet package version 1.35.9-ubuntu22.04u20 (requested 1.35.9)
+  - kubelet package version 1.35.9-ubuntu22.04u103 (requested 1.35.9)
   - cached kubelet binary at /opt/bin/kubelet-1.35.9
   - kubelet version 1.35.9
-  - kubelet package version 1.35.8-ubuntu22.04u28 (requested 1.35.8)
+  - kubelet package version 1.35.8-ubuntu22.04u103 (requested 1.35.8)
   - cached kubelet binary at /opt/bin/kubelet-1.35.8
   - kubelet version 1.35.8
-  - kubelet package version 1.36.5-ubuntu22.04u21 (requested 1.36.5)
+  - kubelet package version 1.36.5-ubuntu22.04u103 (requested 1.36.5)
   - cached kubelet binary at /opt/bin/kubelet-1.36.5
   - kubelet version 1.36.5
-  - kubelet package version 1.36.4-ubuntu22.04u25 (requested 1.36.4)
+  - kubelet package version 1.36.4-ubuntu22.04u103 (requested 1.36.4)
   - cached kubelet binary at /opt/bin/kubelet-1.36.4
   - kubelet version 1.36.4
-  - kubectl package version 1.34.12-ubuntu22.04u24 (requested 1.34.12)
+  - kubectl package version 1.34.12-ubuntu22.04u103 (requested 1.34.12)
   - cached kubectl binary at /opt/bin/kubectl-1.34.12
   - kubectl version 1.34.12
-  - kubectl package version 1.34.11-ubuntu22.04u29 (requested 1.34.11)
+  - kubectl package version 1.34.11-ubuntu22.04u103 (requested 1.34.11)
   - cached kubectl binary at /opt/bin/kubectl-1.34.11
   - kubectl version 1.34.11
-  - kubectl package version 1.35.9-ubuntu22.04u20 (requested 1.35.9)
+  - kubectl package version 1.35.9-ubuntu22.04u103 (requested 1.35.9)
   - cached kubectl binary at /opt/bin/kubectl-1.35.9
   - kubectl version 1.35.9
-  - kubectl package version 1.35.8-ubuntu22.04u28 (requested 1.35.8)
+  - kubectl package version 1.35.8-ubuntu22.04u103 (requested 1.35.8)
   - cached kubectl binary at /opt/bin/kubectl-1.35.8
   - kubectl version 1.35.8
-  - kubectl package version 1.36.5-ubuntu22.04u21 (requested 1.36.5)
+  - kubectl package version 1.36.5-ubuntu22.04u103 (requested 1.36.5)
   - cached kubectl binary at /opt/bin/kubectl-1.36.5
   - kubectl version 1.36.5
-  - kubectl package version 1.36.4-ubuntu22.04u25 (requested 1.36.4)
+  - kubectl package version 1.36.4-ubuntu22.04u103 (requested 1.36.4)
   - cached kubectl binary at /opt/bin/kubectl-1.36.4
   - kubectl version 1.36.4
   - kubernetes-binaries version v1.33.13
@@ -56,7 +56,7 @@ Components downloaded in this VHD build (some of the below components might get 
   - azure-acr-credential-provider version v1.31.12
   - azure-acr-credential-provider version v1.32.11
   - azure-acr-credential-provider version v1.33.7
-  - ig package version 0.57.0-ubuntu22.04u9 (requested 0.57.0)
+  - ig package version 0.57.0-ubuntu22.04u11 (requested 0.57.0)
   - ig-gadgets package version 0.57.0-ubuntu20.04u1 (requested 0.57.0)
   - ig version 0.57.0
   - azure-acr-credential-provider package version 1.33.20-ubuntu22.04u5 (requested 1.33.20)
@@ -69,9 +69,9 @@ Components downloaded in this VHD build (some of the below components might get 
   - azure-acr-credential-provider version 1.36.8
   - azure-acr-credential-provider package version 1.37.1-ubuntu22.04u4 (requested 1.37.1)
   - azure-acr-credential-provider version 1.37.1
-  - nvidia-device-plugin package version 0.19.3-ubuntu22.04u26 (requested 0.19.3)
+  - nvidia-device-plugin package version 0.19.3-ubuntu22.04u28 (requested 0.19.3)
   - nvidia-device-plugin version 0.19.3
-  - dra-driver-nvidia-gpu package version 0.5.0-ubuntu22.04u16 (requested 0.5.0)
+  - dra-driver-nvidia-gpu package version 0.5.0-ubuntu22.04u18 (requested 0.5.0)
   - dra-driver-nvidia-gpu version 0.5.0
   - datacenter-gpu-manager-4-core package version 1:4.5.3-1 (requested 4.5.3)
   - datacenter-gpu-manager-4-core version 4.5.3
@@ -79,9 +79,9 @@ Components downloaded in this VHD build (some of the below components might get 
   - datacenter-gpu-manager-4-proprietary version 4.5.3
   - dcgm-exporter package version 4.8.2-ubuntu22.04u21 (requested 4.8.2)
   - dcgm-exporter version 4.8.2
-  - node-problem-detector-kubernetes package version 0.8.25-ubuntu22.04u32 (requested 0.8.25)
+  - node-problem-detector-kubernetes package version 0.8.25-ubuntu22.04u34 (requested 0.8.25)
   - node-problem-detector-aks-config package version 1.0.0-ubuntu22.04u3 (requested 1.0.0)
-  - node-exporter-kubernetes package version 1.12.1-ubuntu22.04u17 (requested 1.12.1)
+  - node-exporter-kubernetes package version 1.12.1-ubuntu22.04u18 (requested 1.12.1)
   - node-exporter version 1.12.1
   - acr-mirror version 1.0.0
   - blobfuse2 version 2.5.6
@@ -90,69 +90,69 @@ Components installed at node provisioning time (CSE) for supported GPU VM sizes 
   - nvidia-grid-driver=580.178.04-20261006181431
   - bpftrace v0.9.4
 images pre-pulled:
-  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.13.1-33
   - mcr.microsoft.com/containernetworking/azure-ipam:v0.2.1
+  - mcr.microsoft.com/containernetworking/azure-cni:v1.6.44-0
+  - mcr.microsoft.com/containernetworking/azure-ipam:v0.3.0
+  - mcr.microsoft.com/containernetworking/azure-ipam:v0.4.0-0
   - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.11.3-41
   - mcr.microsoft.com/containernetworking/azure-cni:v1.7.17-0
-  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.7-6
-  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.3-27
   - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.12.1-36
-  - mcr.microsoft.com/containernetworking/azure-ipam:v0.4.0-0
-  - mcr.microsoft.com/containernetworking/azure-cni:v1.6.44-0
-  - mcr.microsoft.com/oss/v2/kubernetes/pause:3.10.2
-  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/addon-resizer:v1.8.23-37
-  - mcr.microsoft.com/containernetworking/azure-ipam:v0.3.0
-  - mcr.microsoft.com/containernetworking/v2/azure-cns:v1.8.13
+  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.13.1-33
+  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.3-27
+  - mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.14.7-6
   - mcr.microsoft.com/containernetworking/v2/azure-cni:v1.8.13
+  - mcr.microsoft.com/oss/v2/kubernetes/pause:3.10.2
   - mcr.microsoft.com/oss/v2/kubernetes/pause:3.6
+  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/addon-resizer:v1.8.23-37
+  - mcr.microsoft.com/containernetworking/v2/azure-cns:v1.8.13
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.8-261006
   - mcr.microsoft.com/containernetworking/azure-npm:v1.6.42
   - mcr.microsoft.com/containernetworking/cilium-log-collector:v0.0.2-0
-  - mcr.microsoft.com/containernetworking/azure-cns:v1.7.17-0
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.8-261006
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.20.2-261006
   - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.19.6-260811
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless:v1.20.2-261006
+  - mcr.microsoft.com/containernetworking/azure-cns:v1.7.17-0
   - mcr.microsoft.com/containernetworking/azure-cns:v1.6.44-0
   - mcr.microsoft.com/azuremonitor/containerinsights/ciprod:3.8.0-ci-prod-09-03-2026-fd42f68c
-  - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b
   - mcr.microsoft.com/containernetworking/azure-iptables-monitor:v0.0.5-0
+  - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b
   - mcr.microsoft.com/oss/v2/kubernetes/apiserver-network-proxy/agent:v0.32.1-11
-  - mcr.microsoft.com/oss/v2/azure/secrets-store/provider-azure:v1.8.2-19
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/secrets-store/driver:v1.5.7-9
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/secrets-store/driver:v1.5.7-13
+  - mcr.microsoft.com/oss/v2/azure/secrets-store/provider-azure:v1.8.2-23
   - mcr.microsoft.com/oss/v2/kubernetes/kube-state-metrics:v2.15.0-4
   - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.33.20-2
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.34.16-2
-  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.35.11-2
   - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b-targetallocator
   - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-17
-  - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-16
   - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.8.11-34
-  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.9.0-29
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.34.16-2
   - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.36.8-2
   - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.37.1-1
+  - mcr.microsoft.com/oss/v2/kubernetes/azure-cloud-node-manager:v1.35.11-2
+  - mcr.microsoft.com/oss/v2/kubernetes/autoscaler/cluster-proportional-autoscaler:v1.9.0-29
+  - mcr.microsoft.com/oss/v2/azure/ip-masq-agent-v2:v0.1.16-16
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azuredisk-csi:v1.34.5
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azuredisk-csi:v1.33.11
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.9
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.7
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.10
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.7
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.8
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/csi-node-driver-registrar:v2.18.0-9
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.7
   - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.35.6
   - mcr.microsoft.com/oss/v2/kubernetes-csi/livenessprobe:v2.20.0-9
-  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.27.9
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/csi-node-driver-registrar:v2.18.0-9
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.6-260811
+  - mcr.microsoft.com/aks/aks-node-ca-watcher:master.261029.1
+  - mcr.microsoft.com/oss/v2/kubernetes/windows-gmsa-webhook:v0.14.1
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.20.2-261006
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.33.9
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.8
+  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.8-261006
+  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.11-5
+  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.33.13-11
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/azurefile-csi:v1.34.7
   - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.26.16
+  - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.27.9
   - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.26.15
   - mcr.microsoft.com/oss/v2/kubernetes-csi/blob-csi:v1.27.8
-  - mcr.microsoft.com/oss/v2/kubernetes/windows-gmsa-webhook:v0.14.1
-  - mcr.microsoft.com/aks/aks-node-ca-watcher:master.261029.1
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.6-260811
-  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.33.13-11
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.20.2-261006
-  - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.34.11-5
-  - mcr.microsoft.com/containernetworking/cilium/cilium-distroless-init:v1.19.8-261006
+  - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b-cfg
   - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.35.8-4
   - mcr.microsoft.com/oss/v2/kubernetes/kube-proxy:v1.36.4-4
-  - mcr.microsoft.com/azuremonitor/containerinsights/ciprod/prometheus-collector/images:7.4.0-main-09-11-2026-e2bfa13b-cfg
   - bcc-tools
   - libbcc-examples
 Successfully copied coredns binary of v1.14.7-6
@@ -161,18 +161,18 @@ kubelet/kubectl downloaded:
 -rwxr-xr-x 1 root root 60395704 May 27  2026 /opt/bin/kubectl-1.33.12
 -rwxr-xr-x 1 root root 82022692 Jun 26 00:26 /opt/bin/kubelet-1.33.13
 -rwxr-xr-x 1 root root 60444856 Jun 26 00:26 /opt/bin/kubectl-1.33.13
--rwxr-xr-x 1 root root 61647584 Dec 10 17:04 /opt/bin/kubelet-1.34.12
--rwxr-xr-x 1 root root 61647584 Dec 10 17:04 /opt/bin/kubelet-1.34.11
--rwxr-xr-x 1 root root 60333152 Dec 10 17:04 /opt/bin/kubelet-1.35.9
--rwxr-xr-x 1 root root 60341280 Dec 10 17:04 /opt/bin/kubelet-1.35.8
--rwxr-xr-x 1 root root 61370592 Dec 10 17:04 /opt/bin/kubelet-1.36.5
--rwxr-xr-x 1 root root 61378720 Dec 10 17:04 /opt/bin/kubelet-1.36.4
--rwxr-xr-x 1 root root 80042120 Dec 10 17:04 /opt/bin/kubectl-1.34.12
--rwxr-xr-x 1 root root 80038024 Dec 10 17:04 /opt/bin/kubectl-1.34.11
--rwxr-xr-x 1 root root 77023176 Dec 10 17:04 /opt/bin/kubectl-1.35.9
--rwxr-xr-x 1 root root 77023176 Dec 10 17:04 /opt/bin/kubectl-1.35.8
--rwxr-xr-x 1 root root 77630184 Dec 10 17:05 /opt/bin/kubectl-1.36.5
--rwxr-xr-x 1 root root 77630184 Dec 10 17:05 /opt/bin/kubectl-1.36.4
+-rwxr-xr-x 1 root root 61742400 Dec 17 00:45 /opt/bin/kubelet-1.34.12
+-rwxr-xr-x 1 root root 61742400 Dec 17 00:45 /opt/bin/kubelet-1.34.11
+-rwxr-xr-x 1 root root 60427968 Dec 17 00:45 /opt/bin/kubelet-1.35.9
+-rwxr-xr-x 1 root root 60436096 Dec 17 00:45 /opt/bin/kubelet-1.35.8
+-rwxr-xr-x 1 root root 61465472 Dec 17 00:45 /opt/bin/kubelet-1.36.5
+-rwxr-xr-x 1 root root 61473600 Dec 17 00:45 /opt/bin/kubelet-1.36.4
+-rwxr-xr-x 1 root root 80042088 Dec 17 00:46 /opt/bin/kubectl-1.34.12
+-rwxr-xr-x 1 root root 80042088 Dec 17 00:46 /opt/bin/kubectl-1.34.11
+-rwxr-xr-x 1 root root 77031336 Dec 17 00:46 /opt/bin/kubectl-1.35.9
+-rwxr-xr-x 1 root root 77027240 Dec 17 00:46 /opt/bin/kubectl-1.35.8
+-rwxr-xr-x 1 root root 77630152 Dec 17 00:46 /opt/bin/kubectl-1.36.5
+-rwxr-xr-x 1 root root 77630152 Dec 17 00:46 /opt/bin/kubectl-1.36.4
 === Installed Packages Begin
 Listing...
 acr-mirror/now 1.0.0-1 amd64 [installed,local]
@@ -219,13 +219,13 @@ command-not-found/jammy,now 22.04.0 all [installed]
 conntrack/jammy,now 1:1.4.6-2build2 amd64 [installed]
 console-setup-linux/jammy,now 1.205ubuntu3 all [installed,automatic]
 console-setup/jammy,now 1.205ubuntu3 all [installed,automatic]
-containerd-accelerated-container-image/jammy,now 1.4.5-ubuntu22.04u13 amd64 [installed,automatic]
+containerd-accelerated-container-image/jammy,now 1.4.5-ubuntu22.04u14 amd64 [installed,automatic]
 containerd-overlaybd/jammy,now 1.0.19-ubuntu22.04u1 amd64 [installed,automatic]
-containernetworking-plugins/jammy,now 1.9.1-ubuntu22.04u81 amd64 [installed]
+containernetworking-plugins/jammy,now 1.9.1-ubuntu22.04u83 amd64 [installed]
 coreutils/jammy-updates,jammy-security,now 8.32-4.1ubuntu1.4 amd64 [installed,automatic]
 cpio/jammy-updates,jammy-security,now 2.13+dfsg-7ubuntu0.2 amd64 [installed]
-cpp-11/jammy-updates,jammy-security,now 11.4.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
-cpp-12/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
+cpp-11/jammy-security,now 11.4.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
+cpp-12/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
 cpp/jammy,now 4:11.2.0-1ubuntu1 amd64 [installed,automatic]
 cracklib-runtime/jammy,now 2.9.6-3.4build4 amd64 [installed]
 cron/jammy,now 3.0pl1-137ubuntu3 amd64 [installed]
@@ -249,8 +249,8 @@ dmeventd/jammy-updates,now 2:1.02.175-2.1ubuntu5 amd64 [installed,automatic]
 dmidecode/jammy-updates,now 3.3-3ubuntu0.2 amd64 [installed]
 dmsetup/jammy-updates,now 2:1.02.175-2.1ubuntu5 amd64 [installed,automatic]
 dosfstools/jammy,now 4.2-1build3 amd64 [installed]
-dpkg-dev/jammy-updates,jammy-security,now 1.21.1ubuntu2.6 all [installed,automatic]
-dpkg/jammy-updates,jammy-security,now 1.21.1ubuntu2.6 amd64 [installed,automatic]
+dpkg-dev/jammy-security,now 1.21.1ubuntu2.7 all [installed,automatic]
+dpkg/jammy-security,now 1.21.1ubuntu2.7 amd64 [installed,automatic]
 e2fsprogs/jammy-updates,now 1.46.5-2ubuntu1.2 amd64 [installed,automatic]
 eatmydata/jammy,now 130-2build1 all [installed]
 ebtables/jammy,now 2.0.11-4build2 amd64 [installed]
@@ -266,13 +266,13 @@ fonts-ubuntu-console/jammy,now 0.83-6ubuntu1 all [installed]
 friendly-recovery/jammy,now 0.2.42 all [installed]
 fuse3/jammy,now 3.10.5-1build1 amd64 [installed,automatic]
 fwupd-signed/jammy-updates,jammy-security,now 1.51.1~22.04.1+1.4-0ubuntu0.1 amd64 [installed]
-g++-11/jammy-updates,jammy-security,now 11.4.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
+g++-11/jammy-security,now 11.4.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
 g++/jammy,now 4:11.2.0-1ubuntu1 amd64 [installed,automatic]
 gawk/jammy-updates,jammy-security,now 1:5.1.0-1ubuntu0.2 amd64 [installed,automatic]
-gcc-11-base/jammy-updates,jammy-security,now 11.4.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
-gcc-11/jammy-updates,jammy-security,now 11.4.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
-gcc-12-base/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
-gcc-12/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
+gcc-11-base/jammy-security,now 11.4.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
+gcc-11/jammy-security,now 11.4.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
+gcc-12-base/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
+gcc-12/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
 gcc/jammy,now 4:11.2.0-1ubuntu1 amd64 [installed]
 gdisk/jammy,now 1.0.8-4build1 amd64 [installed,automatic]
 gettext-base/jammy,now 0.21-4ubuntu4 amd64 [installed,automatic]
@@ -306,7 +306,7 @@ hostname/jammy,now 3.23ubuntu2 amd64 [installed]
 htop/jammy,now 3.0.5-7build2 amd64 [installed]
 hwdata/jammy,now 0.357-1 all [installed,automatic]
 ig-gadgets/now 0.57.0-ubuntu20.04u1 amd64 [installed,local]
-ig/jammy,now 0.57.0-ubuntu22.04u9 amd64 [installed,upgradable to: 0.58.1-ubuntu22.04u2]
+ig/jammy,now 0.57.0-ubuntu22.04u11 amd64 [installed,upgradable to: 0.59.1-ubuntu22.04u2]
 info/jammy,now 6.8-4build1 amd64 [installed]
 init-system-helpers/jammy,now 1.62 all [installed]
 init/jammy,now 1.62 amd64 [installed]
@@ -333,20 +333,20 @@ klibc-utils/jammy-updates,jammy-security,now 2.0.10-4ubuntu0.2 amd64 [installed,
 kmod/jammy-updates,jammy-security,now 29-1ubuntu1.1 amd64 [installed]
 kpartx/jammy-updates,now 0.8.8-1ubuntu1.22.04.4 amd64 [installed,automatic]
 kubernetes-cri-tools/jammy,now 1.34.0-ubuntu22.04u51 amd64 [installed,upgradable to: 1.37.0-ubuntu22.04u8]
-landscape-common/jammy-updates,now 23.02-0ubuntu1~22.04.7 amd64 [installed]
+landscape-common/jammy-updates,now 26.02.2-0ubuntu1~22.04.1 amd64 [installed]
 less/jammy-updates,jammy-security,now 590-1ubuntu0.22.04.3 amd64 [installed,automatic]
 libacl1/jammy,now 2.3.1-1 amd64 [installed,automatic]
 libaio1/jammy,now 0.3.112-13build1 amd64 [installed,automatic]
 libapparmor1/jammy-updates,now 3.0.4-2ubuntu2.5 amd64 [installed,automatic]
 libapt-pkg6.0/jammy-updates,jammy-security,now 2.4.15ubuntu0.1 amd64 [installed,automatic]
-libarchive13/jammy-updates,jammy-security,now 3.6.0-1ubuntu1.9 amd64 [installed]
+libarchive13/jammy-security,now 3.6.0-1ubuntu1.10 amd64 [installed]
 libargon2-1/jammy,now 0~20171227-0.3 amd64 [installed,automatic]
-libasan6/jammy-updates,jammy-security,now 11.4.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
-libasan8/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
+libasan6/jammy-security,now 11.4.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
+libasan8/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
 libassuan0/jammy,now 2.5.5-1build1 amd64 [installed,automatic]
 libatasmart4/jammy,now 0.19-5build2 amd64 [installed]
 libatm1/jammy,now 1:2.5.1-4build2 amd64 [installed,automatic]
-libatomic1/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
+libatomic1/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
 libattr1/jammy-updates,jammy-security,now 1:2.5.1-1ubuntu0.1 amd64 [installed,automatic]
 libaudit-common/jammy-updates,now 1:3.0.7-1ubuntu0.1 all [installed,automatic]
 libaudit1/jammy-updates,now 1:3.0.7-1ubuntu0.1 amd64 [installed,automatic]
@@ -366,7 +366,7 @@ libboost-filesystem1.74.0/jammy,now 1.74.0-14ubuntu3 amd64 [installed,automatic]
 libboost-iostreams1.74.0/jammy,now 1.74.0-14ubuntu3 amd64 [installed,automatic]
 libboost-program-options1.74.0/jammy,now 1.74.0-14ubuntu3 amd64 [installed,automatic]
 libboost-thread1.74.0/jammy,now 1.74.0-14ubuntu3 amd64 [installed,automatic]
-libbpf0/jammy-updates,jammy-security,now 1:0.5.0-1ubuntu22.04.1 amd64 [installed,automatic]
+libbpf0/jammy-security,now 1:0.5.0-1ubuntu22.04.2 amd64 [installed,automatic]
 libbrotli1/jammy-updates,jammy-security,now 1.0.9-2ubuntu0.1 amd64 [installed,automatic]
 libbsd0/jammy,now 0.11.5-1 amd64 [installed,automatic]
 libbz2-1.0/jammy-updates,jammy-security,now 1.0.8-5ubuntu0.1 amd64 [installed,automatic]
@@ -378,7 +378,7 @@ libcap-ng0/jammy,now 0.7.9-2.2build3 amd64 [installed,automatic]
 libcap2-bin/jammy-updates,jammy-security,now 1:2.44-1ubuntu0.22.04.3 amd64 [installed,automatic]
 libcap2/jammy-updates,jammy-security,now 1:2.44-1ubuntu0.22.04.3 amd64 [installed,automatic]
 libcbor0.8/jammy,now 0.8.0-2ubuntu1 amd64 [installed,automatic]
-libcc1-0/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
+libcc1-0/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
 libcephfs2/jammy-updates,jammy-security,now 17.2.9-0ubuntu0.22.04.4 amd64 [installed,automatic]
 libcom-err2/jammy-updates,now 1.46.5-2ubuntu1.2 amd64 [installed,automatic]
 libcrack2/jammy,now 2.9.6-3.4build4 amd64 [installed,automatic]
@@ -396,7 +396,7 @@ libdebconfclient0/jammy,now 0.261ubuntu1 amd64 [installed]
 libdevmapper-event1.02.1/jammy-updates,now 2:1.02.175-2.1ubuntu5 amd64 [installed,automatic]
 libdevmapper1.02.1/jammy-updates,now 2:1.02.175-2.1ubuntu5 amd64 [installed,automatic]
 libdns-export1110/jammy,now 1:9.11.19+dfsg-2.1ubuntu3 amd64 [installed,automatic]
-libdpkg-perl/jammy-updates,jammy-security,now 1.21.1ubuntu2.6 all [installed,automatic]
+libdpkg-perl/jammy-security,now 1.21.1ubuntu2.7 all [installed,automatic]
 libdrm-common/jammy-updates,now 2.4.113-2~ubuntu0.22.04.1 all [installed,automatic]
 libdrm2/jammy-updates,now 2.4.113-2~ubuntu0.22.04.1 amd64 [installed,automatic]
 libdw1/jammy-updates,jammy-security,now 0.186-1ubuntu0.2 amd64 [installed,automatic]
@@ -422,9 +422,9 @@ libfuse3-3/jammy,now 3.10.5-1build1 amd64 [installed,automatic]
 libfwupd2/jammy-updates,now 1.7.9-1~22.04.3 amd64 [installed]
 libfwupdplugin5/jammy-updates,now 1.7.9-1~22.04.3 amd64 [installed]
 libgcab-1.0-0/jammy,now 1.4-3build2 amd64 [installed]
-libgcc-11-dev/jammy-updates,jammy-security,now 11.4.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
-libgcc-12-dev/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
-libgcc-s1/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
+libgcc-11-dev/jammy-security,now 11.4.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
+libgcc-12-dev/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
+libgcc-s1/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
 libgcrypt20/jammy-updates,jammy-security,now 1.9.4-3ubuntu3.3 amd64 [installed,automatic]
 libgdbm-compat4/jammy,now 1.23-1 amd64 [installed,automatic]
 libgdbm6/jammy,now 1.23-1 amd64 [installed,automatic]
@@ -439,7 +439,7 @@ libglusterd0/jammy-updates,jammy-security,now 10.1-1ubuntu0.2 amd64 [installed,a
 libglusterfs0/jammy-updates,jammy-security,now 10.1-1ubuntu0.2 amd64 [installed,automatic]
 libgmp10/jammy,now 2:6.2.1+dfsg-3ubuntu1 amd64 [installed,automatic]
 libgnutls30/jammy-updates,jammy-security,now 3.7.3-4ubuntu1.9 amd64 [installed,automatic]
-libgomp1/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
+libgomp1/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
 libgoogle-perftools4/jammy,now 2.9.1-0ubuntu3 amd64 [installed,automatic]
 libgpg-error0/jammy,now 1.43-3 amd64 [installed,automatic]
 libgpgme11/jammy-updates,jammy-security,now 1.16.0-1.2ubuntu4.3 amd64 [installed]
@@ -461,7 +461,7 @@ libipset13/jammy,now 7.15-1build1 amd64 [installed,automatic]
 libisc-export1105/jammy,now 1:9.11.19+dfsg-2.1ubuntu3 amd64 [installed,automatic]
 libisl23/jammy,now 0.24-2build1 amd64 [installed,automatic]
 libisns0/jammy-updates,jammy-security,now 0.101-0ubuntu2.1 amd64 [installed,automatic]
-libitm1/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
+libitm1/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
 libjansson4/jammy,now 2.13.1-1.1build3 amd64 [installed,automatic]
 libjcat1/jammy-updates,now 0.2.3-1~ubuntu0.22.04.1 amd64 [installed]
 libjq1/jammy-security,now 1.6-2.1ubuntu3.4 amd64 [installed,automatic]
@@ -479,7 +479,7 @@ libldap-2.5-0/jammy-updates,now 2.5.20+dfsg-0ubuntu0.22.04.1 amd64 [installed,au
 libldap-common/jammy-updates,now 2.5.20+dfsg-0ubuntu0.22.04.1 all [installed,automatic]
 liblmdb0/jammy,now 0.9.24-1build2 amd64 [installed,automatic]
 liblocale-gettext-perl/jammy,now 1.07-4build3 amd64 [installed,automatic]
-liblsan0/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
+liblsan0/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
 liblua5.3-0/jammy,now 5.3.6-1build1 amd64 [installed,automatic]
 liblvm2cmd2.03/jammy-updates,now 2.03.11-2.1ubuntu5 amd64 [installed,automatic]
 liblz4-1/jammy,now 1.9.3-2build2 amd64 [installed,automatic]
@@ -539,7 +539,7 @@ libpcap0.8/jammy-updates,jammy-security,now 1.10.1-4ubuntu1.22.04.3 amd64 [insta
 libpci3/jammy,now 1:3.7.0-6 amd64 [installed,automatic]
 libpcre2-8-0/jammy-updates,jammy-security,now 10.39-3ubuntu0.2 amd64 [installed,automatic]
 libpcre3/jammy-updates,jammy-security,now 2:8.39-13ubuntu0.22.04.1 amd64 [installed,automatic]
-libperl5.34/jammy-updates,jammy-security,now 5.34.0-3ubuntu1.11 amd64 [installed,automatic]
+libperl5.34/jammy-security,now 5.34.0-3ubuntu1.12 amd64 [installed,automatic]
 libpipeline1/jammy,now 1.5.5-1 amd64 [installed,automatic]
 libplymouth5/jammy,now 0.9.5+git20211018-1ubuntu3 amd64 [installed,automatic]
 libpmem1/jammy,now 1.11.1-3build1 amd64 [installed,automatic]
@@ -560,7 +560,7 @@ libpython3.10-stdlib/jammy-updates,jammy-security,now 3.10.12-1~22.04.19 amd64 [
 libpython3.10/jammy-updates,jammy-security,now 3.10.12-1~22.04.19 amd64 [installed,automatic]
 libqmi-glib5/jammy-updates,now 1.32.0-1ubuntu0.22.04.1 amd64 [installed]
 libqmi-proxy/jammy-updates,now 1.32.0-1ubuntu0.22.04.1 amd64 [installed]
-libquadmath0/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
+libquadmath0/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
 librabbitmq4/jammy-updates,jammy-security,now 0.10.0-1ubuntu2.2 amd64 [installed,automatic]
 librados2/jammy-updates,jammy-security,now 17.2.9-0ubuntu0.22.04.4 amd64 [installed,automatic]
 libradosstriper1/jammy-updates,jammy-security,now 17.2.9-0ubuntu0.22.04.4 amd64 [installed,automatic]
@@ -590,8 +590,8 @@ libsqlite3-0/jammy-updates,jammy-security,now 3.37.2-2ubuntu0.10 amd64 [installe
 libss2/jammy-updates,now 1.46.5-2ubuntu1.2 amd64 [installed,automatic]
 libssh-4/jammy-updates,jammy-security,now 0.9.6-2ubuntu0.22.04.9 amd64 [installed,automatic]
 libssl3/jammy-updates,jammy-security,now 3.0.2-0ubuntu1.31 amd64 [installed,automatic]
-libstdc++-11-dev/jammy-updates,jammy-security,now 11.4.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
-libstdc++6/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
+libstdc++-11-dev/jammy-security,now 11.4.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
+libstdc++6/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
 libsysfs2/jammy,now 2.1.1-1build1 amd64 [installed,automatic]
 libsystemd0/jammy-updates,jammy-security,now 249.11-0ubuntu3.23 amd64 [installed,automatic]
 libtalloc2/jammy,now 2.3.3-2build1 amd64 [installed,automatic]
@@ -607,8 +607,8 @@ libtinfo6/jammy-updates,jammy-security,now 6.3-2ubuntu0.4 amd64 [installed,autom
 libtirpc-common/jammy-updates,jammy-security,now 1.3.2-2ubuntu0.1 all [installed,automatic]
 libtirpc-dev/jammy-updates,jammy-security,now 1.3.2-2ubuntu0.1 amd64 [installed,automatic]
 libtirpc3/jammy-updates,jammy-security,now 1.3.2-2ubuntu0.1 amd64 [installed,automatic]
-libtsan0/jammy-updates,jammy-security,now 11.4.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
-libtsan2/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
+libtsan0/jammy-security,now 11.4.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
+libtsan2/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
 libtss2-esys-3.0.2-0/jammy-updates,jammy-security,now 3.2.0-1ubuntu1.1 amd64 [installed]
 libtss2-mu0/jammy-updates,jammy-security,now 3.2.0-1ubuntu1.1 amd64 [installed]
 libtss2-rc0/jammy-updates,jammy-security,now 3.2.0-1ubuntu1.1 amd64 [installed]
@@ -617,7 +617,7 @@ libtss2-tcti-cmd0/jammy-updates,jammy-security,now 3.2.0-1ubuntu1.1 amd64 [insta
 libtss2-tcti-device0/jammy-updates,jammy-security,now 3.2.0-1ubuntu1.1 amd64 [installed]
 libtss2-tcti-mssim0/jammy-updates,jammy-security,now 3.2.0-1ubuntu1.1 amd64 [installed]
 libtss2-tcti-swtpm0/jammy-updates,jammy-security,now 3.2.0-1ubuntu1.1 amd64 [installed]
-libubsan1/jammy-updates,jammy-security,now 12.3.0-1ubuntu1~22.04.3 amd64 [installed,automatic]
+libubsan1/jammy-security,now 12.3.0-1ubuntu1~22.04.5 amd64 [installed,automatic]
 libuchardet0/jammy,now 0.0.7-1build2 amd64 [installed,automatic]
 libudev1/jammy-updates,jammy-security,now 249.11-0ubuntu3.23 amd64 [installed,automatic]
 libudisks2-0/jammy-updates,jammy-security,now 2.9.4-1ubuntu2.3 amd64 [installed]
@@ -629,7 +629,7 @@ libutempter0/jammy,now 1.2.1-2build2 amd64 [installed,automatic]
 libuuid1/jammy-updates,jammy-security,now 2.37.2-4ubuntu3.6 amd64 [installed,automatic]
 libuv1/jammy-updates,jammy-security,now 1.43.0-1ubuntu0.1 amd64 [installed,automatic]
 libvolume-key1/jammy,now 0.3.12-3.1build3 amd64 [installed]
-libwbclient0/jammy-updates,jammy-security,now 2:4.15.13+dfsg-0ubuntu1.14 amd64 [installed,automatic]
+libwbclient0/jammy-security,now 2:4.15.13+dfsg-0ubuntu1.15 amd64 [installed,automatic]
 libwrap0/jammy,now 7.6.q-31build2 amd64 [installed]
 libx11-6/jammy-updates,jammy-security,now 2:1.7.5-1ubuntu0.4 amd64 [installed,automatic]
 libx11-data/jammy-updates,jammy-security,now 2:1.7.5-1ubuntu0.4 all [installed,automatic]
@@ -681,7 +681,7 @@ mawk/jammy,now 1.3.4.20200120-3 amd64 [installed,automatic]
 mdadm/jammy-updates,now 4.2-0ubuntu2 amd64 [installed]
 media-types/jammy,now 7.0.0 all [installed]
 moby-containerd/jammy,now 1.7.36-ubuntu22.04u7 amd64 [installed,upgradable to: 2.4.3-ubuntu22.04u1]
-moby-runc/jammy,now 1.4.4-ubuntu22.04u2 amd64 [installed,upgradable to: 1.6.0-ubuntu22.04u1]
+moby-runc/jammy,now 1.4.4-ubuntu22.04u3 amd64 [installed,upgradable to: 1.6.0-ubuntu22.04u1]
 mokutil/jammy-updates,jammy-security,now 0.6.0-2~22.04.2 amd64 [installed,automatic]
 motd-news-config/jammy-updates,now 12ubuntu4.7 all [installed]
 mount/jammy-updates,jammy-security,now 2.37.2-4ubuntu3.6 amd64 [installed]
@@ -700,9 +700,9 @@ netplan.io/jammy-updates,now 0.107.1-3ubuntu0.22.04.5 amd64 [installed,automatic
 networkd-dispatcher/jammy-updates,jammy-security,now 2.1-2ubuntu0.22.04.2 all [installed,automatic]
 nfs-common/jammy-updates,now 1:2.6.1-1ubuntu1.2 amd64 [installed]
 nftables/jammy-updates,now 1.0.2-1ubuntu3.1 amd64 [installed]
-node-exporter-kubernetes/jammy,now 1.12.1-ubuntu22.04u17 amd64 [installed,upgradable to: 1.13.1-ubuntu22.04u3]
+node-exporter-kubernetes/jammy,now 1.12.1-ubuntu22.04u18 amd64 [installed,upgradable to: 1.13.1-ubuntu22.04u4]
 node-problem-detector-aks-config/jammy,now 1.0.0-ubuntu22.04u3 amd64 [installed]
-node-problem-detector-kubernetes/jammy,now 0.8.25-ubuntu22.04u32 amd64 [installed]
+node-problem-detector-kubernetes/jammy,now 0.8.25-ubuntu22.04u34 amd64 [installed]
 ntfs-3g/jammy-updates,jammy-security,now 1:2021.8.22-3ubuntu1.4 amd64 [installed]
 nvme-cli/jammy-updates,now 1.16-3ubuntu0.3 amd64 [installed]
 open-iscsi/jammy-updates,jammy-security,now 2.1.5-1ubuntu1.4 amd64 [installed]
@@ -716,12 +716,12 @@ packages-microsoft-prod/now 1.0-ubuntu22.04.1 all [installed,upgradable to: 1.2-
 parted/jammy-updates,jammy-security,now 3.4-2ubuntu0.1 amd64 [installed]
 passwd/jammy-updates,jammy-security,now 1:4.8.1-2ubuntu2.3 amd64 [installed,automatic]
 pastebinit/jammy,now 1.5.1-1ubuntu1 all [installed,automatic]
-patch/jammy,now 2.7.6-7build2 amd64 [installed]
+patch/jammy-security,now 2.7.6-7ubuntu0.22.04.2 amd64 [installed]
 pci.ids/jammy-updates,now 0.0~2022.01.22-1ubuntu0.1 all [installed,automatic]
 pciutils/jammy,now 1:3.7.0-6 amd64 [installed]
-perl-base/jammy-updates,jammy-security,now 5.34.0-3ubuntu1.11 amd64 [installed,automatic]
-perl-modules-5.34/jammy-updates,jammy-security,now 5.34.0-3ubuntu1.11 all [installed,automatic]
-perl/jammy-updates,jammy-security,now 5.34.0-3ubuntu1.11 amd64 [installed,automatic]
+perl-base/jammy-security,now 5.34.0-3ubuntu1.12 amd64 [installed,automatic]
+perl-modules-5.34/jammy-security,now 5.34.0-3ubuntu1.12 all [installed,automatic]
+perl/jammy-security,now 5.34.0-3ubuntu1.12 amd64 [installed,automatic]
 pigz/jammy,now 2.6-1 amd64 [installed]
 pinentry-curses/jammy,now 1.1.1-1build2 amd64 [installed,automatic]
 pkexec/jammy-updates,jammy-security,now 0.105-33ubuntu0.2 amd64 [installed,automatic]
@@ -794,7 +794,7 @@ python3-openssl/jammy-updates,jammy-security,now 21.0.0-1ubuntu0.1 all [installe
 python3-packaging/jammy,now 21.3-1 all [installed,automatic]
 python3-parted/jammy,now 3.11.7-1build1 amd64 [installed]
 python3-pexpect/jammy,now 4.8.0-2ubuntu1 all [installed,automatic]
-python3-pkg-resources/jammy-updates,jammy-security,now 59.6.0-1.2ubuntu0.22.04.3 all [installed,automatic]
+python3-pkg-resources/jammy-security,now 59.6.0-1.2ubuntu0.22.04.4 all [installed,automatic]
 python3-prettytable/jammy,now 2.5.0-2 all [installed,automatic]
 python3-ptyprocess/jammy,now 0.7.0-3 all [installed,automatic]
 python3-pyasn1-modules/jammy,now 0.2.1-1 all [installed,automatic]
@@ -807,7 +807,7 @@ python3-requests/jammy-updates,jammy-security,now 2.25.1+dfsg-2ubuntu0.4 all [in
 python3-secretstorage/jammy,now 3.3.1-1 all [installed,automatic]
 python3-serial/jammy,now 3.5-1 all [installed]
 python3-service-identity/jammy,now 18.1.0-6 all [installed,automatic]
-python3-setuptools/jammy-updates,jammy-security,now 59.6.0-1.2ubuntu0.22.04.3 all [installed]
+python3-setuptools/jammy-security,now 59.6.0-1.2ubuntu0.22.04.4 all [installed]
 python3-six/jammy,now 1.16.0-3ubuntu1 all [installed]
 python3-twisted/jammy-updates,jammy-security,now 22.1.0-2ubuntu2.8 all [installed,automatic]
 python3-tz/jammy-updates,now 2022.1-1ubuntu0.22.04.1 all [installed]
@@ -825,7 +825,7 @@ readline-common/jammy,now 8.1.2-1 all [installed,automatic]
 rng-tools-debian/jammy,now 2.3 amd64 [installed]
 rpcbind/jammy,now 1.2.6-2build1 amd64 [installed,automatic]
 rpcsvc-proto/jammy,now 1.4.2-0ubuntu6 amd64 [installed,automatic]
-rsync/jammy-updates,jammy-security,now 3.2.8-0ubuntu0.22.04.1 amd64 [installed]
+rsync/jammy-security,now 3.2.8-0ubuntu0.22.04.2 amd64 [installed]
 rsyslog/jammy-security,now 8.2112.0-2ubuntu2.8 amd64 [installed,automatic]
 run-one/jammy,now 1.17-0ubuntu1 all [installed,automatic]
 sbsigntool/jammy,now 0.9.4-2ubuntu2 amd64 [installed]
@@ -842,7 +842,7 @@ sosreport/jammy-updates,jammy-security,now 4.11.2-0ubuntu0~22.04.2 amd64 [instal
 ssh-import-id/jammy,now 5.11-0ubuntu1 all [installed]
 strace/jammy,now 5.16-0ubuntu3 amd64 [installed]
 stunnel4/jammy,now 3:5.63-1build1 amd64 [installed,automatic]
-sudo/jammy-updates,jammy-security,now 1.9.9-1ubuntu2.7 amd64 [installed,automatic]
+sudo/jammy-security,now 1.9.9-1ubuntu2.8 amd64 [installed,automatic]
 symcrypt/jammy,now 103.11.0-1 amd64 [installed,automatic]
 sysfsutils/jammy,now 2.1.1-1build1 amd64 [installed]
 sysstat/jammy-updates,jammy-security,now 12.5.2-2ubuntu0.2 amd64 [installed]
@@ -877,19 +877,19 @@ usbutils/jammy,now 1:014-1build1 amd64 [installed]
 usrmerge/jammy,now 25ubuntu2 all [installed,automatic]
 util-linux/jammy-updates,jammy-security,now 2.37.2-4ubuntu3.6 amd64 [installed]
 uuid-runtime/jammy-updates,jammy-security,now 2.37.2-4ubuntu3.6 amd64 [installed]
-vim-common/jammy-updates,jammy-security,now 2:8.2.3995-1ubuntu2.36 all [installed,automatic]
-vim-runtime/jammy-updates,jammy-security,now 2:8.2.3995-1ubuntu2.36 all [installed,automatic]
-vim-tiny/jammy-updates,jammy-security,now 2:8.2.3995-1ubuntu2.36 amd64 [installed,automatic]
-vim/jammy-updates,jammy-security,now 2:8.2.3995-1ubuntu2.36 amd64 [installed]
+vim-common/jammy-security,now 2:8.2.3995-1ubuntu2.37 all [installed,automatic]
+vim-runtime/jammy-security,now 2:8.2.3995-1ubuntu2.37 all [installed,automatic]
+vim-tiny/jammy-security,now 2:8.2.3995-1ubuntu2.37 amd64 [installed,automatic]
+vim/jammy-security,now 2:8.2.3995-1ubuntu2.37 amd64 [installed]
 walinuxagent/jammy-updates,now 2.15.0.1-0ubuntu1~22.04.1 amd64 [installed]
-wget/jammy-updates,jammy-security,now 1.21.2-2ubuntu1.5 amd64 [installed]
+wget/jammy-security,now 1.21.2-2ubuntu1.6 amd64 [installed]
 whiptail/jammy,now 0.52.21-5ubuntu2 amd64 [installed,automatic]
 wireless-regdb/jammy-updates,jammy-security,now 2026.05.30-0ubuntu1~22.04.1 all [installed,automatic]
 xauth/jammy,now 1:1.1-1build2 amd64 [installed,automatic]
 xdg-user-dirs/jammy,now 0.17-2ubuntu4 amd64 [installed,automatic]
 xfsprogs/jammy-updates,now 5.13.0-1ubuntu2.2 amd64 [installed]
 xkb-data/jammy,now 2.33-1 all [installed,automatic]
-xxd/jammy-updates,jammy-security,now 2:8.2.3995-1ubuntu2.36 amd64 [installed,automatic]
+xxd/jammy-security,now 2:8.2.3995-1ubuntu2.37 amd64 [installed,automatic]
 xz-utils/jammy-updates,jammy-security,now 5.2.5-2ubuntu1.2 amd64 [installed]
 zip/jammy-updates,jammy-security,now 3.0-12ubuntu0.1 amd64 [installed]
 zlib1g/jammy-updates,jammy-security,now 1:1.2.11.dfsg-2ubuntu9.2 amd64 [installed,automatic]
@@ -918,20 +918,17 @@ BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
 PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
 UBUNTU_CODENAME=jammy
 === os-release End
-PUUID: BootCurrent: 0004
+PUUID: BootCurrent: 0001
 Timeout: 0 seconds
-BootOrder: 0004,0001,0000
-Boot0000* EFI Network	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c22809ba,635161f83edfc546913ff2d2f965ed0e5b3a0d00ee210d003a5b21ee000d3a5b)/MAC(000000000000,0)/IPv4(0.0.0.00.0.0.0,0,0)
-Boot0001* EFI SCSI Device	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c22809ba,d96361baa104294db60572e2ffb1dc7f1a78b3f8821e1848a1c363d806ec15bb)/SCSI(0,0)
-Boot0002* EFI SCSI Device	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c22809ba,d96361baa104294db60572e2ffb1dc7f1a78b3f8821e1848a1c363d806ec15bb)/SCSI(0,1)
-Boot0003* EFI SCSI Device	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c22809ba,d96361baa104294db60572e2ffb1dc7f1a78b3f8821e1848a1c363d806ec15bb)/SCSI(0,2)
-Boot0004* ubuntu	HD(15,GPT,de2daaf2-b55f-4aca-ac16-18549ec4eceb,0x2800,0x35000)/File(FIuntu\shimx64.efi)
+BootOrder: 0001
+Boot0000* MsTemp	AcpiEx(VMBus,,)/VenHw(9b17e5a2-0891-42dd-b653-80b5c22809ba,d96361baa104294db60572e2ffb1dc7f1a78b3f8821e1848a1c363d806ec15bb)/SCSI(0,0)/HD(15,GPT,de2daaf2-b55f-4aca-ac16-18549ec4eceb,0x2800,0x35000)
+Boot0001* ubuntu	HD(15,GPT,de2daaf2-b55f-4aca-ac16-18549ec4eceb,0x2800,0x35000)/File(FIuntu\shimx64.efi)
 Using kernel:
 Linux version 5.15.0-1130-azure (buildd@lcy02-amd64-045) (gcc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0, GNU ld (GNU Binutils for Ubuntu) 2.38) #139-Ubuntu SMP Thu Dec 3 04:41:28 UTC 2026
-Install completed successfully on  Thu Dec 10 17:12:57 UTC 2026
-VSTS Build NUMBER: 20261210.4_main_195780975
-VSTS Build ID: 195780975
-Commit: c5e3e2a96c5c01dbbf2d48767a10f2c44886a5a1
+Install completed successfully on  Thu Dec 17 00:58:46 UTC 2026
+VSTS Build NUMBER: 20261217.1_main_197027527
+VSTS Build ID: 197027527
+Commit: 7c6ffb2cfcfd54cb49d77c5c4099188a033f1878
 Ubuntu version: 22.04
 Hyperv generation: V2
 Feature flags: None
