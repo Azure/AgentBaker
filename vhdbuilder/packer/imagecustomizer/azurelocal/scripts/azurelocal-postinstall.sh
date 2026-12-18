@@ -1,7 +1,7 @@
 #!/bin/bash
 # POC: postCustomization for the Azure Local edge node-image variant.
 #
-# Runs inside the Azure Linux Core chroot. Do not run the AKS CSE installer.
+# Runs inside the OSGuard chroot. Do not run the AKS CSE installer.
 set -euo pipefail
 
 VHD_LOGS_FILEPATH=/opt/azure/vhd-install.complete
@@ -24,12 +24,19 @@ mkdir -p /opt/azure
 echo "Starting azurelocal edge build on $(date)" > "${VHD_LOGS_FILEPATH}"
 echo "bootstrapMode=${BOOTSTRAP_MODE} agentSet=${AGENT_SET} publishTarget=${PUBLISH_TARGET}" >> "${VHD_LOGS_FILEPATH}"
 
-tdnf install -y openssh-server containerd2-2.3.7-1.azl3 moby-runc createrepo_c \
-    kubernetes-cri-tools conntrack-tools socat iptables-services
-systemctl enable sshd containerd cloud-init-local cloud-init cloud-config cloud-final
+# Match the AKS OSGuard repart fix and /usr/local/bin system extension.
+sed -i 's/Type=usr/Type=linux-generic/' /etc/repart.d/12-usr-a.conf
+rm -f /etc/repart.d/{15-boot-b,16-usr-b,17-usr-hash-b}.conf
+mkdir -p /etc/extensions/lg-redirect-sysext/usr/local /opt/bin
+ln -s /opt/bin /etc/extensions/lg-redirect-sysext/usr/local/bin
+
+for tool in containerd runc crictl conntrack socat; do
+    command -v "$tool" || { echo "Missing OSGuard prerequisite: $tool" >&2; exit 1; }
+done
+python3 -c 'import yaml'
 K8S_VERSIONS="${K8S_VERSIONS}" bash "${SCRIPT_DIR}/install-k8s-pmc.sh"
 
-echo "[azurelocal] Core POC only: Azure Local bootstrap, container cache and edge agents not included"
+echo "[azurelocal] OSGuard POC: apply the private bootstrap overlay before provisioning"
 
 # Keep the edge bootstrap independent of AKS CSE.
 for forbidden in \

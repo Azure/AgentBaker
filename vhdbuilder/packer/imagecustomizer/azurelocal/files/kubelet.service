@@ -1,0 +1,15 @@
+[Unit]
+Description=Kubelet (kubeadm)
+Wants=network-online.target containerd.service
+After=network-online.target containerd.service systemd-sysext.service
+ConditionPathExists=/opt/bin/kubelet
+
+[Service]
+EnvironmentFile=-/var/lib/kubelet/kubeadm-flags.env
+EnvironmentFile=-/etc/default/kubelet
+ExecStart=/opt/bin/kubelet --bootstrap-kubeconfig=/etc/kubernetes/bootstrap-kubelet.conf --kubeconfig=/etc/kubernetes/kubelet.conf --config=/var/lib/kubelet/config.yaml $KUBELET_KUBEADM_ARGS $KUBELET_EXTRA_ARGS
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

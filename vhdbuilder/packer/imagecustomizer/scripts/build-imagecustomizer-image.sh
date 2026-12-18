@@ -2,9 +2,7 @@
 set -euo pipefail
 
 : "${IMG_CUSTOMIZER_CONTAINER:?}" "${IMG_CUSTOMIZER_VERSION:?}" "${IMG_CUSTOMIZER_CONFIG:?}"
-if [[ $IMG_CUSTOMIZER_CONFIG != azurelocal ]]; then
-    : "${BASE_IMG:?}" "${BASE_IMG_VERSION:?}"
-fi
+: "${BASE_IMG:?}" "${BASE_IMG_VERSION:?}"
 
 # Find the absolute path of the directory containing this script
 SCRIPTS_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
@@ -48,24 +46,7 @@ esac
 IMAGE_PATH="${OUT_DIR}/$CONFIG/$CONFIG.${OUTPUT_IMAGE_EXT}"
 echo "Output image format: $OUTPUT_IMAGE_FORMAT (-> $OUTPUT_IMAGE_EXT)"
 
-base_file=image.vhdx
-if [[ $CONFIG == azurelocal ]]; then
-    # Never reuse an OSGuard image.vhdx left by an earlier edge build.
-    core_version=3.0.20261207
-    base_file="core-$core_version.vhdx"
-    core_dir="$BUILD_DIR/$CONFIG"
-    if [[ ! -f "$core_dir/$base_file" ]]; then
-        if [[ ! ${AZURELOCAL_CORE_FEED:-} =~ ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$ ]]; then
-            echo "Set AZURELOCAL_CORE_FEED=organization/project/feed or stage $core_dir/$base_file" >&2
-            exit 1
-        fi
-        IFS=/ read -r org project feed <<< "$AZURELOCAL_CORE_FEED"
-        az artifacts universal download --organization "https://dev.azure.com/$org/" \
-            --project "$project" --scope project --feed "$feed" \
-            --name core_vhdx-3.0-stable --version "$core_version" --path "$core_dir"
-    fi
-    (cd "$core_dir" && echo "ee74204f40b6f63085810512729c8d051c4fe3cf55af18304bf98cf83abe0859  $base_file" | sha256sum --check)
-elif [ ! -f "$BUILD_DIR/$CONFIG/image.vhdx" ]; then
+if [ ! -f "$BUILD_DIR/$CONFIG/image.vhdx" ]; then
     BASE_IMAGE_ORAS=$BASE_IMG:$BASE_IMG_VERSION
     echo "Pulling base image $BASE_IMAGE_ORAS from registry..."
     docker run \
@@ -77,6 +58,10 @@ elif [ ! -f "$BUILD_DIR/$CONFIG/image.vhdx" ]; then
         sh -c "tdnf install -y oras && oras pull $BASE_IMAGE_ORAS -o /container/build/$CONFIG"
 else
     echo "Base image already exists, skipping pull."
+fi
+
+if [[ $CONFIG == azurelocal ]]; then
+    echo "0ec125507c7286e278c6a543e4a8c19878f00014f12d3c53b28d508f93b0aa59  $BUILD_DIR/$CONFIG/image.vhdx" | sha256sum --check
 fi
 
 echo "Using following Image Customizer config:"
@@ -97,7 +82,7 @@ docker run \
         --log-level "debug" \
         --config-file /container/config/"$(basename "$CONFIG_FILE")" \
         --build-dir /container/build \
-        --image-file "/container/build/$CONFIG/$base_file" \
+        --image-file "/container/build/$CONFIG/image.vhdx" \
         --output-image-format "$OUTPUT_IMAGE_FORMAT" \
         --output-image-file "/container/out/$CONFIG/$(basename "$IMAGE_PATH")"
 

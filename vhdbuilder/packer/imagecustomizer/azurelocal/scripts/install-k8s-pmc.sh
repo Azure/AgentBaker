@@ -1,63 +1,55 @@
 #!/bin/bash
-# POC: stage MULTIPLE k8s versions into the Azure Local edge node image.
-#
-#   kubeadm / kubelet / kubectl (+ runtime deps: cni-plugins / containerd /
-#   cri-tools) are DOWNLOADED (not installed) from PMC prod/cloud-native into
-#   /etc/k8s/<ver>/bin on the roomy rootfs. The node installs the selected
-#   version's local RPMs at bring-up.
-#
-# All three k8s binaries come from PMC (the same source the Aks-Arc-Assembly
-# AzureLocal VHD build uses). We intentionally do NOT pull the kubelet-sysext
-# image via oras: the build agent routes outbound through a proxy that tdnf
-# honours but a direct `oras ... mcr.microsoft.com` call does not, so the tag
-# lookup fails. PMC already ships kubelet for every target version.
 set -euo pipefail
 
-: "${K8S_VERSIONS:?K8S_VERSIONS must be set (space- or comma-separated list)}"
-
-# Normalize: accept commas or spaces, strip any leading 'v' (v1.35.8 -> 1.35.8).
-read -r -a _raw <<< "${K8S_VERSIONS//,/ }"
-versions=()
-for v in "${_raw[@]}"; do
-  [ -z "$v" ] && continue
-  versions+=("${v#v}")
-done
-echo "[azurelocal] staging k8s versions: ${versions[*]}"
-
-tdnf clean all
+: "${K8S_VERSIONS:?Specify the Kubernetes versions to cache}"
+read -r -a versions <<< "${K8S_VERSIONS//,/ }"
+if (( ${#versions[@]} == 0 )); then
+    echo "No Kubernetes versions requested" >&2
+    exit 1
+fi
+packages=(kubeadm kubelet kubectl)
+root=/opt/kubernetes
+mkdir -p "$root" /opt/bin
+scratch=$(mktemp -d "$root/.rpm.XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+rpm --dbpath "$scratch/keys" --import /etc/pki/rpm-gpg/MICROSOFT-RPM-GPG-KEY
 
 for version in "${versions[@]}"; do
-  # kubeadm/kubelet/kubectl (+ all runtime deps: cni-plugins, containerd,
-  # cri-tools) DOWNLOADED (not installed) from PMC cloud-native to rootfs.
-  target_dir="/etc/k8s/${version}/bin"
-  echo "[azurelocal] PMC: downloading kubeadm/kubelet/kubectl ${version} (+deps) -> ${target_dir}"
-  mkdir -p "${target_dir}"
-  for pkg in kubeadm kubelet kubectl; do
-    tdnf -v install --downloadonly --alldeps --assumeyes \
-        --downloaddir "${target_dir}" "${pkg}-${version}" || {
-      echo "[azurelocal] ERROR: failed to download ${pkg}-${version} from PMC" >&2
-      exit 1
-    }
-  done
-  for pkg in kubeadm kubelet kubectl; do
-    if ! compgen -G "$target_dir/$pkg-$version-*.rpm" >/dev/null; then
-      echo "Missing $pkg $version in $target_dir" >&2
-      exit 1
+    version=${version#v}
+    if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "Invalid Kubernetes version: $version" >&2
+        exit 1
     fi
-  done
-  rpms=("$target_dir"/*.rpm)
-  echo "[azurelocal] staged ${#rpms[@]} RPM(s) for ${version}"
-  createrepo_c "$target_dir"
-  # Enable only the requested version at bootstrap, never during staging.
-  cat > "/etc/yum.repos.d/k8s-$version.repo" <<EOF
-[k8s-$version]
-name=Kubernetes $version
-baseurl=file://$target_dir
-enabled=0
-gpgcheck=1
-gpgkey=file:///etc/pki/rpm-gpg/MICROSOFT-RPM-GPG-KEY
-EOF
-  tdnf --disablerepo '*' --enablerepo "k8s-$version" makecache
+    dest="$root/$version/bin"
+    mkdir -p "$dest"
+    tdnf install -y --downloadonly --downloaddir "$scratch" \
+        "kubeadm-$version" "kubelet-$version" "kubectl-$version"
+    for pkg in "${packages[@]}"; do
+        files=("$scratch/$pkg-$version-"*.rpm)
+        if [[ ${#files[@]} != 1 || ! -f ${files[0]} ]]; then
+            echo "Expected one $pkg RPM for $version" >&2
+            exit 1
+        fi
+        if ! LC_ALL=C rpm --dbpath "$scratch/keys" -K "${files[0]}" | grep -F 'signatures OK'; then
+            echo "RPM signature verification failed: ${files[0]}" >&2
+            exit 1
+        fi
+        # Match AgentBaker's cacheVersionedKubernetesPackageBinary without sourcing CSE.
+        rpm2cpio "${files[0]}" | cpio -i --to-stdout "./usr/bin/$pkg" "./usr/local/bin/$pkg" > "$dest/$pkg"
+        chmod 0755 "$dest/$pkg"
+    done
+    "$dest/kubeadm" version -o short | grep -Fx "v$version"
+    "$dest/kubelet" --version | grep -Fx "Kubernetes v$version"
+    "$dest/kubectl" version --client -o json | python3 -c '
+import json, sys
+if json.load(sys.stdin)["clientVersion"]["gitVersion"] != sys.argv[1]:
+    sys.exit("Unexpected kubectl version")
+' "v$version"
+    rm -f "$scratch"/*.rpm
 done
 
-echo "[azurelocal] staged ${#versions[@]} k8s version(s): ${versions[*]}"
+# First boot switches all three binaries together by replacing one symlink.
+for pkg in "${packages[@]}"; do
+    ln -s "$root/current/bin/$pkg" "/opt/bin/$pkg"
+done
+printf '%s\n' 'osguard-v1' > "$root/layout"

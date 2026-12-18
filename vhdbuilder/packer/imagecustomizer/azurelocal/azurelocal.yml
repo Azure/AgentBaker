@@ -1,44 +1,38 @@
-# Azure Linux Core ships with a 4 GiB disk. Keep /usr on the writable root
-# filesystem so first boot can install the selected Kubernetes RPMs.
-storage:
-  bootType: efi
-  disks:
-    - partitionTableType: gpt
-      maxSize: 200G
-      partitions:
-        - id: bootefi
-          type: esp
-          size: 9M
-        - id: boot
-          size: 192M
-        - id: rootfs
-          size: 199G
-  filesystems:
-    - deviceId: bootefi
-      type: fat32
-      mountPoint:
-        idType: uuid
-        path: /boot/efi
-        options: umask=0077
-    - deviceId: boot
-      type: ext4
-      mountPoint:
-        idType: uuid
-        path: /boot
-    - deviceId: rootfs
-      type: ext4
-      mountPoint:
-        path: /
+previewFeatures:
+  - uki
+  - reinitialize-verity
 
 os:
-  bootloader:
-    resetType: hard-reset
-  modules:
-    - name: overlay
-      loadMode: always
-    - name: br_netfilter
-      loadMode: always
+  services:
+    enable:
+      - systemd-sysext
+      - containerd
+      - cloud-init
+      - sshd
+    disable:
+      - iptables
   additionalFiles:
+    - source: /AgentBaker/parts/linux/cloud-init/artifacts/azlosguard/10-users-ssh-enable.cfg
+      destination: /etc/cloud/cloud.cfg.d/10-users-ssh-enable.cfg
+      permissions: 644
+    - source: /AgentBaker/parts/linux/cloud-init/artifacts/azlosguard/azurelinux-cloud-native.repo
+      destination: /etc/yum.repos.d/azurelinux-cloud-native.repo
+      permissions: 644
+    - source: /AgentBaker/parts/linux/cloud-init/artifacts/azlosguard/azurelinux-ms-oss.repo
+      destination: /etc/yum.repos.d/azurelinux-ms-oss.repo
+      permissions: 644
+    - source: /AgentBaker/parts/linux/cloud-init/artifacts/azlosguard/extension-release.lg-redirect-sysext
+      destination: /etc/extensions/lg-redirect-sysext/usr/lib/extension-release.d/extension-release.lg-redirect-sysext
+      permissions: 644
+    - source: /AgentBaker/parts/linux/cloud-init/artifacts/containerd.service
+      destination: /etc/systemd/system/containerd.service
+      permissions: 644
+    - source: /AgentBaker/parts/linux/cloud-init/artifacts/containerd_exec_start.conf
+      destination: /etc/systemd/system/containerd.service.d/exec_start.conf
+      permissions: 644
+    - source: /container/config/files/kubelet.service
+      destination: /etc/systemd/system/kubelet.service
+      permissions: 644
     - source: /container/config/files/90-nocloud-datasource.cfg
       destination: /etc/cloud/cloud.cfg.d/90-nocloud-datasource.cfg
       permissions: 644

@@ -111,6 +111,8 @@ run-imagecustomizer: az-login
 # Selects the azurelocal MIC config and the SFS publish target without touching
 # the default AKS build. See vhdbuilder/packer/imagecustomizer/azurelocal/README.md.
 run-imagecustomizer-edge: export IMG_CUSTOMIZER_CONFIG=azurelocal
+run-imagecustomizer-edge: export BASE_IMG=mcr.microsoft.com/azurelinux/3.0/image/osguard
+run-imagecustomizer-edge: export BASE_IMG_VERSION=3.0.20260107
 run-imagecustomizer-edge: export OUTPUT_IMAGE_FORMAT ?= vhdx
 run-imagecustomizer-edge: export PUBLISH_TARGET=sfs
 run-imagecustomizer-edge:
