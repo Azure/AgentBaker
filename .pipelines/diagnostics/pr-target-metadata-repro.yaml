@@ -1,0 +1,40 @@
+trigger: none
+pr: none
+
+pool:
+  name: Azure Pipelines
+  vmImage: ubuntu-latest
+
+variables:
+  E2E_PREPUBLICATION_VALIDATION: "false"
+
+jobs:
+  - job: metadata_probe
+    displayName: Probe PR target metadata without building images
+    timeoutInMinutes: 5
+    steps:
+      - checkout: none
+
+      - bash: |
+          set -eu
+          printf 'Build.Reason=%s\n' "${BUILD_REASON:-<unset>}"
+          printf 'Build.SourceBranch=%s\n' "${BUILD_SOURCEBRANCH:-<unset>}"
+          printf 'Build.SourceVersion=%s\n' "${BUILD_SOURCEVERSION:-<unset>}"
+          printf 'System.PullRequest.TargetBranch=%s\n' "${SYSTEM_PULLREQUEST_TARGETBRANCH:-<unset>}"
+          printf 'System.PullRequest.TargetBranchName=%s\n' "${SYSTEM_PULLREQUEST_TARGETBRANCHNAME:-<unset>}"
+        displayName: Record only non-sensitive PR metadata
+
+      - bash: |
+          target_branch="${SYSTEM_PULLREQUEST_TARGETBRANCH:-}"
+          if [ -z "$target_branch" ]; then
+            echo "##vso[task.logissue type=error]Cannot determine PR target branch; pre-publication validation remains disabled" >&2
+            exit 1
+          fi
+
+          case "${target_branch,,}" in
+            official/?*|refs/heads/official/?*)
+              echo "##vso[task.setvariable variable=E2E_PREPUBLICATION_VALIDATION]true"
+              ;;
+          esac
+        displayName: Replay original pre-publication guard
+        condition: and(succeeded(), eq(variables['Build.Reason'], 'PullRequest'))
