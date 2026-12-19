@@ -1,37 +1,12 @@
 package helpers
 
-import (
-	"cmp"
-	"strings"
-)
+import "strings"
 
-const defaultMCRBase = "mcr.microsoft.com/"
-
-// CloudEndpoints pairs the canonical cloud name with its service URLs, without trailing slashes.
-type CloudEndpoints struct {
-	Name            string
-	Login           string
-	ResourceManager string
-}
-
-// LookupCloudEndpoints accepts both IMDS and provisioning names. The caller decides
-// what to do when the cloud has no known public endpoints.
-func LookupCloudEndpoints(name string) (CloudEndpoints, bool) {
-	name = strings.TrimSpace(name)
-	switch {
-	case strings.EqualFold(name, DefaultCloudName), strings.EqualFold(name, "AzureCloud"):
-		return CloudEndpoints{DefaultCloudName, "https://login.microsoftonline.com", "https://management.azure.com"}, true
-	case strings.EqualFold(name, AzureUSGovernmentCloud), strings.EqualFold(name, "AzureUSGovernment"):
-		return CloudEndpoints{AzureUSGovernmentCloud, "https://login.microsoftonline.us", "https://management.usgovcloudapi.net"}, true
-	case strings.EqualFold(name, AzureChinaCloud):
-		return CloudEndpoints{AzureChinaCloud, "https://login.chinacloudapi.cn", "https://management.chinacloudapi.cn"}, true
-	default:
-		return CloudEndpoints{}, false
-	}
-}
+// DefaultMCRBase is the public MCR registry base, including its trailing slash.
+const DefaultMCRBase = "mcr.microsoft.com/"
 
 // sovereignLocation describes an air-gapped or sovereign cloud that is identified by a
-// normalized location prefix. An empty mcrBase means the cloud has no dedicated registry.
+// normalized location prefix.
 type sovereignLocation struct{ prefix, azEnvironment, mcrBase string }
 
 var sovereignLocations = []sovereignLocation{
@@ -39,7 +14,7 @@ var sovereignLocations = []sovereignLocation{
 	{"ussec", "USSecCloud", "mcr.microsoft.scloud/"},
 	{"bleu", "AzureBleuCloud", "mcr.sovcloud-azure.fr/"},
 	{"deloscloud", "AzureGermanyCloud", "mcr.sovcloud-azure.de/"},
-	{"singapore", "AzureSingaporeCloud", ""},
+	{"singapore", "AzureSingaporeCloud", DefaultMCRBase},
 }
 
 // LookupSovereignLocation returns the IMDS-style azEnvironment and MCR registry base,
@@ -48,7 +23,7 @@ var sovereignLocations = []sovereignLocation{
 func LookupSovereignLocation(location string) (azEnvironment, mcrBase string, ok bool) {
 	for _, s := range sovereignLocations {
 		if strings.HasPrefix(location, s.prefix) {
-			return s.azEnvironment, cmp.Or(s.mcrBase, defaultMCRBase), true
+			return s.azEnvironment, s.mcrBase, true
 		}
 	}
 	return "", "", false

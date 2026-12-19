@@ -683,7 +683,7 @@ func GetMCRRepositoryBase(config *aksnodeconfigv1.Configuration) string {
 	if _, mcrBase, ok := helpers.LookupSovereignLocation(location); ok {
 		return mcrBase
 	}
-	return "mcr.microsoft.com/"
+	return helpers.DefaultMCRBase
 }
 
 // GetCloudLocation normalizes the region name for cloud selection.

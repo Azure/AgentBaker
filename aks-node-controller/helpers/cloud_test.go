@@ -24,8 +24,3 @@ func TestLookupSovereignLocation(t *testing.T) {
 		assert.False(t, ok, location)
 	}
 }
-
-func TestLookupCloudEndpointsOmitsRetiredGermany(t *testing.T) {
-	_, ok := LookupCloudEndpoints(AzureGermanCloud)
-	assert.False(t, ok)
-}

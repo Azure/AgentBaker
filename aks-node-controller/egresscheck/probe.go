@@ -23,11 +23,10 @@ import (
 
 const (
 	// Immutable linux/amd64 config blob path of oss/kubernetes/pause:3.6 on MCR.
-	mcrDataDiscoveryPath      = "/v2/oss/kubernetes/pause/blobs/sha256:7b178dc69474dd40a6471673c620079746e086c341b373fa723c09e043a5b911"
-	defaultProbeTimeout       = 5 * time.Second
-	invalidProxySentinelHost  = "invalid-proxy.invalid"
-	invalidHTTPProxySentinel  = "http://" + invalidProxySentinelHost + ":1"
-	invalidHTTPSProxySentinel = "https://" + invalidProxySentinelHost + ":1"
+	mcrDataDiscoveryPath     = "/v2/oss/kubernetes/pause/blobs/sha256:7b178dc69474dd40a6471673c620079746e086c341b373fa723c09e043a5b911"
+	defaultProbeTimeout      = 5 * time.Second
+	invalidProxySentinelHost = "invalid-proxy.invalid"
+	invalidProxySentinel     = "https://" + invalidProxySentinelHost + ":1"
 )
 
 var (
@@ -36,7 +35,7 @@ var (
 	mcrDataLabelRe      = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 )
 
-func sanitizeProxyRaw(raw, sentinel string) string {
+func sanitizeProxyRaw(raw string) string {
 	if raw == "" {
 		return ""
 	}
@@ -45,7 +44,7 @@ func sanitizeProxyRaw(raw, sentinel string) string {
 		c = "http://" + c
 	}
 	if u, err := url.Parse(c); err != nil || u.Host == "" {
-		return sentinel
+		return invalidProxySentinel
 	}
 	return raw
 }
@@ -66,8 +65,7 @@ func normalizeNoProxy(raw string) string {
 // proxyFunc compiles an httpproxy selector. Malformed proxy URLs use a sentinel so
 // NO_PROXY bypass still wins and matched errors never leak proxy credentials.
 func proxyFunc(cfg httpproxy.Config) func(*http.Request) (*url.URL, error) {
-	cfg.HTTPProxy = sanitizeProxyRaw(cfg.HTTPProxy, invalidHTTPProxySentinel)
-	cfg.HTTPSProxy = sanitizeProxyRaw(cfg.HTTPSProxy, invalidHTTPSProxySentinel)
+	cfg.HTTPSProxy = sanitizeProxyRaw(cfg.HTTPSProxy)
 	cfg.NoProxy = normalizeNoProxy(cfg.NoProxy)
 	hpFn := cfg.ProxyFunc()
 	return func(req *http.Request) (*url.URL, error) {
@@ -220,8 +218,6 @@ func extractAndValidateMCRDataHost(location, mcrBase string, statusCode int) (st
 // signed URLs, and raw TLS strings never reach telemetry or logs.
 func classifyProbeError(err error) string {
 	switch {
-	case err == nil:
-		return ""
 	case errors.Is(err, errInvalidProxyURL):
 		return "invalid_proxy_url"
 	case errors.Is(err, errProxyConnectFail):

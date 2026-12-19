@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,9 +21,9 @@ import (
 )
 
 func TestResolveAzEnvironmentAndEndpointPlan(t *testing.T) {
-	imdsHit := false
+	var imdsHit atomic.Bool
 	imdsOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		imdsHit = true
+		imdsHit.Store(true)
 		assert.Equal(t, "true", r.Header.Get("Metadata"))
 		_, _ = w.Write([]byte(`{"azEnvironment":"AzureUSGovernmentCloud"}`))
 	}))
@@ -33,16 +34,14 @@ func TestResolveAzEnvironmentAndEndpointPlan(t *testing.T) {
 	check := Check{metadata: imds.Client{BaseURL: imdsOK.URL}, fallbackEnvironment: "USNatCloud"}
 
 	// Custom cloud bypasses IMDS.
-	for _, env := range []string{"akscustom"} {
-		check.targetEnvironment = env
-		assert.Equal(t, env, check.resolveAzEnvironment(t.Context()))
-	}
-	assert.False(t, imdsHit)
+	check.targetEnvironment = helpers.AksCustomCloudName
+	assert.Equal(t, helpers.AksCustomCloudName, check.resolveAzEnvironment(t.Context()))
+	assert.False(t, imdsHit.Load())
 
 	// IMDS wins when available.
 	check.targetEnvironment = "AzurePublicCloud"
 	assert.Equal(t, "AzureUSGovernmentCloud", check.resolveAzEnvironment(t.Context()))
-	assert.True(t, imdsHit)
+	assert.True(t, imdsHit.Load())
 
 	// IMDS failure falls back to the snapshot taken in Prepare.
 	check.metadata.BaseURL = imdsFail.URL
@@ -144,7 +143,6 @@ func TestPrepareAndRun(t *testing.T) {
 	require.NotNil(t, check)
 	assert.Equal(t, "USNatCloud", check.fallbackEnvironment)
 	assert.Equal(t, httpproxy.Config{
-		HTTPProxy:  "http://p:8080",
 		HTTPSProxy: "http://p:8443",
 		NoProxy:    "127.0.0.1,localhost",
 	}, check.proxy)

@@ -104,12 +104,12 @@ func TestProxyResolutionAndRouting(t *testing.T) {
 	assert.Equal(t, "mcr.microsoft.com,example.org:443,*,10.0.0.0/8", normalizeNoProxy(" .mcr.microsoft.com , ..example.org:443 , * , 10.0.0.0/8 "))
 	assert.Equal(t, ".", normalizeNoProxy("."))
 
-	fn := proxyFunc(httpproxy.Config{HTTPProxy: "http://p:8080", HTTPSProxy: "http://p:8443", NoProxy: ".mcr.microsoft.com, .example.org:443, 10.0.0.0/8"})
+	fn := proxyFunc(httpproxy.Config{HTTPSProxy: "http://p:8443", NoProxy: ".mcr.microsoft.com, .example.org:443, 10.0.0.0/8"})
 	for _, tc := range [][2]string{
 		{"https://mcr.microsoft.com", ""}, {"https://westus2.data.mcr.microsoft.com", ""},
 		{"https://example.org:443", ""}, {"https://sub.example.org:443", ""}, {"https://10.1.2.3", ""},
 		{"https://management.azure.com", "p:8443"}, {"https://notmcr.microsoft.com", "p:8443"},
-		{"https://example.org:8443", "p:8443"}, {"http://management.azure.com", "p:8080"},
+		{"https://example.org:8443", "p:8443"},
 	} {
 		u, _ := url.Parse(tc[0])
 		g, e := fn(&http.Request{URL: u})
@@ -262,9 +262,11 @@ func TestProbeEndpointsCDNAliasAndProxies(t *testing.T) {
 func TestProbeMCRDataDiscoveryAndErrorClassification(t *testing.T) {
 	const sas = "sig=TOP_SECRET_SAS"
 	regional := "westus2.data.mcr.microsoft.com"
+	var regionalHits atomic.Int32
 	dataCert := newCert(t, []string{regional}, []net.IP{net.ParseIP("127.0.0.1")})
 	mcrCert := newCert(t, []string{mcrPublicHost}, []net.IP{net.ParseIP("127.0.0.1")})
 	dataSrv := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		regionalHits.Add(1)
 		assert.Equal(t, http.MethodHead, r.Method)
 		assert.Equal(t, "/", r.RequestURI, "blob path and SAS must not reach the regional host")
 		w.WriteHeader(http.StatusForbidden)
@@ -284,6 +286,7 @@ func TestProbeMCRDataDiscoveryAndErrorClassification(t *testing.T) {
 		dialContext: newHostDialer(map[string]string{mcrPublicHost: mcrSrv.Listener.Addr().String(), regional: dataSrv.Listener.Addr().String()}),
 	}).run(t.Context(), endpointPlan{mcrBase: mcrPublicHost})
 	assert.Equal(t, []string{"https://" + regional}, res.checked)
+	assert.EqualValues(t, 1, regionalHits.Load(), "regional host must actually be probed")
 	assert.Empty(t, res.blocked)
 	assert.Empty(t, res.incomplete)
 

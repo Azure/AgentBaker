@@ -104,7 +104,6 @@ func prepare(provisionConfigPath, provisionCompletePath string) (check *Check) {
 		targetEnvironment:   targetEnvironment,
 		fallbackEnvironment: cmp.Or(fallbackEnvironment, targetEnvironment),
 		proxy: httpproxy.Config{
-			HTTPProxy:  proxy.GetHttpProxy(),
 			HTTPSProxy: proxy.GetHttpsProxy(),
 			NoProxy:    strings.Join(proxy.GetNoProxyEntries(), ","),
 		},
@@ -155,15 +154,23 @@ func (c *Check) resolveAzEnvironment(ctx context.Context) string {
 // when a proxy would carry it, because CONNECT must target the real registry host.
 func buildEndpointPlan(azEnvironment, mcrHost string, proxyFn func(*http.Request) (*url.URL, error)) endpointPlan {
 	plan := endpointPlan{azEnvironment: strings.ToUpper(strings.TrimSpace(azEnvironment))}
-	endpoints, ok := helpers.LookupCloudEndpoints(plan.azEnvironment)
-	if !ok {
+	var public bool
+	var login, resourceManager string
+	switch plan.azEnvironment {
+	case strings.ToUpper(helpers.DefaultCloudName), "AZURECLOUD":
+		public, login, resourceManager = true, "https://login.microsoftonline.com", "https://management.azure.com"
+	case strings.ToUpper(helpers.AzureUSGovernmentCloud), "AZUREUSGOVERNMENT":
+		login, resourceManager = "https://login.microsoftonline.us", "https://management.usgovcloudapi.net"
+	case strings.ToUpper(helpers.AzureChinaCloud):
+		login, resourceManager = "https://login.chinacloudapi.cn", "https://management.chinacloudapi.cn"
+	default:
 		return plan
 	}
 	plan.mcrBase = mcrHost
-	if endpoints.Name == helpers.DefaultCloudName && mcrHost == mcrPublicHost && !usesProxy(proxyFn, mcrCDNAliasHost, mcrPublicHost) {
+	if public && mcrHost == mcrPublicHost && !usesProxy(proxyFn, mcrCDNAliasHost, mcrPublicHost) {
 		plan.targets = append(plan.targets, target{mcrCDNAliasURL, mcrPublicHost})
 	}
-	for _, u := range []string{"https://" + mcrHost, endpoints.Login, endpoints.ResourceManager,
+	for _, u := range []string{"https://" + mcrHost, login, resourceManager,
 		"https://packages.microsoft.com", "https://packages.aks.azure.com/acs-mirror/healthz"} {
 		plan.targets = append(plan.targets, target{url: u})
 	}
