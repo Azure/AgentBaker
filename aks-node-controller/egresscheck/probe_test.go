@@ -217,11 +217,19 @@ func TestProbeEndpointsCDNAliasAndProxies(t *testing.T) {
 	assert.Contains(t, seen, mcrPublicHost+":443")
 
 	// HTTPS CONNECT proxy success + Basic auth; proxy & origin failure attribution without credential leakage.
-	tlsProxy := newTLSServer(t, newConnectProxy(origin.Listener.Addr().String(), &gotAuth, nil), proxyCert)
-	res = (&prober{rootCAs: pool, probeTimeout: 2 * time.Second, proxy: httpproxy.Config{HTTPSProxy: "https://alice:" + secretEsc + "@" + tlsProxy.Listener.Addr().String()}}).
-		run(t.Context(), endpointPlan{urls: []string{"https://" + mcrPublicHost}})
-	assert.Empty(t, res.blocked)
-	assert.Equal(t, wantAuth, gotAuth.Load())
+	// The proxy may advertise h2 and http/1.1 via ALPN, but CONNECT must stay HTTP/1.1 either way.
+	for _, alpn := range [][]string{{"http/1.1"}, {"h2", "http/1.1"}} {
+		gotAuth = atomic.Value{}
+		cfg := &tls.Config{Certificates: []tls.Certificate{proxyCert}, MinVersion: tls.VersionTLS12, NextProtos: alpn}
+		tlsProxy := httptest.NewUnstartedServer(newConnectProxy(origin.Listener.Addr().String(), &gotAuth, nil))
+		tlsProxy.TLS = cfg
+		tlsProxy.StartTLS()
+		res = (&prober{rootCAs: pool, probeTimeout: 2 * time.Second, proxy: httpproxy.Config{HTTPSProxy: "https://alice:" + secretEsc + "@" + tlsProxy.Listener.Addr().String()}}).
+			run(t.Context(), endpointPlan{urls: []string{"https://" + mcrPublicHost}})
+		tlsProxy.Close()
+		assert.Empty(t, res.blocked, "ALPN %v", alpn)
+		assert.Equal(t, wantAuth, gotAuth.Load(), "ALPN %v", alpn)
+	}
 
 	badProxy := newTLSServer(t, newConnectProxy(origin.Listener.Addr().String(), nil, nil), wrongCert)
 	badOriginProxy := newTLSServer(t, newConnectProxy(wrongOrigin.Listener.Addr().String(), nil, nil), proxyCert)

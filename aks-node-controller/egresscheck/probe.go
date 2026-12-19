@@ -160,7 +160,7 @@ func (p *prober) roundTrip(ctx context.Context, proxyFn func(*http.Request) (*ur
 		DialTimeout: to, TLSHandshakeTimeout: to, ResponseHeaderTimeout: to,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: p.rootCAs, ServerName: hostHeader},
 	})
-	tr.Proxy, tr.DisableKeepAlives, tr.ForceAttemptHTTP2 = proxyFn, true, true
+	tr.Proxy, tr.DisableKeepAlives = proxyFn, true
 	tr.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, res *http.Response) error {
 		if res.StatusCode != http.StatusOK {
 			return errProxyConnectFail
