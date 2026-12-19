@@ -38,7 +38,10 @@ if isAzureLinux "$OS" && [ "$OS_VERSION" = "4.0" ]; then
   # cronie provides crontab for the init-aks-cloud.sh ca-refresh job and the /etc/cron.* paths
   # hardened by cis.sh; cronie-anacron matches AzL3 as the dailyjobs provider and pulls in crontabs.
   # crond.service is enabled by the azurelinux-release systemd preset.
-  dnf_install 30 1 600 authselect cronie cronie-anacron libselinux-utils rsyslog || exit "$ERR_APT_INSTALL_TIMEOUT"
+  # iptables-services: AzL3's iptables package provides it, but AzL4 splits it out, and the
+  # aarch64 mdatp package AzSecPack installs on nodes requires it. The preset leaves its
+  # iptables, ip6tables, ebtables and arptables units disabled.
+  dnf_install 30 1 600 authselect cronie cronie-anacron iptables-services libselinux-utils rsyslog || exit "$ERR_APT_INSTALL_TIMEOUT"
   # AKS owns forwarding rules and retains the POC's permissive SELinux policy.
   # The build always runs permissive, including after its reboots. With the
   # selinux-enforcing feature flag, post-install-dependencies.sh relabels the
