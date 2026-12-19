@@ -82,14 +82,15 @@ func proxyFunc(cfg httpproxy.Config) func(*http.Request) (*url.URL, error) {
 type probeResult struct{ checked, blocked, incomplete []string }
 
 type prober struct {
-	proxy        httpproxy.Config
+	proxyFn      func(*http.Request) (*url.URL, error)
 	probeTimeout time.Duration
 	rootCAs      *x509.CertPool
 	dialContext  func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
-func shouldSkipMCRCDNAlias(proxyFn func(*http.Request) (*url.URL, error)) bool {
-	for _, host := range []string{mcrCDNAliasHost, mcrPublicHost} {
+// usesProxy reports whether any host would be sent through a proxy.
+func usesProxy(proxyFn func(*http.Request) (*url.URL, error), hosts ...string) bool {
+	for _, host := range hosts {
 		if u, err := proxyFn(&http.Request{URL: &url.URL{Scheme: "https", Host: host}}); err == nil && u != nil {
 			return true
 		}
@@ -98,34 +99,20 @@ func shouldSkipMCRCDNAlias(proxyFn func(*http.Request) (*url.URL, error)) bool {
 }
 
 func (p *prober) run(ctx context.Context, plan endpointPlan) probeResult {
-	proxyFn := proxyFunc(p.proxy)
-	urls := make([]string, 0, len(plan.urls))
-	for _, rawURL := range plan.urls {
-		if rawURL == mcrCDNAliasURL && shouldSkipMCRCDNAlias(proxyFn) {
-			continue
-		}
-		urls = append(urls, rawURL)
-	}
-	blockedByIdx := make([]string, len(urls))
+	blockedByIdx := make([]string, len(plan.targets))
 	var (
 		wg      sync.WaitGroup
 		dataRes probeResult
 	)
-	for i, rawURL := range urls {
-		wg.Go(func() {
-			hostHeader := ""
-			if rawURL == mcrCDNAliasURL {
-				hostHeader = mcrPublicHost
-			}
-			blockedByIdx[i] = p.probeEndpoint(ctx, proxyFn, rawURL, hostHeader)
-		})
+	for i, t := range plan.targets {
+		wg.Go(func() { blockedByIdx[i] = p.probeEndpoint(ctx, t.url, t.hostOverride) })
 	}
 	if plan.mcrBase != "" {
-		wg.Go(func() { dataRes = p.probeMCRDataEndpoint(ctx, proxyFn, plan.mcrBase) })
+		wg.Go(func() { dataRes = p.probeMCRDataEndpoint(ctx, plan.mcrBase) })
 	}
 	wg.Wait()
 
-	res := probeResult{checked: urls}
+	res := probeResult{checked: plan.urls()}
 	for _, b := range blockedByIdx {
 		if b != "" {
 			res.blocked = append(res.blocked, b)
@@ -137,15 +124,15 @@ func (p *prober) run(ctx context.Context, plan endpointPlan) probeResult {
 	return res
 }
 
-func (p *prober) probeEndpoint(ctx context.Context, proxyFn func(*http.Request) (*url.URL, error), targetURL, hostHeader string) string {
-	if _, _, err := p.roundTrip(ctx, proxyFn, http.MethodHead, targetURL, hostHeader); err != nil {
+func (p *prober) probeEndpoint(ctx context.Context, targetURL, hostHeader string) string {
+	if _, _, err := p.roundTrip(ctx, http.MethodHead, targetURL, hostHeader); err != nil {
 		return fmt.Sprintf("%s: %s", targetURL, classifyProbeError(err))
 	}
 	return ""
 }
 
 // roundTrip executes one non-redirect-following request and closes the body immediately.
-func (p *prober) roundTrip(ctx context.Context, proxyFn func(*http.Request) (*url.URL, error), method, targetURL, hostHeader string) (int, string, error) {
+func (p *prober) roundTrip(ctx context.Context, method, targetURL, hostHeader string) (int, string, error) {
 	to := cmp.Or(p.probeTimeout, defaultProbeTimeout)
 	reqCtx, cancel := context.WithTimeout(ctx, to)
 	defer cancel()
@@ -160,7 +147,7 @@ func (p *prober) roundTrip(ctx context.Context, proxyFn func(*http.Request) (*ur
 		DialTimeout: to, TLSHandshakeTimeout: to, ResponseHeaderTimeout: to,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: p.rootCAs, ServerName: hostHeader},
 	})
-	tr.Proxy, tr.DisableKeepAlives = proxyFn, true
+	tr.Proxy, tr.DisableKeepAlives = p.proxyFn, true
 	tr.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, res *http.Response) error {
 		if res.StatusCode != http.StatusOK {
 			return errProxyConnectFail
@@ -179,11 +166,11 @@ func (p *prober) roundTrip(ctx context.Context, proxyFn func(*http.Request) (*ur
 	return resp.StatusCode, resp.Header.Get("Location"), nil
 }
 
-func (p *prober) probeMCRDataEndpoint(ctx context.Context, proxyFn func(*http.Request) (*url.URL, error), mcrBase string) probeResult {
+func (p *prober) probeMCRDataEndpoint(ctx context.Context, mcrBase string) probeResult {
 	incomplete := func(reason string) probeResult {
 		return probeResult{incomplete: []string{fmt.Sprintf("https://*.data.%s: %s", mcrBase, reason)}}
 	}
-	status, location, err := p.roundTrip(ctx, proxyFn, http.MethodGet, "https://"+mcrBase+mcrDataDiscoveryPath, "")
+	status, location, err := p.roundTrip(ctx, http.MethodGet, "https://"+mcrBase+mcrDataDiscoveryPath, "")
 	if err != nil {
 		return incomplete(classifyProbeError(err))
 	}
@@ -196,7 +183,7 @@ func (p *prober) probeMCRDataEndpoint(ctx context.Context, proxyFn func(*http.Re
 	}
 	targetURL := "https://" + host
 	res := probeResult{checked: []string{targetURL}}
-	if blocked := p.probeEndpoint(ctx, proxyFn, targetURL, ""); blocked != "" {
+	if blocked := p.probeEndpoint(ctx, targetURL, ""); blocked != "" {
 		res.blocked = []string{blocked}
 	}
 	return res
@@ -219,11 +206,11 @@ func extractAndValidateMCRDataHost(location, mcrBase string, statusCode int) (st
 	if host == "" || strings.Contains(host, ":") || net.ParseIP(host) != nil {
 		return "", "invalid redirect host"
 	}
-	suffix := ".data." + strings.ToLower(mcrBase)
-	if !strings.HasSuffix(host, suffix) {
+	label, ok := strings.CutSuffix(host, ".data."+strings.ToLower(mcrBase))
+	if !ok {
 		return "", "unexpected redirect host"
 	}
-	if !mcrDataLabelRe.MatchString(strings.TrimSuffix(host, suffix)) {
+	if !mcrDataLabelRe.MatchString(label) {
 		return "", "invalid redirect host"
 	}
 	return host, ""

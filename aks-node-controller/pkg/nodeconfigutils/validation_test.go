@@ -356,3 +356,10 @@ func TestValidateChecksRequiredFieldsThenNormalizes(t *testing.T) {
 	require.NoError(t, Validate(cfg))
 	require.NotContains(t, cfg.KubeletConfig.KubeletFlags, "--docker-endpoint")
 }
+
+func TestLoadValidatedConfigurationV1RejectsNonRegularFile(t *testing.T) {
+	_, err := LoadValidatedConfigurationV1(t.TempDir())
+	require.ErrorContains(t, err, "must be a regular file")
+	_, err = LoadValidatedConfigurationV1(t.TempDir() + "/missing.json")
+	require.ErrorContains(t, err, "open provision file")
+}

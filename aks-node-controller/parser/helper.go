@@ -677,20 +677,13 @@ func getIsAksCustomCloud(customCloudConfig *aksnodeconfigv1.CustomCloudConfig) b
 func GetMCRRepositoryBase(config *aksnodeconfigv1.Configuration) string {
 	// Match RP's GetCloudName/GetMCRBaseUrl and the trailing slash in its cloud specs.
 	location := GetCloudLocation(config)
-	switch {
-	case strings.HasPrefix(location, "china"):
+	if strings.HasPrefix(location, "china") {
 		return "mcr.azure.cn/"
-	case strings.HasPrefix(location, "usnat"):
-		return "mcr.microsoft.eaglex.ic.gov/"
-	case strings.HasPrefix(location, "ussec"):
-		return "mcr.microsoft.scloud/"
-	case strings.HasPrefix(location, "bleu"):
-		return "mcr.sovcloud-azure.fr/"
-	case strings.HasPrefix(location, "deloscloud"):
-		return "mcr.sovcloud-azure.de/"
-	default:
-		return "mcr.microsoft.com/"
 	}
+	if _, mcrBase, ok := helpers.LookupSovereignLocation(location); ok {
+		return mcrBase
+	}
+	return "mcr.microsoft.com/"
 }
 
 // GetCloudLocation normalizes the region name for cloud selection.
@@ -750,11 +743,14 @@ func getArmResourceEndpoint(v *aksnodeconfigv1.Configuration) string {
 		}
 		return env.ResourceManagerEndpoint
 	}
-	endpoints, ok := helpers.LookupCloudEndpoints(getCloudTargetEnv(v))
-	if !ok || endpoints.Name == helpers.AzureGermanCloud {
-		return helpers.PublicResourceManager + "/"
+	switch getCloudTargetEnv(v) {
+	case helpers.AzureUSGovernmentCloud:
+		return "https://management.usgovcloudapi.net/"
+	case helpers.AzureChinaCloud:
+		return "https://management.chinacloudapi.cn/"
+	default:
+		return "https://management.azure.com/"
 	}
-	return endpoints.ResourceManager + "/"
 }
 
 func getAzureEnvironmentFilepath(v *aksnodeconfigv1.Configuration) string {
