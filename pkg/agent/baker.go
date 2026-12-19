@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"regexp"
 	"slices"
@@ -293,16 +294,30 @@ func (t *TemplateGenerator) getScriptlessNBCCmd(config *datamodel.NodeBootstrapp
 func (t *TemplateGenerator) getScriptlessConfiguration(config *datamodel.NodeBootstrappingConfiguration) []encodedFile {
 	config.DisableCustomData = true
 	config.EnableScriptlessCSECmd = true
+	mode := "nbc"
+	if config.EnableScriptlessAKSNodeConfig {
+		mode = "phase3"
+	}
+	provisionConfig := config.AKSNodeConfigJSON
+	if provisionConfig != "" {
+		annotated, err := withProvisioningMode(provisionConfig, mode)
+		if err != nil {
+			// Preserve existing ANC validation of invalid comparison inputs.
+			slog.Warn("Cannot annotate provisioning mode", "error", err)
+		} else {
+			provisionConfig = annotated
+		}
+	}
 	if config.EnableScriptlessAKSNodeConfig {
 		return []encodedFile{
-			{aksNodeConfigFilepath, getBase64EncodedGzippedCustomScriptFromStr(config.AKSNodeConfigJSON)},
+			{aksNodeConfigFilepath, getBase64EncodedGzippedCustomScriptFromStr(provisionConfig)},
 		}
 	}
 	nbcCMD := t.getLinuxNodeCSECommand(config)
 	encodedNBCCMD := getBase64EncodedGzippedCustomScriptFromStr(nbcCMD)
 	var encodedAKSNodeConfig string
 	if config.AKSNodeConfigJSON != "" {
-		encodedAKSNodeConfig = getBase64EncodedGzippedCustomScriptFromStr(config.AKSNodeConfigJSON)
+		encodedAKSNodeConfig = getBase64EncodedGzippedCustomScriptFromStr(provisionConfig)
 	}
 
 	// Use an ordered slice (not a map) so the rendered customData is deterministic
@@ -311,6 +326,47 @@ func (t *TemplateGenerator) getScriptlessConfiguration(config *datamodel.NodeBoo
 		{aksNbcCmdFilepath, encodedNBCCMD},
 		{aksNodeConfigFilepath, encodedAKSNodeConfig},
 	}
+}
+
+// Preserve raw values and duplicate non-mode fields for ANC's schema validation.
+func withProvisioningMode(input, mode string) (string, error) {
+	decoder := json.NewDecoder(strings.NewReader(input))
+	token, err := decoder.Token()
+	if err != nil {
+		return "", err
+	}
+	if token != json.Delim('{') {
+		return "", fmt.Errorf("provisioning config must be a JSON object")
+	}
+	var output bytes.Buffer
+	fmt.Fprintf(&output, `{"provisioning_mode":%s`, strconv.Quote(mode))
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return "", err
+		}
+		var value json.RawMessage
+		if err = decoder.Decode(&value); err != nil {
+			return "", err
+		}
+		if key == "provisioning_mode" || key == "provisioningMode" {
+			continue
+		}
+		encodedKey, err := json.Marshal(key)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&output, ",%s:%s", encodedKey, value)
+	}
+	if _, err := decoder.Token(); err != nil {
+		return "", err
+	}
+	// Reject trailing data rather than turning an invalid comparison input into valid JSON.
+	if !json.Valid([]byte(input)) {
+		return "", fmt.Errorf("invalid provisioning config JSON")
+	}
+	output.WriteByte('}')
+	return output.String(), nil
 }
 
 func supportsScriptlessProvisioning(config *datamodel.NodeBootstrappingConfiguration) bool {
