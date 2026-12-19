@@ -176,8 +176,8 @@ func ValidateKubeletServingCertificateRotation(ctx context.Context, s *Scenario)
 }
 
 func validateKubeletServingCertificateRotationLinux(ctx context.Context, s *Scenario) error {
-	if _, ok := s.Runtime.VM.VM.Tags["aks-disable-kubelet-serving-certificate-rotation"]; ok {
-		logging.Logf(ctx, "linux VM has KSCR disablement tag, will validate that KSCR has been disabled")
+	if _, ok := s.Runtime.VM.VMSS.Tags["aks-disable-kubelet-serving-certificate-rotation"]; ok {
+		logging.Logf(ctx, "linux VMSS has KSCR disablement tag, will validate that KSCR has been disabled")
 		errs := []error{
 			ValidateDirectoryContent(ctx, s, "/etc/kubernetes/certs", []string{"kubeletserver.crt", "kubeletserver.key"}),
 			ValidateFileExcludesContent(ctx, s, "/etc/default/kubelet", "kubernetes.azure.com/kubelet-serving-ca=cluster"),
@@ -219,8 +219,8 @@ func validateKubeletServingCertificateRotationLinux(ctx context.Context, s *Scen
 }
 
 func validateKubeletServingCertificateRotationWindows(ctx context.Context, s *Scenario) error {
-	if _, ok := s.Runtime.VM.VM.Tags["aks-disable-kubelet-serving-certificate-rotation"]; ok {
-		logging.Logf(ctx, "windows VM has KSCR disablement tag, will validate that KSCR has been disabled")
+	if _, ok := s.Runtime.VM.VMSS.Tags["aks-disable-kubelet-serving-certificate-rotation"]; ok {
+		logging.Logf(ctx, "windows VMSS has KSCR disablement tag, will validate that KSCR has been disabled")
 		return errors.Join(
 			ValidateDirectoryContent(ctx, s, "c:\\k\\pki", []string{"kubelet.crt", "kubelet.key"}),
 			ValidateWindowsProcessDoesNotContainArgumentStrings(ctx, s, "kubelet.exe", []string{"--rotate-server-certificates=true", "kubernetes.azure.com/kubelet-serving-ca=cluster"}),
@@ -960,6 +960,24 @@ func ValidateFileHasContent(ctx context.Context, s *Scenario, fileName string, c
 		return fmt.Errorf("expected file %s to have contents %q. Could not determine actual contents due to %w", fileName, contents, err)
 	}
 	return fmt.Errorf("expected file %s to have contents %q, but it does not. It had contents %s", fileName, contents, actualContents)
+}
+
+// validateFileHasAnyContent passes the test if the specified file contains at least one of the specified contents.
+func validateFileHasAnyContent(ctx context.Context, s *Scenario, fileName string, contents ...string) error {
+	for _, content := range contents {
+		hasContent, err := fileHasContent(ctx, s, fileName, content)
+		if err != nil {
+			return fmt.Errorf("check whether file %s has contents %q: %w", fileName, content, err)
+		}
+		if hasContent {
+			return nil
+		}
+	}
+	actualContents, err := getFileContent(ctx, s, fileName)
+	if err != nil {
+		return fmt.Errorf("expected file %s to have any of contents %q. Could not determine actual contents due to %w", fileName, contents, err)
+	}
+	return fmt.Errorf("expected file %s to have any of contents %q, but it does not. It had contents %s", fileName, contents, actualContents)
 }
 
 func ValidateKubeletEventBurst(ctx context.Context, s *Scenario, expected int32) error {
@@ -2835,7 +2853,7 @@ func ValidateAKSLocalDNSHostsSetupService(ctx context.Context, s *Scenario) erro
 // ValidateLocalDNSHostsPluginBypass verifies that localdns serves FQDNs from /etc/localdns/hosts
 // via the CoreDNS hosts plugin. It checks:
 //  1. The node has the kubernetes.azure.com/localdns-hosts-plugin=enabled annotation
-//  2. The Corefile has the hosts plugin configured in both VnetDNS and KubeDNS listeners and includes loadbalance
+//  2. The Corefile has the hosts plugin configured in both VnetDNS and KubeDNS listeners, with loadbalance on non-FIPS nodes
 //  3. The IPs returned by dig match the entries in /etc/localdns/hosts for the same FQDN
 //
 // We intentionally do NOT assert on DNS flags (AA, RA) because CoreDNS can set these
@@ -2911,15 +2929,16 @@ fi
 echo "✓ hosts plugin configuration looks correct"
 echo ""
 
-echo "Checking if Corefile contains loadbalance plugin directive..."
-if ! grep -Eq '^[[:space:]]*loadbalance[[:space:]]*$' "$corefile"; then
-    echo "ERROR: Corefile does not contain 'loadbalance' directive"
-    echo ""
-    echo "Corefile contents:"
-    cat "$corefile"
+echo "Checking loadbalance plugin directive for the node's FIPS mode..."
+if grep -qx 1 /proc/sys/crypto/fips_enabled 2>/dev/null; then
+    if grep -Eq '^[[:space:]]*loadbalance[[:space:]]*$' "$corefile"; then
+        echo "ERROR: Corefile contains 'loadbalance' directive on a FIPS node"
+        exit 1
+    fi
+elif ! grep -Eq '^[[:space:]]*loadbalance[[:space:]]*$' "$corefile"; then
+    echo "ERROR: Corefile does not contain 'loadbalance' directive on a non-FIPS node"
     exit 1
 fi
-echo "✓ Found 'loadbalance' directive in Corefile"
 echo ""
 
 echo "Corefile contents:"
@@ -2929,7 +2948,7 @@ echo "=== Corefile validation successful ==="
 `
 
 	if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, corefileCheckScript, 0,
-		"Corefile should contain hosts and loadbalance plugin configuration"); err != nil {
+		"Corefile should contain hosts and use loadbalance according to FIPS mode"); err != nil {
 		return fmt.Errorf("check Corefile hosts and loadbalance plugin configuration: %w", err)
 	}
 
@@ -3815,7 +3834,7 @@ func ValidateGPUWorkloadSchedulable(ctx context.Context, s *Scenario, gpuCount i
 
 // ValidatePubkeySSHDisabled validates that SSH with private key authentication is disabled by checking sshd_config
 func ValidatePubkeySSHDisabled(ctx context.Context, s *Scenario) error {
-	// Part 1. Use VM RunCommand to check sshd_config directly on the node
+	// Part 1. Use VMSS RunCommand to check sshd_config directly on the node
 	resp, err := RunCommand(ctx, s, `#!/bin/bash
 # Check if PubkeyAuthentication is disabled in sshd_config
 if grep -q "^PubkeyAuthentication no" /etc/ssh/sshd_config; then
@@ -4626,8 +4645,29 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 	}
 
 	// 3. Check for ExtHandler errors
-	if extHandlerErrors := waagentExtHandlerErrors(logContents); len(extHandlerErrors) > 0 {
-		errOutput := strings.Join(extHandlerErrors, "\n")
+	// On Ubuntu 22.04 FIPS VHDs, waagent logs "Cannot convert PFX to PEM" because
+	// of a known bug with VMSS that fails to propagate the FIPS additionalCapabilities.
+	// Until the VMSS bug is fixed, skip the "Cannot convert PFX to PEM" errors.
+	// TODO: Remove the conditional exclusion once the underlying VMSS issue is resolved.
+	isUbuntu2204FIPS := s.VHD == config.VHDUbuntu2204FIPSContainerd ||
+		s.VHD == config.VHDUbuntu2204Gen2FIPSContainerd ||
+		s.VHD == config.VHDUbuntu2204Gen2FIPSTLContainerd
+	grepCmd := fmt.Sprintf("sudo grep 'ERROR ExtHandler' %s || true", waagentLogFile)
+	if isUbuntu2204FIPS {
+		grepCmd = fmt.Sprintf("sudo grep 'ERROR ExtHandler' %s | grep -v 'Cannot convert PFX to PEM' | grep -v 'CHAIN_ZERO' || true", waagentLogFile)
+	}
+	extHandlerErrors, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
+		strings.Join([]string{
+			"set -e",
+			grepCmd,
+		}, "\n"), 0,
+		"failed to scan waagent log for ExtHandler errors")
+	if err != nil {
+		return errors.Join(append(errs, fmt.Errorf("scan waagent log for ExtHandler errors: %w", err))...)
+	}
+
+	errOutput := strings.TrimSpace(extHandlerErrors.stdout)
+	if errOutput != "" {
 		logFileName := "waagent-exthandler-errors.log"
 		if err := writeToFile(s.artifactName, logFileName, logContents); err != nil {
 			logging.Logf(ctx, "Warning: failed to write waagent log to file: %v", err)
@@ -4642,25 +4682,6 @@ func ValidateWaagentLog(ctx context.Context, s *Scenario) error {
 	}
 	logging.Log(ctx, "waagent.log validation passed: WALinuxAgent running correctly with no ExtHandler errors")
 	return nil
-}
-
-// waagentExtHandlerErrors returns the "ERROR ExtHandler" lines of waagent.log, except a goal state
-// fetch that failed with 410 Gone. The CSE extension is added after the VM is created, which replaces
-// the goal state. If waagent is still fetching the old one, it gets 410 Gone and fetches the new one.
-func waagentExtHandlerErrors(log string) []string {
-	lines := strings.Split(log, "\n")
-	var errs []string
-	for i, line := range lines {
-		if !strings.Contains(line, "ERROR ExtHandler") {
-			continue
-		}
-		if strings.Contains(line, "Error fetching the goal state: [ProtocolError]") &&
-			i+1 < len(lines) && strings.HasPrefix(lines[i+1], "Inner error: [ResourceGoneError]") {
-			continue
-		}
-		errs = append(errs, line)
-	}
-	return errs
 }
 
 // ValidateCollectWindowsLogsScript runs c:\k\debug\collect-windows-logs.ps1 on the node
@@ -5109,15 +5130,20 @@ func validateDRAMIGAllocation(claim *resourcev1.ResourceClaim, resourceSlices *r
 
 // ValidateRCV1PCertMode validates that the rcv1p certificate endpoint mode was used during
 // Linux node provisioning, certificates were downloaded and installed, and a refresh task was scheduled.
+// Nodes initialize the cloud with either init-aks-cloud.sh or aks-node-controller's native
+// implementation, which log and schedule refresh differently, so the checks accept either one.
 func ValidateRCV1PCertMode(ctx context.Context, s *Scenario) error {
 	var errs []error
 	errs = append(errs,
 		// Validate the provisioning log shows rcv1p mode was selected
-		ValidateFileHasContent(ctx, s, "/var/log/azure/cluster-provision.log",
-			"Using custom cloud certificate endpoint mode: rcv1p"),
-		// Validate the subscription is opted in for root certs
-		ValidateFileHasContent(ctx, s, "/var/log/azure/cluster-provision.log",
-			"IsOptedInForRootCerts=true"),
+		validateFileHasAnyContent(ctx, s, "/var/log/azure/cluster-provision.log",
+			"Using custom cloud certificate endpoint mode: rcv1p",
+			`selecting Azure cloud certificate endpoint","legacy":false`),
+		// Validate the subscription is opted in for root certs.
+		// aks-node-controller installs rcv1p certificates only after wireserver reports the opt-in.
+		validateFileHasAnyContent(ctx, s, "/var/log/azure/cluster-provision.log",
+			"IsOptedInForRootCerts=true",
+			"installed Azure cloud CA certificates"),
 		// Validate certificates were downloaded
 		ValidateNonEmptyDirectory(ctx, s, "/root/AzureCACertificates"),
 	)
@@ -5140,14 +5166,17 @@ func ValidateRCV1PCertMode(ctx context.Context, s *Scenario) error {
 		}
 	} else {
 		// Ubuntu, Mariner, AzureLinux use cron
-		if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
-			"sudo crontab -l 2>/dev/null | grep -q ca-refresh",
-			0, "expected ca-refresh cron entry"); err != nil {
-			errs = append(errs, fmt.Errorf("check ca-refresh cron entry: %w", err))
+		if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, rcv1pRefreshCronCheck,
+			0, "expected certificate refresh cron entry"); err != nil {
+			errs = append(errs, fmt.Errorf("check certificate refresh cron entry: %w", err))
 		}
 	}
 	return errors.Join(errs...)
 }
+
+// rcv1pRefreshCronCheck succeeds when root's crontab has the certificate refresh entry of
+// init-aks-cloud.sh (ca-refresh) or aks-node-controller (refresh-cloud-certificates).
+const rcv1pRefreshCronCheck = "sudo crontab -l 2>/dev/null | grep -qE 'ca-refresh|refresh-cloud-certificates'"
 
 // rcv1pTrustStoreDir returns the OS trust store directory for the given scenario's distro.
 func rcv1pTrustStoreDir(s *Scenario) string {
@@ -5205,15 +5234,18 @@ func ValidateRCV1PCertModeWindows(ctx context.Context, s *Scenario) error {
 // ValidateRCV1PNotOptedIn validates that when the VM does NOT have the opt-in tag,
 // wireserver returns IsOptedInForRootCerts=false and no certificates are installed,
 // even in the RCV1P subscription with PlatformSettingsOverride registered.
+// Like ValidateRCV1PCertMode, the checks accept init-aks-cloud.sh or aks-node-controller output.
 func ValidateRCV1PNotOptedIn(ctx context.Context, s *Scenario) error {
 	var errs []error
 	errs = append(errs,
 		// Validate the provisioning log shows rcv1p mode was selected
-		ValidateFileHasContent(ctx, s, "/var/log/azure/cluster-provision.log",
-			"Using custom cloud certificate endpoint mode: rcv1p"),
+		validateFileHasAnyContent(ctx, s, "/var/log/azure/cluster-provision.log",
+			"Using custom cloud certificate endpoint mode: rcv1p",
+			`selecting Azure cloud certificate endpoint","legacy":false`),
 		// Validate wireserver reported not opted in
-		ValidateFileHasContent(ctx, s, "/var/log/azure/cluster-provision.log",
-			"Skipping custom cloud root cert installation because IsOptedInForRootCerts is not true"),
+		validateFileHasAnyContent(ctx, s, "/var/log/azure/cluster-provision.log",
+			"Skipping custom cloud root cert installation because IsOptedInForRootCerts is not true",
+			"Azure cloud root certificates are not opted in, skipping certificate installation"),
 		// Validate no certificates were downloaded
 		ValidateEmptyDirectory(ctx, s, "/root/AzureCACertificates"),
 	)
@@ -5228,10 +5260,9 @@ func ValidateRCV1PNotOptedIn(ctx context.Context, s *Scenario) error {
 		}
 	} else {
 		// Ubuntu, Mariner, AzureLinux use cron.
-		if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
-			"sudo crontab -l 2>/dev/null | grep -q ca-refresh",
-			1, "expected no ca-refresh cron entry when not opted in"); err != nil {
-			errs = append(errs, fmt.Errorf("check that no ca-refresh cron entry exists: %w", err))
+		if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, rcv1pRefreshCronCheck,
+			1, "expected no certificate refresh cron entry when not opted in"); err != nil {
+			errs = append(errs, fmt.Errorf("check that no certificate refresh cron entry exists: %w", err))
 		}
 	}
 	return errors.Join(errs...)

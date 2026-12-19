@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -981,6 +982,7 @@ func getLocalDnsCorefileBase64WithHostsPlugin(aksnodeconfig *aksnodeconfigv1.Con
 type localDnsCorefileTemplateData struct {
 	Config             *aksnodeconfigv1.Configuration
 	IncludeHostsPlugin bool
+	FIPSEnabled        bool
 }
 
 // Corefile is created using localdns.toml.gtpl template and aksnodeconfig values.
@@ -988,10 +990,22 @@ type localDnsCorefileTemplateData struct {
 // Exported so the live-patching path can re-render the Corefile from a profile delivered by
 // LPC/LPS and get output identical to what bootstrap bakes.
 func GenerateLocalDnsCorefileFromAKSNodeConfig(aksnodeconfig *aksnodeconfigv1.Configuration, includeHostsPlugin bool) (string, error) {
+	// Both scriptless provisioning and live patching run on the node. Some
+	// non-FIPS kernels do not expose this sysctl.
+	fipsMode, err := os.ReadFile("/proc/sys/crypto/fips_enabled")
+	if err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("read kernel FIPS mode: %w", err)
+	}
+
+	return renderLocalDnsCorefile(aksnodeconfig, includeHostsPlugin, strings.TrimSpace(string(fipsMode)) == "1")
+}
+
+func renderLocalDnsCorefile(aksnodeconfig *aksnodeconfigv1.Configuration, includeHostsPlugin, fipsEnabled bool) (string, error) {
 	var corefileBuffer bytes.Buffer
 	templateData := localDnsCorefileTemplateData{
 		Config:             aksnodeconfig,
 		IncludeHostsPlugin: includeHostsPlugin,
+		FIPSEnabled:        fipsEnabled,
 	}
 	if err := localDnsCorefileTemplate.Execute(&corefileBuffer, templateData); err != nil {
 		return "", fmt.Errorf("failed to execute localdns corefile template: %w", err)

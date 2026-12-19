@@ -10,7 +10,7 @@ correct and capable of integrating Azure VMs into Azure Kubernetes Service (AKS)
 The E2E suite runner is in [runner](runner/). Scenario definitions and execution are in [scenario](scenario/).
 From a high-level, for each scenario,
 
-1. a new standalone VM will be created.
+1. a new VMSS containing a single VM will be created.
 2. CSE and custom data are generated, which will then be applied to the new VM so it can bootstrap and register with the
    AKS cluster apiserver.
 3. Liveness and health checks and then run to make sure the new VM's kubelet is posting NodeReady, and that workload
@@ -20,7 +20,7 @@ Windows VHD-caching scenarios retain SSH access during the bake when enabled:
 `BasePrep` installs and configures OpenSSH. When the bundled `Install-OpenSSH`
 function supports the `Enabled` parameter, `NodePrep` reapplies the current policy
 and keys, including on cached images. Only Windows scenarios that explicitly
-skip SSH connectivity validation use VM RunCommand for guest checks in both
+skip SSH connectivity validation use VMSS RunCommand for guest checks in both
 the bake and real-node stages.
 OpenSSH remains stopped and disabled while the live authorized keys and ACLs are
 prepared; provisioning only re-enables it after those steps succeed.
@@ -43,7 +43,7 @@ Extend an existing scenario's `Validator` when its node has the required setting
 Each separate scenario creates test VM resources; the runner does not combine them.
 
 1. Compare actual inputs: image, architecture, VM size, network, NBC/ANC settings,
-   VM tags, and direct provisioning or VHD caching. Preserve required default
+   VMSS tags, and direct provisioning or VHD caching. Preserve required default
    and custom input cases.
 2. Keep configuration and checks together. Identify each check's errors, validate
    provisioning state before changing it, and capture timing before disruptive work.
@@ -78,9 +78,8 @@ Use `<OS/image>_<distinguishing configuration>[_<lifecycle>]`, for example
   scenario inputs. Keep Windows, frozen Azure Linux V2, VHD-caching-only scenarios,
   and the explicit `ScriptlessCSECmd_Hotfix` delivery check on their existing
   provisioning paths.
-- Set VM properties through `VMConfigMutator`; keep its VM size and
-  `nbc.AgentPoolProfile.VMSize` equal. Set `AKSNodeExtension` to create the
-  `Compute.AKS.Linux.AKSNode` extension after the CSE. See [vm.go](scenario/vm.go).
+- Set VMSS properties through `VMConfigMutator`; keep its SKU and
+  `nbc.AgentPoolProfile.VMSize` equal. See [vmss.go](scenario/vmss.go).
 - Use `Validator` to check the resulting node state.
 
 ### Windows exporter readiness
@@ -89,6 +88,24 @@ Common Windows validation checks the exporter service and scrapes its metrics
 immediately, then retries every 10 seconds for up to two minutes. Each successful
 scrape must include all required metrics. If readiness never succeeds, validation
 fails with the last error; cancellation stops the retries.
+### Windows Kubernetes versions
+
+Windows bootstrap defaults use the cluster's actual `CurrentKubernetesVersion`
+as the compatibility anchor. They select the newest cached patch in the same
+minor from `components.json`, otherwise the newest patch in the closest supported
+older minor. Both the orchestrator version and the Windows Kubernetes ZIP URL
+use the selected cached version; an uncached cluster patch is not downloaded.
+The base template drops the removed `--cloud-config` flag for Kubernetes 1.34+
+while retaining `--cloud-provider=external`.
+[OS compatibility](https://learn.microsoft.com/azure/aks/upgrade-windows-os)
+requires Kubernetes <1.37 for Windows Server 2022 and >=1.32 for Windows Server
+2025. Select only stable Windows versions no more than three minors behind
+the control plane, and log any difference from the cluster version. Fail if no
+compatible cached version exists. Never select a newer kubelet minor to satisfy
+the OS minimum.
+
+Scenarios with intentional Kubernetes version overrides retain them, but their
+final bootstrap version must still support the selected Windows OS.
 
 ### Windows containerd restart plugin
 
@@ -97,6 +114,49 @@ Windows 2022 Kubernetes 1.33 scenario, and Windows VHD-caching scenarios inspect
 the running daemon with `ctr plugins list`. They require a healthy CRI plugin
 and reject both the containerd 1.x and 2.x restart plugins. This checks that
 the plugin is disabled in the running daemon, not just in its config file.
+
+### Windows PIS binary customization
+
+`Windows2022_VHDCaching` and `Windows2025Gen2_VHDCaching` select their bake and
+customization versions from the Windows entries in `components.json`. Kubernetes
+selection prefers two patches in the same minor, otherwise adjacent minors,
+and uses the older version for the bake. Both must support the scenario's Windows
+OS and be within the test cluster's kubelet version-skew limits. Missing compatible
+pairs fail before provisioning rather than inventing a version or download URL.
+
+Each scenario selects the newest containerd 2.x combined package listed for its
+Windows OS (`ws2022` or `ws2025`) for customer customization; the two images do not
+need matching archive versions. Independently, BasePrep requests
+the stock `v2.0.4-azure.1` URL recognized by CSE's
+`DalecReplaceableContainerdPackages` map, which installs cached DALEC 2.0
+containerd and hcsshim packages. The requested stock version is not the installed
+DALEC version, and does not change when the customization archive advances.
+After BasePrep, the customization script installs the newer selected Kubernetes
+version and extracts the selected combined runtime archive directly. This
+deliberately bypasses BasePrep's DALEC substitution, giving the customer different
+runtime binaries without downloading another installer. The Kubernetes
+customization is an upgrade; runtime hashes must differ regardless of version
+ordering.
+
+The script requires the BasePrep marker, checks the baked kubelet version, and
+requires kubelet, kubectl, containerd and the runhcs shim to have different
+SHA-256 hashes after customization. It saves the customized hashes in
+`C:\AzureData\pis-binaries.json` before image capture. On the new node, the
+validator requires NodePrep completion, the BasePrep-skip log entry, and identical
+customized hashes, even though provisioning still requests the original packages.
+Existing node readiness, Windows workload and runtime checks still run.
+
+The added version overrides, customization, and hash checks run only when the
+VHD selector is `buildId=BUILD_BUILDID` for the current pipeline run, with no
+pinned image version or VHD metadata override. Older, pinned, and default `dev`
+images retain the original bake/capture/provision lifecycle and existing node
+checks, but log that binary-customization coverage is disabled. A current-build
+VHD must contain this branch's CSE scripts and cached Kubernetes, combined
+containerd and DALEC packages: missing or ambiguous customization installers
+still fail explicitly, and the customization script never downloads a replacement.
+This exercises the two-VM prepared-image lifecycle,
+not the PIS resource API. Hash equality checks binary contents, not whether an
+identical file was rewritten.
 
 ### PIS GPU coverage
 
@@ -122,6 +182,17 @@ node's ResourceSlices before deleting the pod. Missing or mismatched type/profil
 attributes fail validation. Non-MIG DRA scenarios retain their existing scheduling checks.
 
 ### Scriptless provisioning
+
+Common ANC hotfix validation requires the exact requested patch by default.
+`E2E_PREPUBLICATION_VALIDATION=true` (or `--pre-publication-validation`) skips
+only the missing or non-executable hotfix assertion; malformed pointers and
+incorrect installed versions still fail. This does not verify delivery,
+installation, or fallback. Only PR validation runs of the
+[Linux VHD-builder pipeline](../.pipelines/.vsts-vhd-builder.yaml) targeting
+`official/*` enable this mode automatically, without a label. PR validation in
+that pipeline fails if target branch metadata is missing. All other pipeline
+runs stay strict, including the post-publication hotfix orchestration E2E run
+that verifies delivery.
 
 The existing `Ubuntu2204_CustomLinuxOSConfig_Taints_ANC` and
 `AzureLinuxV3_CustomLinuxOSConfig_ANC_Reboot` scenarios exercise explicit internal
@@ -241,7 +312,7 @@ Each caller decides whether an already-canceled context prevents its tasks from 
 ## Shared Windows Gen2 images
 
 The ordinary WS2022 and WS2025 Gen2 images are published as `TrustedLaunchSupported`.
-Each has a separate scenario that enables Secure Boot and vTPM on the VM:
+Each has a separate scenario that enables Secure Boot and vTPM on the VMSS:
 
 | Image | Standard scenario | Trusted Launch scenario |
 | --- | --- | --- |
@@ -279,7 +350,7 @@ boot with SCSI disks. MANA and NVMe support are not required.
 The four MANA (Microsoft Azure Network Adapter) scenarios use a separate VM size,
 which defaults to `Standard_D2ds_v6`. Set it with `--mana-vm-sku` or `MANA_VM_SKU`.
 Choose a size that supports MANA and NVMe. This setting controls both the bootstrap
-configuration and the VM size. Command-line arguments take precedence over environment variables.
+configuration and the VMSS SKU. Command-line arguments take precedence over environment variables.
 
 ## ACL COSI Validation
 
@@ -289,8 +360,10 @@ The four ACL Trusted Launch variants accept `ACL_BASE_IMAGE_SOURCE` (`acg`,
 over the existing shared `ACL_BASE_IMAGE_VERSION` fallback. Use separate values
 when the selected architectures have different gallery versions. The overrides
 default to a single space, because the Run pipeline form treats an empty default
-as required; leave that space in all three to keep the pinned versions. Values
-are trimmed. Both the PR and release pipelines expose these parameters.
+as required; leave that space in all three to use the source defaults. For new
+`acg` builds, this selects the latest image in the build region. To reproduce a
+previous build, pass its numeric gallery version explicitly. Values are trimmed.
+Both the PR and release pipelines expose these parameters.
 The production ACG source is the default. Secure Boot stays enabled for signed sources;
 selecting `acldevel` disables Secure Boot only for ACL test VMs. Older base images
 without `trident-acl-agent` still build; images containing the agent enable its
@@ -305,7 +378,7 @@ ESRP-signed prod build staged in the `aclstaging` gallery's
 `acl-3.0-candidate-amd64` and `acl-3.0-candidate-arm64` definitions before ACL
 publishes it. Candidates have no pinned versions, so set the version overrides;
 an ACL build job fails without one. The release pipeline's two CVM builds follow
-`acg` and `aclstaging` runs too, and keep the ACG pin for `acldevel` runs. ACL
+`acg` and `aclstaging` runs too, and use ACG defaults for `acldevel` runs. ACL
 candidate jobs do not publish: the pipelines set `GENERATE_PUBLISHING_INFO`
 to `False`, and the release pipeline leaves out the COSI jobs, which upload to PMC.
 Disable non-ACL jobs for candidate-only runs; OSGuard otherwise retains its
@@ -346,7 +419,7 @@ cleanup deletes that blob. These scenarios do not change shared firewall rules.
 They exercise the Trident update path, not annotation-driven agent orchestration.
 
 When COSI artifacts are enabled, the TME publishing E2E job defaults
-`TEST_TIMEOUT_VM` to `30m` for staging, provisioning, validation, and reboot.
+`TEST_TIMEOUT_VMSS` to `30m` for staging, provisioning, validation, and reboot.
 Explicit timeout overrides are preserved. Ordinary runs retain the `17m`
 VM lifecycle default. The separate `30m` COSI download limit cannot extend
 the enclosing VM lifecycle deadline.
@@ -398,7 +471,7 @@ graph TB
 
     subgraph MC_KUBENET["MC_*_abe2e-kubenet-* Resource Group"]
         VMSS_K["VMSS (system pool)"]
-        TEST_VMS_K["Test VMs"]
+        VMSS_K_TEST["VMSS (test VMs)"]
         RT_K["Route Table<br/>(pod routes + firewall)"]
     end
 
@@ -418,7 +491,7 @@ graph TB
 
     DEV["Developer / CI"]
     DEV -->|SSH via tunnel| BASTION
-    BASTION -->|"connects to any VM<br/>in shared VNet"| TEST_VMS_K
+    BASTION -->|"connects to any VM<br/>in shared VNet"| VMSS_K_TEST
 ```
 
 ### Shared Infrastructure Setup
@@ -496,7 +569,7 @@ the ACRs are in the shared PE subnet, with DNS records in the shared `privatelin
    - NSG association (network-isolated cluster)
    - Private DNS zone + VNet link (if ACR needed, runs once before ACR tasks)
    - Private ACR + PE creation (bootstrapprofile-cache and network-isolated)
-   - Test VM and stale node garbage collection
+   - VMSS garbage collection
    - Debug daemonsets
 4. SSH to test VMs goes through the shared Bastion, which can reach any VM in the VNet.
 
@@ -524,8 +597,8 @@ sequenceDiagram
     CI->>AB: Generate CSE + CustomData
     AB-->>CI: VM configuration
 
-    CI->>ARM: Create VM in cluster subnet
-    ARM-->>CI: VM
+    CI->>ARM: Create VMSS in cluster subnet
+    ARM-->>CI: VM instance
 
     CI->>Bastion: SSH tunnel to VM private IP
     Bastion->>VM: Forward SSH connection
@@ -576,7 +649,7 @@ Give more than one name to run multiple scenarios:
 
 ### Debugging
 
-Set `KEEP_VM=true` to retain bootstrapped VMs for debugging. Setting this will also have the VM's private SSH key
+Set `KEEP_VMSS=true` to retain bootstrapped VMs for debugging. Setting this will also have the VM's private SSH key
 included in each scenario's log bundle. When using this flag, please ensure to run only test you need to debug, as the
 VMs will not be
 deleted after the test run.
@@ -611,8 +684,8 @@ The runner attaches a logger to each attempt's context before it calls the scena
 Pass that context through skip checks, provisioning, validation, and cleanup. Do not
 store a logger on a scenario or pass a separate logger argument.
 
-For timed steps, use `defer logging.LogStep(ctx, "creating VM")()` or
-`defer logging.LogStepf(ctx, "creating VM %s", name)()`.
+For timed steps, use `defer logging.LogStep(ctx, "creating VMSS")()` or
+`defer logging.LogStepf(ctx, "creating VMSS %s", name)()`.
 Use `logging.LogDuration` to emit a warning when a duration exceeds its threshold.
 
 The runner owns log files and console output. The logging package falls back to the
@@ -624,7 +697,7 @@ For cleanup that must continue after cancellation, derive its context with
 ### Cleanup
 
 Azure resources are deleted periodically by an external garbage collector. Locally stopped tests attempt a graceful
-shutdown to clean up resources. Old VMs are deleted on startup unless created with `KEEP_VM=true`.
+shutdown to clean up resources. Old VMs are deleted on startup unless created with `KEEP_VMSS=true`.
 
 In Azure DevOps runs (`TF_BUILD=True`), setup checks `deletion_due_time` on both shared
 `abe2e-{location}` resource groups and the selected clusters' node resource groups. An existing
@@ -670,8 +743,8 @@ not close the connection.
 Commands are uploaded through SSH stdin to unique script files, then executed in a
 separate session on the same connection. Linux uses Bash; Windows uses PowerShell.
 The Bastion transport bounds outgoing WebSocket messages independently of script size.
-Uploads have a 10-second timeout. Files remain until VM deletion, including when
-`KEEP_VM=true` preserves the VM.
+Uploads have a one-minute timeout. Files remain until VM deletion, including when
+`KEEP_VMSS=true` preserves the VM.
 
 Bastion token deletion runs asynchronously after a failed dial or tunnel closure.
 It has a separate 30-second timeout and logs failures without delaying cancellation.
@@ -699,7 +772,7 @@ image version.
 
 ## Scenarios
 
-E2E scenarios can be configured with VM configuration mutators that change/set properties on the VM model used
+E2E scenarios can be configured with VMSS configuration mutators that change/set properties on the VMSS model used
 to deploy the new VM to be bootstrapped. This is primarily useful when testing out different VM SKUs, especially for
 GPU-enabled scenarios which affect which code paths AgentBaker will use to generate CSE and custom data
 
@@ -721,6 +794,9 @@ Each E2E scenario will generate its own logs after execution. Currently, these l
   success and CSE failure cases)
 - `kubelet.log` - the kubelet systemd unit's logs retrived by running `journalctl -u kubelet` on the VM after
   bootstrapping has finished (collected in success and CSE failure cases)
+- `vmssId.txt` - a single line text file containing the unique resource ID of the VMSS created by the respective
+  scenario, mainly collected for the purposes of posthoc resource deletion (collected in all cases where the VMSS is
+  able to be created)
 
 These logs will be uploaded in a bundle of the format:
 
@@ -729,6 +805,7 @@ These logs will be uploaded in a bundle of the format:
     └── <scenario>
         ├── cluster-provision.log
         ├── kubelet.log
+        ├── vmssId.txt
 ```
 
 ## Coverage report

@@ -68,6 +68,12 @@ blobfuseFallbackPackages() {
     fi
 }
 
+# Installs the tcpdump package from apt sources - needed for AKS-managed network debugging workflows.
+installTCPDump() {
+    local -a pkg_list=(tcpdump)
+    aptGetBatchInstallPackagesWithFallback "${pkg_list[@]}"
+}
+
 # Installs any required dependencies needed to build the particular Ubuntu minimal image (currently only 26.04)
 # These dependencies are needed specifically in order to run various commands required to build the VHD.
 installMinimalBuildDeps() {
@@ -103,10 +109,11 @@ installDeps() {
     holdWALinuxAgent hold
     apt_get_update || exit $ERR_APT_UPDATE_TIMEOUT
 
-    local OSVERSION
+    local OSVERSION kernel_version
     OSVERSION=$(grep DISTRIB_RELEASE /etc/*-release| cut -f 2 -d "=")
+    kernel_version=$(uname -r)
 
-    pkg_list=(apparmor-utils bind9-dnsutils ca-certificates ceph-common cgroup-lite cifs-utils conntrack cracklib-runtime ebtables ethtool glusterfs-client htop init-system-helpers inotify-tools iotop iproute2 ipset iptables nftables jq libpam-pwquality libpwquality-tools mount nfs-common pigz socat sysfsutils sysstat util-linux xz-utils netcat-openbsd zip rng-tools kmod gcc make dkms initramfs-tools linux-headers-$(uname -r))
+    pkg_list=(apparmor-utils bind9-dnsutils ca-certificates ceph-common cgroup-lite cifs-utils conntrack cracklib-runtime ebtables ethtool glusterfs-client htop init-system-helpers inotify-tools iotop iproute2 ipset iptables nftables jq libpam-pwquality libpwquality-tools mount nfs-common pigz socat sysfsutils sysstat util-linux xz-utils netcat-openbsd zip rng-tools kmod gcc make dkms initramfs-tools "linux-headers-${kernel_version}")
 
     if [ "${OSVERSION}" = "26.04" ]; then
         if isMinimalImage; then
@@ -119,8 +126,10 @@ installDeps() {
             pkg_list+=(cron)
         fi
     else
-        # linux-modules-extra-* isn't bundled into linux-modules-* on Ubuntu releases < 26.04
-        pkg_list+=(linux-modules-extra-$(uname -r))
+        case "${kernel_version}" in
+            7.*-azure-64k) ;;
+            *) pkg_list+=("linux-modules-extra-${kernel_version}") ;;
+        esac
     fi
 
     while IFS= read -r fallback_pkg; do
@@ -136,6 +145,8 @@ installDeps() {
     fi
 
     aptGetBatchInstallPackagesWithFallback "${pkg_list[@]}"
+
+    installTCPDump
 
     if [ "${OSVERSION}" = "22.04" ] || [ "${OSVERSION}" = "24.04" ] || [ "${OSVERSION}" = "26.04" ]; then
         # disable aznfswatchdog since aznfs install and enable aznfswatchdog and aznfswatchdogv4 services at the same time while we only need aznfswatchdogv4

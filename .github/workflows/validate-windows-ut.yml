@@ -35,7 +35,7 @@ jobs:
           if (-not (Test-Path coverage)) { New-Item -ItemType Directory -Force coverage | Out-Null }
           Install-Module -Name powershell-yaml -Scope CurrentUser -Force
 
-      - name: Perform a Pester test from the parts/windows/*.tests.ps1 file
+      - name: Perform Pester tests for Windows provisioning
         if: (!cancelled())
         shell: pwsh
         run: |
@@ -62,16 +62,37 @@ jobs:
           $result
           $result.Failed | Format-Table
 
+      - name: Perform Pester tests for E2E validators
+        if: (!cancelled())
+        shell: pwsh
+        run: |
+
+          $config = New-PesterConfiguration
+          $config.Run.Path = "e2e/scenario/"
+          $config.Run.PassThru = $true
+          $config.Run.Exit = $true
+          $config.CodeCoverage.OutputPath = "coverage/e2e_scenario.xml"
+          $config.CodeCoverage.Enabled = $true
+          $config.CodeCoverage.ExcludeTests = $true
+          $config.CodeCoverage.OutputFormat = "Cobertura"
+          $config.TestResult.Enabled = $true
+          $config.TestResult.OutputFormat = "JUnitXml"
+          $config.TestResult.OutputPath = "test-results/e2e_scenario.xml"
+
+          $result = Invoke-Pester -Configuration $config
+
+          $result
+          $result.Failed | Format-Table
+
       - name: Perform a Pester test from the vhdbuilder/packer/windows/*.tests.ps1 file
         if: (!cancelled())
         shell: pwsh
         run: |
 
           $config = New-PesterConfiguration
-          # Also runs windows-files-check.tests.ps1, which lives under vhdbuilder/packer/test/
-          # (colocated with the windows-files-check.ps1 script it tests) rather than under
-          # vhdbuilder/packer/windows/ - include it explicitly so it's not silently skipped by CI.
-          $config.Run.Path = @("vhdbuilder/packer/windows/", "vhdbuilder/packer/test/windows-files-check.tests.ps1", "vhdbuilder/packer/test/windows-vhd-content-test.tests.ps1")
+          # Include the selected suites under vhdbuilder/packer/test/ explicitly;
+          # they are not discovered from vhdbuilder/packer/windows/.
+          $config.Run.Path = @("vhdbuilder/packer/windows/", "vhdbuilder/packer/test/windows-files-check.tests.ps1", "vhdbuilder/packer/test/windows-vhd-content-test.tests.ps1", "vhdbuilder/packer/test/windows-signing-pipeline.tests.ps1")
           $config.Run.PassThru = $true
           #$config.CodeCoverage.CoveragePercentTarget = 80
           $config.CodeCoverage.OutputPath = "coverage/vhdbuilder_packer_windows.xml"

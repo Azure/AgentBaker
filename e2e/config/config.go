@@ -47,6 +47,7 @@ func PrivateACRName(location string) string {
 type Configuration struct {
 	ACLBaseImageSigned                     bool
 	ACRSecretName                          string
+	PrePublicationValidation               bool
 	AzureContainerRegistrytargetRepository string
 	BlobContainer                          string
 	BlobStorageAccountPrefix               string
@@ -67,7 +68,7 @@ type Configuration struct {
 	GalleryWindows                         Gallery
 	IgnoreScenariosWithMissingVHD          bool
 	InADO                                  bool
-	KeepVM                                 bool
+	KeepVMSS                               bool
 	NetworkIsolatedNSGName                 string
 	Parallel                               int
 	Retries                                int
@@ -89,7 +90,7 @@ type Configuration struct {
 	VHDMetadataFile                        string
 	// Must cover cluster-create AND bastion-create (run serially in prepareCluster, ~10-11m each).
 	TestTimeoutCluster   time.Duration
-	TestTimeoutVM        time.Duration
+	TestTimeoutVMSS      time.Duration
 	WindowsAdminPassword string
 	vhdMetadata          map[string]vhdMetadataEntry
 }
@@ -132,7 +133,7 @@ func DefaultConfiguration() *Configuration {
 		TestTimeout:            50 * time.Minute,
 		SuiteTimeout:           80 * time.Minute,
 		TestTimeoutCluster:     30 * time.Minute,
-		TestTimeoutVM:          17 * time.Minute,
+		TestTimeoutVMSS:        17 * time.Minute,
 	}
 }
 

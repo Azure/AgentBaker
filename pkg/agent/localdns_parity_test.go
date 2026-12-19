@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
@@ -197,6 +198,11 @@ func TestLocalDNSCorefileParity(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, string(want), corefile,
 					"baker.go's LocalDNS Corefile template no longer matches aks-node-controller's localdns.toml.gtpl")
+
+				config.FIPSEnabled = true
+				fipsCorefile, err := GenerateLocalDNSCoreFile(config, config.AgentPoolProfile, includeHostsPlugin)
+				require.NoError(t, err)
+				require.Equal(t, strings.ReplaceAll(string(want), "    loadbalance\n", ""), fipsCorefile)
 			})
 		}
 	}

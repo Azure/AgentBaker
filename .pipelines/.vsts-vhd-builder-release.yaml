@@ -13,8 +13,9 @@ parameters:
       - acldevel
       - aclstaging
   # The Run pipeline form marks a string parameter whose default is "" as required,
-  # so these default to a single space. Leave the space to keep the pinned versions
-  # for acg and acldevel; aclstaging has no pins and needs a version. Values are
+  # so these default to a single space. Leave the space for acg to reuse a saved
+  # version or resolve latest to a number before Packer; acldevel keeps its pins.
+  # aclstaging has no pins and needs a version. Values are
   # trimmed where they're used.
   - name: ACL_BASE_IMAGE_VERSION
     displayName: ACL base image version override - shared fallback
@@ -182,6 +183,7 @@ parameters:
     default: true
 
 variables:
+  - group: "AKS Node SIG Shared Service Connections"
   - template: ./templates/acl-image-versions.yaml
   - name: MODE
     value: "linuxVhdMode"
@@ -974,7 +976,7 @@ stages:
               echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
-          # As before, an acldevel run builds CVM from the ACG pin; acg and
+          # As before, an acldevel run builds CVM from ACG defaults; acg and
           # aclstaging runs build it from the run's image, as the TL jobs do.
           - template: ./templates/.acl-base-image-vars.yaml
             parameters:
@@ -1003,7 +1005,7 @@ stages:
               echo '##vso[task.setvariable variable=ENABLE_TRUSTED_LAUNCH]False'
               echo '##vso[task.setvariable variable=ENABLE_CGROUPV2]True'
             displayName: Setup Build Variables
-          # As before, an acldevel run builds CVM from the ACG pin; acg and
+          # As before, an acldevel run builds CVM from ACG defaults; acg and
           # aclstaging runs build it from the run's image, as the TL jobs do.
           - template: ./templates/.acl-base-image-vars.yaml
             parameters:

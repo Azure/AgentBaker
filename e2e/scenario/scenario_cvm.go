@@ -117,8 +117,8 @@ func newCVMScenario(
 					cfg.KubernetesVersion = cvmUbuntu2004KubernetesVersion
 				}
 			},
-			VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-				configureConfidentialVM(vm, vmSize, securityEncryptionType)
+			VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+				configureConfidentialVM(vmss, vmSize, securityEncryptionType)
 			},
 		},
 	}
@@ -131,12 +131,22 @@ func newCVMScenario(
 }
 
 func configureConfidentialVM(
-	vm *armcompute.VirtualMachine,
+	vmss *armcompute.VirtualMachineScaleSet,
 	vmSize string,
 	securityEncryptionType armcompute.SecurityEncryptionTypes,
 ) {
-	setVMSize(vm, vmSize)
-	profile := vm.Properties
+	if vmss.SKU == nil {
+		vmss.SKU = &armcompute.SKU{}
+	}
+	vmss.SKU.Name = to.Ptr(vmSize)
+
+	if vmss.Properties == nil {
+		vmss.Properties = &armcompute.VirtualMachineScaleSetProperties{}
+	}
+	if vmss.Properties.VirtualMachineProfile == nil {
+		vmss.Properties.VirtualMachineProfile = &armcompute.VirtualMachineScaleSetVMProfile{}
+	}
+	profile := vmss.Properties.VirtualMachineProfile
 	if profile.SecurityProfile == nil {
 		profile.SecurityProfile = &armcompute.SecurityProfile{}
 	}
@@ -149,13 +159,13 @@ func configureConfidentialVM(
 	profile.SecurityProfile.UefiSettings.VTpmEnabled = to.Ptr(true)
 
 	if profile.StorageProfile == nil {
-		profile.StorageProfile = &armcompute.StorageProfile{}
+		profile.StorageProfile = &armcompute.VirtualMachineScaleSetStorageProfile{}
 	}
 	if profile.StorageProfile.OSDisk == nil {
-		profile.StorageProfile.OSDisk = &armcompute.OSDisk{}
+		profile.StorageProfile.OSDisk = &armcompute.VirtualMachineScaleSetOSDisk{}
 	}
 	if profile.StorageProfile.OSDisk.ManagedDisk == nil {
-		profile.StorageProfile.OSDisk.ManagedDisk = &armcompute.ManagedDiskParameters{}
+		profile.StorageProfile.OSDisk.ManagedDisk = &armcompute.VirtualMachineScaleSetManagedDiskParameters{}
 	}
 	if profile.StorageProfile.OSDisk.ManagedDisk.SecurityProfile == nil {
 		profile.StorageProfile.OSDisk.ManagedDisk.SecurityProfile = &armcompute.VMDiskSecurityProfile{}

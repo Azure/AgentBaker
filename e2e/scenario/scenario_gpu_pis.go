@@ -37,10 +37,13 @@ func pisGPUScenario(name string, image *config.Image, managed bool) *Scenario {
 				nbc.EnableScriptlessNBCCSECmd = false
 				nbc.EnableScriptlessAKSNodeConfig = false
 			},
-			VMConfigMutator: func(vm *armcompute.VirtualMachine) {
-				setVMSize(vm, vmSize)
+			VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+				vmss.SKU.Name = to.Ptr(vmSize)
 				if managed {
-					vm.Tags["EnableManagedGPUExperience"] = to.Ptr("true")
+					if vmss.Tags == nil {
+						vmss.Tags = map[string]*string{}
+					}
+					vmss.Tags["EnableManagedGPUExperience"] = to.Ptr("true")
 				}
 			},
 			Validator: func(ctx context.Context, s *Scenario) error {

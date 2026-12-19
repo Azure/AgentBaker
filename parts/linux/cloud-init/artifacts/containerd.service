@@ -7,6 +7,10 @@ After=network.target
 [Service]
 ExecStartPre=/sbin/modprobe overlay
 ExecStart=/usr/bin/containerd
+# Report started only after containerd serves its APIs, like upstream and Ubuntu.
+# Otherwise kubelet (After=containerd.service) can start first and exit on
+# "server is not initialized yet".
+Type=notify
 Delegate=yes
 KillMode=process
 Restart=always

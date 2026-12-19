@@ -15,18 +15,13 @@ import (
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
 )
 
-func rcv1pWindowsBootstrapMutator(windows2025 bool) func(context.Context, *Cluster, *datamodel.NodeBootstrappingConfiguration) error {
-	return func(ctx context.Context, cluster *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
-		cseMutator, err := rcv1pWindowsCSEMutator(ctx)
-		if err != nil {
-			return err
-		}
-		cseMutator(cluster, nbc)
-		if windows2025 {
-			return Windows2025BootstrapConfigMutator(nbc)
-		}
-		return nil
+func rcv1pWindowsBootstrapMutator(ctx context.Context, cluster *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) error {
+	cseMutator, err := rcv1pWindowsCSEMutator(ctx)
+	if err != nil {
+		return err
 	}
+	cseMutator(cluster, nbc)
+	return nil
 }
 
 // RCV1P_Windows2022 validates RCV1P cert download and Windows certificate store
@@ -42,7 +37,7 @@ var _ = Register(&Scenario{
 		Cluster:                         ClusterAzureNetwork,
 		VHD:                             config.VHDWindows2022Containerd,
 		VMConfigMutator:                 rcv1pOptInVMConfigMutator,
-		BootstrapConfigMutatorWithError: rcv1pWindowsBootstrapMutator(false),
+		BootstrapConfigMutatorWithError: rcv1pWindowsBootstrapMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return ValidateRCV1PCertModeWindows(ctx, s)
 		},
@@ -61,7 +56,7 @@ var _ = Register(&Scenario{
 		Cluster:                         ClusterAzureNetwork,
 		VHD:                             config.VHDWindows2025,
 		VMConfigMutator:                 rcv1pOptInVMConfigMutator,
-		BootstrapConfigMutatorWithError: rcv1pWindowsBootstrapMutator(true),
+		BootstrapConfigMutatorWithError: rcv1pWindowsBootstrapMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return ValidateRCV1PCertModeWindows(ctx, s)
 		},
@@ -81,7 +76,7 @@ var _ = Register(&Scenario{
 		Cluster:                         ClusterAzureNetwork,
 		VHD:                             config.VHDWindows2022ContainerdGen2,
 		VMConfigMutator:                 rcv1pOptInVMConfigMutator,
-		BootstrapConfigMutatorWithError: rcv1pWindowsBootstrapMutator(false),
+		BootstrapConfigMutatorWithError: rcv1pWindowsBootstrapMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return ValidateRCV1PCertModeWindows(ctx, s)
 		},
@@ -100,7 +95,7 @@ var _ = Register(&Scenario{
 		Cluster:                         ClusterAzureNetwork,
 		VHD:                             config.VHDWindows2025Gen2,
 		VMConfigMutator:                 rcv1pOptInVMConfigMutator,
-		BootstrapConfigMutatorWithError: rcv1pWindowsBootstrapMutator(true),
+		BootstrapConfigMutatorWithError: rcv1pWindowsBootstrapMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return ValidateRCV1PCertModeWindows(ctx, s)
 		},
@@ -109,7 +104,7 @@ var _ = Register(&Scenario{
 
 // RCV1P_Windows_NotOptedIn is a negative test that validates the VM opt-in tag is required
 // for cert installation on Windows. The VM is created in the RCV1P subscription (which has
-// PlatformSettingsOverride registered) but WITHOUT the opt-in tag on the VM.
+// PlatformSettingsOverride registered) but WITHOUT the opt-in tag on the VMSS.
 // This verifies that wireserver returns IsOptedInForRootCerts=false and the provisioning
 // script correctly skips certificate download and refresh task registration.
 // This test requires RCV1P_TAGS_AUTO_INJECTED to not be true because the platform may auto-inject
@@ -124,7 +119,7 @@ var _ = Register(&Scenario{
 	Config: Config{
 		Cluster:                         ClusterAzureNetwork,
 		VHD:                             config.VHDWindows2022Containerd,
-		BootstrapConfigMutatorWithError: rcv1pWindowsBootstrapMutator(false),
+		BootstrapConfigMutatorWithError: rcv1pWindowsBootstrapMutator,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return ValidateRCV1PNotOptedInWindows(ctx, s)
 		},

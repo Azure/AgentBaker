@@ -619,6 +619,33 @@ testAuditDNotPresent() {
   echo "$test:Finish"
 }
 
+# kubelet starts After=containerd.service and exits if the CRI is not ready yet.
+# Only Type=notify makes systemd wait until containerd reports ready. The restart
+# at the top of this script blocks until READY=1, so "active" proves that this
+# image's containerd sends it.
+testContainerdServiceTypeNotify() {
+  local test="testContainerdServiceTypeNotify"
+  echo "$test:Start"
+  # Flatcar and ACL get containerd.service from their sysext, not from AgentBaker.
+  if [ "$OS_SKU" = "Flatcar" ] || [ "$OS_SKU" = "AzureContainerLinux" ]; then
+    echo "$test: Skipping, containerd.service comes from the sysext"
+    return 0
+  fi
+  local service_type active_state
+  service_type=$(systemctl show -p Type --value containerd.service)
+  if [ "$service_type" != "notify" ]; then
+    err "$test" "containerd.service has Type=${service_type}, expected notify"
+    return 1
+  fi
+  active_state=$(systemctl show -p ActiveState --value containerd.service)
+  if [ "$active_state" != "active" ]; then
+    err "$test" "containerd.service is ${active_state}, expected active after READY=1"
+    return 1
+  fi
+  echo "$test:Finish"
+  return 0
+}
+
 testArtifactStreamingPackagesCleanedUp() {
   local test="testArtifactStreamingPackagesCleanedUp"
   echo "$test:Start"
@@ -909,6 +936,37 @@ testAzureLinuxArm64DualKernel() {
   running_kernel_package=$(rpm -qf --queryformat '%{NAME}' "/boot/vmlinuz-$(uname -r)" 2>/dev/null || true)
   if [ "$running_kernel_package" != "kernel" ]; then
     err "$test" "standard ARM64 test VM booted $running_kernel_package instead of kernel"
+  fi
+  echo "$test:Finish"
+}
+
+testUbuntuArm64DualKernel() {
+  local test="testUbuntuArm64DualKernel"
+  local os_version=$1
+  local os_sku=$2
+  local enable_fips=$3
+
+  echo "$test:Start"
+  # The general (non-GB) Ubuntu 24.04 ARM64 image is dual-kernel: the LTS -azure kernel (verified by
+  # testLtsKernel) plus the 7.0 -azure-64k NVIDIA GPU kernel, GRUB-selected by 10_azure_nvidia. The GB
+  # image carries an -azure-nvidia kernel instead and is covered by its own post-install assertion.
+  # shellcheck disable=SC3010,SC3014
+  if [ "$os_sku" != "Ubuntu" ] || [ "$os_version" != "24.04" ] || [ "$(getCPUArch)" != "arm64" ] || [ "${enable_fips,,}" = "true" ] || grep -q "NVIDIA_GB" <<< "$FEATURE_FLAGS"; then
+    echo "$test: Skipping (only general non-FIPS Ubuntu 24.04 ARM64)"
+    return
+  fi
+
+  # Require an actually-installed (status "ii"), versioned image package -- not a removed-but-config
+  # entry and not the unversioned linux-image-azure-64k metapackage, either of which could otherwise
+  # pass without a bootable GPU kernel on disk.
+  if ! dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 2>/dev/null \
+      | awk '$1=="ii" && $2 ~ /^linux-image-(unsigned-)?[0-9].*-azure-64k$/ {found=1} END{exit !found}'; then
+    err "$test" "no installed, versioned -azure-64k NVIDIA GPU kernel image found"
+  fi
+  if [ ! -x /etc/grub.d/10_azure_nvidia ]; then
+    err "$test" "/etc/grub.d/10_azure_nvidia NVIDIA GRUB selector is missing or not executable"
+  elif ! grep -q 'azure-64k' /etc/grub.d/10_azure_nvidia; then
+    err "$test" "10_azure_nvidia does not recognize the azure-64k kernel"
   fi
   echo "$test:Finish"
 }
@@ -1302,6 +1360,14 @@ testCriticalTools() {
     err $test "nslookup is not installed"
   else
     echo $test "nslookup is installed"
+  fi
+
+  if [ "$OS_SKU" = "Ubuntu" ] || [ "$OS_SKU" = "AzureLinux" ]; then
+    if ! tcpdump --version 2>/dev/null; then
+      err "$test" "tcpdump is not installed or failed to run"
+    else
+      echo "$test" "tcpdump is installed"
+    fi
   fi
 
   echo "$test:Finish"
@@ -3096,6 +3162,7 @@ testImagesCompleted
 testPodSandboxImagePinned
 testChrony $OS_SKU
 testAuditDNotPresent
+testContainerdServiceTypeNotify
 testFips $OS_VERSION $ENABLE_FIPS
 testLSMBPF $OS_SKU $OS_VERSION
 testCloudInit $OS_SKU
@@ -3129,6 +3196,7 @@ testAKSNodeControllerVersion
 testAKSNodeControllerService
 testLtsKernel $OS_VERSION $OS_SKU $ENABLE_FIPS
 testAzureLinuxArm64DualKernel "$OS_VERSION" "$OS_SKU" "$ENABLE_FIPS"
+testUbuntuArm64DualKernel "$OS_VERSION" "$OS_SKU" "$ENABLE_FIPS"
 testAutologinDisabled $OS_SKU
 testCorednsBinaryExtractedAndCached $OS_VERSION
 checkLocaldnsScriptsAndConfigs $OS_SKU

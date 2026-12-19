@@ -4,6 +4,48 @@ OS_VERSION=$(sort -r /etc/*-release | sed -n 's/^VERSION_ID=//p' | head -n1 | tr
 OS_VARIANT=$(sort -r /etc/*-release | sed -n 's/^VARIANT_ID=//p' | head -n1 | tr -d '"' | tr '[:lower:]' '[:upper:]')
 THIS_DIR="$(cd "$(dirname ${BASH_SOURCE[0]})" && pwd)"
 
+configureUbuntuBuildSnapshot() {
+  local os_version="$1"
+  local timestamp="$2"
+  local apt_dir="${3:-/etc/apt}"
+  local source_file status
+  local found=false
+  local uri='https?://(([a-z0-9-]+\.)?archive\.ubuntu\.com/ubuntu|security\.ubuntu\.com/ubuntu|ports\.ubuntu\.com/ubuntu-ports|snapshot\.ubuntu\.com/ubuntu/[0-9]{8}T[0-9]{6}Z)/?([[:space:]]|$)'
+
+  [ -n "$timestamp" ] || return 0
+  case "$os_version" in
+    22.04|24.04|26.04) ;;
+    *) return 0 ;;
+  esac
+  # shellcheck disable=SC3010
+  if [[ ! "$timestamp" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
+    echo "Invalid Ubuntu build snapshot timestamp: $timestamp" >&2
+    return 1
+  fi
+
+  # Match URI tokens in both legacy lists and deb822 sources, including arm64 mirrors.
+  for source_file in "$apt_dir/sources.list" "$apt_dir"/sources.list.d/*.list "$apt_dir"/sources.list.d/*.sources; do
+    [ -f "$source_file" ] || continue
+    status=0
+    grep -Eq "^[[:space:]]*([^#[:space:]].*[[:space:]])?${uri}" "$source_file" || status=$?
+    if [ "$status" -eq 1 ]; then
+      continue
+    elif [ "$status" -ne 0 ]; then
+      echo "Failed to read Ubuntu APT sources: $source_file" >&2
+      return 1
+    fi
+    if ! sed -E -i "/^[[:space:]]*#/!s#${uri}#https://snapshot.ubuntu.com/ubuntu/${timestamp}\\3#g" "$source_file"; then
+      echo "Failed to pin Ubuntu APT sources: $source_file" >&2
+      return 1
+    fi
+    found=true
+  done
+  if [ "$found" != true ]; then
+    echo "No Ubuntu archive sources found in $apt_dir for snapshot $timestamp" >&2
+    return 1
+  fi
+}
+
 #the following sed removes all comments of the format {{/* */}}
 sed -i 's/{{\/\*[^*]*\*\/}}//g' /home/packer/provision_source.sh
 sed -i 's/{{\/\*[^*]*\*\/}}//g' /home/packer/tool_installs_distro.sh
@@ -30,6 +72,11 @@ if isMarinerOrAzureLinux "$OS" || isACL "$OS" "$OS_VARIANT"; then
   chmod 755 /opt
   chmod 755 /opt/azure
   chmod 644 ${VHD_LOGS_FILEPATH}
+fi
+
+if isUbuntu "$OS" && [ -n "${VHD_BUILD_TIMESTAMP}" ]; then
+  configureUbuntuBuildSnapshot "$OS_VERSION" "$VHD_BUILD_TIMESTAMP" || exit 1
+  apt_get_update || exit 1
 fi
 
 installJq || echo "WARNING: jq installation failed, VHD Build benchmarks will not be available for this build."
@@ -67,11 +114,11 @@ capture_benchmark "${SCRIPT_NAME}_make_certs_directory_and_update_certs"
 systemctlEnableAndStart ci-syslog-watcher.path 30 || exit 1
 systemctlEnableAndStart ci-syslog-watcher.service 30 || exit 1
 
-# Uncomment Trident ACL Agent enablement below to enable A/B updates.
-# if isACL "$OS" "$OS_VARIANT"; then
-#   enableTridentACLAgent || exit 1
-#   capture_benchmark "${SCRIPT_NAME}_enable_trident_acl_agent"
-# fi
+# The path starts the service once kubelet's client certificate appears.
+if isACL "$OS" "$OS_VARIANT"; then
+    enableTridentACLAgent || exit 1
+    capture_benchmark "${SCRIPT_NAME}_enable_trident_acl_agent"
+fi
 
 if isFlatcar "$OS" || isACL "$OS" "$OS_VARIANT"; then
     # "copy-on-write"; this starts out as a symlink to a R/O location
@@ -125,10 +172,6 @@ else
     set +x
     attachUA
     set -x
-  fi
-
-  if [ -n "${VHD_BUILD_TIMESTAMP}" ] && [ "${OS_VERSION}" = "22.04" ]; then
-    sed -i "s#http://azure.archive.ubuntu.com/ubuntu/#https://snapshot.ubuntu.com/ubuntu/${VHD_BUILD_TIMESTAMP}#g" /etc/apt/sources.list
   fi
 
   # Run apt get update to refresh repo list
@@ -290,9 +333,11 @@ if [[ ${UBUNTU_RELEASE//./} -ge 2204 && "${ENABLE_FIPS,,}" != "true" ]]; then
   else
     echo "Kernel packages for Ubuntu ${UBUNTU_RELEASE} are not available. Skipping purging and subsequent installation."
   fi
-  # Pin the 6.14 series: since 7.0, linux-azure-nvidia is a transitional package for linux-azure-64k.
-  # 10_azure_nvidia only recognizes *-azure-nvidia kernels, so an azure-64k kernel becomes the default for all hardware.
-  NVIDIA_KERNEL_PACKAGE="linux-azure-nvidia-6.14"
+  # Ubuntu 24.04 ARM64 ships a dual kernel: the LTS -azure kernel for vanilla ARM64 hardware plus an
+  # NVIDIA GPU kernel. Use the unversioned linux-azure-nvidia meta-package, which on noble resolves to
+  # the 7.0 Azure 64K kernel (7.0.0-1020-azure-64k); 10_azure_nvidia GRUB-selects it on NVIDIA hardware.
+  # The GB image overrides this below with its own validated kernel from gb-mai-bom.json.
+  NVIDIA_KERNEL_PACKAGE="linux-azure-nvidia"
   # shellcheck disable=SC3014
   if [[ "${CPU_ARCH}" == "arm64" && "${UBUNTU_RELEASE}" = "24.04" ]]; then
     # This is the ubuntu 2404arm64gen2containerd image or the 2404arm64gb image
@@ -340,15 +385,13 @@ if [[ ${UBUNTU_RELEASE//./} -ge 2204 && "${ENABLE_FIPS,,}" != "true" ]]; then
       add-apt-repository --remove ppa:canonical-kernel-team/ppa
     else
       apt-get update
-      if apt-cache show "${NVIDIA_KERNEL_PACKAGE}" &> /dev/null; then
-        echo "ARM64 image. Installing NVIDIA kernel and its packages alongside LTS kernel"
-        wait_for_apt_locks
-        apt install --no-install-recommends -y "${NVIDIA_KERNEL_PACKAGE}"
-        echo "after installation:"
-        dpkg -l | grep "linux-.*-azure-nvidia" || true
-      else
-        echo "ARM64 image. NVIDIA kernel not available, skipping installation."
-      fi
+      # This image is dual-kernel and must ship the GPU kernel. The build runs under `bash -eux`, so if
+      # the package is unavailable the apt install below fails loudly with apt's real diagnostic.
+      echo "ARM64 image. Installing NVIDIA kernel and its packages alongside LTS kernel"
+      wait_for_apt_locks
+      apt install --no-install-recommends -y "${NVIDIA_KERNEL_PACKAGE}"
+      echo "after installation:"
+      dpkg -l | grep -E "linux-.*-azure-(nvidia|64k)" || true
     fi
   fi
   wait_for_apt_locks
