@@ -339,10 +339,7 @@ func TestCustomDataUsesMultipartBoothookAndCloudConfig(t *testing.T) {
 	require.Contains(t, string(boothook), "launching aks-node-controller")
 	require.Contains(t, string(boothook), "aks-node-controller.service")
 	require.Contains(t, string(boothook), "/opt/azure/containers/aks-node-controller-launcher.sh")
-	configJSON, err := MarshalConfigurationV1(cfg)
-	require.NoError(t, err)
-	require.Contains(t, string(boothook), strings.TrimSuffix(Phase3ProvisioningIntent(configJSON), "\n"))
-	require.Contains(t, string(boothook), AKSNodeConfigFilePath+ProvisioningModeFileSuffix)
+	require.NotContains(t, string(boothook), AKSNodeConfigFilePath+".mode")
 
 	part, err = reader.NextPart()
 	require.NoError(t, err)
@@ -378,17 +375,55 @@ func TestCustomDataFlatcarDefersArtifactStreamingToProvisioning(t *testing.T) {
 		decoded, err := UnmarshalConfigurationV1(configJSON)
 		require.NoError(t, err)
 		require.Equal(t, enabled, decoded.GetEnableArtifactStreaming())
-		require.Len(t, files, 2)
-		modeFile, ok := files[1].(map[string]any)
-		require.True(t, ok)
-		require.Equal(t, AKSNodeConfigFilePath+ProvisioningModeFileSuffix, modeFile["path"])
-		modeContents, ok := modeFile["contents"].(map[string]any)
-		require.True(t, ok)
-		modeSource, ok := modeContents["source"].(string)
-		require.True(t, ok)
-		intent, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(modeSource, "data:;base64,"))
-		require.NoError(t, err)
-		require.Equal(t, Phase3ProvisioningIntent(configJSON), string(intent))
+		require.Len(t, files, 1)
+		require.Empty(t, decoded.GetProvisioningMode())
+	}
+}
+
+func TestCustomDataProvisioningModeRequiresExplicitSelection(t *testing.T) {
+	for _, mode := range []string{"", "phase3", "nbc"} {
+		for _, archive := range []bool{false, true} {
+			t.Run(fmt.Sprintf("mode=%q/archive=%t", mode, archive), func(t *testing.T) {
+				cfg := &aksnodeconfigv1.Configuration{
+					Version: "v1", ProvisioningMode: mode, CustomDataOnlyProvisioning: archive,
+				}
+				customData, err := CustomData(cfg)
+				require.NoError(t, err)
+				decoded, err := base64.StdEncoding.DecodeString(customData)
+				require.NoError(t, err)
+				boothook := string(decoded)
+				if archive {
+					var parts []struct {
+						Content string `yaml:"content"`
+					}
+					require.NoError(t, yaml.Unmarshal(decoded, &parts))
+					require.NotEmpty(t, parts)
+					boothook = parts[0].Content
+				}
+				_, content, ok := strings.Cut(boothook, "base64 -d >"+AKSNodeConfigFilePath+"\n")
+				require.True(t, ok)
+				encoded, _, ok := strings.Cut(content, "\nEOF")
+				require.True(t, ok)
+				config, err := base64.StdEncoding.DecodeString(encoded)
+				require.NoError(t, err)
+				restored, err := UnmarshalConfigurationV1(config)
+				require.NoError(t, err)
+				require.Equal(t, mode, restored.GetProvisioningMode())
+				require.NotContains(t, boothook, AKSNodeConfigFilePath+".mode")
+
+				flatcar := decodeFlatcarCustomData(t, cfg)
+				storage, ok := flatcar["storage"].(map[string]any)
+				require.True(t, ok)
+				files, ok := storage["files"].([]any)
+				require.True(t, ok)
+				require.Len(t, files, 1)
+				file, ok := files[0].(map[string]any)
+				require.True(t, ok)
+				contents, ok := file["contents"].(map[string]any)
+				require.True(t, ok)
+				require.Equal(t, "data:;base64,"+encoded, contents["source"])
+			})
+		}
 	}
 }
 
@@ -524,8 +559,7 @@ func TestCustomDataArchivePreservesScriptBytes(t *testing.T) {
 		configJSON, err := MarshalConfigurationV1(cfg)
 		require.NoError(t, err)
 		boothook := fmt.Sprintf(boothookTemplate, readyReportHandoffBlock(cfg),
-			AKSNodeConfigFilePath, base64.StdEncoding.EncodeToString(configJSON), enabledFeaturesBlock(cfg),
-			strings.TrimSuffix(Phase3ProvisioningIntent(configJSON), "\n"))
+			AKSNodeConfigFilePath, base64.StdEncoding.EncodeToString(configJSON), enabledFeaturesBlock(cfg))
 		require.Equal(t, "text/cloud-boothook", parts[0].Type)
 		require.Equal(t, strings.TrimPrefix(boothook, "#cloud-boothook\n"), parts[0].Content)
 		require.Equal(t, "text/cloud-config", parts[1].Type)

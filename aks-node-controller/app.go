@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -422,20 +421,20 @@ func loadGPUConfig(path string) (*gpu.GPUConfiguration, error) {
 	return gpuConfig, nil
 }
 
-func buildCmdFromProvisionConfig(ctx context.Context, path string, gpuComponentsFilePath string) (*exec.Cmd, []byte, error) {
+func buildCmdFromProvisionConfig(ctx context.Context, path string, gpuComponentsFilePath string) (*exec.Cmd, string, error) {
 	inputJSON, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, fmt.Errorf("open provision file %s: %w", path, err)
+		return nil, "", fmt.Errorf("open provision file %s: %w", path, err)
 	}
 
 	config, err := nodeconfigutils.UnmarshalConfigurationV1(inputJSON)
 	if err != nil {
-		return nil, nil, fmt.Errorf("decode provision config: %w", err)
+		return nil, "", fmt.Errorf("decode provision config: %w", err)
 	}
 	// TODO: "v0" were a mistake. We are not going to have different logic maintaining both v0 and v1
 	// Disallow "v0" after some time (allow some time to update consumers)
 	if err = nodeconfigutils.Validate(config); err != nil {
-		return nil, nil, fmt.Errorf("validate provision config: %w", err)
+		return nil, "", fmt.Errorf("validate provision config: %w", err)
 	}
 
 	if config.GetVersion() == "v0" {
@@ -444,11 +443,11 @@ func buildCmdFromProvisionConfig(ctx context.Context, path string, gpuComponents
 
 	gpuConfig, err := loadGPUConfig(gpuComponentsFilePath)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to load GPU config: %w", err)
+		return nil, "", fmt.Errorf("failed to load GPU config: %w", err)
 	}
 
 	cmd, err := parser.BuildCSECmd(ctx, config, gpuConfig)
-	return cmd, inputJSON, err
+	return cmd, config.GetProvisioningMode(), err
 }
 
 func buildCmdFromNBCCmd(ctx context.Context, path string) (*exec.Cmd, error) {
@@ -793,7 +792,7 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 	provisionResult := &ProvisionResult{}
 
 	var cmd *exec.Cmd
-	var inputJSON []byte
+	var provisioningMode string
 	var err error
 	scriptlessMode := ""
 
@@ -801,7 +800,7 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 	if flags.NBCCmd != "" {
 		cmd, err = buildCmdFromNBCCmd(ctx, flags.NBCCmd)
 	} else if flags.ProvisionConfig != "" && flags.NBCCmd == "" {
-		cmd, inputJSON, err = buildCmdFromProvisionConfig(ctx, flags.ProvisionConfig, a.getGPUComponentsFilePath())
+		cmd, provisioningMode, err = buildCmdFromProvisionConfig(ctx, flags.ProvisionConfig, a.getGPUComponentsFilePath())
 	}
 	if err != nil {
 		provisionResult.ExitCode = strconv.Itoa(240)
@@ -809,11 +808,12 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 		return provisionResult, err
 	}
 
-	if flags.ProvisionConfig != "" && flags.NBCCmd == "" {
-		scriptlessMode, err = readProvisioningMode(flags.ProvisionConfig, inputJSON)
-		if err != nil {
-			slog.Warn("Cannot verify provisioning intent; not reporting Phase 3", "error", err)
-		}
+	switch provisioningMode {
+	case "phase3":
+		scriptlessMode = "phase3"
+	case "", "nbc":
+	default:
+		slog.Warn("Unrecognized provisioning mode; not reporting Phase 3", "mode", provisioningMode)
 	}
 
 	// Clear inherited Phase 3 markers when executing NBC or comparison mode.
@@ -842,35 +842,6 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 	return provisionResult, err
 }
 
-func readProvisioningMode(configPath string, config []byte) (string, error) {
-	modePath := configPath + nodeconfigutils.ProvisioningModeFileSuffix
-	intent, err := os.ReadFile(modePath)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("read provisioning intent %s: %w", modePath, err)
-	}
-	if string(intent) == nodeconfigutils.Phase3ProvisioningIntent(config) {
-		configInfo, err := os.Stat(configPath)
-		if err != nil {
-			return "", fmt.Errorf("stat provisioning config: %w", err)
-		}
-		intentInfo, err := os.Stat(modePath)
-		if err != nil {
-			return "", fmt.Errorf("stat provisioning intent: %w", err)
-		}
-		if !intentInfo.ModTime().After(configInfo.ModTime()) {
-			return "", fmt.Errorf("provisioning intent is not newer than the config in %s", modePath)
-		}
-		return "phase3", nil
-	}
-	if string(intent) == fmt.Sprintf("nbc:%x\n", sha256.Sum256(config)) {
-		return "", nil
-	}
-	return "", fmt.Errorf("unrecognized or mismatched provisioning intent in %s", modePath)
-}
-
 func removeProvisioningInputs(flags ProvisionFlags) error {
 	var errs []error
 	for _, path := range []string{flags.NBCCmd, flags.ProvisionConfig} {
@@ -879,13 +850,6 @@ func removeProvisioningInputs(flags ProvisionFlags) error {
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, fmt.Errorf("remove provisioning input %s: %w", path, err))
-		}
-	}
-	if flags.ProvisionConfig != "" {
-		modePath := flags.ProvisionConfig + nodeconfigutils.ProvisioningModeFileSuffix
-		if err := os.Remove(modePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			// Telemetry metadata must not turn successful provisioning into a failure.
-			slog.Warn("Cannot remove provisioning intent", "path", modePath, "error", err)
 		}
 	}
 	return errors.Join(errs...)
