@@ -129,6 +129,39 @@ may finish). Reconfiguration can briefly disrupt connectivity; validate live
 link-flap recovery on a canary before broad rollout. Existing nodes need a
 node-image upgrade. OSGuard, Ubuntu, Mariner 2.0, and ACL are unchanged.
 
+# WALinuxAgent HostGAPlugin preference
+
+Ubuntu and Mariner/Azure Linux images built with `copyPackerFiles` install
+`/opt/azure/containers/aks-waagent-prefer-hostgaplugin.py` and run it as an
+`ExecStartPre=-` drop-in of `walinuxagent.service` (Ubuntu) and `waagent.service`
+(elsewhere). The hook exits immediately unless custom data enables
+`PREFER_HOSTGAPLUGIN`: either the `/opt/azure/containers/prefer_hostgaplugin` marker
+(traditional custom data) or the `PREFER_HOSTGAPLUGIN=true` line in
+`enabled_features.sh` (scriptless). AKS RP sets it for network isolated clusters,
+where direct downloads from storage are blocked.
+
+When enabled, the hook changes the initial `HostPluginProtocol.is_default_channel`
+from `False` to `True` in the installed agent and in the pinned agent egg under
+`/var/lib/waagent`. WALinuxAgent then downloads the artifacts profile, manifests,
+and extension packages through HostGAPlugin (168.63.129.16:32526) first, instead of
+waiting for each agent process's direct download to fail. Each file is replaced
+atomically, and failures are logged without blocking the agent start. This is a
+temporary workaround that depends on a private agent field. Replace it with a
+native option once supported by the shipped agent versions; see
+[WALinuxAgent #3317](https://github.com/Azure/WALinuxAgent/issues/3317).
+Host-first still allows fallback to direct storage. Confirm support for this
+workaround with the WALinuxAgent owners before rollout.
+
+ACL and OSGuard do not ship the hook. Their agents live under immutable `/usr`
+and neither image has a pinned egg. The VHD content test checks that the patch
+pattern still matches every agent copy baked into the image, so a WALinuxAgent bump
+that renames the field fails the test instead of silently disabling the hook.
+Turning the RP toggle off only affects new nodes; existing nodes keep their patched
+agent until they are reimaged. Before PIS capture, `generalize --keep-agent`
+clears both opt-in signals without rewriting the live handler's egg. On the
+clone, `ExecStartPre` applies the clone's own preference before the agent starts,
+reverting only AKS-tagged patches when the clone has not opted in.
+
 # Linux CSE configuration modules
 
 `parts/linux/cloud-init/artifacts/cse_config.sh` is installed as

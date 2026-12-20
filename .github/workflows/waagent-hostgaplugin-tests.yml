@@ -1,0 +1,19 @@
+name: WALinuxAgent HostGAPlugin hook
+on:
+  pull_request:
+    paths:
+      - 'parts/linux/cloud-init/artifacts/aks-waagent-prefer-hostgaplugin.py'
+      - 'parts/linux/cloud-init/artifacts/test_aks_waagent_prefer_hostgaplugin.py'
+      - '.github/workflows/waagent-hostgaplugin-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  hostgaplugin:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s parts/linux/cloud-init/artifacts -p 'test_aks_waagent_prefer_hostgaplugin.py'

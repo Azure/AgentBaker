@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -22,6 +23,30 @@ import (
 )
 
 const testWALinuxAgentVersion = "2.16.0.2"
+
+func TestResetHostGAPlugin(t *testing.T) {
+	g := &Generalizer{rootDir: t.TempDir(), KeepAgent: true}
+	ctx := context.Background()
+	require.NoError(t, g.resetHostGAPlugin(ctx, nil)) // pre-hook image
+	hook := writeUnderRoot(t, g.rootDir, "/opt/azure/containers/aks-waagent-prefer-hostgaplugin.py", "")
+	var calls int
+	g.execCmd = func(cmd *exec.Cmd) error {
+		calls++
+		require.Equal(t, []string{"/usr/bin/python3", hook, "--reset"}, cmd.Args)
+		_, err := fmt.Fprintln(cmd.Stdout, "aks-waagent-prefer-hostgaplugin: reset complete")
+		return err
+	}
+	require.NoError(t, g.resetHostGAPlugin(ctx, nil))
+	g.KeepAgent = false
+	require.NoError(t, g.resetHostGAPlugin(ctx, nil))
+	require.Equal(t, 1, calls)
+
+	g.KeepAgent = true
+	g.execCmd = func(*exec.Cmd) error { return nil }
+	require.ErrorContains(t, g.resetHostGAPlugin(ctx, nil), "did not confirm reset")
+	g.execCmd = func(*exec.Cmd) error { return os.ErrPermission }
+	require.ErrorIs(t, g.resetHostGAPlugin(ctx, nil), os.ErrPermission)
+}
 
 func writeUnderRoot(t *testing.T, root, p, content string) string {
 	t.Helper()

@@ -1810,6 +1810,8 @@ type NodeBootstrappingConfiguration struct {
 	// environment variables (e.g. "ENABLE_PROVISIONING_HOTFIX" -> "true") to gate provisioning
 	// steps such as check-hotfix. Using a map lets RP add new toggles without producer-side code
 	// changes. Empty/nil => no file is written and scriptless custom data is byte-identical to today.
+	// Traditional custom data also reads PREFER_HOSTGAPLUGIN to write the marker file for the
+	// VHD-baked aks-waagent-prefer-hostgaplugin.py hook.
 	EnabledFeatures map[string]string `json:"EnabledFeatures"`
 	// Version is required for aks-node-controller application to determine the version of the config file.
 	Version string `json:"Version"`
