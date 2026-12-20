@@ -132,10 +132,19 @@ if isAzureLinux "$OS" && [ "$OS_VERSION" = "4.0" ]; then
   if grep -q "selinux-enforcing" <<< "$FEATURE_FLAGS"; then
     # Files the build created got default labels, which don't always match the
     # policy's file contexts, so relabel everything before nodes boot enforcing.
-    # -i: relabeling /opt/certs triggers update_certs.path, whose update-ca-trust
-    # rewrites the hash links in /etc/pki/tls/certs while restorecon walks them,
-    # so skip files that vanish mid-walk. Recreated files get the directory's label.
+    # Relabeling /opt/certs would start update_certs.service through update_certs.path,
+    # and its update-ca-trust rewrites the hash links in /etc/pki/tls/certs while
+    # restorecon walks them, failing the relabel. So pause the path unit meanwhile.
+    # (restorecon -i only skips files removed mid-walk from libselinux 3.10 on.)
+    certs_path_active=false
+    if systemctl is-active --quiet update_certs.path; then
+      certs_path_active=true
+      systemctl stop update_certs.path || exit 1
+    fi
     restorecon -i -R -F -e /dev -e /proc -e /run -e /sys / || exit 1
+    if [ "$certs_path_active" = "true" ]; then
+      systemctl start update_certs.path || exit 1
+    fi
     sed -i 's/^SELINUX=.*/SELINUX=enforcing/' /etc/selinux/config || exit 1
   fi
   echo "SELinux mode at boot: $(sed -n 's/^SELINUX=//p' /etc/selinux/config)" >> ${VHD_LOGS_FILEPATH}
