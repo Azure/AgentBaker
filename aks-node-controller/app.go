@@ -124,9 +124,6 @@ type ProvisionResult struct {
 	Output   string `json:"Output"`
 }
 
-// exitCodeProvisionError marks failures before or after CSE runs, such as validation, cleanup, and panics.
-const exitCodeProvisionError = "240"
-
 func cmdRunner(cmd *exec.Cmd) error {
 	return cmd.Run()
 }
@@ -365,7 +362,10 @@ func (a *App) localDNSSources() localdns.Sources {
 func (a *App) runProvisionCommand(ctx context.Context, flags ProvisionFlags, dryRun bool) error {
 	slog.Info("aks-node-controller started", "task", "Provision")
 
-	egressCheck := egresscheck.Prepare(flags.ProvisionConfig, osCfg.ProvisionCompleteFilePath, dryRun)
+	var egressCheck *egresscheck.Check
+	if !dryRun {
+		egressCheck = egresscheck.Prepare(flags.ProvisionConfig, osCfg.ProvisionCompleteFilePath)
+	}
 	startTime := time.Now()
 	a.eventLogger.LogEvent("Provision", "Starting", helpers.EventLevelInformational, startTime, startTime)
 	provisionResult, err := a.runProvision(ctx, flags, dryRun)
@@ -381,12 +381,12 @@ func (a *App) runProvisionCommand(ctx context.Context, flags ProvisionFlags, dry
 	}
 	// Run the optional egress check after reporting the result so it cannot block VM
 	// provisioning. provision-wait waits for provision.complete, not for ANC to exit.
-	if egressCheck != nil && provisionResult.ExitCode != exitCodeProvisionError {
-		runEgressCheck := a.runEgressCheck
-		if runEgressCheck == nil {
-			runEgressCheck = func(ctx context.Context, check *egresscheck.Check) { check.Run(ctx, a.eventLogger) }
+	if egressCheck != nil && provisionResult.ExitCode != "240" {
+		if a.runEgressCheck != nil {
+			a.runEgressCheck(ctx, egressCheck)
+		} else {
+			egressCheck.Run(ctx, a.eventLogger)
 		}
-		runEgressCheck(ctx, egressCheck)
 	}
 	return err
 }
@@ -454,9 +454,19 @@ func loadGPUConfig(path string) (*gpu.GPUConfiguration, error) {
 }
 
 func buildCmdFromProvisionConfig(ctx context.Context, path string, gpuComponentsFilePath string) (*exec.Cmd, error) {
-	config, err := nodeconfigutils.LoadValidatedConfigurationV1(path)
+	inputJSON, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open provision file %s: %w", path, err)
+	}
+
+	config, err := nodeconfigutils.UnmarshalConfigurationV1(inputJSON)
+	if err != nil {
+		return nil, fmt.Errorf("decode provision config: %w", err)
+	}
+	// TODO: "v0" were a mistake. We are not going to have different logic maintaining both v0 and v1
+	// Disallow "v0" after some time (allow some time to update consumers)
+	if err = nodeconfigutils.Validate(config); err != nil {
+		return nil, fmt.Errorf("validate provision config: %w", err)
 	}
 
 	if config.GetVersion() == "v0" {
@@ -822,7 +832,7 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 		cmd, err = buildCmdFromProvisionConfig(ctx, flags.ProvisionConfig, a.getGPUComponentsFilePath())
 	}
 	if err != nil {
-		provisionResult.ExitCode = exitCodeProvisionError
+		provisionResult.ExitCode = strconv.Itoa(240)
 		provisionResult.Error = err.Error()
 		return provisionResult, err
 	}
@@ -926,7 +936,7 @@ func (a *App) runProvision(ctx context.Context, flags ProvisionFlags, dryRun boo
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("panic recovered in runProvision", "panic", r)
-			provisionResult.ExitCode = exitCodeProvisionError
+			provisionResult.ExitCode = strconv.Itoa(240)
 			provisionResult.Error = fmt.Sprintf("panic during provisioning: %v", r)
 			provisionErr = fmt.Errorf("panic during provisioning: %v", r)
 			a.writeCompleteFileOnError(provisionResult, provisionErr)
@@ -937,7 +947,7 @@ func (a *App) runProvision(ctx context.Context, flags ProvisionFlags, dryRun boo
 	}()
 
 	if flags.ProvisionConfig == "" && flags.NBCCmd == "" {
-		provisionResult.ExitCode = exitCodeProvisionError
+		provisionResult.ExitCode = strconv.Itoa(240)
 		provisionResult.Error = "--provision-config or --nbc-cmd is required"
 		provisionErr = errors.New(provisionResult.Error)
 		return provisionResult, provisionErr
@@ -954,7 +964,7 @@ func (a *App) runProvision(ctx context.Context, flags ProvisionFlags, dryRun boo
 	// PIS receives fresh inputs for nodePrep, so bake-time copies can also be removed.
 	if err := removeProvisioningInputs(flags); err != nil {
 		provisionErr = fmt.Errorf("clean up provisioning inputs: %w", err)
-		provisionResult.ExitCode = exitCodeProvisionError
+		provisionResult.ExitCode = "240"
 		provisionResult.Error = provisionErr.Error()
 		data, persistErr := json.Marshal(provisionResult)
 		if persistErr == nil {

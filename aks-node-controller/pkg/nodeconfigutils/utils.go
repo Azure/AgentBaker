@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"mime/multipart"
 	"net/textproto"
-	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -237,32 +236,6 @@ func UnmarshalConfigurationV1(data []byte) (*aksnodeconfigv1.Configuration, erro
 	}
 	err := options.Unmarshal(data, cfg)
 	return cfg, err
-}
-
-// LoadValidatedConfigurationV1 reads, decodes, and validates AKSNodeConfig from a regular file.
-// It is the single loader for provisioning and for diagnostics that snapshot the same input.
-func LoadValidatedConfigurationV1(path string) (*aksnodeconfigv1.Configuration, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, fmt.Errorf("open provision file %s: %w", path, err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("provision file %s must be a regular file", path)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("open provision file %s: %w", path, err)
-	}
-	cfg, err := UnmarshalConfigurationV1(data)
-	if err != nil {
-		return nil, fmt.Errorf("decode provision config: %w", err)
-	}
-	// TODO: "v0" were a mistake. We are not going to have different logic maintaining both v0 and v1
-	// Disallow "v0" after some time (allow some time to update consumers)
-	if err := Validate(cfg); err != nil {
-		return nil, fmt.Errorf("validate provision config: %w", err)
-	}
-	return cfg, nil
 }
 
 // Validate checks required fields, then validates and normalizes provisioning settings in place.

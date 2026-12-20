@@ -3,11 +3,9 @@
 package egresscheck
 
 import (
-	"cmp"
 	"context"
+	"fmt"
 	"log/slog"
-	"net/http"
-	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -16,6 +14,7 @@ import (
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
 	"github.com/Azure/agentbaker/aks-node-controller/imds"
 	"github.com/Azure/agentbaker/aks-node-controller/parser"
+	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
 	"github.com/Azure/agentbaker/aks-node-controller/pkg/nodeconfigutils"
 	"golang.org/x/net/http/httpproxy"
 )
@@ -31,34 +30,26 @@ const (
 type Check struct {
 	mcrHost           string
 	targetEnvironment string
-	// fallbackEnvironment is used when IMDS is unavailable. Sovereign regions must not
-	// fall back to public endpoints, so it comes from the shared location table.
-	fallbackEnvironment string
-	proxy               httpproxy.Config
-	metadata            imds.Client
+	location          string
+	proxy             httpproxy.Config
+	metadata          imds.Client
 }
-
-// target is one HEAD request. hostOverride sets Host and SNI for the MCR CDN alias.
-type target struct{ url, hostOverride string }
 
 type endpointPlan struct {
 	azEnvironment, mcrBase string
-	targets                []target
+	urls                   []string
 }
 
-func (p endpointPlan) urls() []string {
-	urls := make([]string, len(p.targets))
-	for i, t := range p.targets {
-		urls[i] = t.url
-	}
-	return urls
+// When IMDS is unavailable, do not probe public endpoints for these sovereign regions.
+var sovereignPrefixes = [][2]string{
+	{"usnat", "USNatCloud"}, {"ussec", "USSecCloud"}, {"bleu", "AzureBleuCloud"},
+	{"delos", "AzureGermanyCloud"}, {"singapore", "AzureSingaporeCloud"},
 }
 
 // Prepare snapshots AKSNodeConfig before provisioning removes it. NBC-only nodes
 // skip the diagnostic rather than depending on the rendered shell command.
-// Dry runs and non-Linux hosts never schedule a check.
-func Prepare(provisionConfigPath, provisionCompletePath string, dryRun bool) *Check {
-	if dryRun || runtime.GOOS != "linux" {
+func Prepare(provisionConfigPath, provisionCompletePath string) *Check {
+	if runtime.GOOS != "linux" {
 		return nil
 	}
 	return prepare(provisionConfigPath, provisionCompletePath)
@@ -80,7 +71,7 @@ func prepare(provisionConfigPath, provisionCompletePath string) (check *Check) {
 			return nil
 		}
 	}
-	cfg, err := nodeconfigutils.LoadValidatedConfigurationV1(provisionConfigPath)
+	cfg, err := loadProvisionConfig(provisionConfigPath)
 	if err != nil {
 		slog.Warn("egress-check could not load provisioning input (fail-open)", "error", err)
 		return nil
@@ -97,13 +88,12 @@ func prepare(provisionConfigPath, provisionCompletePath string) (check *Check) {
 		return nil
 	}
 	proxy := cfg.GetHttpProxyConfig()
-	targetEnvironment := parser.GetTargetEnvironment(cfg)
-	fallbackEnvironment, _, _ := helpers.LookupSovereignLocation(parser.GetCloudLocation(cfg))
 	return &Check{
-		mcrHost:             strings.TrimSuffix(parser.GetMCRRepositoryBase(cfg), "/"),
-		targetEnvironment:   targetEnvironment,
-		fallbackEnvironment: cmp.Or(fallbackEnvironment, targetEnvironment),
+		mcrHost:           strings.TrimSuffix(parser.GetMCRRepositoryBase(cfg), "/"),
+		targetEnvironment: parser.GetTargetEnvironment(cfg),
+		location:          parser.GetCloudLocation(cfg),
 		proxy: httpproxy.Config{
+			HTTPProxy:  proxy.GetHttpProxy(),
 			HTTPSProxy: proxy.GetHttpsProxy(),
 			NoProxy:    strings.Join(proxy.GetNoProxyEntries(), ","),
 		},
@@ -111,8 +101,11 @@ func prepare(provisionConfigPath, provisionCompletePath string) (check *Check) {
 }
 
 // Run executes the prepared egress check synchronously with a bounded timeout.
-// It is fail-open.
+// It is fail-open and safe to call on a nil receiver.
 func (c *Check) Run(ctx context.Context, logger *helpers.EventLogger) {
+	if c == nil {
+		return
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("egress-check panicked (fail-open)", "panic", r)
@@ -121,9 +114,8 @@ func (c *Check) Run(ctx context.Context, logger *helpers.EventLogger) {
 	runCtx, cancel := context.WithTimeout(ctx, defaultRunTimeout)
 	defer cancel()
 	startTime := time.Now()
-	proxyFn := proxyFunc(c.proxy)
-	plan := buildEndpointPlan(c.resolveAzEnvironment(runCtx), c.mcrHost, proxyFn)
-	result := (&prober{proxyFn: proxyFn}).run(runCtx, plan)
+	plan := buildEndpointPlan(c.resolveAzEnvironment(runCtx), c.mcrHost)
+	result := (&prober{proxy: c.proxy}).run(runCtx, plan)
 	// Canceled requests are not evidence of blocked endpoints.
 	if err := runCtx.Err(); err != nil {
 		slog.Info("egress-check stopped", "error", err)
@@ -138,8 +130,30 @@ func (c *Check) Run(ctx context.Context, logger *helpers.EventLogger) {
 		"checked", len(result.checked), "blocked", len(result.blocked), "incomplete", len(result.incomplete), "path", eventPath)
 }
 
+func loadProvisionConfig(path string) (*aksnodeconfigv1.Configuration, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s must be a regular file", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read provision config %s: %w", path, err)
+	}
+	v1Cfg, err := nodeconfigutils.UnmarshalConfigurationV1(data)
+	if err != nil {
+		return nil, fmt.Errorf("decode provision config %s: %w", path, err)
+	}
+	if err := nodeconfigutils.Validate(v1Cfg); err != nil {
+		return nil, fmt.Errorf("validate provision config %s: %w", path, err)
+	}
+	return v1Cfg, nil
+}
+
 func (c *Check) resolveAzEnvironment(ctx context.Context) string {
-	if c.targetEnvironment == helpers.AksCustomCloudName {
+	if c.targetEnvironment == helpers.AksCustomCloudName || c.targetEnvironment == helpers.AzureStackCloud {
 		return c.targetEnvironment
 	}
 	if compute, err := c.metadata.GetCompute(ctx); err != nil {
@@ -147,32 +161,25 @@ func (c *Check) resolveAzEnvironment(ctx context.Context) string {
 	} else if azEnv := strings.TrimSpace(compute.AzEnvironment); azEnv != "" {
 		return azEnv
 	}
-	return c.fallbackEnvironment
+	for _, p := range sovereignPrefixes {
+		if strings.HasPrefix(c.location, p[0]) {
+			return p[1]
+		}
+	}
+	return c.targetEnvironment
 }
 
-// buildEndpointPlan owns routing policy. The CDN alias is public-cloud only and is skipped
-// when a proxy would carry it, because CONNECT must target the real registry host.
-func buildEndpointPlan(azEnvironment, mcrHost string, proxyFn func(*http.Request) (*url.URL, error)) endpointPlan {
+func buildEndpointPlan(azEnvironment, mcrHost string) endpointPlan {
 	plan := endpointPlan{azEnvironment: strings.ToUpper(strings.TrimSpace(azEnvironment))}
-	var public bool
-	var login, resourceManager string
-	switch plan.azEnvironment {
-	case strings.ToUpper(helpers.DefaultCloudName), "AZURECLOUD":
-		public, login, resourceManager = true, "https://login.microsoftonline.com", "https://management.azure.com"
-	case strings.ToUpper(helpers.AzureUSGovernmentCloud), "AZUREUSGOVERNMENT":
-		login, resourceManager = "https://login.microsoftonline.us", "https://management.usgovcloudapi.net"
-	case strings.ToUpper(helpers.AzureChinaCloud):
-		login, resourceManager = "https://login.chinacloudapi.cn", "https://management.chinacloudapi.cn"
-	default:
+	endpoints, ok := helpers.LookupCloudEndpoints(plan.azEnvironment)
+	if !ok {
 		return plan
 	}
 	plan.mcrBase = mcrHost
-	if public && mcrHost == mcrPublicHost && !usesProxy(proxyFn, mcrCDNAliasHost, mcrPublicHost) {
-		plan.targets = append(plan.targets, target{mcrCDNAliasURL, mcrPublicHost})
+	if endpoints.Name == helpers.DefaultCloudName && mcrHost == mcrPublicHost {
+		plan.urls = append(plan.urls, mcrCDNAliasURL)
 	}
-	for _, u := range []string{"https://" + mcrHost, login, resourceManager,
-		"https://packages.microsoft.com", "https://packages.aks.azure.com/acs-mirror/healthz"} {
-		plan.targets = append(plan.targets, target{url: u})
-	}
+	plan.urls = append(plan.urls, "https://"+mcrHost, endpoints.Login, endpoints.ResourceManager,
+		"https://packages.microsoft.com", "https://packages.aks.azure.com/acs-mirror/healthz")
 	return plan
 }

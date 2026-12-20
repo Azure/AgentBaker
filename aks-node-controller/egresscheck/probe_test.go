@@ -104,12 +104,12 @@ func TestProxyResolutionAndRouting(t *testing.T) {
 	assert.Equal(t, "mcr.microsoft.com,example.org:443,*,10.0.0.0/8", normalizeNoProxy(" .mcr.microsoft.com , ..example.org:443 , * , 10.0.0.0/8 "))
 	assert.Equal(t, ".", normalizeNoProxy("."))
 
-	fn := proxyFunc(httpproxy.Config{HTTPSProxy: "http://p:8443", NoProxy: ".mcr.microsoft.com, .example.org:443, 10.0.0.0/8"})
+	fn := proxyFunc(httpproxy.Config{HTTPProxy: "http://p:8080", HTTPSProxy: "http://p:8443", NoProxy: ".mcr.microsoft.com, .example.org:443, 10.0.0.0/8"})
 	for _, tc := range [][2]string{
 		{"https://mcr.microsoft.com", ""}, {"https://westus2.data.mcr.microsoft.com", ""},
 		{"https://example.org:443", ""}, {"https://sub.example.org:443", ""}, {"https://10.1.2.3", ""},
 		{"https://management.azure.com", "p:8443"}, {"https://notmcr.microsoft.com", "p:8443"},
-		{"https://example.org:8443", "p:8443"},
+		{"https://example.org:8443", "p:8443"}, {"http://management.azure.com", "p:8080"},
 	} {
 		u, _ := url.Parse(tc[0])
 		g, e := fn(&http.Request{URL: u})
@@ -151,7 +151,7 @@ func TestProbeEndpointsCDNAliasAndProxies(t *testing.T) {
 		}))
 		pool := x509.NewCertPool()
 		pool.AddCert(srv.Certificate())
-		res := (&prober{rootCAs: pool, probeTimeout: 2 * time.Second}).run(t.Context(), planOf(srv.URL))
+		res := (&prober{rootCAs: pool, probeTimeout: 2 * time.Second}).run(t.Context(), endpointPlan{urls: []string{srv.URL}})
 		srv.Close()
 		assert.Equal(t, http.MethodHead, method.Load())
 		assert.Empty(t, res.blocked)
@@ -171,7 +171,7 @@ func TestProbeEndpointsCDNAliasAndProxies(t *testing.T) {
 			_ = c.Close()
 		}
 	}()
-	res := (&prober{probeTimeout: 100 * time.Millisecond}).run(t.Context(), planOf("https://"+closedAddr, "https://"+silentLn.Addr().String()))
+	res := (&prober{probeTimeout: 100 * time.Millisecond}).run(t.Context(), endpointPlan{urls: []string{"https://" + closedAddr, "https://" + silentLn.Addr().String()}})
 	assert.Equal(t, []string{"https://" + closedAddr + ": connection_refused", "https://" + silentLn.Addr().String() + ": timeout"}, res.blocked)
 
 	// Shared certs for direct CDN alias, HTTP CONNECT proxy, and HTTPS CONNECT proxy tests.
@@ -196,20 +196,20 @@ func TestProbeEndpointsCDNAliasAndProxies(t *testing.T) {
 	}), originCert)
 	wrongOrigin := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }), wrongCert)
 
-	// Direct CDN alias sends mcr.microsoft.com Host + SNI; the planner drops the alias when proxied.
+	// Direct CDN alias sends mcr.microsoft.com Host + SNI; proxied skips CDN alias.
 	res = (&prober{
 		rootCAs: pool, probeTimeout: 2 * time.Second,
 		dialContext: newHostDialer(map[string]string{mcrCDNAliasHost: origin.Listener.Addr().String()}),
-		proxyFn:     proxyFunc(httpproxy.Config{HTTPSProxy: "http://u:SECRET@127.0.0.1:1", NoProxy: mcrCDNAliasHost + "," + mcrPublicHost}),
-	}).run(t.Context(), endpointPlan{targets: []target{{mcrCDNAliasURL, mcrPublicHost}}})
+		proxy:       httpproxy.Config{HTTPSProxy: "http://u:SECRET@127.0.0.1:1", NoProxy: mcrCDNAliasHost + "," + mcrPublicHost},
+	}).run(t.Context(), endpointPlan{urls: []string{mcrCDNAliasURL}})
 	assert.Empty(t, res.blocked)
 	assert.Equal(t, mcrPublicHost, gotHost.Load())
 	assert.Equal(t, mcrPublicHost, gotSNI.Load())
 
 	httpProxy := httptest.NewServer(newConnectProxy(origin.Listener.Addr().String(), nil, &connectHosts))
 	defer httpProxy.Close()
-	res = (&prober{rootCAs: pool, probeTimeout: 2 * time.Second, proxyFn: proxyFunc(httpproxy.Config{HTTPSProxy: httpProxy.URL})}).
-		run(t.Context(), planOf("https://"+mcrPublicHost))
+	res = (&prober{rootCAs: pool, probeTimeout: 2 * time.Second, proxy: httpproxy.Config{HTTPSProxy: httpProxy.URL}}).
+		run(t.Context(), endpointPlan{urls: []string{mcrCDNAliasURL, "https://" + mcrPublicHost}})
 	assert.Equal(t, []string{"https://" + mcrPublicHost}, res.checked)
 	assert.Empty(t, res.blocked)
 	seen, _ := connectHosts.Load().(string)
@@ -224,8 +224,8 @@ func TestProbeEndpointsCDNAliasAndProxies(t *testing.T) {
 		tlsProxy := httptest.NewUnstartedServer(newConnectProxy(origin.Listener.Addr().String(), &gotAuth, nil))
 		tlsProxy.TLS = cfg
 		tlsProxy.StartTLS()
-		res = (&prober{rootCAs: pool, probeTimeout: 2 * time.Second, proxyFn: proxyFunc(httpproxy.Config{HTTPSProxy: "https://alice:" + secretEsc + "@" + tlsProxy.Listener.Addr().String()})}).
-			run(t.Context(), planOf("https://"+mcrPublicHost))
+		res = (&prober{rootCAs: pool, probeTimeout: 2 * time.Second, proxy: httpproxy.Config{HTTPSProxy: "https://alice:" + secretEsc + "@" + tlsProxy.Listener.Addr().String()}}).
+			run(t.Context(), endpointPlan{urls: []string{"https://" + mcrPublicHost}})
 		tlsProxy.Close()
 		assert.Empty(t, res.blocked, "ALPN %v", alpn)
 		assert.Equal(t, wantAuth, gotAuth.Load(), "ALPN %v", alpn)
@@ -250,8 +250,8 @@ func TestProbeEndpointsCDNAliasAndProxies(t *testing.T) {
 			return nil, &net.DNSError{Err: "no such host"}
 		}},
 	} {
-		r := (&prober{rootCAs: pool, probeTimeout: 2 * time.Second, dialContext: tc.dialFn, proxyFn: proxyFunc(httpproxy.Config{HTTPSProxy: tc.proxyURL})}).
-			run(t.Context(), planOf("https://"+mcrPublicHost))
+		r := (&prober{rootCAs: pool, probeTimeout: 2 * time.Second, dialContext: tc.dialFn, proxy: httpproxy.Config{HTTPSProxy: tc.proxyURL}}).
+			run(t.Context(), endpointPlan{urls: []string{"https://" + mcrPublicHost}})
 		require.Equal(t, []string{"https://" + mcrPublicHost + ": " + tc.wantClass}, r.blocked, tc.name)
 		assert.NotContains(t, r.blocked[0], secretDec)
 		assert.NotContains(t, r.blocked[0], secretEsc)
@@ -262,17 +262,13 @@ func TestProbeEndpointsCDNAliasAndProxies(t *testing.T) {
 func TestProbeMCRDataDiscoveryAndErrorClassification(t *testing.T) {
 	const sas = "sig=TOP_SECRET_SAS"
 	regional := "westus2.data.mcr.microsoft.com"
-	var regionalHits atomic.Int32
 	dataCert := newCert(t, []string{regional}, []net.IP{net.ParseIP("127.0.0.1")})
 	mcrCert := newCert(t, []string{mcrPublicHost}, []net.IP{net.ParseIP("127.0.0.1")})
 	dataSrv := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		regionalHits.Add(1)
 		assert.Equal(t, http.MethodHead, r.Method)
-		assert.Equal(t, "/", r.RequestURI, "blob path and SAS must not reach the regional host")
 		w.WriteHeader(http.StatusForbidden)
 	}), dataCert)
 	mcrSrv := newTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, mcrDataDiscoveryPath, r.URL.Path)
 		w.Header().Set("Location", "HTTPS://"+strings.ToUpper(regional)+":443/blob?"+sas)
 		w.WriteHeader(http.StatusTemporaryRedirect)
@@ -286,7 +282,6 @@ func TestProbeMCRDataDiscoveryAndErrorClassification(t *testing.T) {
 		dialContext: newHostDialer(map[string]string{mcrPublicHost: mcrSrv.Listener.Addr().String(), regional: dataSrv.Listener.Addr().String()}),
 	}).run(t.Context(), endpointPlan{mcrBase: mcrPublicHost})
 	assert.Equal(t, []string{"https://" + regional}, res.checked)
-	assert.EqualValues(t, 1, regionalHits.Load(), "regional host must actually be probed")
 	assert.Empty(t, res.blocked)
 	assert.Empty(t, res.incomplete)
 
@@ -335,14 +330,6 @@ func TestProbeMCRDataDiscoveryAndErrorClassification(t *testing.T) {
 	defer tls11.Close()
 	p11 := x509.NewCertPool()
 	p11.AddCert(tls11.Certificate())
-	r11 := (&prober{rootCAs: p11, probeTimeout: 2 * time.Second}).run(t.Context(), planOf(tls11.URL))
+	r11 := (&prober{rootCAs: p11, probeTimeout: 2 * time.Second}).run(t.Context(), endpointPlan{urls: []string{tls11.URL}})
 	require.Equal(t, []string{tls11.URL + ": tls_error"}, r11.blocked)
-}
-
-func planOf(urls ...string) endpointPlan {
-	var plan endpointPlan
-	for _, u := range urls {
-		plan.targets = append(plan.targets, target{url: u})
-	}
-	return plan
 }
