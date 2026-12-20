@@ -17,6 +17,7 @@ import (
 const preferHostGAPluginFeature = "PREFER_HOSTGAPLUGIN"
 
 const waagentPreferHostGAPluginHook = "/opt/azure/containers/aks-waagent-prefer-hostgaplugin.py"
+const directDownloadFailure = "[HTTP Failed] GET https://"
 
 // waagentAllowedDestinations are the only endpoints WALinuxAgent may connect to when it uses the
 // HostGAPlugin channel: WireServer/HostGAPlugin and IMDS.
@@ -39,30 +40,45 @@ var waagentEgressLineRe = regexp.MustCompile(`^\s*(\d+)\s+DST=([0-9.]+)\s*$`)
 const waagentEgressCaptureScript = `set -uo pipefail
 UNIT=walinuxagent.service
 systemctl cat "$UNIT" >/dev/null 2>&1 || UNIT=waagent.service
-CG=$(systemctl show -p ControlGroup --value "$UNIT")
-CG=${CG#/}
 PREFIX="E2EWAAGENTSYN:"
 IPT=$(command -v iptables)
-RULE="OUTPUT -p tcp --syn -m cgroup --path $CG -j LOG --log-prefix $PREFIX"
 LOG="/var/log/waagent.log"
 DROPIN="/run/systemd/system/$UNIT.d/99-e2e-egress-capture.conf"
+DIR=$(sudo mktemp -d /run/waagent-egress.XXXXXXXX) || exit 1
+CG=""
 cleanup() {
   sudo rm -f "$DROPIN"
   sudo systemctl daemon-reload
+  if [ -z "$CG" ]; then CG=$(sudo cat "$DIR/path" 2>/dev/null); fi
+  sudo rm -f "$DIR/path" "$DIR/install"
+  sudo rmdir "$DIR"
+  [ -n "$CG" ] || return
   # bounded, so a rule that cannot be deleted cannot hang the validator
   for _ in 1 2 3 4 5; do
-    sudo "$IPT" -w 10 -C $RULE 2>/dev/null || break
-    sudo "$IPT" -w 10 -D $RULE || break
+    rule -C 2>/dev/null || break
+    rule -D || break
   done
+}
+rule() {
+  sudo "$IPT" -w 10 "$1" OUTPUT -p tcp --syn -m cgroup --path "$CG" -j LOG --log-prefix "$PREFIX"
 }
 trap cleanup EXIT
 sudo mkdir -p "$(dirname "$DROPIN")"
-printf '[Service]\nExecStartPre=-%s -w 10 -I %s\n' "$IPT" "${RULE/OUTPUT/OUTPUT 1}" | sudo tee "$DROPIN" >/dev/null
+# Resolve the new unit's actual cgroup from inside ExecStartPre, not the previous boot's slice.
+sudo tee "$DIR/install" >/dev/null <<'INSTALL'
+set -eu
+cg=$(sed -n 's|^0::/||p' /proc/self/cgroup)
+[ -n "$cg" ] || exit 1
+printf '%s\n' "$cg" > "$1"
+exec "$2" -w 10 -I OUTPUT 1 -p tcp --syn -m cgroup --path "$cg" -j LOG --log-prefix "$3"
+INSTALL
+printf '[Service]\nExecStartPre=-/bin/sh %s/install %s/path %s %s\n' "$DIR" "$DIR" "$IPT" "$PREFIX" | sudo tee "$DROPIN" >/dev/null
 sudo systemctl daemon-reload
 OFFSET=$(sudo stat -c %s "$LOG")
 START=$(date +%s)
-sudo systemctl restart "$UNIT"
-if ! sudo "$IPT" -w 10 -C $RULE 2>/dev/null; then
+sudo systemctl restart "$UNIT" || exit 1
+CG=$(sudo cat "$DIR/path")
+if [ -z "$CG" ] || ! rule -C; then
   echo "iptables cgroup LOG rule for $CG was not installed by the ExecStartPre drop-in" >&2
   sudo systemctl status "$UNIT" --no-pager >&2 || true
   exit 2
@@ -89,6 +105,10 @@ sudo tail -c +$((OFFSET + 1)) "$LOG" | grep -E "Fetch failed|HTTP Failed|Default
 type waagentEgress struct {
 	destinations map[string]int
 	logExcerpt   string
+}
+
+func (e waagentEgress) hasDownloadFailure() bool {
+	return strings.Contains(e.logExcerpt, "Default channel changed") || strings.Contains(e.logExcerpt, directDownloadFailure)
 }
 
 func (e waagentEgress) disallowed() []string {
@@ -141,9 +161,8 @@ func parseWaagentEgress(stdout string) waagentEgress {
 
 // ValidateWaagentUsesHostGAPluginOnly proves that, with PREFER_HOSTGAPLUGIN enabled, the guest agent
 // never tries to reach storage (umsa*/md-*.blob...) directly:
-//  1. the VHD hook patched the agent,
-//  2. the boot-time agent log has no direct-download failure and never had to fall back,
-//  3. across an agent restart, every TCP connection attempt from the agent cgroup goes to
+//  1. the boot-time agent log has no direct-download failure and never had to fall back,
+//  2. across an agent restart, every TCP connection attempt from the agent cgroup goes to
 //     WireServer/HostGAPlugin (168.63.129.16) or IMDS only.
 func ValidateWaagentUsesHostGAPluginOnly(ctx context.Context, s *Scenario) error {
 	// The hook is baked into the VHD, so a lane that resolves the latest default-branch image may run
@@ -163,16 +182,10 @@ func ValidateWaagentUsesHostGAPluginOnly(ctx context.Context, s *Scenario) error
 
 	var errs []error
 
-	hook, err := execScriptOnVMForScenario(ctx, s, `sudo journalctl -o cat -u walinuxagent.service -u waagent.service | grep -F "aks-waagent-prefer-hostgaplugin: " || true`)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("read prefer-hostgaplugin hook output: %w", err))
-	} else if !strings.Contains(hook.stdout, "aks-waagent-prefer-hostgaplugin: patched") {
-		errs = append(errs, fmt.Errorf("expected the prefer-hostgaplugin hook to patch the guest agent, hook output:\n%s", hook.stdout))
-	}
-
+	// A pre-provisioned clone need not have a new mutation log.
 	errs = append(errs,
 		ValidateFileExcludesContent(ctx, s, "/var/log/waagent.log", "Default channel changed to HostGAPlugin channel"),
-		ValidateFileExcludesContent(ctx, s, "/var/log/waagent.log", "[HTTP Failed] GET https://"),
+		ValidateFileExcludesContent(ctx, s, "/var/log/waagent.log", directDownloadFailure),
 	)
 
 	egress, err := captureWaagentEgressAcrossRestart(ctx, s)
@@ -185,7 +198,7 @@ func ValidateWaagentUsesHostGAPluginOnly(ctx context.Context, s *Scenario) error
 	if bad := egress.disallowed(); len(bad) > 0 {
 		errs = append(errs, fmt.Errorf("guest agent attempted direct connections outside WireServer/IMDS: %s\nwaagent.log:\n%s", strings.Join(bad, ", "), egress.logExcerpt))
 	}
-	if strings.Contains(egress.logExcerpt, "Default channel changed") || strings.Contains(egress.logExcerpt, "HTTP Failed") {
+	if egress.hasDownloadFailure() {
 		errs = append(errs, fmt.Errorf("guest agent fell back from a direct download after restart:\n%s", egress.logExcerpt))
 	}
 	return errors.Join(errs...)

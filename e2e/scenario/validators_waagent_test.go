@@ -23,3 +23,14 @@ func TestParseWaagentEgress(t *testing.T) {
 	require.Empty(t, clean.disallowed())
 	require.Empty(t, clean.logExcerpt)
 }
+
+func TestWaagentDownloadFailure(t *testing.T) {
+	for _, line := range []string{
+		"[HTTP Failed] GET http://168.63.129.16:32526/extensionArtifact",
+		"[HTTP Failed] GET http://168.63.129.16/machine",
+	} {
+		require.False(t, waagentEgress{logExcerpt: line}.hasDownloadFailure())
+	}
+	require.True(t, waagentEgress{logExcerpt: "[HTTP Failed] GET https://example.blob.core.windows.net/a"}.hasDownloadFailure())
+	require.True(t, waagentEgress{logExcerpt: "Default channel changed to HostGAPlugin channel"}.hasDownloadFailure())
+}
