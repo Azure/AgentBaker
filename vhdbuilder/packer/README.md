@@ -131,7 +131,7 @@ node-image upgrade. OSGuard, Ubuntu, Mariner 2.0, and ACL are unchanged.
 
 # WALinuxAgent HostGAPlugin preference
 
-Images built with `copyPackerFiles` (Ubuntu, Mariner/Azure Linux, and ACL) install
+Ubuntu and Mariner/Azure Linux images built with `copyPackerFiles` install
 `/opt/azure/containers/aks-waagent-prefer-hostgaplugin.py` and run it as an
 `ExecStartPre=-` drop-in of `walinuxagent.service` (Ubuntu) and `waagent.service`
 (elsewhere). The hook exits immediately unless custom data enables
@@ -148,13 +148,14 @@ waiting for each agent process's direct download to fail. Each file is replaced
 atomically, and failures are logged without blocking the agent start. WALinuxAgent
 has no setting for the initial channel; remove the hook once it gains one.
 
-OSGuard images (`azlosguard.yml`) do not ship the hook. ACL ships it, but its agent
-lives under immutable `/usr` and ACL has no pinned egg, so the hook cannot patch the
-agent that provisions a new ACL node. The VHD content test checks that the patch
+ACL and OSGuard do not ship the hook. Their agents live under immutable `/usr`
+and neither image has a pinned egg. The VHD content test checks that the patch
 pattern still matches every agent copy baked into the image, so a WALinuxAgent bump
 that renames the field fails the test instead of silently disabling the hook.
 Turning the RP toggle off only affects new nodes; existing nodes keep their patched
-agent until they are reimaged.
+agent until they are reimaged. Before PIS capture, `generalize --keep-agent`
+clears both opt-in signals and reverts only patches tagged by this hook, so each
+clone uses its own configuration.
 
 # Linux CSE configuration modules
 

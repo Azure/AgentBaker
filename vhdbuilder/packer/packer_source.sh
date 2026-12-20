@@ -487,12 +487,12 @@ copyPackerFiles() {
   cpAndMode $AKS_CHECK_NETWORK_SERVICE_SRC $AKS_CHECK_NETWORK_SERVICE_DEST 644
 
   # No-op unless the node is bootstrapped with PREFER_HOSTGAPLUGIN (network isolated clusters).
-  # The agent unit is walinuxagent.service on Ubuntu and waagent.service elsewhere. OSGuard
-  # (azlosguard.yml) does not ship the hook; see "WALinuxAgent HostGAPlugin preference" in README.md.
-  cpAndMode $AKS_WAAGENT_PREFER_HGAP_SCRIPT_SRC $AKS_WAAGENT_PREFER_HGAP_SCRIPT_DEST 755
-  for unit in walinuxagent.service waagent.service; do
-    cpAndMode $AKS_WAAGENT_PREFER_HGAP_DROPIN_SRC /etc/systemd/system/${unit}.d/50-aks-prefer-hostgaplugin.conf 644
-  done
+  if ! isACL "$OS" "$OS_VARIANT" && ! isAzureLinuxOSGuard "$OS" "$OS_VARIANT"; then
+    cpAndMode $AKS_WAAGENT_PREFER_HGAP_SCRIPT_SRC $AKS_WAAGENT_PREFER_HGAP_SCRIPT_DEST 755
+    for unit in walinuxagent.service waagent.service; do
+      cpAndMode $AKS_WAAGENT_PREFER_HGAP_DROPIN_SRC /etc/systemd/system/${unit}.d/50-aks-prefer-hostgaplugin.conf 644
+    done
+  fi
 
   if [ "${UBUNTU_RELEASE}" = "22.04" ] || [ "${UBUNTU_RELEASE}" = "24.04" ] || [ "${UBUNTU_RELEASE}" = "26.04" ]; then
     PAM_D_COMMON_AUTH_SRC=/home/packer/pam-d-common-auth-2204

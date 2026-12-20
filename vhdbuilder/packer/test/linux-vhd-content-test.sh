@@ -3060,9 +3060,8 @@ testWaagentPreferHostGAPluginHook() {
   local test="testWaagentPreferHostGAPluginHook"
   local script="/opt/azure/containers/aks-waagent-prefer-hostgaplugin.py"
   echo "$test: Start"
-  # OSGuard is built from azlosguard.yml and does not ship the hook: its agent lives under the
-  # read-only /usr and there is no pinned agent egg, so the hook would have nothing to patch.
-  if [ "$OS_SKU" = "AzureLinuxOSGuard" ]; then
+  # Neither immutable image has a writable agent or a pinned agent egg.
+  if [ "$OS_SKU" = "AzureLinuxOSGuard" ] || [ "$OS_SKU" = "AzureContainerLinux" ]; then
     echo "$test: Skipping on $OS_SKU, which does not ship the hook"
     return 0
   fi
