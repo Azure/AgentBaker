@@ -145,8 +145,12 @@ from `False` to `True` in the installed agent and in the pinned agent egg under
 `/var/lib/waagent`. WALinuxAgent then downloads the artifacts profile, manifests,
 and extension packages through HostGAPlugin (168.63.129.16:32526) first, instead of
 waiting for each agent process's direct download to fail. Each file is replaced
-atomically, and failures are logged without blocking the agent start. WALinuxAgent
-has no setting for the initial channel; remove the hook once it gains one.
+atomically, and failures are logged without blocking the agent start. This is a
+temporary workaround that depends on a private agent field. Replace it with a
+native option once supported by the shipped agent versions; see
+[WALinuxAgent #3317](https://github.com/Azure/WALinuxAgent/issues/3317).
+Host-first still allows fallback to direct storage. Confirm support for this
+workaround with the WALinuxAgent owners before rollout.
 
 ACL and OSGuard do not ship the hook. Their agents live under immutable `/usr`
 and neither image has a pinned egg. The VHD content test checks that the patch
@@ -154,8 +158,9 @@ pattern still matches every agent copy baked into the image, so a WALinuxAgent b
 that renames the field fails the test instead of silently disabling the hook.
 Turning the RP toggle off only affects new nodes; existing nodes keep their patched
 agent until they are reimaged. Before PIS capture, `generalize --keep-agent`
-clears both opt-in signals and reverts only patches tagged by this hook, so each
-clone uses its own configuration.
+clears both opt-in signals without rewriting the live handler's egg. On the
+clone, `ExecStartPre` applies the clone's own preference before the agent starts,
+reverting only AKS-tagged patches when the clone has not opted in.
 
 # Linux CSE configuration modules
 

@@ -10,14 +10,9 @@ the fallback succeeds - and that happens before the CSE extension can even be do
 WALinuxAgent has no configuration option to change the default channel, so this script flips
 the initial value of HostPluginProtocol.is_default_channel in the installed agent sources.
 
-The VHD is shared between network isolated and regular clusters, so this script is a no-op
-unless the node was bootstrapped with the PREFER_HOSTGAPLUGIN feature, delivered through
-custom data. It runs as ExecStartPre of the agent service and must never fail the agent start:
-each file is patched independently and replaced atomically, so a failed or interrupted run
-leaves the agent unpatched rather than half-written.
-
-PIS calls --reset before capture. Unlike agent startup, reset must fail on errors so a
-clone cannot inherit the bake VM's opt-in or our edits to the retained agent.
+PIS calls --reset to clear the bake VM's opt-in without modifying the running agent.
+ExecStartPre reconciles each file with the node's own custom data before the agent
+loads it. Only AKS-tagged edits are reverted. Startup remains best-effort.
 """
 
 import glob
@@ -136,32 +131,25 @@ def reset_preference():
     if kept != lines:
         replace_file(ENABLED_FEATURES_FILE, "".join(kept).encode("utf-8"))
 
-    # Check every target even if a previous reset already removed the opt-in.
-    module = installed_module_path()
-    if module is not None:
-        patch_installed_module(module, reset=True)
-    for egg in glob.glob(EGG_GLOB):
-        patch_egg(egg, reset=True)
+    # RunCommand still needs the live handler, whose zipimport cache points into the egg.
     log("reset complete")
 
 
-def try_patch(patch, path):
-    # One failure (e.g. read-only /usr on ACL, or a corrupt egg) must not leave the other
-    # targets unpatched.
+def try_patch(patch, path, reset):
+    # A corrupt egg must not prevent the other targets from being reconciled.
     try:
-        patch(path)
+        patch(path, reset=reset)
     except Exception as e:  # pylint: disable=broad-except
         log("skipped {0}: {1}".format(path, e))
 
 
 def main():
-    if not feature_enabled():
-        return 0
+    reset = not feature_enabled()
     module = installed_module_path()
     if module is not None:
-        try_patch(patch_installed_module, module)
+        try_patch(patch_installed_module, module, reset)
     for egg in glob.glob(EGG_GLOB):
-        try_patch(patch_egg, egg)
+        try_patch(patch_egg, egg, reset)
     return 0
 
 

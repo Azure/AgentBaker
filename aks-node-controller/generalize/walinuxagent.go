@@ -38,7 +38,7 @@ func (g *Generalizer) resetHostGAPlugin(ctx context.Context, _ map[string]string
 	if err != nil {
 		return err
 	}
-	// Older hooks ignore arguments and always exit successfully, even on errors.
+	// Capture requires explicit confirmation that the bake VM's opt-in was cleared.
 	if !bytes.Contains(output, []byte("aks-waagent-prefer-hostgaplugin: reset complete")) {
 		return errors.New("HostGAPlugin hook did not confirm reset")
 	}

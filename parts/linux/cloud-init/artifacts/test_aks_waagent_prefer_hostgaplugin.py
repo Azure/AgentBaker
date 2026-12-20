@@ -45,12 +45,18 @@ class HostGAPluginTest(unittest.TestCase):
         cache = self.module.parent / "__pycache__" / "hostplugin.test.pyc"
         cache.parent.mkdir()
         cache.touch()
-        self.hook.reset_preference()
-        self.hook.reset_preference()
-        self.hook.main()
-        self.assertFalse(cache.exists())
+        live_egg = self.egg.read_bytes()
+        with mock.patch.object(self.hook, "patch_egg") as patch_egg:
+            self.hook.reset_preference()
+            self.hook.reset_preference()
+            patch_egg.assert_not_called()
+        self.assertEqual(self.egg.read_bytes(), live_egg)
+        self.assertIn(self.hook.TAG, self.module.read_bytes())
+        self.assertTrue(cache.exists())
         self.assertFalse(self.marker.exists())
         self.assertEqual(self.features.read_bytes(), b"OTHER=true\r\nLAST=1")
+        self.hook.main()
+        self.assertFalse(cache.exists())
         self.assertEqual(self.module.read_bytes(), self.original)
         with zipfile.ZipFile(self.egg) as archive:
             self.assertEqual(archive.read(self.hook.MODULE_PATH), older)
@@ -64,16 +70,21 @@ class HostGAPluginTest(unittest.TestCase):
         self.marker.touch()
         self.hook.main()
         self.hook.reset_preference()
+        self.hook.main()
         self.assertEqual(self.module.read_bytes(), upstream)
 
-    def test_failed_reset_is_retryable_without_opt_in(self):
+    def test_capture_fails_if_opt_in_cannot_be_cleared(self):
+        self.features.write_bytes(b"PREFER_HOSTGAPLUGIN=true\n")
+        with mock.patch.object(self.hook, "replace_file", side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                self.hook.reset_preference()
+        self.assertTrue(self.hook.feature_enabled())
+
+    def test_broken_egg_does_not_block_capture_or_module_restore(self):
         self.features.write_bytes(b"PREFER_HOSTGAPLUGIN=true\n")
         self.hook.main()
         self.egg.write_bytes(b"broken")
-        self.assertEqual(self.hook.main(), 0)
-        with self.assertRaises(zipfile.BadZipFile):
-            self.hook.reset_preference()
-        self.assertFalse(self.hook.feature_enabled())
-        self.egg.unlink()
         self.hook.reset_preference()
+        self.assertFalse(self.hook.feature_enabled())
+        self.assertEqual(self.hook.main(), 0)
         self.assertEqual(self.module.read_bytes(), self.original)
