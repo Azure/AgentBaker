@@ -120,12 +120,22 @@ find_latest() {
 		return 0
 	fi
 
+	# Only a 404 means the package isn't published yet. Anything else, including a network error
+	# (HTTP 000), fails the run so an outage isn't reported as "up to date".
+	local url="${BASE_URL}/${package}/${version}/windows/amd64/${package}_${candidate}_amd64.zip"
 	local code
-	code=$(curl -s -o /dev/null -w '%{http_code}' -I "${BASE_URL}/${package}/${version}/windows/amd64/${package}_${candidate}_amd64.zip")
-	if [ "${code}" != "200" ]; then
-		echo "${package}: ${candidate} is in ${DALEC_REPO} but not published yet (HTTP ${code})" >&2
+	code=$(curl -s -o /dev/null --max-time 30 -w '%{http_code}' -I "${url}") || true
+	case "${code}" in
+	200) ;;
+	404)
+		echo "${package}: ${candidate} is in ${DALEC_REPO} but not published yet (HTTP 404)" >&2
 		return 0
-	fi
+		;;
+	*)
+		echo "ERROR: checking ${url} returned HTTP ${code}" >&2
+		return 1
+		;;
+	esac
 	echo "${candidate}"
 }
 
