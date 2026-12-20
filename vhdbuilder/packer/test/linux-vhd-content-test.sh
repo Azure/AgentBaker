@@ -3060,8 +3060,7 @@ testWaagentPreferHostGAPluginHook() {
   local test="testWaagentPreferHostGAPluginHook"
   local script="/opt/azure/containers/aks-waagent-prefer-hostgaplugin.py"
   echo "$test: Start"
-  # Neither immutable image has a writable agent or a pinned agent egg.
-  if [ "$OS_SKU" = "AzureLinuxOSGuard" ] || [ "$OS_SKU" = "AzureContainerLinux" ]; then
+  if [ "$OS_SKU" = "AzureLinuxOSGuard" ] || [ "$OS_SKU" = "AzureContainerLinux" ] || [ "$OS_SKU" = "Flatcar" ]; then
     echo "$test: Skipping on $OS_SKU, which does not ship the hook"
     return 0
   fi
