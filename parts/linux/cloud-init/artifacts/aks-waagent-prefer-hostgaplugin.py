@@ -15,6 +15,9 @@ unless the node was bootstrapped with the PREFER_HOSTGAPLUGIN feature, delivered
 custom data. It runs as ExecStartPre of the agent service and must never fail the agent start:
 each file is patched independently and replaced atomically, so a failed or interrupted run
 leaves the agent unpatched rather than half-written.
+
+PIS calls --reset before capture. Unlike agent startup, reset must fail on errors so a
+clone cannot inherit the bake VM's opt-in or our edits to the retained agent.
 """
 
 import glob
@@ -33,7 +36,10 @@ FEATURE_LINE = "PREFER_HOSTGAPLUGIN=true"
 MODULE_PATH = "azurelinuxagent/common/protocol/hostplugin.py"
 EGG_GLOB = "/var/lib/waagent/WALinuxAgent-*/bin/WALinuxAgent-*.egg"
 # Newer agents use "is_default_channel", older ones "_is_default_channel".
-PATTERN = re.compile(rb"^([ \t]*_?is_default_channel)[ \t]*=[ \t]*False[ \t]*$", re.MULTILINE)
+ASSIGNMENT = rb"^([ \t]*_?is_default_channel[ \t]*=[ \t]*)"
+PATTERN = re.compile(ASSIGNMENT + rb"False([ \t]*)$", re.MULTILINE)
+TAG = b"  # AKS: PREFER_HOSTGAPLUGIN"
+PATCHED = re.compile(ASSIGNMENT + b"True" + re.escape(TAG) + rb"([ \t]*)$", re.MULTILINE)
 
 
 def log(msg):
@@ -50,8 +56,13 @@ def feature_enabled():
         return False
 
 
-def patch_source(content):
-    return PATTERN.subn(rb"\1 = True", content, count=1)
+def patch_source(content, reset=False):
+    if reset:
+        # Never change an upstream True default.
+        return PATCHED.subn(rb"\1False\2", content)
+    if TAG in content:
+        return content, 0
+    return PATTERN.subn(rb"\1True" + TAG + rb"\2", content, count=1)
 
 
 def installed_module_path():
@@ -80,22 +91,23 @@ def replace_file(path, data):
             os.unlink(tmp)
 
 
-def patch_installed_module(path):
+def patch_installed_module(path, reset=False):
     with open(path, "rb") as f:
-        patched, count = patch_source(f.read())
+        patched, count = patch_source(f.read(), reset)
     if count == 0:
         return
-    replace_file(path, patched)
+    # On cleanup failure leave the tag in place so reset can be retried.
     for pyc in glob.glob(os.path.join(os.path.dirname(path), "__pycache__", "hostplugin.*.pyc")):
         os.remove(pyc)
-    log("patched " + path)
+    replace_file(path, patched)
+    log(("restored " if reset else "patched ") + path)
 
 
-def patch_egg(egg):
+def patch_egg(egg, reset=False):
     with zipfile.ZipFile(egg) as src:
         if MODULE_PATH not in src.namelist():
             return
-        patched, count = patch_source(src.read(MODULE_PATH))
+        patched, count = patch_source(src.read(MODULE_PATH), reset)
         if count == 0:
             return
         buf = io.BytesIO()
@@ -107,7 +119,30 @@ def patch_egg(egg):
                     continue
                 dst.writestr(item, patched if name == MODULE_PATH else src.read(item))
     replace_file(egg, buf.getvalue())
-    log("patched " + egg)
+    log(("restored " if reset else "patched ") + egg)
+
+
+def reset_preference():
+    try:
+        os.unlink(MARKER_FILE)
+    except FileNotFoundError:
+        pass
+    try:
+        with open(ENABLED_FEATURES_FILE, encoding="utf-8", newline="") as f:
+            lines = f.readlines()
+    except FileNotFoundError:
+        lines = []
+    kept = [line for line in lines if line.strip() != FEATURE_LINE]
+    if kept != lines:
+        replace_file(ENABLED_FEATURES_FILE, "".join(kept).encode("utf-8"))
+
+    # Check every target even if a previous reset already removed the opt-in.
+    module = installed_module_path()
+    if module is not None:
+        patch_installed_module(module, reset=True)
+    for egg in glob.glob(EGG_GLOB):
+        patch_egg(egg, reset=True)
+    log("reset complete")
 
 
 def try_patch(patch, path):
@@ -131,6 +166,9 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--reset"]:
+        reset_preference()
+        sys.exit(0)
     try:
         sys.exit(main())
     except Exception as e:  # pylint: disable=broad-except

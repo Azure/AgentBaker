@@ -23,6 +23,28 @@ import (
 	"github.com/Azure/agentbaker/aks-node-controller/config"
 )
 
+// PIS keeps the running agent, but the clone must choose its own download channel.
+func (g *Generalizer) resetHostGAPlugin(ctx context.Context, _ map[string]string) error {
+	if !g.KeepAgent {
+		return nil
+	}
+	hook := g.path("/opt/azure/containers/aks-waagent-prefer-hostgaplugin.py")
+	if _, err := os.Lstat(hook); errors.Is(err, fs.ErrNotExist) {
+		return nil // Older images without the hook cannot have applied its patch.
+	} else if err != nil {
+		return err
+	}
+	output, err := g.runCmd(ctx, "/usr/bin/python3", hook, "--reset")
+	if err != nil {
+		return err
+	}
+	// Older hooks ignore arguments and always exit successfully, even on errors.
+	if !bytes.Contains(output, []byte("aks-waagent-prefer-hostgaplugin: reset complete")) {
+		return errors.New("HostGAPlugin hook did not confirm reset")
+	}
+	return nil
+}
+
 // The pinned agent is downloaded before "waagent -deprovision", while DNS still works, and extracted
 // after it, because deprovision removes /var/lib/waagent. The daemon then starts this version from
 // disk, so a new node does not download the agent.

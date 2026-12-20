@@ -81,6 +81,7 @@ func (g *Generalizer) steps() []generalizeStep {
 		{name: "DownloadPinnedAgent", imageOnly: true, run: g.downloadPinnedWALinuxAgent},
 		{name: "DisableContainerd", imageOnly: true, run: g.disableContainerd},
 		{name: "RemoveBuildArtifacts", imageOnly: true, run: g.removeBuildArtifacts},
+		{name: "ResetHostGAPlugin", run: g.resetHostGAPlugin},
 		{name: "ResetMachineID", run: g.resetMachineID},
 		{name: "RemoveNodeState", run: g.removeNodeState},
 		{name: "ResetACLFirstBoot", run: g.resetACLFirstBoot},
