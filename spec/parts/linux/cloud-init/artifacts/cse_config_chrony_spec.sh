@@ -360,55 +360,74 @@ Describe 'managed Chrony time synchronization'
             setup_ntp_sources() {
                 printf '%s\n' '' "$(microsoft_ntp_sources)" > "${TEST_DIR}/sources.conf"
                 STATUS_FILE="${TEST_DIR}/ntp-sync.status"
+                mkdir -p "${TEST_DIR}/dev"
             }
             BeforeEach 'setup_ntp_sources'
+            chronyc() { [ "$1" = waitsync ] && return "$WAITSYNC_STATUS"; echo "chronyc $*"; }
 
             Parameters
-                0 'event AKS.CSE.chronyNtpSync.Synchronized'
-                1 'event AKS.CSE.chronyNtpSync.NotSynchronized'
+                0 'event AKS.CSE.chronyNtpSync.Synchronized' 1
+                1 'event AKS.CSE.chronyNtpSync.NotSynchronized' 3
             End
             It "reports waitsync exit $1 without failing provisioning"
-                chronyc() { [ "$1" = waitsync ] && return "$WAITSYNC_STATUS"; echo "chronyc $*"; }
                 run_check() {
-                    start_chrony_ntp_sync_check "$STATUS_FILE" "${TEST_DIR}/sources.conf"
+                    start_chrony_ntp_sync_check_for_microsoft_ntp "$STATUS_FILE" "${TEST_DIR}/sources.conf"
                     wait
-                    report_chrony_ntp_sync_check "$STATUS_FILE" 1
+                    report_chrony_ntp_sync_check "$STATUS_FILE"
                 }
                 WAITSYNC_STATUS="$1"
                 When call run_check
                 The line 1 of output should eq 'Checking Chrony synchronization with Microsoft NTP in the background'
                 The line 2 of output should eq "$2"
+                The lines of output should eq "$(( $3 + 1 ))"
                 The status should be success
-                The path "$STATUS_FILE" should not be exist
             End
 
-            It 'collects Chrony diagnostics when synchronization fails'
-                printf '1 55\n' > "$STATUS_FILE"
-                When call report_chrony_ntp_sync_check "$STATUS_FILE" 1
-                The line 1 of output should eq 'event AKS.CSE.chronyNtpSync.NotSynchronized'
+            It 'reports a pending check without waiting and collects diagnostics'
+                printf 'pending\n' > "$STATUS_FILE"
+                sleep() { echo unexpected sleep; }
+                When call report_chrony_ntp_sync_check "$STATUS_FILE"
+                The line 1 of output should eq 'event AKS.CSE.chronyNtpSync.Pending'
                 The line 2 of output should eq 'chronyc -n sources -v'
                 The line 3 of output should eq 'chronyc -n tracking'
-                The status should be success
-            End
-
-            It 'stops waiting for an unfinished check'
-                printf 'pending\n' > "$STATUS_FILE"
-                sleep() { :; }
-                When call report_chrony_ntp_sync_check "$STATUS_FILE" 2
-                The line 1 of output should eq 'event AKS.CSE.chronyNtpSync.NotSynchronized'
+                The output should not include 'unexpected sleep'
                 The status should be success
             End
 
             It 'skips the check when Chrony uses the Hyper-V PHC'
                 printf '%s\n' 'refclock PHC /dev/ptp0 poll 3 dpoll -2 stratum 2' '' > "${TEST_DIR}/sources.conf"
-                When call start_chrony_ntp_sync_check "$STATUS_FILE" "${TEST_DIR}/sources.conf"
+                When call start_chrony_ntp_sync_check_for_microsoft_ntp "$STATUS_FILE" "${TEST_DIR}/sources.conf"
                 The output should be blank
                 The path "$STATUS_FILE" should not be exist
             End
 
             It 'reports nothing when no check was started'
-                When call report_chrony_ntp_sync_check "$STATUS_FILE" 1
+                When call report_chrony_ntp_sync_check "$STATUS_FILE"
                 The output should be blank
+                The status should be success
+            End
+
+            It 'checks ACL synchronization when ACL has no Hyper-V PHC'
+                WAITSYNC_STATUS=0
+                run_acl_check() {
+                    check_acl_chrony_time_sync "$STATUS_FILE" "${TEST_DIR}/dev"
+                    wait
+                    report_chrony_ntp_sync_check "$STATUS_FILE"
+                }
+                When call run_acl_check
+                The line 1 of output should eq 'Keeping the Chrony configuration built into ACL'
+                The line 2 of output should eq 'event AKS.CSE.chronyTimeSource.MicrosoftNTP'
+                The line 3 of output should eq 'Checking Chrony synchronization with Microsoft NTP in the background'
+                The line 4 of output should eq 'event AKS.CSE.chronyNtpSync.Synchronized'
+                The status should be success
+            End
+
+            It 'reports the ACL Hyper-V PHC without checking NTP'
+                touch "${TEST_DIR}/dev/ptp_hyperv"
+                When call check_acl_chrony_time_sync "$STATUS_FILE" "${TEST_DIR}/dev"
+                The line 2 of output should eq 'event AKS.CSE.chronyTimeSource.PHC'
+                The lines of output should eq 2
+                The path "$STATUS_FILE" should not be exist
                 The status should be success
             End
         End

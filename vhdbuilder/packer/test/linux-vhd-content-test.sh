@@ -672,9 +672,6 @@ testChrony() {
   local test="testChrony"
   echo "$test:Start"
 
-  # Known issue: ACL CVM can fail Chrony validation; keep these checks enabled.
-  # Base-image fix: https://github.com/microsoft/azure-container-linux/pull/61.
-
   # ---- Test Setup ----
   # Test ntp is not active
   status=$(systemctl show -p SubState --value ntp)
