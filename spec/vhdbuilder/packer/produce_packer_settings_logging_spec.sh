@@ -14,7 +14,7 @@ Describe 'Packer settings source logging'
   BeforeEach 'setup'
 
   resolve_security_type_feature() {
-    SECURITY_TYPE_FEATURE=TrustedLaunch
+    SECURITY_TYPE_FEATURE=TrustedLaunchSupported
   }
 
   produce_ua_token() {

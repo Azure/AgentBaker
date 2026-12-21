@@ -82,8 +82,9 @@ VM_OPTIONS="--size $VM_SIZE"
 # shellcheck disable=SC3010,SC3014
 if [[ "${ARCHITECTURE,,}" == "arm64" ]]; then
     # Ampere Altra (v5) doesn't support TrustedLaunch; Cobalt 100 (v6) does
-    # TODO: remove once all relevant images have been updated to TrustedLaunchSupported and have corresponding TL-based AgentBaker E2E tests
-    if [ "${ENABLE_TRUSTED_LAUNCH,,}" = "true" ]; then
+    # Only enable trusted launch on the Linux scanning VM if we're scanning Azure Container Linux
+    # TODO: revisit this later
+    if [ "${OS_SKU:-}" = "AzureContainerLinux" ]; then
         VM_SIZE="Standard_D8pds_v6"
     else
         VM_SIZE="Standard_D8pds_v5"
@@ -91,8 +92,9 @@ if [[ "${ARCHITECTURE,,}" == "arm64" ]]; then
     VM_OPTIONS="--size $VM_SIZE"
 fi
 
-# TODO: remove once all relevant images have been updated to TrustedLaunchSupported and have corresponding TL-based AgentBaker E2E tests
-if [ "${OS_TYPE}" = "Linux" ] && [ "${ENABLE_TRUSTED_LAUNCH,,}" = "true" ]; then
+# Only enable trusted launch on the Linux scanning VM if we're scanning Azure Container Linux
+# TODO: revisit this later
+if [ "${OS_TYPE}" = "Linux" ] && [ "${OS_SKU:-}" = "AzureContainerLinux" ]; then
     # Unsigned dev ACL base images (aclBaseImageSource=acldevel) cannot boot with Secure Boot on.
     SECURE_BOOT="true"
     ACL_BASE_IMAGE_SIGNED="${ACL_BASE_IMAGE_SIGNED:-true}"
@@ -523,7 +525,6 @@ ret=$(az vm run-command invoke \
         "STORAGE_ACCOUNT_NAME=${STORAGE_ACCOUNT_NAME}" \
         "SIG_CONTAINER_NAME=${SIG_CONTAINER_NAME}" \
         "AZURE_MSI_RESOURCE_STRING=${AZURE_MSI_RESOURCE_STRING}" \
-        "ENABLE_TRUSTED_LAUNCH=${ENABLE_TRUSTED_LAUNCH}" \
         "CIS_REPORT_L1_TXT_NAME=${CIS_REPORT_L1_TXT_NAME}" \
         "CIS_REPORT_L2_TXT_NAME=${CIS_REPORT_L2_TXT_NAME}" \
         "CIS_REPORT_HTML_NAME=${CIS_REPORT_HTML_NAME}" \

@@ -777,9 +777,8 @@ func addTrustedLaunchToVMSS(properties *armcompute.VirtualMachineScaleSetPropert
 }
 
 // aclVMSSSecurityProfile deploys ACL VMs as TrustedLaunch. ACL builds set
-// ENABLE_TRUSTED_LAUNCH, so their SIG image definitions are created with
-// SecurityType=TrustedLaunch and reject Standard deployments; TrustedLaunch also
-// works once those definitions move to TrustedLaunchSupported. Secure Boot is
+// TRUSTED_LAUNCH_SUPPORTED, so their SIG image definitions are created with
+// SecurityType=TrustedLaunchSupported. Secure Boot is
 // disabled only when baseImageSigned is false, which unsigned/dev ACL builds
 // (e.g. acldevel-sourced images) need: their kernel/shim is not enrolled in the
 // platform's Secure Boot db, so with Secure Boot on, UEFI firmware returns
