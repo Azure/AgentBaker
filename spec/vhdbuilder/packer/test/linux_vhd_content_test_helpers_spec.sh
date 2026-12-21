@@ -42,6 +42,75 @@ Describe 'tcpdump on Linux VHDs'
   End
 End
 
+Describe 'Ubuntu 26.04 CVM Chrony NTP fallback'
+  setupChrony() {
+    # shellcheck source=/dev/null
+    source <(sed -n '/^err()/,/^}/p; /^testChronyNtpFallback()/,/^}/p' vhdbuilder/packer/test/linux-vhd-content-test.sh)
+    OS_SKU=Ubuntu OS_VERSION=26.04 FEATURE_FLAGS=minimal,cvm
+    SOURCES_FILE="${SHELLSPEC_WORKDIR}/sources.conf"
+    printf '%s\n' 'server time.windows.com iburst' 'pool pool.time.windows.com iburst' > "$SOURCES_FILE"
+    SYNC_STATUS=0
+    SOURCE='^* time.windows.com 3'
+  }
+  BeforeEach setupChrony
+  chronyc() {
+    case "$*" in
+      'waitsync '*) return "$SYNC_STATUS" ;;
+      '-N sources') echo "$SOURCE" ;;
+      *) return 1 ;;
+    esac
+  }
+
+  Context 'generated configuration'
+    Parameters
+      'server time.windows.com' '# pool pool.time.windows.com'
+      'server time.windows.com.invalid' 'pool pool.time.windows.com'
+      'server time.windows.com' 'pool pool.time.windows.com' 'refclock PHC /dev/ptp0'
+    End
+    It "rejects invalid fallback configuration: $*"
+      printf '%s\n' "$@" > "$SOURCES_FILE"
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should be failure
+      The output should include 'testChronyNtpFallback:Start'
+      The stderr should include 'testChronyNtpFallback:Error: Expected server'
+    End
+  End
+
+  Context 'live Chrony sources'
+    Parameters
+      0 '^* time.windows.com 3' 0 ''
+      0 '^* pool.time.windows.com 3' 0 ''
+      1 '^* time.windows.com 3' 1 'did not synchronize'
+      0 '^+ time.windows.com 3' 1 'select a Microsoft NTP source'
+      0 '^* ntp.ubuntu.com 3' 1 'select a Microsoft NTP source'
+    End
+    It "checks waitsync status $1 and source '$2'"
+      SYNC_STATUS="$1" SOURCE="$2"
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should equal "$3"
+      The output should include 'testChronyNtpFallback:Start'
+      if [ -n "$4" ]; then
+        The stderr should include "$4"
+      else
+        The stderr should be blank
+      fi
+    End
+  End
+
+  Parameters
+    Ubuntu 26.04 minimal
+    Ubuntu 24.04 cvm
+    AzureContainerLinux acl cvm
+  End
+  It "skips $1 $2 $3"
+    OS_SKU="$1" OS_VERSION="$2" FEATURE_FLAGS="$3"
+    When call testChronyNtpFallback /dev/null
+    The status should be success
+    The output should be blank
+    The stderr should be blank
+  End
+End
+
 Describe 'Ubuntu 26.04 minimal lshw dependency'
   BeforeAll "eval \"\$(sed -n '/^testLshwInstalled()/,/^}/p' vhdbuilder/packer/test/linux-vhd-content-test.sh)\""
   err() { echo "$1:Error: $2" >&2; }

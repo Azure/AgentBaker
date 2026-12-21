@@ -722,6 +722,36 @@ testChrony() {
   echo "$test:Finish"
 }
 
+testChronyNtpFallback() {
+  if [ "$OS_SKU" != "Ubuntu" ] || [ "$OS_VERSION" != "26.04" ] || ! grep -qw cvm <<< "$FEATURE_FLAGS"; then
+    return 0
+  fi
+
+  local test="testChronyNtpFallback"
+  local sources_file="$1"
+  local sources
+  echo "$test:Start"
+  if ! awk '
+    $1 == "server" && $2 == "time.windows.com" { server = 1 }
+    $1 == "pool" && $2 == "pool.time.windows.com" { pool = 1 }
+    $1 == "refclock" && $2 == "PHC" { phc = 1 }
+    END { exit !(server && pool && !phc) }
+  ' "$sources_file"; then
+    err "$test" "Expected server time.windows.com and pool pool.time.windows.com without a PHC refclock in $sources_file"
+    return 1
+  fi
+
+  if ! chronyc waitsync 12 0 0 5; then
+    err "$test" "Chrony did not synchronize on the Ubuntu 26.04 TDX VM"
+    return 1
+  fi
+  if ! sources=$(chronyc -N sources) || ! grep -Eq '^\^\*[[:space:]]+(pool\.)?time\.windows\.com[[:space:]]' <<< "$sources"; then
+    err "$test" "Expected Chrony to select a Microsoft NTP source; got: $sources"
+    return 1
+  fi
+  echo "$test:Finish"
+}
+
 testFips() {
   local test="testFips"
   echo "$test:Start"
@@ -3161,6 +3191,7 @@ testImagesPulled "$(cat $COMPONENTS_FILEPATH)"
 testImagesCompleted
 testPodSandboxImagePinned
 testChrony $OS_SKU
+testChronyNtpFallback /run/aks-time-sync/sources.conf
 testAuditDNotPresent
 testContainerdServiceTypeNotify
 testFips $OS_VERSION $ENABLE_FIPS
