@@ -56,7 +56,7 @@ func TestScriptlessAKSNodeConfigSkipsNBCRendering(t *testing.T) {
 				require.NoError(t, err)
 				decoded, err := getGzipDecodedValue(compressed)
 				require.NoError(t, err)
-				require.JSONEq(t, `{"version":"v1","provisioning_mode":"phase3"}`, string(decoded))
+				require.Equal(t, input, string(decoded))
 				require.Equal(t, input, config.AKSNodeConfigJSON)
 				require.True(t, supportsScriptlessProvisioning(config))
 				config.PreProvisionOnly = true
@@ -101,6 +101,7 @@ func TestScriptlessAKSNodeConfigPreservesJSONProvisioningPhase(t *testing.T) {
 					config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2)
 					config.PreProvisionOnly = preProvisionOnly
 					config.EnableScriptlessAKSNodeConfig = true
+					config.EnableScriptlessProvisioningModeTelemetry = true
 					config.EnableScriptlessNBCCSECmd = mixedFlags
 					config.EnableScriptlessCSECmd = mixedFlags
 					input := " \n" + `{"version":"v1","future":{"number":9007199254740993}` + field + "}\n"
@@ -124,35 +125,66 @@ func TestScriptlessAKSNodeConfigPreservesJSONProvisioningPhase(t *testing.T) {
 }
 
 func TestScriptlessProvisioningModeOverridesInput(t *testing.T) {
-	for _, phase3 := range []bool{false, true} {
-		for _, field := range []string{
-			`"provisioning_mode":"phase3"`,
-			`"provisioningMode":"phase3"`,
-			`"provisioning_mode":"nbc","provisioningMode":"phase3"`,
-		} {
-			t.Run(fmt.Sprintf("phase3=%t/%s", phase3, field), func(t *testing.T) {
-				config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2)
-				config.EnableScriptlessAKSNodeConfig = phase3
-				config.EnableScriptlessNBCCSECmd = !phase3
-				config.AKSNodeConfigJSON = `{"version":"v1","future":{"number":9007199254740993},` + field + `}`
-				files := InitializeTemplateGenerator().getScriptlessConfiguration(config)
-				configFile := files[len(files)-1]
-				require.Equal(t, aksNodeConfigFilepath, configFile.path)
-				compressed, err := base64.StdEncoding.DecodeString(configFile.content)
-				require.NoError(t, err)
-				delivered, err := getGzipDecodedValue(compressed)
-				require.NoError(t, err)
-				var fields map[string]json.RawMessage
-				require.NoError(t, json.Unmarshal(delivered, &fields))
-				wantMode := `"nbc"`
-				if phase3 {
-					wantMode = `"phase3"`
-				}
-				require.Equal(t, wantMode, string(fields["provisioning_mode"]))
-				require.NotContains(t, fields, "provisioningMode")
-				require.Equal(t, `{"number":9007199254740993}`, string(fields["future"]))
-			})
+	for _, telemetry := range []bool{false, true} {
+		for _, phase3 := range []bool{false, true} {
+			for _, field := range []string{
+				`"provisioning_mode":"phase3"`,
+				`"provisioningMode":"phase3"`,
+				`"provisioning_mode":"nbc","provisioningMode":"phase3"`,
+			} {
+				t.Run(fmt.Sprintf("telemetry=%t/phase3=%t/%s", telemetry, phase3, field), func(t *testing.T) {
+					config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2)
+					config.EnableScriptlessAKSNodeConfig = phase3
+					config.EnableScriptlessProvisioningModeTelemetry = telemetry
+					config.EnableScriptlessNBCCSECmd = !phase3
+					config.AKSNodeConfigJSON = `{"version":"v1","future":{"number":9007199254740993},` + field + `}`
+					files := InitializeTemplateGenerator().getScriptlessConfiguration(config)
+					configFile := files[len(files)-1]
+					require.Equal(t, aksNodeConfigFilepath, configFile.path)
+					compressed, err := base64.StdEncoding.DecodeString(configFile.content)
+					require.NoError(t, err)
+					delivered, err := getGzipDecodedValue(compressed)
+					require.NoError(t, err)
+					var fields map[string]json.RawMessage
+					require.NoError(t, json.Unmarshal(delivered, &fields))
+					if telemetry {
+						wantMode := `"nbc"`
+						if phase3 {
+							wantMode = `"phase3"`
+						}
+						require.Equal(t, wantMode, string(fields["provisioning_mode"]))
+					} else {
+						require.NotContains(t, fields, "provisioning_mode")
+					}
+					require.NotContains(t, fields, "provisioningMode")
+					require.Equal(t, `{"number":9007199254740993}`, string(fields["future"]))
+				})
+			}
 		}
+	}
+}
+
+func TestScriptlessProvisioningModePreservesLegacyConfig(t *testing.T) {
+	for _, phase3 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("phase3=%t", phase3), func(t *testing.T) {
+			config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2)
+			config.EnableScriptlessAKSNodeConfig = phase3
+			config.EnableScriptlessNBCCSECmd = !phase3
+			input := " \n" + `{"version":"v1","vm_size":"Standard_D2s_v3","kubernetes_version":"1.34.0"}` + "\n"
+			config.AKSNodeConfigJSON = input
+			files := InitializeTemplateGenerator().getScriptlessConfiguration(config)
+			compressed, err := base64.StdEncoding.DecodeString(files[len(files)-1].content)
+			require.NoError(t, err)
+			delivered, err := getGzipDecodedValue(compressed)
+			require.NoError(t, err)
+			require.Equal(t, input, string(delivered))
+			require.Equal(t, input, config.AKSNodeConfigJSON)
+		})
+	}
+	for _, input := range []string{`{}`, `{"provisioning_mode":"phase3"}`, `{"provisioningMode":"phase3"}`} {
+		withoutMode, err := withProvisioningMode(input, "")
+		require.NoError(t, err)
+		require.JSONEq(t, `{}`, withoutMode)
 	}
 }
 
@@ -181,6 +213,7 @@ func TestScriptlessDeliveryIgnoresLegacySidecar(t *testing.T) {
 			config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2)
 			config.EnableScriptlessAKSNodeConfig = phase3
 			config.EnableScriptlessNBCCSECmd = !phase3
+			config.EnableScriptlessProvisioningModeTelemetry = true
 			config.AKSNodeConfigJSON = `{"version":"v1"}`
 			dir := t.TempDir()
 			configPath := filepath.Join(dir, filepath.Base(aksNodeConfigFilepath))
@@ -1535,13 +1568,17 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 			datamodel.AKSFlatcarGen2,
 			datamodel.AKSACLGen2TL,
 		} {
-			for _, cseDelivery := range []bool{false, true} {
-				By(fmt.Sprintf("distro=%s CSE delivery=%t", distro, cseDelivery))
+			for _, delivery := range []struct {
+				cse       bool
+				telemetry bool
+			}{{}, {telemetry: true}, {cse: true}, {cse: true, telemetry: true}} {
+				By(fmt.Sprintf("distro=%s CSE delivery=%t telemetry=%t", distro, delivery.cse, delivery.telemetry))
 				config := newConfig(false)
 				config.AgentPoolProfile.Distro = distro
 				config.EnableScriptlessAKSNodeConfig = true
+				config.EnableScriptlessProvisioningModeTelemetry = delivery.telemetry
 				config.EnableScriptlessNBCCSECmd = false
-				config.ScriptlessCSEProvisionMode = cseDelivery
+				config.ScriptlessCSEProvisionMode = delivery.cse
 				config.AKSNodeConfigJSON = `{
 					"version":"v1",
 					"kubernetes_version":"1.34.0",
@@ -1562,7 +1599,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 
 				cmd := generator.getNodeBootstrappingCmd(config)
 				provisioningPayload := string(payload)
-				if cseDelivery {
+				if delivery.cse {
 					Expect(string(payload)).NotTo(ContainSubstring(aksNodeConfigFilepath))
 					prefix, suffix, ok := strings.Cut(cseScriptlessPhase2Template, "%s")
 					Expect(ok).To(BeTrue())
@@ -1580,7 +1617,11 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 				Expect(provisioningPayload).To(ContainSubstring(aksNodeConfigFilepath))
 				Expect(provisioningPayload).NotTo(ContainSubstring(aksNodeConfigFilepath + ".mode"))
 				Expect(provisioningPayload).NotTo(ContainSubstring("/opt/azure/containers/init-aks-cloud.env"))
-				annotated, err := withProvisioningMode(config.AKSNodeConfigJSON, "phase3")
+				mode := ""
+				if delivery.telemetry {
+					mode = "phase3"
+				}
+				annotated, err := withProvisioningMode(config.AKSNodeConfigJSON, mode)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(provisioningPayload).To(ContainSubstring(getBase64EncodedGzippedCustomScriptFromStr(annotated)))
 				Expect(provisioningPayload).NotTo(ContainSubstring(aksNbcCmdFilepath))
@@ -1618,9 +1659,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 		Expect(err).NotTo(HaveOccurred())
 		decoded, err := getGzipDecodedValue(compressed)
 		Expect(err).NotTo(HaveOccurred())
-		annotated, err := withProvisioningMode(config.AKSNodeConfigJSON, "phase3")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(string(decoded)).To(ContainSubstring(getBase64EncodedGzippedCustomScriptFromStr(annotated)))
+		Expect(string(decoded)).To(ContainSubstring(getBase64EncodedGzippedCustomScriptFromStr(config.AKSNodeConfigJSON)))
 		Expect(string(decoded)).NotTo(ContainSubstring(aksNbcCmdFilepath))
 		Expect(string(decoded)).NotTo(ContainSubstring("--nbc-cmd"))
 	})
@@ -1672,9 +1711,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 
 		payload := templateGenerator.getScriptlessNBCCmd(config)
 
-		annotated, err := withProvisioningMode(config.AKSNodeConfigJSON, "nbc")
-		Expect(err).NotTo(HaveOccurred())
-		encodedAKSNodeConfig := getBase64EncodedGzippedCustomScriptFromStr(annotated)
+		encodedAKSNodeConfig := getBase64EncodedGzippedCustomScriptFromStr(config.AKSNodeConfigJSON)
 
 		Expect(payload).To(ContainSubstring(aksNodeConfigFilepath))
 		Expect(payload).To(ContainSubstring(encodedAKSNodeConfig))
@@ -1838,9 +1875,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 
 		payload = templateGenerator.getScriptlessNBCCmd(config)
 
-		annotated, err := withProvisioningMode(config.AKSNodeConfigJSON, "nbc")
-		Expect(err).NotTo(HaveOccurred())
-		encodedAKSNodeConfig := getBase64EncodedGzippedCustomScriptFromStr(annotated)
+		encodedAKSNodeConfig := getBase64EncodedGzippedCustomScriptFromStr(config.AKSNodeConfigJSON)
 		Expect(payload).To(ContainSubstring(aksNodeConfigFilepath))
 		Expect(payload).To(ContainSubstring(encodedAKSNodeConfig))
 	})

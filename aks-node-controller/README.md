@@ -58,7 +58,7 @@ String-valued sysctls reject CR/LF to prevent additional directives.
 RP preserves public strings for GET and implements omission,
 replacement, reset, eligibility, and rollout semantics.
 RP must gate each setting on an image containing an ANC version that supports
-its proto fields. Older ANC binaries discard unknown fields and can provision
+its proto fields. ANC binaries that discard unknown fields can provision
 successfully without applying them; unsupported fields are not reliably rejected.
 
 ### CustomData-only cloud-config-archive delivery
@@ -85,8 +85,9 @@ without NBC execution or Phase 2.5 comparison.
 
 AgentBaker rejects empty, whitespace-only, malformed, or non-object JSON before
 generating artifacts. The caller remains responsible for the AKSNodeConfig schema
-and supported version. AgentBaker adds `provisioning_mode` to the delivered JSON,
-preserving all other field values, including unknown fields and large integers.
+and supported version. By default, AgentBaker preserves the JSON byte-for-byte
+unless it contains a caller-supplied `provisioning_mode` or `provisioningMode`,
+which is removed to avoid an unsupported or stale telemetry claim.
 The caller's `AKSNodeConfigJSON` is not modified.
 Windows and `PreProvisionOnly` are not supported in this mode.
 
@@ -98,10 +99,17 @@ Phase 2.5 behavior.
 
 CSE telemetry reports `ScriptlessMode=phase3` only when ANC executes config-only
 provisioning and that config explicitly contains `"provisioning_mode": "phase3"`.
-AgentBaker sets this field only when `EnableScriptlessAKSNodeConfig` is enabled,
-and overrides any caller-supplied mode with `"nbc"` for NBC/compare delivery.
+To enable this telemetry, also set
+`NodeBootstrappingConfiguration.EnableScriptlessProvisioningModeTelemetry = true`.
+This is an explicit declaration that the target ANC supports the new field; leave
+it false for an unknown or historical binary, including on custom images and when
+calling AgentBaker directly. It does not change Phase 3 execution. With telemetry
+enabled, AgentBaker sets `"phase3"` only when `EnableScriptlessAKSNodeConfig` is enabled,
+and overrides any caller-supplied mode with `"nbc"` for NBC/compare delivery,
+preserving all other field values, including unknown fields and large integers.
 `nodeconfigutils.CustomData` and `CustomDataFlatcar` preserve an explicitly supplied
-`Configuration.ProvisioningMode` but never infer it. The original scriptless path
+`Configuration.ProvisioningMode` but never infer it; setting that field directly
+also requires the caller to confirm target ANC support. The original scriptless path
 therefore retains legacy reporting unless its producer explicitly selects Phase 3.
 
 The mode is read from the same parsed config used to build the provisioning command.
@@ -109,8 +117,13 @@ It is telemetry metadata, not an execution selector: NBC still takes precedence.
 Missing or unrecognized mode values never enable Phase 3 reporting, and inherited
 Phase 3 environment markers are cleared for all other modes. Losing the NBC command
 alone is not evidence of Phase 3 selection. No sidecar files or timestamp checks are
-used. Older ANC binaries ignore the new config field; old producers without it retain
-legacy reporting. Accurate coverage requires the updated producer, ANC and VHD wrapper.
+used. Some older ANC binaries reject unknown fields, either aborting provisioning
+or continuing with only the fields parsed before the error. Default-off telemetry
+avoids adding an unsupported field instead of relying on JSON field order or an RP
+version gate. ANC versions that discard unknown fields can still provision when the
+field is present, but do not report Phase 3. Old producers without the field retain
+legacy reporting. Accurate coverage requires the explicit telemetry opt-in, updated
+ANC and VHD wrapper; callers must account for the actual selected hotfix binary too.
 
 The VHD launcher calls `init-cloud` before acquiring a hotfix. ANC uses the NBC
 command when present, otherwise AKSNodeConfig, and records successful initialization

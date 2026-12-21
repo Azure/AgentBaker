@@ -294,9 +294,12 @@ func (t *TemplateGenerator) getScriptlessNBCCmd(config *datamodel.NodeBootstrapp
 func (t *TemplateGenerator) getScriptlessConfiguration(config *datamodel.NodeBootstrappingConfiguration) []encodedFile {
 	config.DisableCustomData = true
 	config.EnableScriptlessCSECmd = true
-	mode := "nbc"
-	if config.EnableScriptlessAKSNodeConfig {
-		mode = "phase3"
+	mode := ""
+	if config.EnableScriptlessProvisioningModeTelemetry {
+		mode = "nbc"
+		if config.EnableScriptlessAKSNodeConfig {
+			mode = "phase3"
+		}
 	}
 	provisionConfig := config.AKSNodeConfigJSON
 	if provisionConfig != "" {
@@ -329,6 +332,7 @@ func (t *TemplateGenerator) getScriptlessConfiguration(config *datamodel.NodeBoo
 }
 
 // Preserve raw values and duplicate non-mode fields for ANC's schema validation.
+// An empty mode removes telemetry claims without adding a field for legacy ANC.
 func withProvisioningMode(input, mode string) (string, error) {
 	decoder := json.NewDecoder(strings.NewReader(input))
 	token, err := decoder.Token()
@@ -339,7 +343,8 @@ func withProvisioningMode(input, mode string) (string, error) {
 		return "", fmt.Errorf("provisioning config must be a JSON object")
 	}
 	var output bytes.Buffer
-	fmt.Fprintf(&output, `{"provisioning_mode":%s`, strconv.Quote(mode))
+	output.WriteByte('{')
+	hasMode := false
 	for decoder.More() {
 		key, err := decoder.Token()
 		if err != nil {
@@ -350,13 +355,17 @@ func withProvisioningMode(input, mode string) (string, error) {
 			return "", err
 		}
 		if key == "provisioning_mode" || key == "provisioningMode" {
+			hasMode = true
 			continue
 		}
 		encodedKey, err := json.Marshal(key)
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&output, ",%s:%s", encodedKey, value)
+		if output.Len() > 1 {
+			output.WriteByte(',')
+		}
+		fmt.Fprintf(&output, "%s:%s", encodedKey, value)
 	}
 	if _, err := decoder.Token(); err != nil {
 		return "", err
@@ -364,6 +373,15 @@ func withProvisioningMode(input, mode string) (string, error) {
 	// Reject trailing data rather than turning an invalid comparison input into valid JSON.
 	if !json.Valid([]byte(input)) {
 		return "", fmt.Errorf("invalid provisioning config JSON")
+	}
+	if mode == "" && !hasMode {
+		return input, nil
+	}
+	if mode != "" {
+		if output.Len() > 1 {
+			output.WriteByte(',')
+		}
+		fmt.Fprintf(&output, `"provisioning_mode":%s`, strconv.Quote(mode))
 	}
 	output.WriteByte('}')
 	return output.String(), nil
