@@ -264,6 +264,7 @@ unit-tests:
 .PHONY: update-windows-base-versions
 update-windows-base-versions:
 	./.pipelines/scripts/update_windows_base_versions.sh
+
 # Updates the Dalec-built Windows binaries in components.json: the newest patch of moby-containerd,
 # and the newest minor of hcsshim and kubernetes-cri-tools.
 # Arguments: components.json name, package name, spec dir in Azure/dalec-build-defs, spec file prefix.
