@@ -356,6 +356,63 @@ Describe 'managed Chrony time synchronization'
             End
         End
 
+        Describe 'Microsoft NTP synchronization check'
+            setup_ntp_sources() {
+                printf '%s\n' '' "$(microsoft_ntp_sources)" > "${TEST_DIR}/sources.conf"
+                STATUS_FILE="${TEST_DIR}/ntp-sync.status"
+            }
+            BeforeEach 'setup_ntp_sources'
+
+            Parameters
+                0 'event AKS.CSE.chronyNtpSync.Synchronized'
+                1 'event AKS.CSE.chronyNtpSync.NotSynchronized'
+            End
+            It "reports waitsync exit $1 without failing provisioning"
+                chronyc() { [ "$1" = waitsync ] && return "$WAITSYNC_STATUS"; echo "chronyc $*"; }
+                run_check() {
+                    start_chrony_ntp_sync_check "$STATUS_FILE" "${TEST_DIR}/sources.conf"
+                    wait
+                    report_chrony_ntp_sync_check "$STATUS_FILE" 1
+                }
+                WAITSYNC_STATUS="$1"
+                When call run_check
+                The line 1 of output should eq 'Checking Chrony synchronization with Microsoft NTP in the background'
+                The line 2 of output should eq "$2"
+                The status should be success
+                The path "$STATUS_FILE" should not be exist
+            End
+
+            It 'collects Chrony diagnostics when synchronization fails'
+                printf '1 55\n' > "$STATUS_FILE"
+                When call report_chrony_ntp_sync_check "$STATUS_FILE" 1
+                The line 1 of output should eq 'event AKS.CSE.chronyNtpSync.NotSynchronized'
+                The line 2 of output should eq 'chronyc -n sources -v'
+                The line 3 of output should eq 'chronyc -n tracking'
+                The status should be success
+            End
+
+            It 'stops waiting for an unfinished check'
+                printf 'pending\n' > "$STATUS_FILE"
+                sleep() { :; }
+                When call report_chrony_ntp_sync_check "$STATUS_FILE" 2
+                The line 1 of output should eq 'event AKS.CSE.chronyNtpSync.NotSynchronized'
+                The status should be success
+            End
+
+            It 'skips the check when Chrony uses the Hyper-V PHC'
+                printf '%s\n' 'refclock PHC /dev/ptp0 poll 3 dpoll -2 stratum 2' '' > "${TEST_DIR}/sources.conf"
+                When call start_chrony_ntp_sync_check "$STATUS_FILE" "${TEST_DIR}/sources.conf"
+                The output should be blank
+                The path "$STATUS_FILE" should not be exist
+            End
+
+            It 'reports nothing when no check was started'
+                When call report_chrony_ntp_sync_check "$STATUS_FILE" 1
+                The output should be blank
+                The status should be success
+            End
+        End
+
         Describe 'VHD build verification'
             It 'restarts Chrony with the generated sources'
                 set_boot_state inactive success inactive

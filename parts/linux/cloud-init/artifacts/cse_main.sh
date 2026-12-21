@@ -789,5 +789,9 @@ else
     echo "Skipping nodePrep - pre-provision only mode"
 fi
 
+if declare -F report_chrony_ntp_sync_check >/dev/null; then
+    report_chrony_ntp_sync_check
+fi
+
 echo "Custom script finished."
 echo $(date),$(hostname), endcustomscript>>/opt/m

@@ -229,6 +229,58 @@ log_chrony_time_source() {
     timeout 5 chronyc -n sources 2>&1 || echo "WARNING: unable to retrieve Chrony sources"
 }
 
+# NTP reachability is reported, not enforced: networks that block UDP/123 still provision.
+start_chrony_ntp_sync_check() {
+    local status_file="$1"
+    local sources_file="$2"
+
+    [ "$(chrony_time_source "$sources_file")" = "MicrosoftNTP" ] || return 0
+    if ! printf 'pending\n' > "$status_file"; then
+        echo "WARNING: unable to start the Chrony NTP synchronization check"
+        return 0
+    fi
+    echo "Checking Chrony synchronization with Microsoft NTP in the background"
+    (
+        started_at=$SECONDS
+        sync_status=0
+        chronyc waitsync 12 0 0 5 || sync_status=$?
+        printf '%s %s\n' "$sync_status" "$((SECONDS - started_at))" > "${status_file}.tmp" &&
+            mv -f "${status_file}.tmp" "$status_file"
+    ) >/dev/null 2>&1 &
+}
+
+report_chrony_ntp_sync_check() {
+    local status_file="${1:-/run/aks-chrony-ntp-sync.status}"
+    local max_wait_seconds="${2:-75}"
+    local waited=0
+    local sync_status=""
+    local elapsed=""
+    local message
+
+    [ -f "$status_file" ] || return 0
+    read -r sync_status elapsed < "$status_file" || true
+    while [ "$sync_status" = "pending" ] && [ "$waited" -lt "$max_wait_seconds" ]; do
+        sleep 1
+        waited=$((waited + 1))
+        read -r sync_status elapsed < "$status_file" || true
+    done
+    rm -f "$status_file"
+
+    if [ "$sync_status" = "0" ]; then
+        logs_to_events "AKS.CSE.chronyNtpSync.Synchronized" echo "Chrony synchronized with Microsoft NTP after ${elapsed}s" || true
+        return 0
+    fi
+
+    if [ "$sync_status" = "pending" ]; then
+        message="Chrony NTP synchronization check did not finish within ${max_wait_seconds}s"
+    else
+        message="Chrony did not synchronize with Microsoft NTP within ${elapsed}s; waitsync exit code ${sync_status}"
+    fi
+    logs_to_events "AKS.CSE.chronyNtpSync.NotSynchronized" echo "WARNING: ${message}" || true
+    timeout 5 chronyc -n sources -v 2>&1 || echo "WARNING: unable to retrieve Chrony sources"
+    timeout 5 chronyc -n tracking 2>&1 || echo "WARNING: unable to retrieve Chrony tracking"
+}
+
 # Run during the VHD build so a Chrony configuration that cannot start fails the build.
 verify_chrony_time_sync_service() {
     local chrony_service
@@ -249,6 +301,7 @@ configure_chrony_time_sync_service() {
     if chrony_time_sync_running "$chrony_service"; then
         echo "aks-time-sync.service configured Chrony during boot"
         log_chrony_time_source "$chrony_service"
+        start_chrony_ntp_sync_check /run/aks-chrony-ntp-sync.status /run/aks-time-sync/sources.conf
         return 0
     fi
 
@@ -259,6 +312,7 @@ configure_chrony_time_sync_service() {
         return "$ERR_CHRONY_CONFIG_FAIL"
     fi
     log_chrony_time_source "$chrony_service"
+    start_chrony_ntp_sync_check /run/aks-chrony-ntp-sync.status /run/aks-time-sync/sources.conf
 }
 
 is_ubuntu_2604_or_later() {
