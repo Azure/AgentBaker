@@ -394,4 +394,52 @@ EOF
             The output should not include "installCredentialProviderFromUrl"
         End
     End
+
+    Describe 'installDeps kernel packages'
+        . <(sed 's|/tmp/packages-microsoft-prod.deb|/dev/null|g' ./parts/linux/cloud-init/artifacts/ubuntu/cse_install_ubuntu.sh)
+        wait_for_apt_locks() { :; }
+        retrycmd_silent() { :; }
+        retrycmd_if_failure() { :; }
+        holdWALinuxAgent() { :; }
+        apt_get_update() { :; }
+        grep() { echo "DISTRIB_RELEASE=${UBUNTU_RELEASE}"; }
+        uname() { echo "${TEST_KERNEL}"; }
+        blobfuseFallbackPackages() { :; }
+        apt_get_install() { printf '%s\n' "$@"; }
+        systemctl() { :; }
+        isMinimalImage() { return 1; }
+
+        It 'skips explicit module packages for the 7.x Azure 64K kernel on Ubuntu 24.04'
+            UBUNTU_RELEASE=24.04
+            TEST_KERNEL=7.0.0-1020-azure-64k
+            When call installDeps
+            The status should be success
+            The output should include "linux-headers-${TEST_KERNEL}"
+            The output should not include 'linux-modules-'
+        End
+
+        It 'keeps skipping explicit module packages on Ubuntu 26.04'
+            UBUNTU_RELEASE=26.04
+            TEST_KERNEL=7.0.0-1020-azure
+            When call installDeps
+            The status should be success
+            The output should include "linux-headers-${TEST_KERNEL}"
+            The output should not include 'linux-modules-'
+        End
+
+        Describe 'Ubuntu 24.04 legacy kernels'
+            Parameters
+                6.14.0-1003-azure-nvidia
+                6.8.0-1074-azure
+            End
+
+            It "requests linux-modules-extra for $1"
+                UBUNTU_RELEASE=24.04
+                TEST_KERNEL=$1
+                When call installDeps
+                The status should be success
+                The output should include "linux-modules-extra-${TEST_KERNEL}"
+            End
+        End
+    End
 End

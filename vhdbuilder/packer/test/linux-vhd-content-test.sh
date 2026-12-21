@@ -940,6 +940,37 @@ testAzureLinuxArm64DualKernel() {
   echo "$test:Finish"
 }
 
+testUbuntuArm64DualKernel() {
+  local test="testUbuntuArm64DualKernel"
+  local os_version=$1
+  local os_sku=$2
+  local enable_fips=$3
+
+  echo "$test:Start"
+  # The general (non-GB) Ubuntu 24.04 ARM64 image is dual-kernel: the LTS -azure kernel (verified by
+  # testLtsKernel) plus the 7.0 -azure-64k NVIDIA GPU kernel, GRUB-selected by 10_azure_nvidia. The GB
+  # image carries an -azure-nvidia kernel instead and is covered by its own post-install assertion.
+  # shellcheck disable=SC3010,SC3014
+  if [ "$os_sku" != "Ubuntu" ] || [ "$os_version" != "24.04" ] || [ "$(getCPUArch)" != "arm64" ] || [ "${enable_fips,,}" = "true" ] || grep -q "NVIDIA_GB" <<< "$FEATURE_FLAGS"; then
+    echo "$test: Skipping (only general non-FIPS Ubuntu 24.04 ARM64)"
+    return
+  fi
+
+  # Require an actually-installed (status "ii"), versioned image package -- not a removed-but-config
+  # entry and not the unversioned linux-image-azure-64k metapackage, either of which could otherwise
+  # pass without a bootable GPU kernel on disk.
+  if ! dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 2>/dev/null \
+      | awk '$1=="ii" && $2 ~ /^linux-image-(unsigned-)?[0-9].*-azure-64k$/ {found=1} END{exit !found}'; then
+    err "$test" "no installed, versioned -azure-64k NVIDIA GPU kernel image found"
+  fi
+  if [ ! -x /etc/grub.d/10_azure_nvidia ]; then
+    err "$test" "/etc/grub.d/10_azure_nvidia NVIDIA GRUB selector is missing or not executable"
+  elif ! grep -q 'azure-64k' /etc/grub.d/10_azure_nvidia; then
+    err "$test" "10_azure_nvidia does not recognize the azure-64k kernel"
+  fi
+  echo "$test:Finish"
+}
+
 # Parse loginctl sessions to find console autologin sessions
 # Console autologin sessions have Remote=no and Service=login
 # Returns: Space-separated list of autologin session IDs
@@ -3165,6 +3196,7 @@ testAKSNodeControllerVersion
 testAKSNodeControllerService
 testLtsKernel $OS_VERSION $OS_SKU $ENABLE_FIPS
 testAzureLinuxArm64DualKernel "$OS_VERSION" "$OS_SKU" "$ENABLE_FIPS"
+testUbuntuArm64DualKernel "$OS_VERSION" "$OS_SKU" "$ENABLE_FIPS"
 testAutologinDisabled $OS_SKU
 testCorednsBinaryExtractedAndCached $OS_VERSION
 checkLocaldnsScriptsAndConfigs $OS_SKU
