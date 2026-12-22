@@ -23,7 +23,7 @@ import (
 // check-hotfix reads the hotfix pointer from the live-patching-service (LPS) over the
 // IMDS-attested gRPC path that is reachable pre-kubelet, then writes it to the same path
 // download-hotfix already reads. download-hotfix then re-resolves the pointer against the
-// node's baked ANC version and keeps its unchanged patch-only, strictly-higher gating.
+// node's baked ANC version, using rules when present or legacy patch-only gating.
 // check-hotfix only fetches and stages the pointer; it never installs anything and never
 // blocks provisioning (fail-open).
 //
@@ -205,20 +205,34 @@ func (a *App) checkHotfix(ctx context.Context) (checkHotfixOutcome, error) {
 	}
 
 	cfg, err := parseHotfixConfig(data)
+	if err != nil && cfg.HotfixRules == nil {
+		// Malformed responses are authoritative failures, not permission to
+		// reactivate the frozen ABSvc pointer.
+		cfg = hotfixConfig{HotfixRules: json.RawMessage(`null`)}
+	}
+	if err == nil && cfg.HotfixRules == nil && len(cfg.Hotfixes) == 0 {
+		cfg.HotfixRules = json.RawMessage(`[]`)
+	}
+	if cfg.HotfixRules != nil {
+		// Persist even invalid present rules: leaving an old pointer intact would
+		// silently reactivate legacy targeting in download-hotfix.
+		if writeErr := writeHotfixConfig(hotfixPath, cfg); writeErr != nil {
+			return outcomeFailed, fmt.Errorf("writing authoritative hotfix rules: %w", writeErr)
+		}
+		if err != nil {
+			return outcomeFailed, fmt.Errorf("parsing LPS hotfix rules: %w", err)
+		}
+		target, err := a.resolveBinaryHotfixVersion(ctx, &cfg)
+		if err != nil {
+			return outcomeFailed, fmt.Errorf("selecting LPS hotfix rule: %w", err)
+		}
+		if target == "" {
+			return outcomeNoHotfixForBase, nil
+		}
+		return outcomeLPSRead, nil
+	}
 	if err != nil {
 		return outcomeFailed, fmt.Errorf("parsing LPS hotfix pointer: %w", err)
-	}
-
-	// An empty served hotfixes map means the LPS is reachable but has nothing published for
-	// this node's fleet yet - the expected steady state while the component exists but carries
-	// no entries. Treat it exactly like a benign NotFound: do NOT write, leaving the shared
-	// on-disk pointer (which cloud-init populated with version/scripts_version) intact, and
-	// report the benign no-op outcome. Writing an empty map here would clobber those fields and
-	// silently disable the cloud-init provisioning-hotfix path. This also makes a 200-"{}"
-	// response behave identically to a 404, and folds in the empty-body-is-benign parse case.
-	if len(cfg.Hotfixes) == 0 {
-		slog.Info("LPS returned no hotfixes for this node; leaving existing pointer intact (fail-open)")
-		return outcomeNoHotfixAvailable, nil
 	}
 
 	// stagedHotfixConfig is the exact shape writeHotfixConfig merges in (map-only; the legacy
@@ -454,8 +468,7 @@ func getIMDSJSON(ctx context.Context, url string, out any) error {
 }
 
 // parseHotfixConfig extracts the hotfix pointer from an LPS response body. The body is the
-// {"hotfixes":{...}} JSON object that unmarshals DIRECTLY into the shared 2.1a hotfixConfig,
-// so check-hotfix and download-hotfix share ONE identical data contract.
+// JSON object shared with download-hotfix, including presence-aware hotfix_rules.
 //
 // An empty body is treated as a benign zero-value config (no hotfix), NOT an error: a
 // conformant LPS serves "{}" for an empty map, but a successful RPC with an unset config
@@ -469,7 +482,12 @@ func parseHotfixConfig(data []byte) (hotfixConfig, error) {
 	}
 	var cfg hotfixConfig
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return hotfixConfig{}, fmt.Errorf("unmarshaling hotfix pointer JSON: %w", err)
+		return cfg, fmt.Errorf("unmarshaling hotfix pointer JSON: %w", err)
+	}
+	if cfg.HotfixRules != nil {
+		if _, err := cfg.rules(); err != nil {
+			return cfg, err
+		}
 	}
 	return cfg, nil
 }
@@ -510,22 +528,22 @@ func (a *App) coldStartHotfixConfig() (hotfixConfig, bool, error) {
 	return hotfixConfig{Hotfixes: lenient.Hotfixes}, true, nil
 }
 
-// writeHotfixConfig stages the LPS-served hotfixes map to the path download-hotfix reads.
+// writeHotfixConfig stages the LPS-served pointer to the path download-hotfix reads.
 // It is a read-modify-write: the shared file at defaultHotfixVersionPath is ALSO written by
 // cloud-init (from hotfix_generate.py) carrying "version" and "scripts_version", which
 // download-hotfix reads to drive the binary and CSE-scripts hotfix respectively. To avoid
 // clobbering those fields, this preserves whatever the existing file holds and replaces only
-// the "hotfixes" map with the served one. The write is atomic (temp file + rename) so a
+// targeting fields with the served ones. The write is atomic (temp file + rename) so a
 // concurrent reader never sees a partial file.
 func writeHotfixConfig(path string, cfg hotfixConfig) error {
-	// Read-modify-write: carry forward cloud-init's version/scripts_version. If the existing
-	// file is missing or unreadable we proceed with empty carry-over fields (best-effort,
-	// fail-open); it was already unusable to download-hotfix in that case.
+	// Carry forward decoded cloud-init version/scripts_version even when rules
+	// are invalid. Missing/unreadable files have no metadata to preserve.
 	existing, err := readHotfixConfig(path)
 	if err != nil {
-		slog.Warn("could not read existing hotfix pointer; version/scripts_version will not be preserved",
+		slog.Warn("could not validate existing hotfix pointer; preserving decoded script metadata only",
 			"path", path, "error", err)
-		existing = &hotfixConfig{}
+		// A semantically invalid rules field can still carry valid script metadata.
+		// Preserve it, but never carry the old targeting into this response.
 	}
 
 	// Normalize nil -> empty map so the staged file always has a stable top-level "hotfixes"
@@ -539,10 +557,12 @@ func writeHotfixConfig(path string, cfg hotfixConfig) error {
 		Version        string            `json:"version,omitempty"`
 		ScriptsVersion string            `json:"scripts_version,omitempty"`
 		Hotfixes       map[string]string `json:"hotfixes"`
+		HotfixRules    json.RawMessage   `json:"hotfix_rules,omitempty"`
 	}{
 		Version:        existing.Version,
 		ScriptsVersion: existing.ScriptsVersion,
 		Hotfixes:       hotfixes,
+		HotfixRules:    cfg.HotfixRules,
 	}
 	data, err := json.Marshal(out)
 	if err != nil {

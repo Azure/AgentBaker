@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -43,14 +44,19 @@ func (a *App) downloadHotfix(ctx context.Context) error {
 	if err != nil {
 		// Fail-open: an unreadable or malformed hotfix config must never block
 		// provisioning. Log and skip so the node boots on its VHD-baked binary.
-		slog.Warn("failed to read hotfix config, skipping hotfix download",
+		slog.Warn("failed to read hotfix config, skipping binary hotfix download",
 			"path", hotfixPath, "error", err)
-		return nil
+		if cfg.HotfixRules == nil {
+			return nil
+		}
 	}
 	// Applying node custom data is best-effort/fail-open: it must never block the
 	// binary hotfix download below, or provisioning as a whole.
 	if err := a.applyNodeCustomDataIfNeeded(cfg); err != nil {
 		slog.Warn("failed to apply node custom data", "path", hotfixPath, "error", err)
+	}
+	if err != nil {
+		return nil
 	}
 	return a.downloadBinaryHotfixIfNeeded(ctx, cfg)
 }
@@ -80,24 +86,14 @@ func (a *App) applyNodeCustomDataIfNeeded(cfg *hotfixConfig) error {
 }
 
 func (a *App) downloadBinaryHotfixIfNeeded(ctx context.Context, cfg *hotfixConfig) (resultErr error) {
-	hotfixVersion := cfg.resolveVersion(Version)
+	hotfixVersion, err := a.resolveBinaryHotfixVersion(ctx, cfg)
+	if err != nil {
+		slog.Warn("failed to select ANC hotfix, skipping download", "error", err)
+		return nil
+	}
 
 	if hotfixVersion == "" {
-		slog.Info("hotfix config does not request a version for this base, skipping download", "current", Version)
-		return nil
-	}
-
-	// Patch-only matching: only upgrade if same YYYYMM.DD base and hotfix has
-	// a strictly higher PATCH. Parse errors (e.g. "dev" builds) result in skip.
-	shouldUpgrade, err := shouldUpgradeToHotfix(Version, hotfixVersion)
-	if err != nil {
-		slog.Warn("failed to compare versions, skipping hotfix download",
-			"current", Version, "hotfix", hotfixVersion, "error", err)
-		return nil
-	}
-	if !shouldUpgrade {
-		slog.Info("ANC version not targeted by hotfix, skipping download",
-			"current", Version, "hotfix", hotfixVersion)
+		slog.Info("no eligible ANC hotfix target, skipping download", "current", Version)
 		return nil
 	}
 
@@ -159,6 +155,46 @@ func (a *App) downloadBinaryHotfixIfNeeded(ctx context.Context, cfg *hotfixConfi
 	return nil
 }
 
+// resolveBinaryHotfixVersion keeps legacy patch-only selection separate from
+// rules, which use the original binary's version even when invoked by a hotfix.
+func (a *App) resolveBinaryHotfixVersion(ctx context.Context, cfg *hotfixConfig) (string, error) {
+	if cfg.HotfixRules != nil {
+		rules, err := cfg.rules()
+		if err != nil {
+			return "", err
+		}
+		if len(rules) == 0 {
+			return "", nil
+		}
+		source, err := a.bakedANCVersion(ctx)
+		if err != nil {
+			return "", err
+		}
+		return selectHotfixRuleVersion(rules, source)
+	}
+	target := cfg.resolveVersion(Version)
+	if target == "" {
+		return "", nil
+	}
+	upgrade, err := shouldUpgradeToHotfix(Version, target)
+	if err != nil || !upgrade {
+		return "", err
+	}
+	return target, nil
+}
+
+func (a *App) bakedANCVersion(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, a.vhdPath(), "version")
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	if err := a.cmdRun(cmd); err != nil {
+		return "", fmt.Errorf("read baked ANC version: %w", err)
+	}
+	return strings.TrimSpace(output.String()), nil
+}
+
 func (a *App) vhdPath() string {
 	if a.vhdBinaryPath != "" {
 		return a.vhdBinaryPath
@@ -207,8 +243,12 @@ func (a *App) removeStaleHotfix() {
 		"path", path)
 }
 
-// hotfixConfig is the version-only JSON structure shared with LPS and cloud-init.
+// hotfixConfig is the JSON structure shared with LPS and cloud-init.
 type hotfixConfig struct {
+	// RawMessage distinguishes an absent key (legacy fallback) from [] (no binary
+	// hotfix) and valid JSON with an invalid schema, such as null or a wrong type
+	// (report without legacy fallback). A []hotfixRule maps both absent and null to nil.
+	HotfixRules json.RawMessage `json:"hotfix_rules,omitempty"`
 	// Version is the legacy single-version pointer. It is still honored when Hotfixes
 	// is empty, preserving backward compatibility with the original config shape.
 	Version string `json:"version,omitempty"`
@@ -222,6 +262,18 @@ type hotfixConfig struct {
 	// whose key is absent gets no hotfix (default deny). When non-empty, this map
 	// takes precedence over Version.
 	Hotfixes map[string]string `json:"hotfixes,omitempty"`
+}
+
+// hotfixRule describes an entry in the authoritative hotfix_rules array.
+type hotfixRule struct {
+	SourceVersions   hotfixSourceVersions `json:"source_versions"`
+	TargetANCVersion string               `json:"target_anc_version"`
+}
+
+type hotfixSourceVersions struct {
+	Exact        string `json:"exact,omitempty"`
+	MinInclusive string `json:"min_inclusive,omitempty"`
+	MaxExclusive string `json:"max_exclusive,omitempty"`
 }
 
 // hotfixBaseFromVersion extracts the "YYYYMM.DD" base from an ANC version string of
@@ -239,12 +291,16 @@ func hotfixBaseFromVersion(version string) (string, error) {
 }
 
 // resolveVersion picks the hotfix ANC version that applies to the given current ANC version.
+// It returns nothing when rules are present; those require baked-version selection.
 // When the base->version map is populated it takes precedence: the entry matching the
 // current version's "YYYYMM.DD" base is returned, while an absent base (or an unparseable
 // current version) yields "" so provisioning proceeds with no hotfix. When the map is
 // empty it falls back to the legacy single Version field. The returned version is still
 // subject to shouldUpgradeToHotfix's patch-only-strictly-higher gating in the caller.
 func (cfg hotfixConfig) resolveVersion(current string) string {
+	if cfg.HotfixRules != nil {
+		return ""
+	}
 	if len(cfg.Hotfixes) > 0 {
 		base, err := hotfixBaseFromVersion(current)
 		if err != nil {
@@ -271,7 +327,8 @@ func readHotfixConfig(path string) (*hotfixConfig, error) {
 	if len(strings.TrimSpace(string(data))) == 0 {
 		return &cfg, nil
 	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
+	cfg, err = parseHotfixConfig(data)
+	if err != nil {
 		return &cfg, fmt.Errorf("parsing hotfix config %s: %w", path, err)
 	}
 	return &cfg, nil
