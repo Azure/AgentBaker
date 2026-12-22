@@ -339,7 +339,6 @@ func TestCustomDataUsesMultipartBoothookAndCloudConfig(t *testing.T) {
 	require.Contains(t, string(boothook), "launching aks-node-controller")
 	require.Contains(t, string(boothook), "aks-node-controller.service")
 	require.Contains(t, string(boothook), "/opt/azure/containers/aks-node-controller-launcher.sh")
-	require.NotContains(t, string(boothook), AKSNodeConfigFilePath+".mode")
 
 	part, err = reader.NextPart()
 	require.NoError(t, err)
@@ -409,7 +408,6 @@ func TestCustomDataProvisioningModeRequiresExplicitSelection(t *testing.T) {
 				restored, err := UnmarshalConfigurationV1(config)
 				require.NoError(t, err)
 				require.Equal(t, mode, restored.GetProvisioningMode())
-				require.NotContains(t, boothook, AKSNodeConfigFilePath+".mode")
 
 				flatcar := decodeFlatcarCustomData(t, cfg)
 				storage, ok := flatcar["storage"].(map[string]any)

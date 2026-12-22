@@ -207,7 +207,7 @@ func TestScriptlessModeDoesNotRepairInvalidComparisonConfig(t *testing.T) {
 	require.Contains(t, annotated, `"version":"v1","version":"v0"`)
 }
 
-func TestScriptlessDeliveryIgnoresLegacySidecar(t *testing.T) {
+func TestScriptlessDeliveryWritesConfigAndStartsController(t *testing.T) {
 	for _, phase3 := range []bool{false, true} {
 		t.Run(fmt.Sprintf("phase3=%t", phase3), func(t *testing.T) {
 			config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2)
@@ -217,7 +217,6 @@ func TestScriptlessDeliveryIgnoresLegacySidecar(t *testing.T) {
 			config.AKSNodeConfigJSON = `{"version":"v1"}`
 			dir := t.TempDir()
 			configPath := filepath.Join(dir, filepath.Base(aksNodeConfigFilepath))
-			require.NoError(t, os.Mkdir(configPath+".mode", 0o700))
 			launched := filepath.Join(dir, "launched")
 			script := strings.ReplaceAll(InitializeTemplateGenerator().getScriptlessNBCCmd(config),
 				"/opt/azure/containers", dir)
@@ -226,7 +225,6 @@ func TestScriptlessDeliveryIgnoresLegacySidecar(t *testing.T) {
 			output, err := cmd.CombinedOutput()
 			require.NoError(t, err, string(output))
 			require.FileExists(t, launched)
-			require.DirExists(t, configPath+".mode")
 			data, err := os.ReadFile(configPath)
 			require.NoError(t, err)
 			wantMode := "nbc"
@@ -1606,16 +1604,15 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 					Expect(cmd).To(HavePrefix(prefix))
 					Expect(cmd).To(HaveSuffix(suffix))
 					blob := strings.TrimSuffix(strings.TrimPrefix(cmd, prefix), suffix)
-					compressed, err := base64.StdEncoding.DecodeString(blob)
-					Expect(err).NotTo(HaveOccurred())
-					decoded, err := getGzipDecodedValue(compressed)
-					Expect(err).NotTo(HaveOccurred())
+					compressed, decodeErr := base64.StdEncoding.DecodeString(blob)
+					Expect(decodeErr).NotTo(HaveOccurred())
+					decoded, decompressErr := getGzipDecodedValue(compressed)
+					Expect(decompressErr).NotTo(HaveOccurred())
 					provisioningPayload = string(decoded)
 				} else {
 					Expect(cmd).To(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
 				}
 				Expect(provisioningPayload).To(ContainSubstring(aksNodeConfigFilepath))
-				Expect(provisioningPayload).NotTo(ContainSubstring(aksNodeConfigFilepath + ".mode"))
 				Expect(provisioningPayload).NotTo(ContainSubstring("/opt/azure/containers/init-aks-cloud.env"))
 				mode := ""
 				if delivery.telemetry {

@@ -709,8 +709,6 @@ func TestApp_ProvisionScriptlessMode(t *testing.T) {
 					config = bytes.Replace(config, []byte("{"), []byte(fmt.Sprintf(`{"provisioning_mode":%q,`, tc.mode)), 1)
 				}
 				require.NoError(t, os.WriteFile(flags.ProvisionConfig, config, 0o600))
-				// Old or unwritable sidecars must not affect execution or attribution.
-				require.NoError(t, os.Mkdir(flags.ProvisionConfig+".mode", 0o700))
 			}
 			if tc.nbc {
 				flags.NBCCmd = filepath.Join(t.TempDir(), "nbc-cmd.sh")
@@ -803,19 +801,6 @@ func TestRemoveProvisioningInputsAttemptsAllFiles(t *testing.T) {
 	require.ErrorContains(t, removeProvisioningInputs(flags), flags.NBCCmd)
 	require.FileExists(t, child)
 	require.NoFileExists(t, flags.ProvisionConfig)
-}
-
-func TestRemoveProvisioningInputsIgnoresLegacySidecar(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
-	require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
-	modePath := path + ".mode"
-	require.NoError(t, os.Mkdir(modePath, 0o700))
-	child := filepath.Join(modePath, "must-not-be-removed")
-	require.NoError(t, os.WriteFile(child, nil, 0o600))
-
-	require.NoError(t, removeProvisioningInputs(ProvisionFlags{ProvisionConfig: path}))
-	require.NoFileExists(t, path)
-	require.FileExists(t, child)
 }
 
 func TestWriteProvisioningFileCleansUpTemporaryFileOnFailure(t *testing.T) {

@@ -125,6 +125,14 @@ field is present, but do not report Phase 3. Old producers without the field ret
 legacy reporting. Accurate coverage requires the explicit telemetry opt-in, updated
 ANC and VHD wrapper; callers must account for the actual selected hotfix binary too.
 
+Roll out a VHD containing the updated ANC and `provision_start.sh` first, verify the
+actual ANC selected after hotfix resolution, then enable the producer's telemetry
+opt-in for those targets. Do not enable it for unknown custom images. Existing
+nodes need to be recreated or reimaged; historical events are not reclassified.
+`TestApp_ProvisionBootstrapTelemetry` executes generated bootstrap commands through
+the real wrapper and checks emitted events for Phase 3, NBC, comparison and unmarked
+config-only execution, including nonzero provisioning exits.
+
 The VHD launcher calls `init-cloud` before acquiring a hotfix. ANC uses the NBC
 command when present, otherwise AKSNodeConfig, and records successful initialization
 in `/run/aks/init-aks-cloud.done` so provisioning does not repeat it. Older NBC
