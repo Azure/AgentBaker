@@ -295,11 +295,8 @@ func (t *TemplateGenerator) getScriptlessConfiguration(config *datamodel.NodeBoo
 	config.DisableCustomData = true
 	config.EnableScriptlessCSECmd = true
 	mode := ""
-	if config.EnableScriptlessProvisioningModeTelemetry {
-		mode = "nbc"
-		if config.EnableScriptlessAKSNodeConfig {
-			mode = "phase3"
-		}
+	if config.EnableScriptlessProvisioningModeTelemetry && config.EnableScriptlessAKSNodeConfig {
+		mode = "phase3"
 	}
 	provisionConfig := config.AKSNodeConfigJSON
 	if provisionConfig != "" {

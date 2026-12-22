@@ -104,9 +104,11 @@ To enable this telemetry, also set
 This is an explicit declaration that the target ANC supports the new field; leave
 it false for an unknown or historical binary, including on custom images and when
 calling AgentBaker directly. It does not change Phase 3 execution. With telemetry
-enabled, AgentBaker sets `"phase3"` only when `EnableScriptlessAKSNodeConfig` is enabled,
-and overrides any caller-supplied mode with `"nbc"` for NBC/compare delivery,
-preserving all other field values, including unknown fields and large integers.
+enabled, AgentBaker sets `"phase3"` only when `EnableScriptlessAKSNodeConfig` is enabled.
+NBC/compare delivery omits the mode field regardless of telemetry opt-in and removes
+any caller-supplied `provisioning_mode` or `provisioningMode` claims, preserving all
+other field values, including unknown fields and large integers. NBC attribution
+comes from the actual execution branch, so it requires no new JSON field support.
 `nodeconfigutils.CustomData` and `CustomDataFlatcar` preserve an explicitly supplied
 `Configuration.ProvisioningMode` but never infer it; setting that field directly
 also requires the caller to confirm target ANC support. The original scriptless path
@@ -125,12 +127,13 @@ attribution. Entries without a recognized marker retain the old file-based label
 Losing the NBC command alone is not evidence of Phase 3 selection. No sidecar files
 or timestamp checks are used. Some older ANC binaries reject unknown fields,
 either aborting provisioning or continuing with only the fields parsed before the
-error. Default-off telemetry
+error. Default-off Phase 3 metadata
 avoids adding an unsupported field instead of relying on JSON field order or an RP
 version gate. ANC versions that discard unknown fields can still provision when the
 field is present, but do not report Phase 3. Old producers without the field retain
-legacy reporting. Accurate coverage requires the explicit telemetry opt-in, updated
-ANC and VHD wrapper; callers must account for the actual selected hotfix binary too.
+legacy reporting. Accurate Phase 3 coverage requires the explicit telemetry opt-in,
+updated ANC and VHD wrapper; callers must account for the actual selected hotfix
+binary too.
 
 Roll out a VHD containing the updated ANC and `provision_start.sh` first, verify the
 actual ANC selected after hotfix resolution, then enable the producer's telemetry

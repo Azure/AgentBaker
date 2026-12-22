@@ -184,12 +184,8 @@ func TestScriptlessProvisioningModeOverridesInput(t *testing.T) {
 					require.NoError(t, err)
 					var fields map[string]json.RawMessage
 					require.NoError(t, json.Unmarshal(delivered, &fields))
-					if telemetry {
-						wantMode := `"nbc"`
-						if phase3 {
-							wantMode = `"phase3"`
-						}
-						require.Equal(t, wantMode, string(fields["provisioning_mode"]))
+					if telemetry && phase3 {
+						require.Equal(t, `"phase3"`, string(fields["provisioning_mode"]))
 					} else {
 						require.NotContains(t, fields, "provisioning_mode")
 					}
@@ -202,11 +198,19 @@ func TestScriptlessProvisioningModeOverridesInput(t *testing.T) {
 }
 
 func TestScriptlessProvisioningModePreservesLegacyConfig(t *testing.T) {
-	for _, phase3 := range []bool{false, true} {
-		t.Run(fmt.Sprintf("phase3=%t", phase3), func(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		phase3, telemetry bool
+	}{
+		{name: "NBC without opt-in"},
+		{name: "NBC with opt-in", telemetry: true},
+		{name: "phase3 without opt-in", phase3: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2)
-			config.EnableScriptlessAKSNodeConfig = phase3
-			config.EnableScriptlessNBCCSECmd = !phase3
+			config.EnableScriptlessAKSNodeConfig = tc.phase3
+			config.EnableScriptlessNBCCSECmd = !tc.phase3
+			config.EnableScriptlessProvisioningModeTelemetry = tc.telemetry
 			input := " \n" + `{"version":"v1","vm_size":"Standard_D2s_v3","kubernetes_version":"1.34.0"}` + "\n"
 			config.AKSNodeConfigJSON = input
 			files := InitializeTemplateGenerator().getScriptlessConfiguration(config)
@@ -264,11 +268,11 @@ func TestScriptlessDeliveryWritesConfigAndStartsController(t *testing.T) {
 			require.FileExists(t, launched)
 			data, err := os.ReadFile(configPath)
 			require.NoError(t, err)
-			wantMode := "nbc"
+			wantConfig := `{"version":"v1"}`
 			if phase3 {
-				wantMode = "phase3"
+				wantConfig = `{"version":"v1","provisioning_mode":"phase3"}`
 			}
-			require.JSONEq(t, fmt.Sprintf(`{"version":"v1","provisioning_mode":%q}`, wantMode), string(data))
+			require.JSONEq(t, wantConfig, string(data))
 		})
 	}
 }
