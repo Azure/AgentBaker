@@ -130,7 +130,7 @@ Log "ContainerD Info"
 Invoke-WithContainerd -ScriptBlock {
     $containerDVersion = Invoke-Ctr -Arguments @("--version") -FailureMessage "Failed to get the containerd version." | Out-String
     Log ("Version: {0}" -f $containerDVersion)
-    # Only moby-containerd is installed on the VHD, so the other two versions come from the cached Dalec package names.
+    # The hcsshim and kubernetes-cri-tools versions come from the names of the Dalec packages cached for CSE.
     foreach ($package in @("hcsshim", "kubernetes-cri-tools")) {
         $cachedPackages = @(Get-ChildItem -Path "c:\akse-cache\containerd-packages\$package" -Filter "$package*.zip" -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
         Log ("{0} Version: {1}" -f $package, ($cachedPackages -join ", "))
