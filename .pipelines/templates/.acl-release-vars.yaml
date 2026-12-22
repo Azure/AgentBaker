@@ -1,0 +1,4 @@
+variables:
+  ACL_RESOLVED_RELEASE_ID: $[ dependencies.resolveaclrelease.outputs['release.ID'] ]
+  ACL_RESOLVED_AMD64_VERSION: $[ dependencies.resolveaclrelease.outputs['release.AMD64_VERSION'] ]
+  ACL_RESOLVED_ARM64_VERSION: $[ dependencies.resolveaclrelease.outputs['release.ARM64_VERSION'] ]
