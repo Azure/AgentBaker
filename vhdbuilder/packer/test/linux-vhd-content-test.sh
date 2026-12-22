@@ -728,7 +728,6 @@ testChronyNtpFallback() {
   local sources_file="$1"
   local sources
   local platform
-  local require_no_phc
   echo "$test:Start"
 
   if ! platform=$(systemd-detect-virt --cvm); then
@@ -736,32 +735,55 @@ testChronyNtpFallback() {
     return 1
   fi
   case "$platform" in
-    tdx) require_no_phc=1 ;;
-    sev-snp) require_no_phc=0 ;;
+    tdx) ;;
+    sev-snp) ;;
     *)
       err "$test" "Expected Intel TDX or AMD SEV-SNP, detected '${platform}'"
       return 1
       ;;
   esac
 
-  if ! awk -v require_no_phc="$require_no_phc" '
-    $1 == "server" && $2 == "time.windows.com" { server = 1 }
-    $1 == "pool" && $2 == "pool.time.windows.com" { pool = 1 }
-    $1 == "refclock" && $2 == "PHC" { phc = 1 }
-    END { exit !(server && pool && (!require_no_phc || !phc)) }
+  if ! awk -v platform="$platform" '
+    $1 == "server" && $2 == "time.windows.com" { server++ }
+    $1 == "pool" && $2 == "pool.time.windows.com" { pool++ }
+    $1 == "server" || $1 == "pool" || $1 == "peer" { ntp++ }
+    $1 == "refclock" && $2 == "PHC" { phc++ }
+    END {
+      if (platform == "tdx")
+        exit !(server == 1 && pool == 1 && ntp == 2 && phc == 0)
+      exit !(phc == 1 && ntp == 0)
+    }
   ' "$sources_file"; then
-    err "$test" "Expected server time.windows.com and pool pool.time.windows.com, and no PHC refclock on TDX, in $sources_file"
+    if [ "$platform" = "tdx" ]; then
+      err "$test" "Expected only server time.windows.com and pool pool.time.windows.com, without a PHC refclock, on TDX in $sources_file"
+    else
+      err "$test" "Expected only one PHC refclock and no NTP sources on SEV-SNP, in $sources_file"
+    fi
     return 1
   fi
 
   if ! chronyc waitsync 12 0 0 5; then
-    err "$test" "Chrony did not synchronize on the Ubuntu 26.04 TDX VM"
+    err "$test" "Chrony did not synchronize on the Ubuntu 26.04 ${platform} VM"
     return 1
   fi
-  if ! sources=$(chronyc -N sources) || ! grep -Eq '^\^\*[[:space:]]+(pool\.)?time\.windows\.com[[:space:]]' <<< "$sources"; then
-    err "$test" "Expected Chrony to select a Microsoft NTP source; got: $sources"
+  if ! sources=$(chronyc -N sources); then
+    err "$test" "Unable to retrieve Chrony sources on the Ubuntu 26.04 ${platform} VM"
     return 1
   fi
+  case "$platform" in
+    tdx)
+      if ! grep -Eq '^\^\*[[:space:]]+(pool\.)?time\.windows\.com[[:space:]]' <<< "$sources"; then
+        err "$test" "Expected Chrony to select a Microsoft NTP source on TDX; got: $sources"
+        return 1
+      fi
+      ;;
+    sev-snp)
+      if ! grep -Eq '^#\*[[:space:]]' <<< "$sources"; then
+        err "$test" "Expected Chrony to select the Hyper-V PHC on SEV-SNP; got: $sources"
+        return 1
+      fi
+      ;;
+  esac
   echo "$test:Finish"
 }
 

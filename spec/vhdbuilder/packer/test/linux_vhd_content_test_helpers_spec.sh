@@ -75,12 +75,30 @@ Describe 'Ubuntu 26.04 CVM Chrony NTP fallback'
       The output should include 'testChronyNtpFallback:Finish'
     End
 
-    It 'allows the Hyper-V PHC on AMD SEV-SNP'
+    It 'requires and selects only the Hyper-V PHC on AMD SEV-SNP'
       CVM_PLATFORM=sev-snp
-      printf '%s\n' 'server time.windows.com iburst' 'pool pool.time.windows.com iburst' 'refclock PHC /dev/ptp0' > "$SOURCES_FILE"
+      printf '%s\n' 'refclock PHC /dev/ptp_hyperv poll 3 dpoll -2 stratum 2' > "$SOURCES_FILE"
+      SOURCE='#* PHC 0 3 377 2 +0.123 +/- 1.234'
       When call testChronyNtpFallback "$SOURCES_FILE"
       The status should be success
       The output should include 'testChronyNtpFallback:Finish'
+    End
+
+    It 'rejects NTP fallback configuration on AMD SEV-SNP'
+      CVM_PLATFORM=sev-snp
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should be failure
+      The stderr should include 'Expected only one PHC refclock and no NTP sources on SEV-SNP'
+      The output should not include 'waitsync'
+    End
+
+    It 'rejects mixed PHC and NTP configuration on AMD SEV-SNP'
+      CVM_PLATFORM=sev-snp
+      printf '%s\n' 'refclock PHC /dev/ptp_hyperv poll 3 dpoll -2 stratum 2' 'server time.windows.com iburst' > "$SOURCES_FILE"
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should be failure
+      The stderr should include 'Expected only one PHC refclock and no NTP sources on SEV-SNP'
+      The output should not include 'waitsync'
     End
 
     It 'fails when the CVM platform cannot be detected'
@@ -100,6 +118,27 @@ Describe 'Ubuntu 26.04 CVM Chrony NTP fallback'
     End
   End
 
+  Context 'SEV-SNP live Chrony sources'
+    Parameters
+      0 '#* PHC 0 3 377 2 +0.123 +/- 1.234' 0 ''
+      0 '#? PHC 0 3 377 2 +0.123 +/- 1.234' 1 'select the Hyper-V PHC'
+      1 '#* PHC 0 3 377 2 +0.123 +/- 1.234' 1 'did not synchronize'
+    End
+    It "checks PHC waitsync status $1 and source '$2'"
+      CVM_PLATFORM=sev-snp
+      printf '%s\n' 'refclock PHC /dev/ptp_hyperv poll 3 dpoll -2 stratum 2' > "$SOURCES_FILE"
+      SYNC_STATUS="$1" SOURCE="$2"
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should equal "$3"
+      The output should include 'testChronyNtpFallback:Start'
+      if [ -n "$4" ]; then
+        The stderr should include "$4"
+      else
+        The stderr should be blank
+      fi
+    End
+  End
+
   Context 'generated configuration'
     Parameters
       'server time.windows.com' '# pool pool.time.windows.com'
@@ -111,7 +150,7 @@ Describe 'Ubuntu 26.04 CVM Chrony NTP fallback'
       When call testChronyNtpFallback "$SOURCES_FILE"
       The status should be failure
       The output should include 'testChronyNtpFallback:Start'
-      The stderr should include 'testChronyNtpFallback:Error: Expected server'
+      The stderr should include 'testChronyNtpFallback:Error: Expected only server'
     End
   End
 
