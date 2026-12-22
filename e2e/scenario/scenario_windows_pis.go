@@ -49,7 +49,7 @@ func configureWindowsPISBinaries(nbc *datamodel.NodeBootstrappingConfiguration, 
 	nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion = versions.baseKubernetes
 	nbc.K8sComponents.WindowsPackageURL = fmt.Sprintf("https://packages.aks.azure.com/kubernetes/v%[1]s/windowszip/v%[1]s-1int.zip", versions.baseKubernetes)
 	kc := nbc.ContainerService.Properties.OrchestratorProfile.KubernetesConfig
-	// This stock request selects cached DALEC 2.0 packages, independently of the customer archive.
+	// This stock request selects the cached DALEC packages, independently of the customer archive.
 	kc.WindowsContainerdURL = "https://packages.aks.azure.com/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"
 	kc.WindowsHcsshimURL = ""
 	kc.WindowsMobyContainerdURL = ""
