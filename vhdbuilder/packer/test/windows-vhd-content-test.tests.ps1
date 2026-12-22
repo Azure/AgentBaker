@@ -143,6 +143,43 @@ Describe 'Test-PowerShellScriptSignatures' {
     }
 }
 
+Describe 'Wait-ContainerdReady' {
+    BeforeAll {
+        function ctr.exe { throw 'Expected a mock' }
+    }
+
+    BeforeEach {
+        $script:probes = 0
+        Mock Write-OutputWithTimestamp {}
+        Mock Start-Sleep {}
+        Mock Get-Job { [PSCustomObject]@{ State = 'Running' } }
+        Mock Receive-Job { 'containerd log line' } -RemoveParameterType Job
+    }
+
+    It 'keeps polling until ctr can connect' {
+        Mock ctr.exe { $script:probes++; $global:LASTEXITCODE = if ($script:probes -lt 4) { 1 } else { 0 } }
+
+        Wait-ContainerdReady
+
+        Should -Invoke ctr.exe -Exactly 4
+        Should -Invoke Start-Sleep -Exactly 3
+    }
+
+    It 'fails without waiting for the timeout when containerd exits' {
+        Mock ctr.exe { $global:LASTEXITCODE = 1 }
+        Mock Get-Job { [PSCustomObject]@{ State = 'Completed' } }
+
+        { Wait-ContainerdReady } | Should -Throw '*Job state: Completed. Output: containerd log line*'
+        Should -Invoke Start-Sleep -Exactly 0
+    }
+
+    It 'fails when containerd is still not ready at the timeout' {
+        Mock ctr.exe { $global:LASTEXITCODE = 1 }
+
+        { Wait-ContainerdReady -TimeoutSeconds 0 } | Should -Throw '*was not ready after*Job state: Running*'
+    }
+}
+
 Describe 'Test-PrivatePackageSignature' {
     BeforeEach {
         Mock Write-ErrorWithTimestamp {}
