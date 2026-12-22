@@ -96,7 +96,8 @@ allow_chrony_apparmor_time_sources() {
     local root="${1:-}"
     local profile="${root}/etc/apparmor.d/usr.sbin.chronyd"
     local local_profile="${root}/etc/apparmor.d/local/usr.sbin.chronyd"
-    local rule='@{run}/aks-time-sync/{,*} r,'
+    # Ubuntu 20.04's Chrony profile does not define @{run}.
+    local rule='/run/aks-time-sync/{,*} r,'
 
     [ -f "$profile" ] || return 0
 

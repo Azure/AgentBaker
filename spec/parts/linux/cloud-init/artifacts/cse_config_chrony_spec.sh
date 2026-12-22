@@ -198,7 +198,7 @@ Describe 'managed Chrony time synchronization'
 
         It 'allows Chrony to read the generated time sources'
             When call install_chrony_time_sync_service "$TEST_DIR"
-            The contents of file "${TEST_DIR}/etc/apparmor.d/local/usr.sbin.chronyd" should eq '@{run}/aks-time-sync/{,*} r,'
+            The contents of file "${TEST_DIR}/etc/apparmor.d/local/usr.sbin.chronyd" should eq '/run/aks-time-sync/{,*} r,'
             The status should be success
         End
 
