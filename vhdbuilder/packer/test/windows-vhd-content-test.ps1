@@ -432,11 +432,37 @@ function Test-PatchInstalled {
     }
 }
 
+# A running job only means containerd.exe was launched. Its pipe can take much longer to appear on the first
+# boot of a new VHD, so wait until ctr can connect.
+function Wait-ContainerdReady {
+    Param(
+        [int]$TimeoutSeconds = 120,
+        [int]$DelaySeconds = 5
+    )
+
+    $stopwatch = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        ctr.exe -n k8s.io version 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            Write-OutputWithTimestamp "containerd was ready after waiting $([int]$stopwatch.Elapsed.TotalSeconds) more seconds"
+            return
+        }
+
+        $job = Get-Job -Name containerd
+        if ($job.State -ne 'Running' -or $stopwatch.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+            $jobOutput = (Receive-Job -Job $job -Keep -ErrorAction Continue 2>&1 | Select-Object -Last 20 | Out-String).Trim()
+            throw "containerd was not ready after $([int]$stopwatch.Elapsed.TotalSeconds) seconds. Job state: $($job.State). Output: $jobOutput"
+        }
+        Start-Sleep -Seconds $DelaySeconds
+    }
+}
+
 function Test-ImagesPulled {
     Write-Output "Test-ImagesPulled."
     $targetImagesToPull = $imagesToPull
 
     Start-Job-To-Expected-State -JobName containerd -ScriptBlock { containerd.exe }
+    Wait-ContainerdReady
     # NOTE:
     # 1. listing images with -q set is expected to return only image names/references, but in practise
     #    we got additional digest info. The following command works as a workaround to return only image names instad.
