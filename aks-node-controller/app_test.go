@@ -695,8 +695,9 @@ func TestApp_ProvisionScriptlessMode(t *testing.T) {
 		{"original scriptless without intent", true, false, "phase3", "", ""},
 		{"NBC missing for explicit NBC intent", true, false, "phase3", "nbc", ""},
 		{"unrecognized intent", true, false, "phase3", "unknown", ""},
-		{"nbc only", false, true, "phase3", "", ""},
-		{"config and nbc compare", true, true, "phase3", "phase3", ""},
+		{"nbc only", false, true, "phase3", "", "nbc_cse_cmd"},
+		{"nbc replaces phase1 marker", false, true, "cse_cmd", "", "nbc_cse_cmd"},
+		{"config and nbc compare", true, true, "phase3", "phase3", "nbc_cse_cmd"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AKS_SCRIPTLESS_MODE", tc.inheritedMode)

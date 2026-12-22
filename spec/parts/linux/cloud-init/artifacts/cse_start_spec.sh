@@ -94,6 +94,11 @@ Describe 'cse_start.sh scriptless mode'
         "" true false cse_cmd
         "" false true nbc_cse_cmd
         "" true true nbc_cse_cmd
+        none true true none
+        cse_cmd false false cse_cmd
+        cse_cmd true true cse_cmd
+        nbc_cse_cmd false false nbc_cse_cmd
+        nbc_cse_cmd true false nbc_cse_cmd
         phase3 false false phase3
         phase3 true false phase3
         phase3 true true phase3

@@ -35,18 +35,20 @@ EVENTS_FILE_NAME="$(date +%s%N)${BASHPID}"
 EXECUTION_DURATION=$(($(date +%s) - $(date -d "$CSE_STARTTIME" +%s)))
 SCRIPTLESS_MODE="none"
 
-if [ -f "/opt/azure/containers/scriptless-cse-overrides.txt" ]; then
-    SCRIPTLESS_MODE="cse_cmd"
-fi
-
-if [ -f "/opt/azure/containers/aks-node-controller-nbc-cmd.sh" ]; then
-    SCRIPTLESS_MODE="nbc_cse_cmd"
-fi
-
-# The actual ANC execution mode takes precedence over artifacts from earlier attempts.
-if [ "${AKS_SCRIPTLESS_MODE:-}" = "phase3" ]; then
-    SCRIPTLESS_MODE="phase3"
-fi
+# Runtime attribution takes precedence over artifacts from earlier attempts.
+case "${AKS_SCRIPTLESS_MODE:-}" in
+    none|cse_cmd|nbc_cse_cmd|phase3)
+        SCRIPTLESS_MODE="${AKS_SCRIPTLESS_MODE}"
+        ;;
+    *)
+        if [ -f "/opt/azure/containers/scriptless-cse-overrides.txt" ]; then
+            SCRIPTLESS_MODE="cse_cmd"
+        fi
+        if [ -f "/opt/azure/containers/aks-node-controller-nbc-cmd.sh" ]; then
+            SCRIPTLESS_MODE="nbc_cse_cmd"
+        fi
+        ;;
+esac
 
 JSON_STRING=$( jq -n \
                   --arg ec "$EXIT_CODE" \

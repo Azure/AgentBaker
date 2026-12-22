@@ -37,6 +37,43 @@ import (
 - KEY="VALUE WITH WHITSPACE". */
 const cseRegexString = `([^=\s]+)=(\"[^\"]*\"|[^\s]*)`
 
+func TestScriptlessCSECommandMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, inheritedMode, wantMode string
+		scriptless, nbc               bool
+	}{
+		{name: "phase1 replaces inherited phase3", scriptless: true, inheritedMode: "phase3", wantMode: "cse_cmd"},
+		{name: "NBC preserves ANC attribution", scriptless: true, nbc: true, inheritedMode: "nbc_cse_cmd", wantMode: "nbc_cse_cmd"},
+		{name: "traditional command remains unmarked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2)
+			config.DisableCustomData = true
+			config.EnableScriptlessCSECmd = tc.scriptless
+			config.EnableScriptlessNBCCSECmd = tc.nbc
+			kubernetesConfig := config.ContainerService.Properties.OrchestratorProfile.KubernetesConfig
+			kubernetesConfig.CloudProviderBackoff = new(false)
+			kubernetesConfig.CloudProviderRateLimit = new(false)
+			kubernetesConfig.CloudProviderDisableOutboundSNAT = new(false)
+			command := InitializeTemplateGenerator().getLinuxNodeCSECommand(config)
+			launcher := `/usr/bin/nohup /bin/bash -c "/bin/bash /opt/azure/containers/provision_start.sh"`
+			require.Contains(t, command, launcher)
+			command = strings.Replace(command, launcher,
+				`/bin/sh -c 'printf "%s" "$AKS_SCRIPTLESS_MODE"'`, 1)
+			root := t.TempDir()
+			command = strings.NewReplacer(
+				"/opt/azure/containers", root,
+				"/var/log/azure", root,
+			).Replace(command)
+			cmd := exec.CommandContext(t.Context(), "/bin/bash", "-c", command)
+			cmd.Env = append(os.Environ(), "AKS_SCRIPTLESS_MODE="+tc.inheritedMode)
+			output, err := cmd.CombinedOutput()
+			require.NoError(t, err, string(output))
+			require.Equal(t, tc.wantMode, string(output))
+		})
+	}
+}
+
 func TestScriptlessAKSNodeConfigSkipsNBCRendering(t *testing.T) {
 	for _, phase1 := range []bool{false, true} {
 		for _, phase2 := range []bool{false, true} {

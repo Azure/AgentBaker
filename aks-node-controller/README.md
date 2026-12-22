@@ -114,11 +114,18 @@ therefore retains legacy reporting unless its producer explicitly selects Phase 
 
 The mode is read from the same parsed config used to build the provisioning command.
 It is telemetry metadata, not an execution selector: NBC still takes precedence.
-Missing or unrecognized mode values never enable Phase 3 reporting, and inherited
-Phase 3 environment markers are cleared for all other modes. Losing the NBC command
-alone is not evidence of Phase 3 selection. No sidecar files or timestamp checks are
-used. Some older ANC binaries reject unknown fields, either aborting provisioning
-or continuing with only the fields parsed before the error. Default-off telemetry
+Missing or unrecognized mode values never enable Phase 3 reporting. ANC sets the
+runtime `AKS_SCRIPTLESS_MODE` marker to `nbc_cse_cmd` when it executes NBC, including
+Phase 2.5 comparison, and to `phase3` only for explicitly marked config-only
+execution. Unmarked config-only execution clears inherited markers. The Phase 1
+CSE command sets the same marker to `cse_cmd` without overwriting ANC attribution
+in generated NBC commands. The wrapper accepts these runtime modes (and `none`)
+before consulting legacy artifact files, so stale files cannot override explicit
+attribution. Entries without a recognized marker retain the old file-based labels.
+Losing the NBC command alone is not evidence of Phase 3 selection. No sidecar files
+or timestamp checks are used. Some older ANC binaries reject unknown fields,
+either aborting provisioning or continuing with only the fields parsed before the
+error. Default-off telemetry
 avoids adding an unsupported field instead of relying on JSON field order or an RP
 version gate. ANC versions that discard unknown fields can still provision when the
 field is present, but do not report Phase 3. Old producers without the field retain

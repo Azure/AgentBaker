@@ -34,12 +34,14 @@ func TestApp_ProvisionBootstrapTelemetry(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode, inheritedMode, wantMode string
 		nbc, compare                        bool
+		removeNBC, staleOverrides           bool
 		exitCode                            int
 	}{
 		{name: "phase3 success", mode: "phase3", inheritedMode: "stale", wantMode: "phase3"},
 		{name: "phase3 failure", mode: "phase3", inheritedMode: "stale", wantMode: "phase3", exitCode: 7},
 		{name: "NBC success clears phase3", nbc: true, inheritedMode: "phase3", wantMode: "nbc_cse_cmd"},
 		{name: "NBC failure clears phase3", nbc: true, inheritedMode: "phase3", wantMode: "nbc_cse_cmd", exitCode: 7},
+		{name: "NBC without artifact overrides stale phase1", nbc: true, removeNBC: true, staleOverrides: true, inheritedMode: "phase3", wantMode: "nbc_cse_cmd"},
 		{name: "comparison clears phase3", mode: "phase3", nbc: true, compare: true, inheritedMode: "phase3", wantMode: "nbc_cse_cmd"},
 		{name: "original config-only clears phase3", inheritedMode: "phase3", wantMode: "none"},
 	} {
@@ -83,6 +85,9 @@ systemd-analyze() { :; }
 				fmt.Appendf(nil, "#!/bin/bash\nexit %d\n", tc.exitCode), 0o600))
 			require.NoError(t, os.WriteFile(filepath.Join(containers, "aks-log-collector.sh"),
 				[]byte("#!/bin/sh\nexit 0\n"), 0o700))
+			if tc.staleOverrides {
+				require.NoError(t, os.WriteFile(filepath.Join(containers, "scriptless-cse-overrides.txt"), nil, 0o600))
+			}
 
 			config, readErr := os.ReadFile("parser/testdata/test_aksnodeconfig.json")
 			require.NoError(t, readErr)
@@ -112,6 +117,9 @@ systemd-analyze() { :; }
 				flags.NBCCmd = filepath.Join(containers, "aks-node-controller-nbc-cmd.sh")
 				script := "export PROVISION_OUTPUT=\"$TEST_NODE_ROOT/var/log/azure/cluster-provision-cse-output.log\" PRE_PROVISION_ONLY=false\n" +
 					sandbox.Replace(generated.Args[2]) + "\n"
+				if tc.removeNBC {
+					script = "rm -f -- \"$0\"\n" + script
+				}
 				require.NoError(t, os.WriteFile(flags.NBCCmd, []byte(script), 0o600))
 				if !tc.compare {
 					flags.ProvisionConfig = ""

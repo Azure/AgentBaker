@@ -799,6 +799,7 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 	// If NBC command is provided, we prioritize it over the aks node config for provisioning.
 	if flags.NBCCmd != "" {
 		cmd, err = buildCmdFromNBCCmd(ctx, flags.NBCCmd)
+		scriptlessMode = "nbc_cse_cmd"
 	} else if flags.ProvisionConfig != "" && flags.NBCCmd == "" {
 		cmd, provisioningMode, err = buildCmdFromProvisionConfig(ctx, flags.ProvisionConfig, a.getGPUComponentsFilePath())
 	}
@@ -816,7 +817,7 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 		slog.Warn("Unrecognized provisioning mode; not reporting Phase 3", "mode", provisioningMode)
 	}
 
-	// Clear inherited Phase 3 markers when executing NBC or comparison mode.
+	// Replace inherited markers with the actual execution mode.
 	cmd.Env = append(cmd.Environ(), "AKS_SCRIPTLESS_MODE="+scriptlessMode)
 
 	var stdoutBuf, stderrBuf bytes.Buffer
