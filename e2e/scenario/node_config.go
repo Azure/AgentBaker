@@ -315,7 +315,7 @@ func createAKSNodeConfig(cluster *Cluster, vhd *config.Image, opts ...aksNodeCon
 				"testdomain456.com": {
 					QueryLogging:                "Log",
 					Protocol:                    "PreferUDP",
-					ForwardDestination:          "ClusterCoreDNS",
+					ForwardDestination:          "VnetDNS",
 					ForwardPolicy:               "Sequential",
 					MaxConcurrent:               to.Ptr(int32(1000)),
 					CacheDurationInSeconds:      to.Ptr(int32(3600)),
@@ -587,7 +587,7 @@ func baseTemplateLinux(location string, k8sVersion string, arch string) (*datamo
 								"testdomain456.com": {
 									QueryLogging:                "Log",
 									Protocol:                    "PreferUDP",
-									ForwardDestination:          "ClusterCoreDNS",
+									ForwardDestination:          "VnetDNS",
 									ForwardPolicy:               "Sequential",
 									MaxConcurrent:               to.Ptr(int32(1000)),
 									CacheDurationInSeconds:      to.Ptr(int32(3600)),
@@ -743,7 +743,7 @@ func baseTemplateLinux(location string, k8sVersion string, arch string) (*datamo
 					"testdomain456.com": {
 						QueryLogging:                "Log",
 						Protocol:                    "PreferUDP",
-						ForwardDestination:          "ClusterCoreDNS",
+						ForwardDestination:          "VnetDNS",
 						ForwardPolicy:               "Sequential",
 						MaxConcurrent:               to.Ptr(int32(1000)),
 						CacheDurationInSeconds:      to.Ptr(int32(3600)),
