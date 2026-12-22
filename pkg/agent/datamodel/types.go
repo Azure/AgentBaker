@@ -857,6 +857,10 @@ type AgentPoolProfile struct {
 	behavior to reboot Windows node when it is nil. */
 	NotRebootWindowsNode    *bool                    `json:"notRebootWindowsNode,omitempty"`
 	AgentPoolWindowsProfile *AgentPoolWindowsProfile `json:"agentPoolWindowsProfile,omitempty"`
+
+	// ContainerdMajorVersion overrides distro-based template selection when supplied by the image owner.
+	// Zero preserves inference; Kata continues to use the containerd 1.x configuration.
+	ContainerdMajorVersion uint32 `json:"containerdMajorVersion,omitempty"`
 }
 
 func (a *AgentPoolProfile) GetCustomLinuxOSConfig() *CustomLinuxOSConfig {
@@ -1221,6 +1225,9 @@ func (a *AgentPoolProfile) Is2604VHDDistro() bool {
 func (a *AgentPoolProfile) IsContainerdV2Distro() bool {
 	if a.Distro.IsKataDistro() {
 		return false
+	}
+	if a.ContainerdMajorVersion != 0 {
+		return a.ContainerdMajorVersion == 2
 	}
 	return a.Distro.Is2604VHDDistro() || a.Distro.Is2404VHDDistro() || a.Distro.IsACLDistro() || a.Distro.IsAzureLinuxV3Distro()
 }

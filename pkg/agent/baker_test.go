@@ -188,6 +188,58 @@ func newNodeCustomDataRenderConfig(distro datamodel.Distro) *datamodel.NodeBoots
 	}
 }
 
+func TestContainerdTemplateSelectionWithExplicitMajorVersion(t *testing.T) {
+	tests := []struct {
+		name    string
+		distro  datamodel.Distro
+		version uint32
+		wantV2  bool
+	}{
+		{"custom LinuxGuard without hint", datamodel.CustomizedImageLinuxGuard, 0, false},
+		{"custom LinuxGuard v1", datamodel.CustomizedImageLinuxGuard, 1, false},
+		{"custom LinuxGuard v2", datamodel.CustomizedImageLinuxGuard, 2, true},
+		{"generic custom without hint", datamodel.CustomizedImage, 0, false},
+		{"generic custom v2", datamodel.CustomizedImage, 2, true},
+		{"custom trusted launch v2", datamodel.CustomizedImageTrustedLaunch, 2, true},
+		{"standard ACL without hint", datamodel.AKSACLGen2TL, 0, true},
+		{"explicit v1 overrides inference", datamodel.AKSACLGen2TL, 1, false},
+		{"custom Kata keeps v1", datamodel.CustomizedImageKata, 2, false},
+		{"standard Kata keeps v1", datamodel.AKSACLKataGen2TL, 2, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := newNodeCustomDataRenderConfig(tt.distro)
+			config.AgentPoolProfile.ContainerdMajorVersion = tt.version
+			require.NoError(t, ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config))
+			funcs := getContainerServiceFuncMap(config)
+			for _, name := range []string{"GetContainerdConfigContent", "GetContainerdConfigNoGPUContent"} {
+				t.Run(name, func(t *testing.T) {
+					render, ok := funcs[name].(func() string)
+					require.True(t, ok)
+					content, err := base64.StdEncoding.DecodeString(render())
+					require.NoError(t, err)
+					if tt.wantV2 {
+						require.Contains(t, string(content), `plugins."io.containerd.cri.v1.runtime"`)
+						require.NotContains(t, string(content), `plugins."io.containerd.grpc.v1.cri"`)
+					} else {
+						require.Contains(t, string(content), `plugins."io.containerd.grpc.v1.cri"`)
+						require.NotContains(t, string(content), `plugins."io.containerd.cri.v1.runtime"`)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestContainerdTemplateSelectionRejectsUnsupportedMajorVersion(t *testing.T) {
+	config := newNodeCustomDataRenderConfig(datamodel.CustomizedImageLinuxGuard)
+	config.AgentPoolProfile.ContainerdMajorVersion = 3
+	baker, err := NewAgentBaker()
+	require.NoError(t, err)
+	_, err = baker.GetNodeBootstrapping(t.Context(), config)
+	require.ErrorContains(t, err, "containerdMajorVersion")
+}
+
 func TestLinuxNodeBootstrappingPayloadSizeBudget(t *testing.T) {
 	for _, distro := range []datamodel.Distro{
 		datamodel.AKSUbuntuContainerd2204Gen2,
