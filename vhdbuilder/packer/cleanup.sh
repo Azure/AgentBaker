@@ -81,38 +81,12 @@ capture_benchmark "${SCRIPT_NAME}_cleanup_imported_image"
 #And since we only need to upload the converted VHD to the classic storage account, there's no need to keep the built sig.
 if [ "${MODE}" = "windowsVhdMode" ] && [ "$SIG_FOR_PRODUCTION" = "True" ] && [ "$DRY_RUN" = "False" ]; then
   if [ -n "${SIG_IMAGE_NAME}" ]; then
-    # Delete sig image version first
-    echo "SIG_IMAGE_NAME is ${SIG_IMAGE_NAME}, deleting sig image version first"
-    versions=$(az sig image-version list -i ${SIG_IMAGE_NAME} -r ${SIG_GALLERY_NAME} -g ${AZURE_RESOURCE_GROUP_NAME} | jq -r '.[].name')
-    for version in $versions; do
-        az sig image-version show -e $version -i ${SIG_IMAGE_NAME} -r ${SIG_GALLERY_NAME} -g ${AZURE_RESOURCE_GROUP_NAME} | jq .id
-        echo "Deleting sig image-version ${version} ${SIG_IMAGE_NAME} from gallery ${SIG_GALLERY_NAME} rg ${AZURE_RESOURCE_GROUP_NAME}"
-        az sig image-version delete -e $version -i ${SIG_IMAGE_NAME} -r ${SIG_GALLERY_NAME} -g ${AZURE_RESOURCE_GROUP_NAME}
-        az sig image-version wait --deleted --timeout 300 -e $version -i ${SIG_IMAGE_NAME} -r ${SIG_GALLERY_NAME} -g ${AZURE_RESOURCE_GROUP_NAME}
-        #double confirm
-        id=$(az sig image-version show -e $version -i ${SIG_IMAGE_NAME} -r ${SIG_GALLERY_NAME} -g ${AZURE_RESOURCE_GROUP_NAME} | jq .id)
-        if [ -n "$id" ]; then
-            echo "Deleting sig image-version $version failed"
-        else
-            echo "Deletion of sig image-version $version completed"
-        fi
-    done
-
-    # Delete sig image finally
-    echo "SIG_IMAGE_NAME is ${SIG_IMAGE_NAME}, deleting sig image definition next"
-    id=$(az sig image-definition show --gallery-image-definition ${SIG_IMAGE_NAME} -r ${SIG_GALLERY_NAME} -g ${AZURE_RESOURCE_GROUP_NAME} | jq .id)
-    if [ -n "$id" ]; then
-      echo "Deleting sig image-definition ${SIG_IMAGE_NAME} from gallery ${SIG_GALLERY_NAME} rg ${AZURE_RESOURCE_GROUP_NAME}"
-      az sig image-definition delete --gallery-image-definition ${SIG_IMAGE_NAME} -r ${SIG_GALLERY_NAME} -g ${AZURE_RESOURCE_GROUP_NAME}
-      az sig image-definition wait --deleted --timeout 300 --gallery-image-definition ${SIG_IMAGE_NAME} -r ${SIG_GALLERY_NAME} -g ${AZURE_RESOURCE_GROUP_NAME}
-      #double confirm
-      id=$(az sig image-definition show --gallery-image-definition ${SIG_IMAGE_NAME} -r ${SIG_GALLERY_NAME} -g ${AZURE_RESOURCE_GROUP_NAME} | jq .id)
-      if [ -n "$id" ]; then
-          echo "Deleting sig image-definition ${SIG_IMAGE_NAME} failed"
-      else
-          echo "Deletion of sig image-definition ${SIG_IMAGE_NAME} completed"
-      fi
-    fi
+    : "${SIG_IMAGE_VERSION:?SIG_IMAGE_VERSION must be set for Windows production cleanup}"
+    # Image definitions are shared across builds; only this version belongs to this build.
+    echo "Deleting sig image-version ${SIG_IMAGE_VERSION} ${SIG_IMAGE_NAME} from gallery ${SIG_GALLERY_NAME} rg ${AZURE_RESOURCE_GROUP_NAME}"
+    az sig image-version delete -e "${SIG_IMAGE_VERSION}" -i "${SIG_IMAGE_NAME}" -r "${SIG_GALLERY_NAME}" -g "${AZURE_RESOURCE_GROUP_NAME}" || exit 1
+    az sig image-version wait --deleted --timeout 300 -e "${SIG_IMAGE_VERSION}" -i "${SIG_IMAGE_NAME}" -r "${SIG_GALLERY_NAME}" -g "${AZURE_RESOURCE_GROUP_NAME}" || exit 1
+    echo "Deletion of sig image-version ${SIG_IMAGE_VERSION} completed"
   fi
 fi
 
