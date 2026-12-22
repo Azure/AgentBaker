@@ -92,8 +92,8 @@ func TestCheckHotfixRulesRoundTripAndWithdrawal(t *testing.T) {
 			assert.Equal(t, "202612.10.8", staged.Version)
 			assert.Equal(t, "202612.10.7", staged.ScriptsVersion)
 			if scenario == "match" {
-				stagedRules, err := staged.rules()
-				require.NoError(t, err)
+				stagedRules, rulesErr := staged.rules()
+				require.NoError(t, rulesErr)
 				assert.Equal(t, []hotfixRule{rule}, stagedRules, "all targeting fields survive LPS staging")
 				return
 			}

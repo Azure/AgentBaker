@@ -222,9 +222,9 @@ func (a *App) checkHotfix(ctx context.Context) (checkHotfixOutcome, error) {
 		if err != nil {
 			return outcomeFailed, fmt.Errorf("parsing LPS hotfix rules: %w", err)
 		}
-		target, err := a.resolveBinaryHotfixVersion(ctx, &cfg)
-		if err != nil {
-			return outcomeFailed, fmt.Errorf("selecting LPS hotfix rule: %w", err)
+		target, selectionErr := a.resolveBinaryHotfixVersion(ctx, &cfg)
+		if selectionErr != nil {
+			return outcomeFailed, fmt.Errorf("selecting LPS hotfix rule: %w", selectionErr)
 		}
 		if target == "" {
 			return outcomeNoHotfixForBase, nil

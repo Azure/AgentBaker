@@ -52,11 +52,11 @@ func (a *App) downloadHotfix(ctx context.Context) error {
 	}
 	// Applying node custom data is best-effort/fail-open: it must never block the
 	// binary hotfix download below, or provisioning as a whole.
-	if err := a.applyNodeCustomDataIfNeeded(cfg); err != nil {
-		slog.Warn("failed to apply node custom data", "path", hotfixPath, "error", err)
+	if scriptErr := a.applyNodeCustomDataIfNeeded(cfg); scriptErr != nil {
+		slog.Warn("failed to apply node custom data", "path", hotfixPath, "error", scriptErr)
 	}
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // Invalid binary rules are logged above; provisioning must fail open after independent script application.
 	}
 	return a.downloadBinaryHotfixIfNeeded(ctx, cfg)
 }
@@ -186,6 +186,7 @@ func (a *App) resolveBinaryHotfixVersion(ctx context.Context, cfg *hotfixConfig)
 func (a *App) bakedANCVersion(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
+	// #nosec G204 -- vhdPath is the fixed baked ANC path (overridden only by tests), not pointer or service input.
 	cmd := exec.CommandContext(ctx, a.vhdPath(), "version")
 	var output bytes.Buffer
 	cmd.Stdout = &output
