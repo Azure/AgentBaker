@@ -187,6 +187,16 @@ Describe 'managed Chrony time synchronization'
             The path "${TEST_DIR}/etc/systemd/system/chronyd.service.d/10-aks-time-sync.conf" should not be exist
             The status should be success
         End
+
+        It 'keeps the OSGuard time synchronization setup unchanged'
+            OS=AZURELINUX
+            OS_VARIANT=OSGUARD
+            When call install_chrony_time_sync_service "$TEST_DIR"
+            The output should eq 'Keeping the existing time synchronization setup for AZURELINUX'
+            The path "${TEST_DIR}/etc/chrony.conf" should not be exist
+            The path "${TEST_DIR}/etc/systemd/system/chronyd.service.d/10-aks-time-sync.conf" should not be exist
+            The status should be success
+        End
     End
 
     Describe 'Ubuntu AppArmor profile'
@@ -407,18 +417,47 @@ Describe 'managed Chrony time synchronization'
                 The status should be success
             End
 
-            It 'checks ACL synchronization when ACL has no Hyper-V PHC'
-                WAITSYNC_STATUS=0
-                run_acl_check() {
-                    check_acl_chrony_time_sync "$STATUS_FILE" "${TEST_DIR}/dev"
-                    wait
-                    report_chrony_ntp_sync_check "$STATUS_FILE"
+            run_acl_check() {
+                chronyc() {
+                    case "$*" in
+                        waitsync*) return "$WAITSYNC_STATUS" ;;
+                        '-N sources') printf '^* %s 3 6 377 2 +0.123 +/- 1.234\n' "$ACL_SELECTED_PEER" ;;
+                        *) echo "chronyc $*" ;;
+                    esac
                 }
+                timeout() {
+                    [ "$1" = 5 ] || return 1
+                    shift
+                    "$@"
+                }
+                logs_to_events() {
+                    if [ "$1" = 'AKS.CSE.chronyNtpSync.Synchronized' ]; then
+                        echo "event $1: ${*:3}"
+                    else
+                        echo "event $1"
+                    fi
+                }
+                check_acl_chrony_time_sync "$STATUS_FILE" "${TEST_DIR}/dev"
+                wait
+                report_chrony_ntp_sync_check "$STATUS_FILE"
+            }
+
+            It 'reports the ACL selected Microsoft NTP peer after synchronization'
+                WAITSYNC_STATUS=0 ACL_SELECTED_PEER=time.windows.com
                 When call run_acl_check
                 The line 1 of output should eq 'Keeping the Chrony configuration built into ACL'
-                The line 2 of output should eq 'event AKS.CSE.chronyTimeSource.MicrosoftNTP'
-                The line 3 of output should eq 'Checking Chrony synchronization with Microsoft NTP in the background'
-                The line 4 of output should eq 'event AKS.CSE.chronyNtpSync.Synchronized'
+                The line 2 of output should eq 'event AKS.CSE.chronyTimeSource.NTP'
+                The line 3 of output should eq 'Checking Chrony synchronization with configured NTP sources in the background'
+                The line 4 of output should include 'event AKS.CSE.chronyNtpSync.Synchronized'
+                The line 4 of output should include 'NTP peer time.windows.com'
+                The status should be success
+            End
+
+            It 'reports the ACL selected non-Microsoft NTP peer after synchronization'
+                WAITSYNC_STATUS=0 ACL_SELECTED_PEER=10.0.0.4
+                When call run_acl_check
+                The line 4 of output should include 'event AKS.CSE.chronyNtpSync.Synchronized'
+                The line 4 of output should include 'NTP peer 10.0.0.4'
                 The status should be success
             End
 
@@ -454,6 +493,14 @@ Describe 'managed Chrony time synchronization'
             It 'skips images that keep their existing time synchronization'
                 OS=AZURELINUX
                 OS_VARIANT=AZURECONTAINERLINUX
+                When call verify_chrony_time_sync_service
+                The output should be blank
+                The status should be success
+            End
+
+            It 'skips OSGuard images without the managed time sync service'
+                OS=AZURELINUX
+                OS_VARIANT=OSGUARD
                 When call verify_chrony_time_sync_service
                 The output should be blank
                 The status should be success

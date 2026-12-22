@@ -47,6 +47,13 @@ Describe 'Ubuntu 26.04 CVM Chrony NTP fallback'
     # shellcheck source=/dev/null
     source <(sed -n '/^err()/,/^}/p; /^testChronyNtpFallback()/,/^}/p' vhdbuilder/packer/test/linux-vhd-content-test.sh)
     OS_SKU=Ubuntu OS_VERSION=26.04 FEATURE_FLAGS=minimal,cvm
+    CVM_PLATFORM=tdx
+    PLATFORM_STATUS=0
+    systemd-detect-virt() {
+      [ "$1" = --cvm ] || return 2
+      [ "$PLATFORM_STATUS" -eq 0 ] || return "$PLATFORM_STATUS"
+      printf '%s\n' "$CVM_PLATFORM"
+    }
     SOURCES_FILE="${SHELLSPEC_WORKDIR}/sources.conf"
     printf '%s\n' 'server time.windows.com iburst' 'pool pool.time.windows.com iburst' > "$SOURCES_FILE"
     SYNC_STATUS=0
@@ -60,6 +67,38 @@ Describe 'Ubuntu 26.04 CVM Chrony NTP fallback'
       *) return 1 ;;
     esac
   }
+
+  Context 'CVM platform'
+    It 'checks the fallback on TDX'
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should be success
+      The output should include 'testChronyNtpFallback:Finish'
+    End
+
+    It 'allows the Hyper-V PHC on AMD SEV-SNP'
+      CVM_PLATFORM=sev-snp
+      printf '%s\n' 'server time.windows.com iburst' 'pool pool.time.windows.com iburst' 'refclock PHC /dev/ptp0' > "$SOURCES_FILE"
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should be success
+      The output should include 'testChronyNtpFallback:Finish'
+    End
+
+    It 'fails when the CVM platform cannot be detected'
+      PLATFORM_STATUS=1
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should be failure
+      The output should include 'testChronyNtpFallback:Start'
+      The stderr should include 'Unable to detect confidential VM platform'
+    End
+
+    It 'fails on an unsupported confidential VM platform'
+      CVM_PLATFORM=unknown
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should be failure
+      The output should include 'testChronyNtpFallback:Start'
+      The stderr should include "Expected Intel TDX or AMD SEV-SNP, detected 'unknown'"
+    End
+  End
 
   Context 'generated configuration'
     Parameters

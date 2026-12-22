@@ -727,14 +727,30 @@ testChronyNtpFallback() {
   local test="testChronyNtpFallback"
   local sources_file="$1"
   local sources
+  local platform
+  local require_no_phc
   echo "$test:Start"
-  if ! awk '
+
+  if ! platform=$(systemd-detect-virt --cvm); then
+    err "$test" "Unable to detect confidential VM platform; expected Intel TDX or AMD SEV-SNP"
+    return 1
+  fi
+  case "$platform" in
+    tdx) require_no_phc=1 ;;
+    sev-snp) require_no_phc=0 ;;
+    *)
+      err "$test" "Expected Intel TDX or AMD SEV-SNP, detected '${platform}'"
+      return 1
+      ;;
+  esac
+
+  if ! awk -v require_no_phc="$require_no_phc" '
     $1 == "server" && $2 == "time.windows.com" { server = 1 }
     $1 == "pool" && $2 == "pool.time.windows.com" { pool = 1 }
     $1 == "refclock" && $2 == "PHC" { phc = 1 }
-    END { exit !(server && pool && !phc) }
+    END { exit !(server && pool && (!require_no_phc || !phc)) }
   ' "$sources_file"; then
-    err "$test" "Expected server time.windows.com and pool pool.time.windows.com without a PHC refclock in $sources_file"
+    err "$test" "Expected server time.windows.com and pool pool.time.windows.com, and no PHC refclock on TDX, in $sources_file"
     return 1
   fi
 

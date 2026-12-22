@@ -80,8 +80,9 @@ uses_aks_time_sync_service() {
         UBUNTU|MARINER|MARINERKATA|AZURELINUX|AZURELINUXKATA) ;;
         *) return 1 ;;
     esac
-    # ACL reports OS=AZURELINUX but bakes its PTP clock into chronyd.
-    ! isACL "$OS" "$OS_VARIANT"
+    # ACL bakes its PTP clock into chronyd; OSGuard cannot install the unit or
+    # verify a live Chrony service during its offline image build.
+    ! isACL "$OS" "$OS_VARIANT" && ! isAzureLinuxOSGuard "$OS" "$OS_VARIANT"
 }
 
 chrony_service_name() {
@@ -234,19 +235,34 @@ log_chrony_time_source() {
 # Chrony keeps retrying after CSE, so the result reflects only the state at the end of CSE.
 start_chrony_ntp_sync_check() {
     local status_file="$1"
+    local sync_source="${2:-MicrosoftNTP}"
 
-    if ! printf 'pending\n' > "$status_file"; then
+    if ! printf 'pending 0 %s\n' "$sync_source" > "$status_file"; then
         echo "WARNING: unable to start the Chrony NTP synchronization check"
         return 0
     fi
-    echo "Checking Chrony synchronization with Microsoft NTP in the background"
+    if [ "$sync_source" = "ACL" ]; then
+        echo "Checking Chrony synchronization with configured NTP sources in the background"
+    else
+        echo "Checking Chrony synchronization with Microsoft NTP in the background"
+    fi
     (
         started_at=$SECONDS
         sync_status=0
         chronyc waitsync 12 0 0 5 || sync_status=$?
-        printf '%s %s\n' "$sync_status" "$((SECONDS - started_at))" > "${status_file}.tmp" &&
+        printf '%s %s %s\n' "$sync_status" "$((SECONDS - started_at))" "$sync_source" > "${status_file}.tmp" &&
             mv -f "${status_file}.tmp" "$status_file"
     ) >/dev/null 2>&1 &
+}
+
+chrony_selected_peer() {
+    local sources
+
+    if ! sources="$(timeout 5 chronyc -N sources 2>&1)"; then
+        echo "WARNING: unable to retrieve Chrony sources to identify the selected peer" >&2
+        return 1
+    fi
+    awk '$1 == "^*" { print $2; found = 1; exit } END { if (!found) exit 1 }' <<< "$sources"
 }
 
 start_chrony_ntp_sync_check_for_microsoft_ntp() {
@@ -267,28 +283,51 @@ check_acl_chrony_time_sync() {
         logs_to_events "AKS.CSE.chronyTimeSource.PHC" echo "chronyd selected PHC ${device_dir}/ptp_hyperv" || true
         return 0
     fi
-    logs_to_events "AKS.CSE.chronyTimeSource.MicrosoftNTP" echo "chronyd selected MicrosoftNTP" || true
-    start_chrony_ntp_sync_check "$status_file"
+    logs_to_events "AKS.CSE.chronyTimeSource.NTP" echo "chronyd has no Hyper-V PHC; checking its configured NTP sources" || true
+    start_chrony_ntp_sync_check "$status_file" ACL
 }
 
 report_chrony_ntp_sync_check() {
     local status_file="${1:-/run/aks-chrony-ntp-sync.status}"
     local sync_status=""
     local elapsed=""
+    local sync_source="MicrosoftNTP"
+    local selected_peer=""
+    local sync_message
 
     [ -f "$status_file" ] || return 0
-    read -r sync_status elapsed < "$status_file" || true
+    read -r sync_status elapsed sync_source < "$status_file" || true
+    sync_source="${sync_source:-MicrosoftNTP}"
 
     case "$sync_status" in
         0)
-            logs_to_events "AKS.CSE.chronyNtpSync.Synchronized" echo "Chrony synchronized with Microsoft NTP after ${elapsed}s" || true
+            if [ "$sync_source" = "ACL" ]; then
+                if selected_peer="$(chrony_selected_peer)"; then
+                    sync_message="Chrony synchronized with NTP peer ${selected_peer} after ${elapsed}s"
+                else
+                    sync_message="Chrony synchronized with NTP; unable to identify the selected peer after ${elapsed}s"
+                fi
+            else
+                sync_message="Chrony synchronized with Microsoft NTP after ${elapsed}s"
+            fi
+            logs_to_events "AKS.CSE.chronyNtpSync.Synchronized" echo "$sync_message" || true
             return 0
             ;;
         pending)
-            logs_to_events "AKS.CSE.chronyNtpSync.Pending" echo "WARNING: Chrony has not synchronized with Microsoft NTP by the end of CSE; Chrony continues retrying" || true
+            if [ "$sync_source" = "ACL" ]; then
+                sync_message="WARNING: Chrony has not synchronized with NTP by the end of CSE; Chrony continues retrying"
+            else
+                sync_message="WARNING: Chrony has not synchronized with Microsoft NTP by the end of CSE; Chrony continues retrying"
+            fi
+            logs_to_events "AKS.CSE.chronyNtpSync.Pending" echo "$sync_message" || true
             ;;
         *)
-            logs_to_events "AKS.CSE.chronyNtpSync.NotSynchronized" echo "WARNING: Chrony did not synchronize with Microsoft NTP within ${elapsed}s; waitsync exit code ${sync_status}" || true
+            if [ "$sync_source" = "ACL" ]; then
+                sync_message="WARNING: Chrony did not synchronize with NTP within ${elapsed}s; waitsync exit code ${sync_status}"
+            else
+                sync_message="WARNING: Chrony did not synchronize with Microsoft NTP within ${elapsed}s; waitsync exit code ${sync_status}"
+            fi
+            logs_to_events "AKS.CSE.chronyNtpSync.NotSynchronized" echo "$sync_message" || true
             ;;
     esac
     timeout 5 chronyc -n sources -v 2>&1 || echo "WARNING: unable to retrieve Chrony sources"
