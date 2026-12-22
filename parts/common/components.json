@@ -482,7 +482,7 @@
       "multiArchVersionsV2": [
         {
           "renovateTag": "registry=https://mcr.microsoft.com, name=oss/v2/kubernetes/kube-state-metrics",
-          "latestVersion": "v2.15.0-4"
+          "latestVersion": "v2.15.0-33"
         }
       ],
       "windowsVersions": []
