@@ -21,9 +21,28 @@ func newCommand() *cli.Command {
 		Name:  "image-fetcher",
 		Usage: "Cache and list container images in containerd",
 		Action: func(context.Context, *cli.Command) error {
-			return errors.New("expected cache-image, cache-components, or list-images command")
+			return errors.New("expected cache-image, cache-components, pull-image, or list-images command")
 		},
 		Commands: []*cli.Command{
+			{
+				Name:  "pull-image",
+				Usage: "Ensure complete native-platform content and CRI snapshots",
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: "image", Required: true},
+				},
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					if cmd.Args().Len() != 0 || strings.TrimSpace(cmd.String("image")) == "" {
+						return errors.New("pull-image requires --image and no positional arguments")
+					}
+					return withContainerd(ctx, func(ctx context.Context, client *containerd.Client) error {
+						result, err := pullAndUnpackImage(ctx, client, cmd.String("image"))
+						if err != nil {
+							return err
+						}
+						return json.NewEncoder(cmd.Root().Writer).Encode(result)
+					})
+				},
+			},
 			{
 				Name:  "cache-image",
 				Usage: "Cache one image",
