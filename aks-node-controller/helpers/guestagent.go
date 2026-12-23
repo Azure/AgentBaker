@@ -13,6 +13,8 @@ import (
 type EventLevel string
 
 const (
+	eventTimestampFormat = "2006-01-02 15:04:05.000"
+
 	// EventLevelInformational indicates a successful operation or informational message.
 	EventLevelInformational EventLevel = "Informational"
 	// EventLevelError indicates a failure or error condition.
@@ -31,6 +33,20 @@ type GuestAgentEvent struct {
 	EventTid    string `json:"EventTid"`
 }
 
+// NewGuestAgentEvent preserves the full task name and message, including structured JSON.
+func NewGuestAgentEvent(taskName, message string, level EventLevel, startTime, endTime time.Time) GuestAgentEvent {
+	return GuestAgentEvent{
+		Timestamp:   startTime.Format(eventTimestampFormat),
+		OperationId: endTime.Format(eventTimestampFormat),
+		Version:     "1.23",
+		TaskName:    taskName,
+		EventLevel:  string(level),
+		Message:     message,
+		EventPid:    "0",
+		EventTid:    "0",
+	}
+}
+
 // EventLogger writes guest agent events to a directory.
 type EventLogger struct {
 	Dir string
@@ -41,64 +57,62 @@ func NewEventLogger(dir string) *EventLogger {
 	return &EventLogger{Dir: dir}
 }
 
-// LogEvent creates an event file for the Azure VM guest agent.
-//
-// The implementation follows the established bash pattern used across the codebase
-// for event contents, with one intentional divergence in the filename scheme:
-//   - Filename: Uses current time in nanoseconds to ensure uniqueness. Most bash
-//     event emitters use millisecond-based filenames (e.g., `date +%s%3N`); this
-//     implementation uses nanoseconds for greater collision resistance.
-//   - Timestamp: Event start time in format "2006-01-02 15:04:05.000"
-//   - OperationId: Event end time in format "2006-01-02 15:04:05.000"
-//   - Message: Includes timing information (startTime, endTime, durationMs)
+// LogEvent adds the ANC task prefix and timing suffix to a text event.
 func (l *EventLogger) LogEvent(taskName, message string, eventLevel EventLevel, startTime, endTime time.Time) {
-	if err := os.MkdirAll(l.Dir, 0755); err != nil {
-		slog.Error("failed to create events logging directory", "path", l.Dir, "error", err)
-		return
+	event := NewGuestAgentEvent("AKS.AKSNodeController."+taskName, message, eventLevel, startTime, endTime)
+	if message != "" {
+		event.Message += " | "
 	}
+	event.Message += fmt.Sprintf("startTime=%s endTime=%s durationMs=%d",
+		event.Timestamp, event.OperationId, endTime.Sub(startTime).Milliseconds())
 
-	// Use nanosecond timestamp as filename, based on current time to ensure uniqueness
-	// This provides better collision avoidance than milliseconds
-	eventsFileName := fmt.Sprintf("%d.json", time.Now().UnixNano())
-	eventFilePath := filepath.Join(l.Dir, eventsFileName)
-
-	durationMs := endTime.Sub(startTime).Milliseconds()
-	timingInfo := fmt.Sprintf("startTime=%s endTime=%s durationMs=%d",
-		startTime.Format("2006-01-02 15:04:05.000"),
-		endTime.Format("2006-01-02 15:04:05.000"),
-		durationMs,
-	)
-	fullMessage := message
-	if fullMessage == "" {
-		fullMessage = timingInfo
-	} else {
-		fullMessage = fmt.Sprintf("%s | %s", message, timingInfo)
+	if _, err := l.WriteEvent(event); err != nil {
+		slog.Error("failed to write guest agent event file", "path", l.Dir, "error", err)
 	}
+}
 
-	operationID := endTime.Format("2006-01-02 15:04:05.000")
-
-	event := GuestAgentEvent{
-		Timestamp:   startTime.Format("2006-01-02 15:04:05.000"),
-		OperationId: operationID,
-		Version:     "1.23",
-		TaskName:    "AKS.AKSNodeController." + taskName,
-		EventLevel:  string(eventLevel),
-		Message:     fullMessage,
-		EventPid:    "0",
-		EventTid:    "0",
+// WriteEvent publishes an event without changing its task name or message.
+func (l *EventLogger) WriteEvent(event GuestAgentEvent) (string, error) {
+	if l.Dir == "" {
+		return "", fmt.Errorf("empty events directory")
 	}
-
+	dir, err := filepath.Abs(l.Dir)
+	if err != nil {
+		return "", fmt.Errorf("resolve events directory: %w", err)
+	}
+	// Stage outside the watched directory so the guest agent never sees a partial event.
+	parent := filepath.Dir(dir)
+	if parent == dir {
+		return "", fmt.Errorf("events directory %s has no distinct parent directory", dir)
+	}
+	if err = os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("create events directory: %w", err)
+	}
 	data, err := json.Marshal(event)
 	if err != nil {
-		slog.Error("failed to marshal guest agent event", "error", err)
-		return
+		return "", fmt.Errorf("marshal guest agent event: %w", err)
 	}
-
-	// Event log files need to be readable by Azure monitoring services.
-	// #nosec G306 -- Operational event data without sensitive information
-	if err := os.WriteFile(eventFilePath, data, 0644); err != nil {
-		slog.Error("failed to write guest agent event file", "path", eventFilePath, "error", err)
+	tmp, err := os.CreateTemp(parent, ".guest-agent-event-*")
+	if err != nil {
+		return "", fmt.Errorf("stage guest agent event: %w", err)
 	}
+	if _, err = tmp.Write(data); err == nil {
+		// Event log files must be readable by Azure monitoring services.
+		err = tmp.Chmod(0o644)
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+		return "", fmt.Errorf("write guest agent event: %w", err)
+	}
+	path := filepath.Join(dir, fmt.Sprintf("%d%d.json", time.Now().UnixNano(), os.Getpid()))
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		_ = os.Remove(tmp.Name())
+		return "", fmt.Errorf("publish guest agent event: %w", err)
+	}
+	return path, nil
 }
 
 // Events reads all guest agent event files from the directory.
