@@ -1,6 +1,7 @@
 function Test-ContainerdReady {
     try {
-        $output = & ctr.exe -n k8s.io version 2>&1
+        # Without --timeout, ctr waits forever if containerd accepts the connection but doesn't answer.
+        $output = & ctr.exe --timeout 10s -n k8s.io version 2>&1
         $exitCode = $LASTEXITCODE
     } catch {
         if ($_.FullyQualifiedErrorId -notlike "NativeCommandError*") {

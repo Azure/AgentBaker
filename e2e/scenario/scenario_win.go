@@ -159,11 +159,11 @@ const (
 	dalecPackagesURL = "https://packages.aks.azure.com/dalec-packages"
 	dalecHcsshimURL  = dalecPackagesURL + "/hcsshim/0.15.0/windows/amd64/hcsshim_0.15.0-1_amd64.zip"
 	// These revisions aren't cached on the VHD, so nodes have to download them.
-	uncachedDalecContainerdVersion = "1.7.36-6"
-	uncachedDalecContainerdURL     = dalecPackagesURL + "/moby-containerd/1.7.36/windows/amd64/moby-containerd_" + uncachedDalecContainerdVersion + "_amd64.zip"
+	uncachedDalecContainerdVersion = "2.3.8-1"
+	uncachedDalecContainerdURL     = dalecPackagesURL + "/moby-containerd/2.3.8/windows/amd64/moby-containerd_" + uncachedDalecContainerdVersion + "_amd64.zip"
 	uncachedDalecCrictlURL         = dalecPackagesURL + "/kubernetes-cri-tools/1.37.0/windows/amd64/kubernetes-cri-tools_1.37.0-7_amd64.zip"
 	// No build will ever target this architecture, so the URL never exists.
-	missingDalecContainerdURL = dalecPackagesURL + "/moby-containerd/1.7.36/windows/brokenarch/moby-containerd_1.7.36-6_brokenarch.zip"
+	missingDalecContainerdURL = dalecPackagesURL + "/moby-containerd/2.3.8/windows/brokenarch/moby-containerd_2.3.8-1_brokenarch.zip"
 )
 
 const containerdSelectionSkipReason = "Windows containerd package selection scenarios require a VHD built with branch CSE and cached DALEC packages in the current pipeline run"
@@ -172,7 +172,7 @@ func skipContainerdSelection(context.Context) string {
 	return skipUnlessCurrentBuildWindowsVHD(config.VHDWindows2022ContainerdGen2, containerdSelectionSkipReason)
 }
 
-// validateContainerdFromCacheOnCurrentBuildVHD checks that a stock containerd URL installed the DALEC 1.7
+// validateContainerdFromCacheOnCurrentBuildVHD checks that a stock containerd URL installed the DALEC 2.3
 // packages cached on the VHD. Older VHDs don't have them, so it only runs on this pipeline run's VHDs.
 func validateContainerdFromCacheOnCurrentBuildVHD(ctx context.Context, s *Scenario) error {
 	if skipContainerdSelection(ctx) != "" {
@@ -180,7 +180,7 @@ func validateContainerdFromCacheOnCurrentBuildVHD(ctx context.Context, s *Scenar
 	}
 	return errors.Join(
 		ValidateFileHasContent(ctx, s, "/AzureData/CustomDataSetupScript.log", "Installing containerd from cached DALEC packages"),
-		ValidateWindowsContainerdFromCachedDalecPackages(ctx, s, "1.7"),
+		ValidateWindowsContainerdFromCachedDalecPackages(ctx, s, "2.3"),
 	)
 }
 
@@ -253,7 +253,7 @@ var _ = Register(&Scenario{
 				ValidateFileHasContent(ctx, s, "/AzureData/CustomDataSetupScript.log", "Failed to get containerd component package "+missingDalecContainerdURL),
 				ValidateFileExcludesContent(ctx, s, "/AzureData/CustomDataSetupScript.log", "Installing containerd from the component packages requested by RP"),
 				ValidateFileHasContent(ctx, s, "/AzureData/CustomDataSetupScript.log", "Installing containerd from cached DALEC packages"),
-				ValidateWindowsContainerdFromCachedDalecPackages(ctx, s, "1.7"),
+				ValidateWindowsContainerdFromCachedDalecPackages(ctx, s, "2.3"),
 				ValidateContainerdWindowsPriorityClass(ctx, s),
 			)
 		},

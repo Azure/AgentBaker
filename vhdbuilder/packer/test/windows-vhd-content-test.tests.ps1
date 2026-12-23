@@ -10,6 +10,7 @@ BeforeAll {
     # kill the whole Pester process before Test-PrivatePackageSignature is even defined.
     $content = Get-Content "$PSScriptRoot\windows-vhd-content-test.ps1" -Raw
     $content = $content -replace [regex]::Escape(". c:\k\windows-vhd-configuration.ps1"), ""
+    $content = $content -replace [regex]::Escape(". c:\k\containerd_helpers.ps1"), ". '$PSScriptRoot\..\windows\containerd_helpers.ps1'"
     $content = $content -replace '(?s)Write-OutputWithTimestamp "Starting Tests".*', ""
     Invoke-Expression $content
 }
@@ -143,6 +144,36 @@ Describe 'Test-PowerShellScriptSignatures' {
     }
 }
 
+Describe 'Wait-ContainerdReady' {
+    BeforeEach {
+        $script:probes = 0
+        Mock Start-Sleep {}
+        Mock Get-Job { [PSCustomObject]@{ State = 'Running' } }
+        Mock Test-ContainerdReady { [PSCustomObject]@{ Ready = $false; Output = 'pipe not found' } }
+        Mock Receive-ContainerdJobOutput { 'containerd log line' }
+    }
+
+    It 'keeps polling until ctr can connect' {
+        Mock Test-ContainerdReady { $script:probes++; [PSCustomObject]@{ Ready = ($script:probes -ge 4); Output = '' } }
+
+        Wait-ContainerdReady
+
+        Should -Invoke Test-ContainerdReady -Exactly 4
+        Should -Invoke Start-Sleep -Exactly 3
+    }
+
+    It 'fails without waiting for the timeout when containerd exits' {
+        Mock Get-Job { [PSCustomObject]@{ State = 'Completed' } }
+
+        { Wait-ContainerdReady } | Should -Throw '*Job state: Completed. Last probe: pipe not found. Job output: containerd log line'
+        Should -Invoke Start-Sleep -Exactly 0
+    }
+
+    It 'fails when containerd is still not ready at the timeout' {
+        { Wait-ContainerdReady -TimeoutSeconds 0 } | Should -Throw '*was not ready after*Job state: Running*'
+    }
+}
+
 Describe 'Test-PrivatePackageSignature' {
     BeforeEach {
         Mock Write-ErrorWithTimestamp {}
@@ -262,6 +293,7 @@ Describe 'Test-PrivatePackageSignature' {
         $childScript = @"
 `$content = Get-Content '$PSScriptRoot\windows-vhd-content-test.ps1' -Raw
 `$content = `$content -replace [regex]::Escape('. c:\k\windows-vhd-configuration.ps1'), ''
+`$content = `$content -replace [regex]::Escape('. c:\k\containerd_helpers.ps1'), ''
 `$content = `$content -replace '(?s)Write-OutputWithTimestamp "Starting Tests".*', ''
 Invoke-Expression `$content
 function Write-ErrorWithTimestamp(`$m) { Write-Host `$m }
@@ -300,6 +332,7 @@ Test-PrivatePackageSignature
         $childScript = @"
 `$content = Get-Content '$PSScriptRoot\windows-vhd-content-test.ps1' -Raw
 `$content = `$content -replace [regex]::Escape('. c:\k\windows-vhd-configuration.ps1'), ''
+`$content = `$content -replace [regex]::Escape('. c:\k\containerd_helpers.ps1'), ''
 `$content = `$content -replace '(?s)Write-OutputWithTimestamp "Starting Tests".*', ''
 Invoke-Expression `$content
 function Write-ErrorWithTimestamp(`$m) { Write-Host `$m }
@@ -336,6 +369,7 @@ Test-PrivatePackageSignature
         $childScript = @"
 `$content = Get-Content '$PSScriptRoot\windows-vhd-content-test.ps1' -Raw
 `$content = `$content -replace [regex]::Escape('. c:\k\windows-vhd-configuration.ps1'), ''
+`$content = `$content -replace [regex]::Escape('. c:\k\containerd_helpers.ps1'), ''
 `$content = `$content -replace '(?s)Write-OutputWithTimestamp "Starting Tests".*', ''
 Invoke-Expression `$content
 function Write-ErrorWithTimestamp(`$m) { Write-Host `$m }

@@ -130,6 +130,11 @@ Log "ContainerD Info"
 Invoke-WithContainerd -ScriptBlock {
     $containerDVersion = Invoke-Ctr -Arguments @("--version") -FailureMessage "Failed to get the containerd version." | Out-String
     Log ("Version: {0}" -f $containerDVersion)
+    # The hcsshim and kubernetes-cri-tools versions come from the names of the Dalec packages cached for CSE.
+    foreach ($package in @("hcsshim", "kubernetes-cri-tools")) {
+        $cachedPackages = @(Get-ChildItem -Path "c:\akse-cache\containerd-packages\$package" -Filter "$package*.zip" -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+        Log ("{0} Version: {1}" -f $package, ($cachedPackages -join ", "))
+    }
     Log "Images:"
     $images = Invoke-Ctr -Arguments @("-n", "k8s.io", "image", "ls") -FailureMessage "Failed to list containerd images."
     Log $images
