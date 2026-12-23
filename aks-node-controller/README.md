@@ -58,7 +58,7 @@ String-valued sysctls reject CR/LF to prevent additional directives.
 RP preserves public strings for GET and implements omission,
 replacement, reset, eligibility, and rollout semantics.
 RP must gate each setting on an image containing an ANC version that supports
-its proto fields. Older ANC binaries discard unknown fields and can provision
+its proto fields. ANC binaries that discard unknown fields can provision
 successfully without applying them; unsupported fields are not reliably rejected.
 
 ### CustomData-only cloud-config-archive delivery
@@ -85,7 +85,10 @@ without NBC execution or Phase 2.5 comparison.
 
 AgentBaker rejects empty, whitespace-only, malformed, or non-object JSON before
 generating artifacts. The caller remains responsible for the AKSNodeConfig schema
-and supported version; the serialized input is passed through unchanged.
+and supported version. By default, AgentBaker preserves the JSON byte-for-byte
+unless it contains a caller-supplied `provisioning_mode` or `provisioningMode`,
+which is removed to avoid an unsupported or stale telemetry claim.
+The caller's `AKSNodeConfigJSON` is not modified.
 Windows and `PreProvisionOnly` are not supported in this mode.
 
 Existing boothook and Ignition delivery, supporting files, and CSE `provision-wait`
@@ -93,6 +96,52 @@ are retained. `ScriptlessCSEProvisionMode` selects CSE delivery instead of embed
 the provisioning config in CustomData; the automatic size fallback uses the same
 config-only payload. Leaving the new flag false preserves legacy, Phase 2, and
 Phase 2.5 behavior.
+
+CSE telemetry reports `ScriptlessMode=phase3` only when ANC executes config-only
+provisioning and that config explicitly contains `"provisioning_mode": "phase3"`.
+To enable this telemetry, also set
+`NodeBootstrappingConfiguration.EnableScriptlessProvisioningModeTelemetry = true`.
+This is an explicit declaration that the target ANC supports the new field; leave
+it false for an unknown or historical binary, including on custom images and when
+calling AgentBaker directly. It does not change Phase 3 execution. With telemetry
+enabled, AgentBaker sets `"phase3"` only when `EnableScriptlessAKSNodeConfig` is enabled.
+NBC/compare delivery omits the mode field regardless of telemetry opt-in and removes
+any caller-supplied `provisioning_mode` or `provisioningMode` claims, preserving all
+other field values, including unknown fields and large integers. NBC attribution
+comes from the actual execution branch, so it requires no new JSON field support.
+`nodeconfigutils.CustomData` and `CustomDataFlatcar` preserve an explicitly supplied
+`Configuration.ProvisioningMode` but never infer it; setting that field directly
+also requires the caller to confirm target ANC support. The original scriptless path
+therefore retains legacy reporting unless its producer explicitly selects Phase 3.
+
+The mode is read from the same parsed config used to build the provisioning command.
+It is telemetry metadata, not an execution selector: NBC still takes precedence.
+Missing or unrecognized mode values never enable Phase 3 reporting. ANC sets the
+runtime `AKS_SCRIPTLESS_MODE` marker to `nbc_cse_cmd` when it executes NBC, including
+Phase 2.5 comparison, and to `phase3` only for explicitly marked config-only
+execution. Unmarked config-only execution clears inherited markers. The Phase 1
+CSE command sets the same marker to `cse_cmd` without overwriting ANC attribution
+in generated NBC commands. The wrapper accepts these runtime modes (and `none`)
+before consulting legacy artifact files, so stale files cannot override explicit
+attribution. Entries without a recognized marker retain the old file-based labels.
+Losing the NBC command alone is not evidence of Phase 3 selection. No sidecar files
+or timestamp checks are used. Some older ANC binaries reject unknown fields,
+either aborting provisioning or continuing with only the fields parsed before the
+error. Default-off Phase 3 metadata
+avoids adding an unsupported field instead of relying on JSON field order or an RP
+version gate. ANC versions that discard unknown fields can still provision when the
+field is present, but do not report Phase 3. Old producers without the field retain
+legacy reporting. Accurate Phase 3 coverage requires the explicit telemetry opt-in,
+updated ANC and VHD wrapper; callers must account for the actual selected hotfix
+binary too.
+
+Roll out a VHD containing the updated ANC and `provision_start.sh` first, verify the
+actual ANC selected after hotfix resolution, then enable the producer's telemetry
+opt-in for those targets. Do not enable it for unknown custom images. Existing
+nodes need to be recreated or reimaged; historical events are not reclassified.
+`TestApp_ProvisionBootstrapTelemetry` executes generated bootstrap commands through
+the real wrapper and checks emitted events for Phase 3, NBC, comparison and unmarked
+config-only execution, including nonzero provisioning exits.
 
 The VHD launcher calls `init-cloud` before acquiring a hotfix. ANC uses the NBC
 command when present, otherwise AKSNodeConfig, and records successful initialization

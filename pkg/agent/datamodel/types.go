@@ -1843,9 +1843,14 @@ type NodeBootstrappingConfiguration struct {
 	// It takes precedence over EnableScriptlessNBCCSECmd and EnableScriptlessCSECmd:
 	// no NBC command is rendered or delivered, and ANC does not enter comparison mode.
 	// Requires a non-empty serialized JSON object. Windows is unsupported.
-	// AKSNodeConfigJSON owns the provisioning phase and is passed through unchanged.
+	// AKSNodeConfigJSON owns the provisioning phase; only telemetry mode metadata may be rewritten.
 	// For pre-provisioning, the caller must set PreProvisionOnly in AKSNodeConfigJSON.
 	EnableScriptlessAKSNodeConfig bool `json:"EnableScriptlessAKSNodeConfig"`
+
+	// EnableScriptlessProvisioningModeTelemetry declares that the target ANC supports
+	// provisioning_mode. Leave false for unknown or historical ANC binaries that reject
+	// unknown fields. This affects telemetry only, not the provisioning execution mode.
+	EnableScriptlessProvisioningModeTelemetry bool `json:"EnableScriptlessProvisioningModeTelemetry"`
 
 	// ScriptlessCSEProvisionMode specifies the delivery mode for scriptless phases 2 and 3,
 	// which uses CSE to provide provision nbc or aks nc configs

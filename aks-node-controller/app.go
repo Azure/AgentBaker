@@ -437,20 +437,20 @@ func loadGPUConfig(path string) (*gpu.GPUConfiguration, error) {
 	return gpuConfig, nil
 }
 
-func buildCmdFromProvisionConfig(ctx context.Context, path string, gpuComponentsFilePath string) (*exec.Cmd, error) {
+func buildCmdFromProvisionConfig(ctx context.Context, path string, gpuComponentsFilePath string) (*exec.Cmd, string, error) {
 	inputJSON, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("open provision file %s: %w", path, err)
+		return nil, "", fmt.Errorf("open provision file %s: %w", path, err)
 	}
 
 	config, err := nodeconfigutils.UnmarshalConfigurationV1(inputJSON)
 	if err != nil {
-		return nil, fmt.Errorf("decode provision config: %w", err)
+		return nil, "", fmt.Errorf("decode provision config: %w", err)
 	}
 	// TODO: "v0" were a mistake. We are not going to have different logic maintaining both v0 and v1
 	// Disallow "v0" after some time (allow some time to update consumers)
 	if err = nodeconfigutils.Validate(config); err != nil {
-		return nil, fmt.Errorf("validate provision config: %w", err)
+		return nil, "", fmt.Errorf("validate provision config: %w", err)
 	}
 
 	if config.GetVersion() == "v0" {
@@ -459,10 +459,11 @@ func buildCmdFromProvisionConfig(ctx context.Context, path string, gpuComponents
 
 	gpuConfig, err := loadGPUConfig(gpuComponentsFilePath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load GPU config: %w", err)
+		return nil, "", fmt.Errorf("failed to load GPU config: %w", err)
 	}
 
-	return parser.BuildCSECmd(ctx, config, gpuConfig)
+	cmd, err := parser.BuildCSECmd(ctx, config, gpuConfig)
+	return cmd, config.GetProvisioningMode(), err
 }
 
 func buildCmdFromNBCCmd(ctx context.Context, path string) (*exec.Cmd, error) {
@@ -509,7 +510,7 @@ func compareEnvs(ctx context.Context, flags ProvisionFlags, eventLogger *helpers
 		}
 	}()
 
-	provisionConfigCmd, err := buildCmdFromProvisionConfig(ctx, flags.ProvisionConfig, gpuComponentsFilePath)
+	provisionConfigCmd, _, err := buildCmdFromProvisionConfig(ctx, flags.ProvisionConfig, gpuComponentsFilePath)
 	if err != nil {
 		slog.Error("compareEnvs: failed to build cmd from provision config", "error", err)
 		return
@@ -807,19 +808,33 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 	provisionResult := &ProvisionResult{}
 
 	var cmd *exec.Cmd
+	var provisioningMode string
 	var err error
+	scriptlessMode := ""
 
 	// If NBC command is provided, we prioritize it over the aks node config for provisioning.
 	if flags.NBCCmd != "" {
 		cmd, err = buildCmdFromNBCCmd(ctx, flags.NBCCmd)
+		scriptlessMode = "nbc_cse_cmd"
 	} else if flags.ProvisionConfig != "" && flags.NBCCmd == "" {
-		cmd, err = buildCmdFromProvisionConfig(ctx, flags.ProvisionConfig, a.getGPUComponentsFilePath())
+		cmd, provisioningMode, err = buildCmdFromProvisionConfig(ctx, flags.ProvisionConfig, a.getGPUComponentsFilePath())
 	}
 	if err != nil {
 		provisionResult.ExitCode = strconv.Itoa(240)
 		provisionResult.Error = err.Error()
 		return provisionResult, err
 	}
+
+	switch provisioningMode {
+	case "phase3":
+		scriptlessMode = "phase3"
+	case "", "nbc":
+	default:
+		slog.Warn("Unrecognized provisioning mode; not reporting Phase 3", "mode", provisioningMode)
+	}
+
+	// Replace inherited markers with the actual execution mode.
+	cmd.Env = append(cmd.Environ(), "AKS_SCRIPTLESS_MODE="+scriptlessMode)
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	cmd.Stdout = io.MultiWriter(os.Stdout, &stdoutBuf)
