@@ -1171,7 +1171,7 @@
             "versionsV2": [
               {
                 "renovateTag": "name=moby-runc, repository=production, os=ubuntu, release=22.04",
-                "latestVersion": "1.4.4"
+                "latestVersion": "1.4.5"
               }
             ]
           },
@@ -1179,7 +1179,7 @@
             "versionsV2": [
               {
                 "renovateTag": "name=moby-runc, repository=production, os=ubuntu, release=24.04",
-                "latestVersion": "1.4.4"
+                "latestVersion": "1.4.5"
               }
             ]
           },
@@ -1187,7 +1187,7 @@
             "versionsV2": [
               {
                 "renovateTag": "name=moby-runc, repository=production, os=ubuntu, release=26.04",
-                "latestVersion": "1.4.4"
+                "latestVersion": "1.4.5"
               }
             ]
           }
@@ -1204,7 +1204,7 @@
             "versionsV2": [
               {
                 "renovateTag": "name=moby-containerd, repository=production, os=ubuntu, release=26.04",
-                "latestVersion": "2.3.8"
+                "latestVersion": "2.3.9"
               }
             ]
           },
@@ -1212,7 +1212,7 @@
             "versionsV2": [
               {
                 "renovateTag": "name=moby-containerd, repository=production, os=ubuntu, release=24.04",
-                "latestVersion": "2.3.8"
+                "latestVersion": "2.3.9"
               }
             ]
           },
@@ -1258,7 +1258,7 @@
             "versionsV2": [
               {
                 "renovateTag": "RPM_registry=https://packages.microsoft.com/azurelinux/3.0/prod/base/x86_64/repodata, name=containerd2, os=azurelinux, release=3.0",
-                "latestVersion": "2.3.7"
+                "latestVersion": "2.3.8"
               }
             ]
           },
