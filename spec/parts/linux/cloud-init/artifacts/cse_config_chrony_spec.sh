@@ -240,6 +240,7 @@ Describe 'managed Chrony time synchronization'
                     echo "systemctl restart $2"
                     [ "$restart_result" = success ] || return 1
                     set_boot_state active success "$chrony_state_after_restart"
+                    "$after_restart"
                     ;;
                 status) echo "systemctl status $2 $3" ;;
             esac
@@ -267,6 +268,8 @@ Describe 'managed Chrony time synchronization'
         setup_handoff() {
             restart_result=success
             chrony_state_after_restart=active
+            after_restart=:
+            find_hyperv_phc() { return 1; }
         }
         BeforeEach 'setup_handoff'
 
@@ -338,6 +341,47 @@ Describe 'managed Chrony time synchronization'
             The line 2 of output should eq 'systemctl restart chrony'
             The error should include 'failed to configure and start chrony'
             The status should eq 246
+        End
+
+        Describe 'Hyper-V PHC that appears after boot'
+            setup_late_phc() {
+                SOURCES_FILE="${TEST_DIR}/sources.conf"
+                PHC_SOURCE='refclock PHC /dev/ptp_hyperv poll 3 dpoll -2 stratum 2'
+                printf '%s\n' '' "$(microsoft_ntp_sources)" > "$SOURCES_FILE"
+                find_hyperv_phc() { echo /dev/ptp_hyperv; }
+                regenerate_phc_sources() { printf '%s\n' "$PHC_SOURCE" '' > "$SOURCES_FILE"; }
+                set_boot_state active success
+            }
+            BeforeEach 'setup_late_phc'
+
+            It 'restarts Chrony once so the generator selects the PHC'
+                after_restart=regenerate_phc_sources
+                When call configure_chrony_time_sync_service "$SOURCES_FILE"
+                The line 1 of output should eq 'Hyper-V PHC appeared after Chrony started; restarting chrony to use it'
+                The line 2 of output should eq 'systemctl restart chrony'
+                The line 3 of output should eq 'Chrony time source: PHC /dev/ptp_hyperv'
+                The line 4 of output should eq 'event AKS.CSE.chronyTimeSource.PHC'
+                The lines of output should eq 5
+                The status should be success
+            End
+
+            It 'leaves Chrony alone when it already uses the PHC'
+                regenerate_phc_sources
+                When call configure_chrony_time_sync_service "$SOURCES_FILE"
+                The line 1 of output should eq 'aks-time-sync.service configured Chrony during boot'
+                The line 2 of output should eq 'Chrony time source: PHC /dev/ptp_hyperv'
+                The output should not include 'systemctl restart'
+                The status should be success
+            End
+
+            It 'fails provisioning when the PHC restart fails'
+                restart_result=failure
+                When call configure_chrony_time_sync_service "$SOURCES_FILE"
+                The line 2 of output should eq 'systemctl restart chrony'
+                The lines of output should eq 2
+                The error should include 'failed to configure and start chrony'
+                The status should eq 246
+            End
         End
 
         Describe 'time source reporting'
@@ -460,13 +504,98 @@ Describe 'managed Chrony time synchronization'
                 The line 4 of output should include 'NTP peer 10.0.0.4'
                 The status should be success
             End
+        End
 
-            It 'reports the ACL Hyper-V PHC without checking NTP'
+        Describe 'ACL Hyper-V PHC detection'
+            setup_acl_phc() {
+                STATUS_FILE="${TEST_DIR}/ntp-sync.status"
+                mkdir -p "${TEST_DIR}/dev"
                 touch "${TEST_DIR}/dev/ptp_hyperv"
-                When call check_acl_chrony_time_sync "$STATUS_FILE" "${TEST_DIR}/dev"
+                PHC_ROW='#* PHC0 0 3 377 2 +0.123 +/- 1.234'
+                NTP_ROW='^* time.windows.com 3 6 377 2 +0.123 +/- 1.234'
+                ACL_SOURCES="$NTP_ROW"
+                ACL_SOURCES_AFTER_RESTART="$PHC_ROW"
+                SOURCES_STATUS=0
+                timeout() {
+                    [ "$1" = 5 ] || return 1
+                    shift
+                    "$@"
+                }
+                chronyc() {
+                    case "$*" in
+                        '-n sources')
+                            printf '%s\n' "$ACL_SOURCES"
+                            return "$SOURCES_STATUS"
+                            ;;
+                        waitsync*) return 0 ;;
+                    esac
+                }
+                systemctl() {
+                    case "$1" in
+                        restart)
+                            echo "systemctl restart $2"
+                            [ "$restart_result" = success ] || return 1
+                            ACL_SOURCES="$ACL_SOURCES_AFTER_RESTART"
+                            ;;
+                        is-active) [ "$restart_result" = success ] ;;
+                        status) echo "systemctl status $2" ;;
+                    esac
+                }
+            }
+            BeforeEach 'setup_acl_phc'
+
+            run_acl_phc_check() {
+                local status=0
+
+                check_acl_chrony_time_sync "$STATUS_FILE" "${TEST_DIR}/dev" || status=$?
+                wait
+                return "$status"
+            }
+
+            It 'reports the PHC chronyd already configured without checking NTP'
+                ACL_SOURCES="$PHC_ROW"
+                When call run_acl_phc_check
                 The line 2 of output should eq 'event AKS.CSE.chronyTimeSource.PHC'
                 The lines of output should eq 2
                 The path "$STATUS_FILE" should not be exist
+                The status should be success
+            End
+
+            It 'restarts chronyd once when the PHC appeared after it started'
+                When call run_acl_phc_check
+                The line 2 of output should eq 'Hyper-V PHC appeared after chronyd started; restarting chronyd to use it'
+                The line 3 of output should eq 'systemctl restart chronyd'
+                The line 4 of output should eq 'event AKS.CSE.chronyTimeSource.PHC'
+                The lines of output should eq 4
+                The path "$STATUS_FILE" should not be exist
+                The status should be success
+            End
+
+            It 'checks NTP when chronyd still lacks the PHC after restarting'
+                ACL_SOURCES_AFTER_RESTART="$NTP_ROW"
+                When call run_acl_phc_check
+                The line 3 of output should eq 'systemctl restart chronyd'
+                The line 4 of output should eq 'event AKS.CSE.chronyTimeSource.NTP'
+                The line 5 of output should eq 'Checking Chrony synchronization with configured NTP sources in the background'
+                The path "$STATUS_FILE" should be exist
+                The status should be success
+            End
+
+            It 'fails provisioning when chronyd cannot restart'
+                restart_result=failure
+                When call run_acl_phc_check
+                The line 3 of output should eq 'systemctl restart chronyd'
+                The error should include 'failed to restart chronyd with the Hyper-V PHC'
+                The path "$STATUS_FILE" should not be exist
+                The status should eq 246
+            End
+
+            It 'checks NTP without restarting when chronyd sources are unavailable'
+                SOURCES_STATUS=1
+                When call run_acl_phc_check
+                The line 2 of output should eq 'event AKS.CSE.chronyTimeSource.Unknown'
+                The output should not include 'systemctl restart'
+                The path "$STATUS_FILE" should be exist
                 The status should be success
             End
         End

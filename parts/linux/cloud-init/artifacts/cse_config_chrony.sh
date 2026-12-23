@@ -201,6 +201,16 @@ report_chrony_time_sync_failure() {
     journalctl -u aks-time-sync.service -u "$chrony_service" -b --no-pager 2>/dev/null | tail -n 50 >&2 || true
 }
 
+restart_chrony_time_sync_service() {
+    local chrony_service="$1"
+
+    # Requires= starts a generator that never ran, and PartOf= reruns one that did.
+    if ! systemctl restart "$chrony_service" || ! chrony_time_sync_running "$chrony_service"; then
+        report_chrony_time_sync_failure "$chrony_service"
+        return 1
+    fi
+}
+
 chrony_time_source() {
     local sources_file="${1:-/run/aks-time-sync/sources.conf}"
 
@@ -273,17 +283,46 @@ start_chrony_ntp_sync_check_for_microsoft_ntp() {
     start_chrony_ntp_sync_check "$status_file"
 }
 
-# ACL bakes its own Chrony configuration, adding the Hyper-V PHC only when the device exists.
+# Returns 0 when Chrony has a PHC refclock, 1 when it has none, and 2 when sources are unavailable.
+chrony_has_phc_refclock() {
+    local sources
+
+    sources="$(timeout 5 chronyc -n sources 2>/dev/null)" || return 2
+    awk '$1 ~ /^#/ && $2 ~ /^PHC/ { found = 1 } END { exit !found }' <<< "$sources"
+}
+
+# ACL bakes its own Chrony configuration and adds the Hyper-V PHC only when chronyd starts.
 check_acl_chrony_time_sync() {
     local status_file="$1"
     local device_dir="$2"
+    local phc_status=0
 
     echo "Keeping the Chrony configuration built into ACL"
-    if [ -e "${device_dir}/ptp_hyperv" ]; then
-        logs_to_events "AKS.CSE.chronyTimeSource.PHC" echo "chronyd selected PHC ${device_dir}/ptp_hyperv" || true
-        return 0
+    chrony_has_phc_refclock || phc_status=$?
+    if [ "$phc_status" -eq 1 ] && [ -e "${device_dir}/ptp_hyperv" ]; then
+        echo "Hyper-V PHC appeared after chronyd started; restarting chronyd to use it"
+        if ! systemctl restart chronyd || ! systemctl is-active --quiet chronyd; then
+            echo "ERROR: failed to restart chronyd with the Hyper-V PHC" >&2
+            systemctl status chronyd --no-pager >&2 || true
+            journalctl -u chronyd -b --no-pager 2>/dev/null | tail -n 50 >&2 || true
+            return "$ERR_CHRONY_CONFIG_FAIL"
+        fi
+        phc_status=0
+        chrony_has_phc_refclock || phc_status=$?
     fi
-    logs_to_events "AKS.CSE.chronyTimeSource.NTP" echo "chronyd has no Hyper-V PHC; checking its configured NTP sources" || true
+
+    case "$phc_status" in
+        0)
+            logs_to_events "AKS.CSE.chronyTimeSource.PHC" echo "chronyd configured the Hyper-V PHC" || true
+            return 0
+            ;;
+        1)
+            logs_to_events "AKS.CSE.chronyTimeSource.NTP" echo "chronyd has no Hyper-V PHC; checking its configured NTP sources" || true
+            ;;
+        *)
+            logs_to_events "AKS.CSE.chronyTimeSource.Unknown" echo "unable to read chronyd sources; checking NTP synchronization" || true
+            ;;
+    esac
     start_chrony_ntp_sync_check "$status_file" ACL
 }
 
@@ -341,31 +380,25 @@ verify_chrony_time_sync_service() {
     uses_aks_time_sync_service || return 0
     chrony_service="$(chrony_service_name)"
     echo "Verifying ${chrony_service} starts with aks-time-sync sources"
-    if ! systemctl restart "$chrony_service" || ! chrony_time_sync_running "$chrony_service"; then
-        report_chrony_time_sync_failure "$chrony_service"
-        return 1
-    fi
+    restart_chrony_time_sync_service "$chrony_service"
 }
 
 configure_chrony_time_sync_service() {
+    local sources_file="${1:-/run/aks-time-sync/sources.conf}"
     local chrony_service
 
     chrony_service="$(chrony_service_name)"
-    if chrony_time_sync_running "$chrony_service"; then
+    if ! chrony_time_sync_running "$chrony_service"; then
+        echo "Chrony time synchronization is not running after boot; restarting ${chrony_service}"
+        restart_chrony_time_sync_service "$chrony_service" || return "$ERR_CHRONY_CONFIG_FAIL"
+    elif [ "$(chrony_time_source "$sources_file")" != "PHC" ] && find_hyperv_phc /sys/class/ptp /dev >/dev/null; then
+        echo "Hyper-V PHC appeared after Chrony started; restarting ${chrony_service} to use it"
+        restart_chrony_time_sync_service "$chrony_service" || return "$ERR_CHRONY_CONFIG_FAIL"
+    else
         echo "aks-time-sync.service configured Chrony during boot"
-        log_chrony_time_source "$chrony_service"
-        start_chrony_ntp_sync_check_for_microsoft_ntp /run/aks-chrony-ntp-sync.status /run/aks-time-sync/sources.conf
-        return 0
     fi
-
-    echo "Chrony time synchronization is not running after boot; restarting ${chrony_service}"
-    # Restart Chrony once: its required dependency runs the generator first.
-    if ! systemctl restart "$chrony_service" || ! chrony_time_sync_running "$chrony_service"; then
-        report_chrony_time_sync_failure "$chrony_service"
-        return "$ERR_CHRONY_CONFIG_FAIL"
-    fi
-    log_chrony_time_source "$chrony_service"
-    start_chrony_ntp_sync_check_for_microsoft_ntp /run/aks-chrony-ntp-sync.status /run/aks-time-sync/sources.conf
+    log_chrony_time_source "$chrony_service" "$sources_file"
+    start_chrony_ntp_sync_check_for_microsoft_ntp /run/aks-chrony-ntp-sync.status "$sources_file"
 }
 
 is_ubuntu_2604_or_later() {
