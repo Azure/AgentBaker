@@ -24,6 +24,7 @@ function Write-Log ($message) {
 $env:WindowsSKU = $windowsSKU
 
 . c:\k\windows-vhd-configuration.ps1
+. c:\k\containerd_helpers.ps1
 
 function Write-ErrorWithTimestamp($Message) {
     $msg = $message | Timestamp
@@ -442,16 +443,14 @@ function Wait-ContainerdReady {
 
     $stopwatch = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
-        ctr.exe -n k8s.io version 2>$null | Out-Null
-        if ($LASTEXITCODE -eq 0) {
-            Write-OutputWithTimestamp "containerd was ready after waiting $([int]$stopwatch.Elapsed.TotalSeconds) more seconds"
+        $probe = Test-ContainerdReady
+        if ($probe.Ready) {
             return
         }
 
         $job = Get-Job -Name containerd
         if ($job.State -ne 'Running' -or $stopwatch.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
-            $jobOutput = (Receive-Job -Job $job -Keep -ErrorAction Continue 2>&1 | Select-Object -Last 20 | Out-String).Trim()
-            throw "containerd was not ready after $([int]$stopwatch.Elapsed.TotalSeconds) seconds. Job state: $($job.State). Output: $jobOutput"
+            throw "containerd was not ready after $([int]$stopwatch.Elapsed.TotalSeconds) seconds. Job state: $($job.State). Last probe: $($probe.Output). Job output: $(Receive-ContainerdJobOutput -Job $job)"
         }
         Start-Sleep -Seconds $DelaySeconds
     }
