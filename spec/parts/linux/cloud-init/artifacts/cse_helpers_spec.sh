@@ -1117,18 +1117,23 @@ Describe 'GPU driver image reference resolution'
         The output should eq "mcr.microsoft.com/aks/aks-gpu-grid mcr.microsoft.eaglex.ic.gov/aks/aks-gpu-grid"
     End
 
-    It 'applies the cloud-aware base to every driver type'
-        When call resolve_driver_refs MCR_REPOSITORY_BASE=mcr.azure.cn/ GPU_DRIVER_TYPE=cuda-lts
+    It 'keeps the original CUDA LTS path for timestamped builds'
+        When call resolve_driver_refs MCR_REPOSITORY_BASE=mcr.azure.cn/ GPU_DRIVER_TYPE=cuda-lts GPU_IMAGE_SHA=20261209224623
         The status should be success
         The output should eq "mcr.microsoft.com/aks/aks-gpu-cuda-lts mcr.azure.cn/aks/aks-gpu-cuda-lts"
     End
 
-    # Regression guard: the VHD bakes aks-gpu-cuda-lts under its mcr.microsoft.com name and
-    # configGPUDrivers matches it exactly, so a cloud-specific value here would break every
-    # sovereign CUDA node's cache hit.
-    It 'keeps the cache-facing reference on public MCR regardless of cloud'
-        When call resolve_driver_refs MCR_REPOSITORY_BASE=mcr.microsoft.scloud/ GPU_DRIVER_TYPE=cuda-lts
+    It 'uses the v2 CUDA LTS image and prefixed tag for numbered builds'
+        When call env MCR_REPOSITORY_BASE=mcr.azure.cn/ GPU_DRIVER_TYPE=cuda-lts GPU_DRIVER_VERSION=580.196.11 GPU_IMAGE_SHA=1 bash -c \
+            'source ./parts/linux/cloud-init/artifacts/cse_helpers.sh >/dev/null 2>&1; echo "$NVIDIA_DRIVER_IMAGE:$NVIDIA_DRIVER_IMAGE_TAG $NVIDIA_DRIVER_IMAGE_PULL_REF:$NVIDIA_DRIVER_IMAGE_TAG"'
         The status should be success
-        The output should start with "mcr.microsoft.com/aks/aks-gpu-cuda-lts "
+        The output should eq "mcr.microsoft.com/aks/v2/gpu/aks-gpu-cuda-lts:v580.196.11-1 mcr.azure.cn/aks/v2/gpu/aks-gpu-cuda-lts:v580.196.11-1"
+    End
+
+    It 'prefers the NBC v2 tag over the legacy values sent to older VHDs'
+        When call env MCR_REPOSITORY_BASE=mcr.microsoft.scloud/ GPU_DRIVER_TYPE=cuda-lts GPU_DRIVER_VERSION=580.196.11 GPU_IMAGE_SHA=20261209224623 GPU_CUDA_LTS_IMAGE_TAG=v580.200.01-12 bash -c \
+            'source ./parts/linux/cloud-init/artifacts/cse_helpers.sh >/dev/null 2>&1; echo "$NVIDIA_DRIVER_IMAGE:$NVIDIA_DRIVER_IMAGE_TAG"'
+        The status should be success
+        The output should eq "mcr.microsoft.com/aks/v2/gpu/aks-gpu-cuda-lts:v580.200.01-12"
     End
 End

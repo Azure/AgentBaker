@@ -60,7 +60,7 @@ func LoadConfig(data []byte) (*GPUConfiguration, error) {
 
 		switch gpuImageRepo(image.DownloadURL) {
 		case "aks-gpu-cuda-lts":
-			gpuConfig.NvidiaCudaLTSDriverVersion = version
+			gpuConfig.NvidiaCudaLTSDriverVersion = strings.TrimPrefix(version, "v")
 			gpuConfig.AKSGPUCudaLTSVersionSuffix = suffix
 		case "aks-gpu-cuda":
 			gpuConfig.NvidiaCudaDriverVersion = version

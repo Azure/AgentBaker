@@ -679,10 +679,10 @@
     },
     {
       "matchPackageNames": [
-        "aks/aks-gpu-cuda-lts"
+        "aks/v2/gpu/aks-gpu-cuda-lts"
       ],
       "groupName": "nvidia-gpu-cuda-lts",
-      "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<prerelease>\\d{14})$",
+      "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<prerelease>\\d+)$",
       "automerge": false,
       "enabled": true,
       "ignoreUnstable": false,

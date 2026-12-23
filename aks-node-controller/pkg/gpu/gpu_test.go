@@ -64,6 +64,19 @@ func TestLoadConfig(t *testing.T) {
 	}
 }
 
+func TestLoadConfig_CudaLTSV2(t *testing.T) {
+	config, err := LoadConfig([]byte(`{"GPUContainerImages": [{
+		"downloadURL": "mcr.microsoft.com/aks/v2/gpu/aks-gpu-cuda-lts:*",
+		"gpuVersion": {"latestVersion": "v580.196.11-12"}
+	}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.NvidiaCudaLTSDriverVersion != "580.196.11" || config.AKSGPUCudaLTSVersionSuffix != "12" {
+		t.Errorf("unexpected CUDA LTS version %q and revision %q", config.NvidiaCudaLTSDriverVersion, config.AKSGPUCudaLTSVersionSuffix)
+	}
+}
+
 func TestLoadConfig_InvalidJSON(t *testing.T) {
 	_, err := LoadConfig([]byte("not json"))
 	if err == nil {
