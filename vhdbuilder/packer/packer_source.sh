@@ -312,6 +312,10 @@ copyPackerFiles() {
     cpAndMode "/home/packer/${config_module}" "/opt/azure/containers/${config_module}" 0744
   done
 
+  if [ "$OS" = "$UBUNTU_OS_NAME" ] || isMarinerOrAzureLinux "$OS"; then
+    cpAndMode /home/packer/aks-time-sync.service /etc/systemd/system/aks-time-sync.service 0644
+  fi
+
   CSE_INSTALL_SRC=/home/packer/provision_installs.sh
   CSE_INSTALL_DEST=/opt/azure/containers/provision_installs.sh
   cpAndMode $CSE_INSTALL_SRC $CSE_INSTALL_DEST 0744

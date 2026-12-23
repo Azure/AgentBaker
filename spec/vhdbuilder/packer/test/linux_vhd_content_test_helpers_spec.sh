@@ -42,6 +42,153 @@ Describe 'tcpdump on Linux VHDs'
   End
 End
 
+Describe 'Ubuntu 26.04 CVM Chrony NTP fallback'
+  setupChrony() {
+    # shellcheck source=/dev/null
+    source <(sed -n '/^err()/,/^}/p; /^testChronyNtpFallback()/,/^}/p' vhdbuilder/packer/test/linux-vhd-content-test.sh)
+    OS_SKU=Ubuntu OS_VERSION=26.04 FEATURE_FLAGS=minimal,cvm
+    CVM_PLATFORM=tdx
+    PLATFORM_STATUS=0
+    systemd-detect-virt() {
+      [ "$1" = --cvm ] || return 2
+      [ "$PLATFORM_STATUS" -eq 0 ] || return "$PLATFORM_STATUS"
+      printf '%s\n' "$CVM_PLATFORM"
+    }
+    SOURCES_FILE="${SHELLSPEC_WORKDIR}/sources.conf"
+    printf '%s\n' 'server time.windows.com iburst' 'pool pool.time.windows.com iburst' > "$SOURCES_FILE"
+    SYNC_STATUS=0
+    SOURCE='^* time.windows.com 3'
+  }
+  BeforeEach setupChrony
+  chronyc() {
+    case "$*" in
+      'waitsync '*) return "$SYNC_STATUS" ;;
+      '-N sources') echo "$SOURCE" ;;
+      *) return 1 ;;
+    esac
+  }
+
+  Context 'CVM platform'
+    It 'checks the fallback on TDX'
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should be success
+      The output should include 'testChronyNtpFallback:Finish'
+    End
+
+    It 'requires and selects only the Hyper-V PHC on AMD SEV-SNP'
+      CVM_PLATFORM=sev-snp
+      printf '%s\n' 'refclock PHC /dev/ptp_hyperv poll 3 dpoll -2 stratum 2' > "$SOURCES_FILE"
+      SOURCE='#* PHC 0 3 377 2 +0.123 +/- 1.234'
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should be success
+      The output should include 'testChronyNtpFallback:Finish'
+    End
+
+    It 'rejects NTP fallback configuration on AMD SEV-SNP'
+      CVM_PLATFORM=sev-snp
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should be failure
+      The stderr should include 'Expected only one PHC refclock and no NTP sources on SEV-SNP'
+      The output should not include 'waitsync'
+    End
+
+    It 'rejects mixed PHC and NTP configuration on AMD SEV-SNP'
+      CVM_PLATFORM=sev-snp
+      printf '%s\n' 'refclock PHC /dev/ptp_hyperv poll 3 dpoll -2 stratum 2' 'server time.windows.com iburst' > "$SOURCES_FILE"
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should be failure
+      The stderr should include 'Expected only one PHC refclock and no NTP sources on SEV-SNP'
+      The output should not include 'waitsync'
+    End
+
+    It 'fails when the CVM platform cannot be detected'
+      PLATFORM_STATUS=1
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should be failure
+      The output should include 'testChronyNtpFallback:Start'
+      The stderr should include 'Unable to detect confidential VM platform'
+    End
+
+    It 'fails on an unsupported confidential VM platform'
+      CVM_PLATFORM=unknown
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should be failure
+      The output should include 'testChronyNtpFallback:Start'
+      The stderr should include "Expected Intel TDX or AMD SEV-SNP, detected 'unknown'"
+    End
+  End
+
+  Context 'SEV-SNP live Chrony sources'
+    Parameters
+      0 '#* PHC 0 3 377 2 +0.123 +/- 1.234' 0 ''
+      0 '#? PHC 0 3 377 2 +0.123 +/- 1.234' 1 'select the Hyper-V PHC'
+      1 '#* PHC 0 3 377 2 +0.123 +/- 1.234' 1 'did not synchronize'
+    End
+    It "checks PHC waitsync status $1 and source '$2'"
+      CVM_PLATFORM=sev-snp
+      printf '%s\n' 'refclock PHC /dev/ptp_hyperv poll 3 dpoll -2 stratum 2' > "$SOURCES_FILE"
+      SYNC_STATUS="$1" SOURCE="$2"
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should equal "$3"
+      The output should include 'testChronyNtpFallback:Start'
+      if [ -n "$4" ]; then
+        The stderr should include "$4"
+      else
+        The stderr should be blank
+      fi
+    End
+  End
+
+  Context 'generated configuration'
+    Parameters
+      'server time.windows.com' '# pool pool.time.windows.com'
+      'server time.windows.com.invalid' 'pool pool.time.windows.com'
+      'server time.windows.com' 'pool pool.time.windows.com' 'refclock PHC /dev/ptp0'
+    End
+    It "rejects invalid fallback configuration: $*"
+      printf '%s\n' "$@" > "$SOURCES_FILE"
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should be failure
+      The output should include 'testChronyNtpFallback:Start'
+      The stderr should include 'testChronyNtpFallback:Error: Expected only server'
+    End
+  End
+
+  Context 'live Chrony sources'
+    Parameters
+      0 '^* time.windows.com 3' 0 ''
+      0 '^* pool.time.windows.com 3' 0 ''
+      1 '^* time.windows.com 3' 1 'did not synchronize'
+      0 '^+ time.windows.com 3' 1 'select a Microsoft NTP source'
+      0 '^* ntp.ubuntu.com 3' 1 'select a Microsoft NTP source'
+    End
+    It "checks waitsync status $1 and source '$2'"
+      SYNC_STATUS="$1" SOURCE="$2"
+      When call testChronyNtpFallback "$SOURCES_FILE"
+      The status should equal "$3"
+      The output should include 'testChronyNtpFallback:Start'
+      if [ -n "$4" ]; then
+        The stderr should include "$4"
+      else
+        The stderr should be blank
+      fi
+    End
+  End
+
+  Parameters
+    Ubuntu 26.04 minimal
+    Ubuntu 24.04 cvm
+    AzureContainerLinux acl cvm
+  End
+  It "skips $1 $2 $3"
+    OS_SKU="$1" OS_VERSION="$2" FEATURE_FLAGS="$3"
+    When call testChronyNtpFallback /dev/null
+    The status should be success
+    The output should be blank
+    The stderr should be blank
+  End
+End
+
 Describe 'Ubuntu 26.04 minimal lshw dependency'
   BeforeAll "eval \"\$(sed -n '/^testLshwInstalled()/,/^}/p' vhdbuilder/packer/test/linux-vhd-content-test.sh)\""
   err() { echo "$1:Error: $2" >&2; }
