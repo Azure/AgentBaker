@@ -809,6 +809,80 @@ Describe "Containerd Functions Tests" {
     }
   }
 
+  Describe 'Install-ContainerdFromLocalPackages' {
+    BeforeEach {
+      $script:originalTemp = $ENV:TEMP
+      $ENV:TEMP = Join-Path $TestDrive "local-temp"
+      $global:ContainerdInstallLocation = Join-Path $TestDrive "local-containerd"
+      foreach ($directory in @($ENV:TEMP, $global:ContainerdInstallLocation)) {
+        Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
+      }
+
+      $newCrictl = Join-Path $TestDrive "crictl.exe"
+      [System.IO.File]::WriteAllText($newCrictl, "new")
+      $script:package = Join-Path $TestDrive "kubernetes-cri-tools.zip"
+      Compress-Archive -Path $newCrictl -DestinationPath $script:package -Force
+      $script:crictl = Join-Path $global:ContainerdInstallLocation "crictl.exe"
+
+      Mock Get-Service -MockWith { $null }
+      Mock Create-Directory
+      Mock Complete-ContainerdInstallation
+      # The real Set-ExitCode exits, so nothing after it runs.
+      Mock Set-ExitCode -MockWith { throw "exit $ExitCode" }
+    }
+
+    AfterEach {
+      Get-ChildItem -LiteralPath $ENV:TEMP | Should -BeNullOrEmpty
+      $ENV:TEMP = $script:originalTemp
+    }
+
+    It 'skips a file that is already installed with the same content' {
+      [System.IO.File]::WriteAllText($script:crictl, "new")
+      Mock Copy-Item
+
+      Install-ContainerdFromLocalPackages -Packages @($script:package) -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
+
+      Assert-MockCalled -CommandName 'Copy-Item' -Exactly -Times 0
+      Assert-MockCalled -CommandName 'Complete-ContainerdInstallation' -Exactly -Times 1
+    }
+
+    It 'renames an in-use file aside, then removes it on the next run' {
+      [System.IO.File]::WriteAllText($script:crictl, "old")
+      # Like a running executable, this handle blocks writes but allows renames.
+      $handle = [System.IO.File]::Open($script:crictl, 'Open', 'Read', 'Read, Delete')
+      try {
+        Install-ContainerdFromLocalPackages -Packages @($script:package) -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
+
+        Get-Content -Raw $script:crictl | Should -Be "new"
+        $renamed = @(Get-ChildItem -LiteralPath $global:ContainerdInstallLocation -Filter "crictl.exe.*.old")
+        $renamed.Count | Should -Be 1
+        Get-Content -Raw $renamed[0].FullName | Should -Be "old"
+      } finally {
+        $handle.Dispose()
+      }
+
+      Install-ContainerdFromLocalPackages -Packages @($script:package) -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
+
+      Get-ChildItem -LiteralPath $global:ContainerdInstallLocation -Filter "*.old" | Should -BeNullOrEmpty
+      Assert-MockCalled -CommandName 'Set-ExitCode' -Exactly -Times 0
+    }
+
+    It 'restores the existing file and sets the extract exit code when the file cannot be replaced' {
+      [System.IO.File]::WriteAllText($script:crictl, "old")
+      Mock Copy-Item -MockWith { throw "copy failed" }
+
+      { Install-ContainerdFromLocalPackages -Packages @($script:package) -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir" } | Should -Throw "exit 73"
+
+      Assert-MockCalled -CommandName 'Copy-Item' -Exactly -Times 2
+      Assert-MockCalled -CommandName 'Set-ExitCode' -Exactly -Times 1 -ParameterFilter {
+        $ExitCode -eq 73 -and $ErrorMessage -match "crictl\.exe" -and $ErrorMessage -match "copy failed"
+      }
+      Get-Content -Raw $script:crictl | Should -Be "old"
+      Assert-MockCalled -CommandName 'Complete-ContainerdInstallation' -Exactly -Times 0
+    }
+  }
+
   Describe 'Get-ContainerdVersionFromString' {
     It "Should parse '<VersionString>' as <Expected>" -TestCases @(
       @{ VersionString = "containerd github.com/containerd/containerd v1.6.21+azure 3dce8eb055cbb6872793272b4f20ed16117344f8"; Expected = "1.6.21" }
