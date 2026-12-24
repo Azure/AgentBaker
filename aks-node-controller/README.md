@@ -106,8 +106,8 @@ it also runs the script unless `/opt/azure/containers/enabled_features.sh` sets
 `ENABLE_NATIVE_CLOUD_INIT=true`, so the Go path can be turned off without a new
 VHD. When enabled, ANC performs the same steps in Go: it installs certificates,
 configures repositories, and schedules the daily certificate refresh, which runs
-`aks-node-controller refresh-cloud-certificates` instead of the script. Legacy
-Mariner is not supported by the Go path.
+`aks-node-controller refresh-cloud-certificates` instead of the script. The Go path
+does not support legacy Mariner, so there `init-cloud` runs the script.
 
 For a one-off native certificate diagnostic, set `LOCATION` to the node's Azure
 region and run

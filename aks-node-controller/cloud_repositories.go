@@ -122,10 +122,12 @@ func (c *cloudInitializer) initializeUbuntuRepositories(ctx context.Context, pla
 	}
 	resp, err := c.repoClient.Do(req)
 	if err != nil {
+		c.checkURLFailed(microsoftSource)
 		return fmt.Errorf("check RepoDepot Microsoft repository %s: %w", microsoftSource, err)
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
+		c.checkURLFailed(microsoftSource)
 		return fmt.Errorf("RepoDepot Microsoft repository %s returned HTTP %d", microsoftSource, resp.StatusCode)
 	}
 	keyPaths, err := c.ubuntuRepositoryKeyrings(ctx, endpoint)
@@ -175,8 +177,10 @@ func (c *cloudInitializer) backupUbuntuSources() error {
 func (c *cloudInitializer) ubuntuRepositoryKeyrings(ctx context.Context, endpoint string) ([]string, error) {
 	var keyPaths []string
 	for _, key := range []string{"microsoft.asc", "msopentech.asc"} {
-		body, err := c.repositoryGET(ctx, endpoint+"/keys/"+key)
+		keyURL := endpoint + "/keys/" + key
+		body, err := c.repositoryGET(ctx, keyURL)
 		if err != nil {
+			c.checkURLFailed(keyURL)
 			return nil, fmt.Errorf("download RepoDepot key %s: %w", key, err)
 		}
 		keyring, err := c.command(ctx, body, "gpg", "--dearmor")
@@ -238,7 +242,19 @@ func (c *cloudInitializer) updateRepositoryCache(ctx context.Context, name strin
 		if contextErr := ctx.Err(); contextErr != nil {
 			return fmt.Errorf("refresh RepoDepot package cache: %w", contextErr)
 		}
+		// Initialization continues, so no shell retry reports the failure. Report it like init-aks-cloud.sh.
+		switch name {
+		case "apt-get":
+			c.errorEvent("customCloudRepoInit.aptgetUpdateFailed", fmt.Sprintf("apt-get update failed after %d attempts", cloudRequestAttempts))
+		case "dnf":
+			c.errorEvent("customCloudRepoInit.dnfMakecacheFailed", "dnf_makecache failed after retries")
+		}
 		return fmt.Errorf("%w: %w", errCloudRepositoryCacheRefresh, err)
 	}
 	return nil
+}
+
+// checkURLFailed reports a RepoDepot URL that fails like check_url in init-aks-cloud.sh.
+func (c *cloudInitializer) checkURLFailed(target string) {
+	c.errorEvent("customCloudRepoInit.checkUrlFailed", "url="+target+" not reachable")
 }

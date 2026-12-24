@@ -25,6 +25,9 @@ var cloudCommandTimeout = 2 * time.Minute
 
 const cloudCommandWaitDelay = 5 * time.Second
 
+// errUnsupportedCloudOS reports an OS that only init-aks-cloud.sh supports, such as legacy Mariner.
+var errUnsupportedCloudOS = errors.New("unsupported cloud initialization OS")
+
 type cloudPlatform struct {
 	ID, Version, Codename string
 }
@@ -92,7 +95,7 @@ func (c *cloudInitializer) platform() (cloudPlatform, error) {
 	case strings.Contains(values["NAME"], "Microsoft Azure Linux"), id == config.OSReleaseIDAzureLinux:
 		id = config.OSReleaseIDAzureLinux
 	default:
-		return cloudPlatform{}, fmt.Errorf("unsupported cloud initialization OS %q", id)
+		return cloudPlatform{}, fmt.Errorf("%w %q", errUnsupportedCloudOS, id)
 	}
 	return cloudPlatform{ID: id, Version: values["VERSION_ID"], Codename: values["VERSION_CODENAME"]}, nil
 }
@@ -138,6 +141,17 @@ func (c *cloudInitializer) withEvent(task string, action func() error) error {
 // event records a point-in-time informational guest agent event.
 func (c *cloudInitializer) event(task, message string) {
 	c.pointEvent(task, message, helpers.EventLevelInformational)
+}
+
+// timedEvent records the action's duration as an informational guest agent event whatever its result,
+// like logs_to_events in init-aks-cloud.sh.
+func (c *cloudInitializer) timedEvent(task string, action func() error) error {
+	start := time.Now()
+	err := action()
+	if c.eventLogger != nil {
+		c.eventLogger.LogEvent(task, "Completed", helpers.EventLevelInformational, start, time.Now())
+	}
+	return err
 }
 
 // errorEvent records a point-in-time error guest agent event.
