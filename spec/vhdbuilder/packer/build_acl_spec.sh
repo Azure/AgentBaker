@@ -60,6 +60,12 @@ EOF
     The output should include 'Building ACL candidate with abe2e-ignore=true at creation'
   End
 
+  It 'rejects an unsupported build option'
+    When run bash vhdbuilder/packer/build-acl.sh vhdbuilder/packer/vhd-image-builder-acl.json --unsupported
+    The status should be failure
+    The stderr should include 'Unsupported ACL build option: --unsupported'
+  End
+
   verify_gallery_tag() (
     set -euo pipefail
     script=$(sed -n '/        shopt -s nocasematch/,/    condition: and(succeeded(), eq(variables.ACL_CANDIDATE_IMAGE/ {
