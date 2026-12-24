@@ -70,7 +70,7 @@ func installPISCustomerGPUDriver(ctx context.Context, s *Scenario) error {
 	script := `set -euo pipefail
 test -f /opt/azure/containers/base_prep.complete
 cached_images=$(sudo ctr -n k8s.io images ls -q)
-mapfile -t images < <(printf '%s\n' "${cached_images}" | awk '/^mcr[.]microsoft[.]com\/aks\/aks-gpu-cuda-lts:[^@]+$/')
+mapfile -t images < <(printf '%s\n' "${cached_images}" | awk '/^mcr[.]microsoft[.]com\/aks\/(v2\/gpu\/)?aks-gpu-cuda-lts:[^@]+$/')
 if [ "${#images[@]}" -ne 1 ]; then
   echo "Expected one cached aks-gpu-cuda-lts installer image in the source VHD; found ${#images[@]}." >&2
   exit 1
@@ -78,6 +78,7 @@ fi
 image="${images[0]}"
 tag="${image##*:}"
 version="${tag%%-*}"
+version="${version#v}"
 sudo mkdir -p /opt/gpu /opt/actions
 sudo ctr -n k8s.io run --privileged --rm --net-host \
   --with-ns pid:/proc/1/ns/pid \

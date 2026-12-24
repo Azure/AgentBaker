@@ -993,6 +993,17 @@ var _ = Describe("getLinuxNodeCSECommand", func() {
 		Expect(vars).To(HaveKeyWithValue("GPU_NODE", "true"))
 		Expect(vars).To(HaveKeyWithValue("CONFIG_GPU_DRIVER_IF_NEEDED", "true"))
 		Expect(vars).To(HaveKeyWithValue("GPU_DRIVER_TYPE", "cuda-lts"))
+		Expect(vars).To(HaveKeyWithValue("GPU_DRIVER_VERSION", datamodel.NvidiaCudaLTSDriverVersion))
+		Expect(vars).To(HaveKeyWithValue("GPU_IMAGE_SHA", datamodel.AKSGPUCudaLTSVersionSuffix))
+	})
+
+	It("keeps a valid CUDA LTS tag for older VHD helpers in the NBC command", func() {
+		baseConfig.EnableScriptlessCSECmd = true
+		baseConfig.EnableNvidia = true
+		baseConfig.AgentPoolProfile.VMSize = "Standard_NC6s_v3"
+		vars := decodeCSEVars(templateGenerator.getLinuxNodeCSECommand(baseConfig))
+		Expect(vars["GPU_DRIVER_VERSION"] + "-" + vars["GPU_IMAGE_SHA"]).To(Equal("580.196.11-20261209224623"))
+		Expect(vars["GPU_CUDA_LTS_IMAGE_TAG"]).To(Equal("v" + datamodel.NvidiaCudaLTSDriverVersion + "-" + datamodel.AKSGPUCudaLTSVersionSuffix))
 	})
 
 	It("should handle custom cloud environment", func() {

@@ -161,9 +161,17 @@ KUBELET_CLIENT_CERT_CONTENT="{{GetKubeletClientCert}}"
 KUBELET_CONFIG_FILE_ENABLED="{{IsKubeletConfigFileEnabled}}"
 KUBELET_CONFIG_FILE_CONTENT="{{GetKubeletConfigFileContentBase64}}"
 SWAP_FILE_SIZE_MB="{{GetSwapFileSizeMB}}"
-GPU_DRIVER_VERSION="{{GPUDriverVersion}}"
 GPU_DRIVER_TYPE="{{GPUDriverType}}"
+# shellcheck disable=SC1036
+{{- if and EnableScriptlessCSECmd (eq GPUDriverType "cuda-lts")}}
+{{/* Remove the legacy pair once all supported VHD helpers understand the v2 image path. */}}
+GPU_DRIVER_VERSION="580.196.11"
+GPU_IMAGE_SHA="20261209224623"
+GPU_CUDA_LTS_IMAGE_TAG="v{{GPUDriverVersion}}-{{GPUImageSHA}}"
+{{else}}
+GPU_DRIVER_VERSION="{{GPUDriverVersion}}"
 GPU_IMAGE_SHA="{{GPUImageSHA}}"
+{{end}}
 GPU_INSTANCE_PROFILE="{{GetGPUInstanceProfile}}"
 CUSTOM_SEARCH_DOMAIN_NAME="{{GetSearchDomainName}}"
 CUSTOM_SEARCH_REALM_USER="{{GetSearchDomainRealmUser}}"

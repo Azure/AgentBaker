@@ -206,14 +206,27 @@ export GPU_DEST=/usr/local/nvidia
 export NVIDIA_DRIVER_IMAGE_SHA="${GPU_IMAGE_SHA:=}"
 export NVIDIA_DRIVER_IMAGE_TAG="${GPU_DV}-${NVIDIA_DRIVER_IMAGE_SHA}"
 export NVIDIA_GPU_DRIVER_TYPE="${GPU_DRIVER_TYPE:=}"
+gpu_image_path="aks/aks-gpu-${NVIDIA_GPU_DRIVER_TYPE}"
+# NBC supplies the full v2 tag alongside legacy values for older VHDs. ANC and
+# CustomData pass the numeric revision in place of the old 14-digit timestamp.
+if [ "$NVIDIA_GPU_DRIVER_TYPE" = "cuda-lts" ]; then
+    if [ -n "${GPU_CUDA_LTS_IMAGE_TAG:-}" ]; then
+        NVIDIA_DRIVER_IMAGE_TAG="$GPU_CUDA_LTS_IMAGE_TAG"
+    elif [ -n "$NVIDIA_DRIVER_IMAGE_SHA" ] && [ "${#NVIDIA_DRIVER_IMAGE_SHA}" -lt 14 ]; then
+        NVIDIA_DRIVER_IMAGE_TAG="v${NVIDIA_DRIVER_IMAGE_TAG}"
+    fi
+    case "$NVIDIA_DRIVER_IMAGE_TAG" in
+        v*) gpu_image_path="aks/v2/gpu/aks-gpu-cuda-lts" ;;
+    esac
+fi
 # Canonical ref: the VHD bakes CUDA LTS under this exact name and configGPUDrivers matches it
 # exactly, so it must stay mcr.microsoft.com in every cloud.
-export NVIDIA_DRIVER_IMAGE="mcr.microsoft.com/aks/aks-gpu-${NVIDIA_GPU_DRIVER_TYPE}"
+export NVIDIA_DRIVER_IMAGE="mcr.microsoft.com/${gpu_image_path}"
 # GRID is never baked, so it is pulled at provision time from this cloud's own MCR (sovereign clouds
 # cannot reach mcr.microsoft.com). The base may carry a trailing slash and is unset during VHD build,
 # where this file is sourced under `set -o nounset`, hence the default.
 NVIDIA_DRIVER_IMAGE_MCR_BASE="${MCR_REPOSITORY_BASE:-mcr.microsoft.com}"
-export NVIDIA_DRIVER_IMAGE_PULL_REF="${NVIDIA_DRIVER_IMAGE_MCR_BASE%/}/aks/aks-gpu-${NVIDIA_GPU_DRIVER_TYPE}"
+export NVIDIA_DRIVER_IMAGE_PULL_REF="${NVIDIA_DRIVER_IMAGE_MCR_BASE%/}/${gpu_image_path}"
 export CTR_GPU_INSTALL_CMD="ctr -n k8s.io run --privileged --rm --net-host --with-ns pid:/proc/1/ns/pid --mount type=bind,src=/opt/gpu,dst=/mnt/gpu,options=rbind --mount type=bind,src=/opt/actions,dst=/mnt/actions,options=rbind"
 export DOCKER_GPU_INSTALL_CMD="docker run --privileged --net=host --pid=host -v /opt/gpu:/mnt/gpu -v /opt/actions:/mnt/actions --rm"
 APT_CACHE_DIR=/var/cache/apt/archives/
