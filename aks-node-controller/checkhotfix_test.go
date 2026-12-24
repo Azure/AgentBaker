@@ -52,6 +52,98 @@ func readStagedConfig(t *testing.T, path string) hotfixConfig {
 	return cfg
 }
 
+func TestCheckHotfixRulesRoundTripAndWithdrawal(t *testing.T) {
+	for _, scenario := range []string{"match", "no match", "empty", "invalid", "overlap"} {
+		t.Run(scenario, func(t *testing.T) {
+			app := testRuleConsumerApp(t, "202612.10.0")
+			require.NoError(t, os.WriteFile(app.hotfixVersionPath,
+				[]byte(`{"version":"202612.10.8","scripts_version":"202612.10.7","hotfixes":{"202612.10":"202612.10.9"}}`), 0o644))
+			rule := testHotfixRule()
+			if scenario == "no match" {
+				rule.SourceVersions = hotfixSourceVersions{Exact: "202612.11.0"}
+			}
+			cfg := testRuleConfig(t, rule)
+			switch scenario {
+			case "empty":
+				cfg = testRuleConfig(t)
+			case "invalid":
+				cfg.HotfixRules = json.RawMessage(`null`)
+			case "overlap":
+				second := rule
+				cfg = testRuleConfig(t, rule, second)
+			}
+			payload, err := json.Marshal(cfg)
+			require.NoError(t, err)
+			app.checkHotfixFetcher = func(context.Context) ([]byte, error) { return payload, nil }
+			outcome, err := app.checkHotfix(context.Background())
+			if scenario == "invalid" || scenario == "overlap" {
+				require.Error(t, err)
+				assert.Equal(t, outcomeFailed, outcome)
+			} else {
+				require.NoError(t, err)
+				if scenario == "match" {
+					assert.Equal(t, outcomeLPSRead, outcome)
+				} else {
+					assert.Equal(t, outcomeNoHotfixForBase, outcome)
+				}
+			}
+			staged := readStagedConfig(t, app.hotfixVersionPath)
+			assert.JSONEq(t, string(cfg.HotfixRules), string(staged.HotfixRules))
+			assert.Equal(t, "202612.10.8", staged.Version)
+			assert.Equal(t, "202612.10.7", staged.ScriptsVersion)
+			if scenario == "match" {
+				stagedRules, rulesErr := staged.rules()
+				require.NoError(t, rulesErr)
+				assert.Equal(t, []hotfixRule{rule}, stagedRules, "all targeting fields survive LPS staging")
+				return
+			}
+			require.NoError(t, app.downloadHotfix(context.Background()))
+			_, err = os.Stat(app.hotfixPath())
+			require.True(t, os.IsNotExist(err))
+		})
+	}
+}
+
+func TestCheckHotfixUnavailableLPSPreservesABSvcProvisioningPointer(t *testing.T) {
+	original := Version
+	Version = "202612.10.0"
+	t.Cleanup(func() { Version = original })
+	configs := map[string]hotfixConfig{
+		"legacy map":     {Hotfixes: map[string]string{"202612.10": "202612.10.9"}, ScriptsVersion: "202612.10.7"},
+		"legacy version": {Version: "202612.10.8"},
+		"rules":          testRuleConfig(t, testHotfixRule()),
+		"empty rules":    testRuleConfig(t),
+	}
+	for name, cfg := range configs {
+		t.Run(name, func(t *testing.T) {
+			app := testRuleConsumerApp(t, "202612.10.0")
+			app.nodeConfigPath = filepath.Join(t.TempDir(), "node-config.json")
+			// Real ABSvc delivery is the cloud-init-created pointer, not a map
+			// embedded in AKSNodeConfig.
+			require.NoError(t, os.WriteFile(app.nodeConfigPath, []byte(`{"version":"v1"}`), 0o644))
+			payload, err := json.Marshal(cfg)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(app.hotfixVersionPath, payload, 0o644))
+			expected, err := app.resolveBinaryHotfixVersion(context.Background(), &cfg)
+			require.NoError(t, err)
+			app.checkHotfixFetcher = func(context.Context) ([]byte, error) {
+				return nil, errors.New("LPS unreachable")
+			}
+			outcome, err := app.checkHotfix(context.Background())
+			require.ErrorContains(t, err, "LPS unreachable")
+			assert.Equal(t, outcomeNoColdStartPointer, outcome)
+			after, err := os.ReadFile(app.hotfixVersionPath)
+			require.NoError(t, err)
+			assert.Equal(t, payload, after)
+			fromFile, err := readHotfixConfig(app.hotfixVersionPath)
+			require.NoError(t, err)
+			target, err := app.resolveBinaryHotfixVersion(context.Background(), fromFile)
+			require.NoError(t, err)
+			assert.Equal(t, expected, target)
+		})
+	}
+}
+
 func TestParseHotfixConfig(t *testing.T) {
 	t.Run("parses the hotfixes object directly", func(t *testing.T) {
 		cfg, err := parseHotfixConfig([]byte(`{"hotfixes":{"202604.01":"202604.01.1","202605.01":"202605.01.2"}}`))
@@ -139,13 +231,7 @@ func TestCheckHotfix_NoHotfixForBase(t *testing.T) {
 	assert.Equal(t, map[string]string{"202604.01": "202604.01.1"}, cfg.Hotfixes)
 }
 
-// TestCheckHotfix_EmptyServedConfigIsBenignAndPreservesFile guards the no-clobber contract:
-// the on-disk pointer is the SAME file cloud-init populates with "version"/"scripts_version".
-// A reachable LPS that serves an empty hotfixes map (a "{}" body, or a legacy-only body whose
-// Version we intentionally drop) must be treated exactly like a benign NotFound - no write, so
-// the cloud-init-written version/scripts_version survive. Writing an empty map here would
-// disable the existing cloud-init provisioning-hotfix path.
-func TestCheckHotfix_EmptyServedConfigIsBenignAndPreservesFile(t *testing.T) {
+func TestCheckHotfix_EmptyServedConfigOverridesABSvcBinaryPointer(t *testing.T) {
 	origVersion := Version
 	Version = "202604.01.0"
 	defer func() { Version = origVersion }()
@@ -156,6 +242,9 @@ func TestCheckHotfix_EmptyServedConfigIsBenignAndPreservesFile(t *testing.T) {
 		"empty map":        `{"hotfixes":{}}`,
 		"legacy-only body": `{"version":"202604.01.9"}`,
 		"empty body":       ``,
+		"whitespace":       " \n\t",
+		"null map":         `{"hotfixes":null}`,
+		"empty rules":      `{"hotfix_rules":[]}`,
 	}
 	for name, servedBody := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -164,6 +253,7 @@ func TestCheckHotfix_EmptyServedConfigIsBenignAndPreservesFile(t *testing.T) {
 			tt.App.hotfixVersionPath = path
 			// Pre-seed the shared file exactly as cloud-init would.
 			require.NoError(t, os.WriteFile(path, []byte(cloudInitFile), 0644))
+			tt.App.hotfixBinaryPath = filepath.Join(t.TempDir(), "staged-anc")
 
 			body := servedBody
 			tt.App.checkHotfixFetcher = func(context.Context) ([]byte, error) {
@@ -172,12 +262,14 @@ func TestCheckHotfix_EmptyServedConfigIsBenignAndPreservesFile(t *testing.T) {
 
 			outcome, err := tt.App.checkHotfix(context.Background())
 			require.NoError(t, err)
-			assert.Equal(t, outcomeNoHotfixAvailable, outcome)
-
-			// The cloud-init file must be left byte-for-byte intact.
-			raw, err := os.ReadFile(path)
-			require.NoError(t, err)
-			assert.JSONEq(t, cloudInitFile, string(raw))
+			assert.Equal(t, outcomeNoHotfixForBase, outcome)
+			staged := readStagedConfig(t, path)
+			assert.JSONEq(t, `[]`, string(staged.HotfixRules))
+			assert.Empty(t, staged.resolveVersion(Version))
+			assert.Equal(t, "202604.01.7", staged.ScriptsVersion)
+			require.NoError(t, tt.App.downloadBinaryHotfixIfNeeded(context.Background(), &staged))
+			_, err = os.Stat(tt.App.hotfixPath())
+			require.True(t, os.IsNotExist(err))
 		})
 	}
 }
@@ -290,6 +382,7 @@ func TestCheckHotfix_InvalidPointerFailsOpen(t *testing.T) {
 	tt := NewTestApp(t, TestAppConfig{})
 	path := filepath.Join(t.TempDir(), "hotfix.json")
 	tt.App.hotfixVersionPath = path
+	require.NoError(t, os.WriteFile(path, []byte(`{"version":"202612.10.9","scripts_version":"202612.10.7"}`), 0o644))
 	tt.App.checkHotfixFetcher = func(context.Context) ([]byte, error) {
 		return []byte("not valid json"), nil
 	}
@@ -297,8 +390,10 @@ func TestCheckHotfix_InvalidPointerFailsOpen(t *testing.T) {
 	outcome, err := tt.App.checkHotfix(context.Background())
 	assert.Equal(t, outcomeFailed, outcome)
 	assert.Error(t, err)
-	_, statErr := os.Stat(path)
-	assert.True(t, os.IsNotExist(statErr))
+	staged := readStagedConfig(t, path)
+	assert.JSONEq(t, `null`, string(staged.HotfixRules))
+	assert.Empty(t, staged.resolveVersion("202612.10.0"))
+	assert.Equal(t, "202612.10.7", staged.ScriptsVersion)
 }
 
 func TestCheckHotfix_ColdStartFallback(t *testing.T) {

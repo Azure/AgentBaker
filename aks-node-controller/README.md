@@ -387,8 +387,77 @@ hotfixes to preserve custom-image wrappers. Generation fails explicitly if this
 script differs from the VHD baseline, even when other scripts also changed.
 Wrapper fixes require a new node image until runtime eligibility is available.
 
-Script hotfix delivery is package-only. The existing base-to-version hotfix map
-selects the ANC package for the node's baked `YYYYMM.DD` version base; the package
+Script hotfix delivery is package-only. The hotfix pointer
+selects the ANC package for the node's baked version and platform; the package
 contains its corresponding rendered scripts. If the package cannot be installed,
 provisioning fails open to the original VHD scripts. The operational fallback is
 to upgrade the node image.
+
+### Rule-based hotfix consumption
+
+ANC reads `hotfix_rules` from both the on-disk pointer and the LPS component
+configuration, preserving all targeting fields when staging LPS responses.
+Generation, publication and RP/LPS producer rollout are not implemented here.
+Producers must gate delivery to supported consumers: older consumers ignore the
+new field and can still honor legacy targeting carried alongside it.
+
+Precedence is based on field presence: `hotfix_rules` present
+is authoritative, including `{"hotfix_rules":[]}` withdrawal. When absent, legacy
+`hotfixes` map / `version` behavior retains the same-base, higher-patch restriction.
+Invalid present rules (including null) are logged and do not fall back to legacy
+binary targeting. LPS stages invalid present rules as an explicit blocking
+pointer rather than leaving an older pointer active. Successful empty LPS
+responses (empty body, `{}`, an empty `hotfixes` map or `hotfix_rules:[]`) are
+authoritative: ANC stages empty rules so the preserved legacy `version` cannot
+reactivate binary targeting. Independent `scripts_version` application and
+embedded YAML payloads remain unchanged.
+
+ABSvc generates CustomData, aks-rp delivers it through the VMSS model, and
+cloud-init creates the initial `hotfix.json`. If LPS is unavailable during normal
+first-time provisioning, the existing failure path leaves that file available to
+download-hotfix. No ABSvc snapshot/restore or new same-VM retry policy is added.
+The pre-existing optional top-level map read from AKSNodeConfig is not the normal
+ABSvc delivery path. gRPC status-code classification is unchanged; malformed
+successful LPS responses are reported as failures, not treated as unavailability.
+
+Each entry requires only `source_versions` and `target_anc_version`:
+
+```json
+{
+  "hotfix_rules": [{
+    "source_versions": {
+      "min_inclusive": "202612.10.0",
+      "max_exclusive": "202612.20.0"
+    },
+    "target_anc_version": "202612.20.1"
+  }]
+}
+```
+
+Source versions use either `exact` or both
+`min_inclusive` and `max_exclusive` (min <= source < max). Versions use
+`YYYYMM.DD.PATCH` with a valid calendar date. The provisional source/ANC floor is
+`202612.10.0`, maintained in `minimumHotfixRuleVersion`. Rules match the version
+reported by the original VHD-baked binary's `version` command, not the running or
+downloaded binary's version. Only a
+target strictly newer than the baked version is downloaded. Equal/older targets
+and no match are no-ops.
+
+Rules have no ID or platform selectors. ANC retains its existing platform
+detection, acquisition restrictions and platform-specific package selection; this
+contract change does not add OS support. Windows remains out of scope, and no
+Azure Container Linux support is added. Producers must ensure the target ANC is
+compatible with every supported platform covered by the source versions, with
+acquisition and selection E2E evidence before rollout; version matching alone
+does not prove package availability or compatibility.
+
+Rules with intersecting source versions are rejected, even when they pin the
+same target. Existing authenticated repository acquisition,
+bounded retries, package-manager fallback and atomic binary staging are reused.
+
+Provisioning runs once: check-hotfix stages the pointer before download-hotfix
+acquires a binary. Empty/invalid rules or no match skip binary acquisition; no
+pre-selection binary deletion or permission changes are added. Withdrawal affects
+this provisioning-time selection, not an already-running ANC or applied scripts.
+The existing acquisition integrity-failure cleanup and launcher behavior are
+unchanged.
