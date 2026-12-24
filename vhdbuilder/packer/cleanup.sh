@@ -76,10 +76,12 @@ if [ -n "${IMPORTED_IMAGE_NAME}" ]; then
 fi
 capture_benchmark "${SCRIPT_NAME}_cleanup_imported_image"
 
-#cleanup built sig image if the generated sig is for production only, but not for test purpose.
-#If SIG_FOR_PRODUCTION is set to true, the sig has been converted to VHD before this step.
-#And since we only need to upload the converted VHD to the classic storage account, there's no need to keep the built sig.
-if [ "${MODE}" = "windowsVhdMode" ] && [ "$SIG_FOR_PRODUCTION" = "True" ] && [ "$DRY_RUN" = "False" ]; then
+# Keep TME release-candidate builder images for downstream E2Es, even after VHD export.
+environment="${ENVIRONMENT:-}"
+generate_publishing_info="${GENERATE_PUBLISHING_INFO:-False}"
+if [ "${MODE}" = "windowsVhdMode" ] && [ "${environment,,}" = "tme" ] && [ "${generate_publishing_info,,}" = "true" ]; then
+  echo "Retaining builder SIG image ${SIG_IMAGE_NAME} in gallery ${SIG_GALLERY_NAME} for TME release-candidate E2E tests."
+elif [ "${MODE}" = "windowsVhdMode" ] && [ "$SIG_FOR_PRODUCTION" = "True" ] && [ "$DRY_RUN" = "False" ]; then
   if [ -n "${SIG_IMAGE_NAME}" ]; then
     # Delete sig image version first
     echo "SIG_IMAGE_NAME is ${SIG_IMAGE_NAME}, deleting sig image version first"
