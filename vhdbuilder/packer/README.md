@@ -34,6 +34,34 @@ boundary. Already-capable definitions with an absent or null boundary are reused
 without a write or boundary backfill.
 An explicit boundary must be valid and at or below the current build version.
 
+# Windows ANC staging
+
+The Package stage builds `aks-node-controller.exe` once with
+`make -f packer.mk build-windows-aks-node-controller`. It uses the same Go setup
+and version stamp as Linux, with `IMAGE_VERSION` set from the VHD date (`YYYYMM.DD.0`).
+The `BuildWindowsANC` job publishes `unsigned-windows-anc-<job ID>`. The next
+job passes the AgentBaker run ID (`ancBuildId`) to `aks-rp`. The signer checks
+the producer and source revision, then signs ANC and the PowerShell scripts
+from that commit. PRs and dry runs use test signing (`491023`). Publishable builds,
+including TME candidates, require official signing (`491013`) from a commit
+on `main` or `windows/vYYYYMMDD`. Signing can use an active or successful VHD
+run even after the branch advances. The ANC job must have succeeded.
+
+Set `BLOB_STORAGE_NAME` for test builds. TME and production can use their existing
+`STORAGE_ACCOUNT_NAME` and `OUTPUT_STORAGE_ACCOUNT_NAME`, respectively.
+The pipeline identity needs Storage Blob Data Contributor on the account to
+create the private `vhd-build-temp` container. Grant the build VM identity
+(`AZURE_MSI_RESOURCE_STRING`) Storage Blob Data Reader on the container.
+Configure a lifecycle rule to expire `vhd-build-temp/` block blobs seven days
+after their last modification.
+
+Each SKU uploads the signed executable from `windows-cse-package` to
+`<BUILD_ID>/<WINDOWS_SKU>/<SYSTEM_JOBID>/aks-node-controller.exe` so retries
+cannot overwrite earlier uploads. Packer passes only the URL and SHA-256.
+The VM downloads with AzCopy and managed identity, then verifies the hash
+before installation in `C:\aks-tools`. The VHD test checks the hash and
+embedded signature before executing ANC. Official builds also require trust.
+
 # Linux build steps
 
 The pipeline's `Build Go binaries` step runs `make -f packer.mk -j4 build-tools`

@@ -59,15 +59,44 @@ parameters:
     default: false
 stages:
   - stage: Package
-    displayName: "Sign and package Windows CSE"
+    displayName: "Sign Windows CSE and ANC"
     jobs:
+    - job: BuildWindowsANC
+      steps:
+      - checkout: self
+        fetchDepth: 1
+        fetchTags: false
+        fetchFilter: blob:none
+        sparseCheckoutDirectories: aks-node-controller hack
+      - pwsh: |
+          # Resolve the date once so ANC and all SKU jobs agree across midnight.
+          $buildDate = if ($env:CUSTOM_BUILD_DATE) { $env:CUSTOM_BUILD_DATE }
+                       elseif ($env:USE_RELEASE_DATE -eq 'False') { [DateTime]::UtcNow.ToString('yyMMdd') }
+                       else { $env:RELEASE_DATE }
+          if ($buildDate -notmatch '\A[0-9]{6}\z') {
+            throw 'Windows build date must be YYMMDD.'
+          }
+          $ancVersion = '20{0}.{1}.0' -f $buildDate.Substring(0, 4), $buildDate.Substring(4)
+          make -f packer.mk build-windows-aks-node-controller "IMAGE_VERSION=$ancVersion"
+          if ($LASTEXITCODE -ne 0) { throw "Windows ANC build failed with exit code $LASTEXITCODE." }
+          $info = go version -m -json aks-node-controller/bin/aks-node-controller.exe | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not ($info.Settings | Where-Object { $_.Key -eq 'microsoft_systemcrypto' -and $_.Value -eq '1' })) {
+            throw 'Windows ANC must be built with Microsoft Go system crypto.'
+          }
+          Write-Host "##vso[task.setvariable variable=BUILD_DATE;isOutput=true]$buildDate"
+        name: buildANC
+        displayName: Build Windows aks-node-controller
+      - publish: aks-node-controller/bin/aks-node-controller.exe
+        artifact: unsigned-windows-anc-$(System.JobId)
+        displayName: Publish unsigned Windows aks-node-controller
     - job: PackageWindowsCSE
+      dependsOn: BuildWindowsANC
       timeoutInMinutes: 120
       steps:
       - checkout: none
       - task: PowerShell@2
         name: signCSE
-        displayName: Run and wait for PowerShell script signing
+        displayName: Sign PowerShell scripts and aks-node-controller
         inputs:
           targetType: inline
           pwsh: true
@@ -122,7 +151,7 @@ stages:
                   }
                 }
               }
-              templateParameters = @{ cseFileName = $env:CSE_FILE_NAME }
+              templateParameters = @{ cseFileName = $env:CSE_FILE_NAME; ancBuildId = $env:BUILD_BUILDID }
             } | ConvertTo-Json -Depth 5
             $build = Invoke-RestMethod -Method Post -Uri "${runsUri}?api-version=7.1" -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 60
             if (-not $build.id) {
