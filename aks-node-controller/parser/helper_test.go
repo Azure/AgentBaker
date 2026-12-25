@@ -1684,7 +1684,7 @@ func Test_getShouldConfigureHTTPProxyCA(t *testing.T) {
 	}
 }
 
-func Test_getTargetEnvironment(t *testing.T) {
+func TestGetTargetEnvironment(t *testing.T) {
 	type args struct {
 		v *aksnodeconfigv1.Configuration
 	}
@@ -1766,8 +1766,8 @@ func Test_getTargetEnvironment(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := getTargetEnvironment(tt.args.v); got != tt.want {
-				t.Errorf("getTargetEnvironment() = %v, want %v", got, tt.want)
+			if got := GetTargetEnvironment(tt.args.v); got != tt.want {
+				t.Errorf("GetTargetEnvironment() = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -1848,6 +1848,13 @@ func Test_getArmResourceEndpoint(t *testing.T) {
 				ClusterConfig: &aksnodeconfigv1.ClusterConfig{Location: "usgovvirginia"},
 			},
 			want: "https://management.usgovcloudapi.net/",
+		},
+		{
+			name: "Legacy Germany uses the public ARM token resource",
+			v: &aksnodeconfigv1.Configuration{
+				ClusterConfig: &aksnodeconfigv1.ClusterConfig{Location: "germanycentral"},
+			},
+			want: "https://management.azure.com/",
 		},
 		{
 			name: "AKS custom cloud with resourceManagerEndpoint in CustomEnvJsonContent",
