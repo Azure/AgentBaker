@@ -12,6 +12,33 @@ function compute_msi_resource_strings() {
 	fi
 
 	_msi_resource_strings_out=()
+	if [ "${OS_TYPE:-}" = "Windows" ]; then
+		local settings="${CDIR:-./vhdbuilder/packer}/windows/windows_settings.json"
+		local private_count required="${REQUIRE_PRIVATE_WINDOWS_PATCH:-false}"
+		# Overrides are applied after repository schema validation. Check the effective SKU before building.
+		if ! private_count=$(jq -er --arg sku "$WINDOWS_SKU" '
+			.WindowsBaseVersions[$sku].patches_to_apply
+			| if type != "array" then error("missing Windows patch list") else . end
+			| map(if has("windowsDownloadRequiresAzCopy") and (.windowsDownloadRequiresAzCopy | type) != "boolean"
+			      then error("invalid Windows patch download flag") else . end)
+			| map(select(.windowsDownloadRequiresAzCopy == true))
+			| if all(.[]; (.url | test("^https://[^?#@]+[.]msu$")) and (.sha256 | test("^[a-fA-F0-9]{64}$")))
+			  then length else error("invalid private Windows patch URL or digest") end
+		' "$settings"); then
+			return 1
+		fi
+		if [ "$private_count" -gt 0 ]; then
+			if [[ ! "${AZURE_MSI_RESOURCE_STRING:-}" =~ ^/subscriptions/[^[:space:]]+$ ]]; then
+				echo "A private Windows patch requires AZURE_MSI_RESOURCE_STRING" >&2
+				return 1
+			fi
+			_msi_resource_strings_out+=("$AZURE_MSI_RESOURCE_STRING")
+			return 0
+		elif [ "${required,,}" = "true" ]; then
+			echo "Expected a private Windows patch for ${WINDOWS_SKU}; check the settings override" >&2
+			return 1
+		fi
+	fi
 	if [ -n "${AZURE_MSI_RESOURCE_STRING}" ] && { [ -n "${PRIVATE_PACKAGES_URL}" ] || [ -n "${WINDOWS_PRIVATE_PACKAGES_URL}" ] || [ -n "${WINDOWS_BASE_IMAGE_URL}" ] || [ -n "${WINDOWS_CONTAINERIMAGE_JSON_URL}" ] || [ "${windows_azcopy_private_package_present}" = "true" ]; }; then
 		echo "AZURE_MSI_RESOURCE_STRING is set and at least one of PRIVATE_PACKAGES_URL, WINDOWS_PRIVATE_PACKAGES_URL, WINDOWS_BASE_IMAGE_URL, WINDOWS_CONTAINERIMAGE_JSON_URL is set, or ${COMPONENTS_JSON} has a package with windowsDownloadRequiresAzCopy=true. Assigning UAMI to Packer VM for VHD Build."
 		_msi_resource_strings_out+=(${AZURE_MSI_RESOURCE_STRING})
