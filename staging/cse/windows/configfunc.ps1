@@ -27,8 +27,49 @@ function Resize-OSDrive
             # Create a diskpart script (text file) that will select the OS volume, extend it and exit.
             $diskpartScriptPath = [String]::Format("{0}\\diskpart_extendOSVol.script", $env:temp)
             [String]::Format("select volume {0}`nextend`nexit", $osDrive) | Out-File -Encoding "UTF8" $diskpartScriptPath
-            Invoke-Executable -Executable "diskpart.exe" -ArgList @("/s", $diskpartScriptPath) -ExitCode $global:WINDOWS_CSE_ERROR_RESIZE_OS_DRIVE
+            $diskpartOutput = & diskpart.exe /s $diskpartScriptPath 2>&1
+            $diskpartExitCode = $LASTEXITCODE
+            Write-Log "diskpart.exe returned exit code $diskpartExitCode. Output: $diskpartOutput"
             Remove-Item -Path $diskpartScriptPath -Force
+
+            if ($diskpartExitCode -ne 0)
+            {
+                # DiskPart also fails if something else, such as the VHD's startup task, expanded the volume after the check above.
+                # Continue only if the same disk is at least as large as before, the OS partition reaches its end within
+                # the 1GB tolerance above, and the filesystem fills that partition.
+                $isExpanded = $false
+                try {
+                    Update-HostStorageCache -ErrorAction Stop
+                    $newPartition = Get-Partition -DriveLetter $osDrive -ErrorAction Stop
+                    $newDisk = $newPartition | Get-Disk -ErrorAction Stop
+                    $newVolume = Get-Volume -DriveLetter $osDrive -ErrorAction Stop
+                    $recheckResult = "Disk size: $($newDisk.Size), allocated: $($newDisk.AllocatedSize), partition offset: $($newPartition.Offset), partition size: $($newPartition.Size), filesystem size: $($newVolume.Size), allocation unit: $($newVolume.AllocationUnitSize)"
+
+                    # PowerShell treats a missing value as 0 in arithmetic, so require every value explicitly.
+                    $knownSizes = $newDisk.Size, $newDisk.AllocatedSize, $newPartition.Offset, $newPartition.Size, $newVolume.Size, $newVolume.AllocationUnitSize | Where-Object { $_ -gt 0 }
+                    $sizeAfterPartition = $newDisk.Size - ($newPartition.Offset + $newPartition.Size)
+                    # NTFS uses whole allocation units and leaves the last sector for its backup boot sector,
+                    # so it ends at most one allocation unit before its partition.
+                    $sizeAfterFilesystem = $newPartition.Size - $newVolume.Size
+                    $isExpanded = $knownSizes.Count -eq 6 -and
+                        $newDisk.UniqueId -and $newDisk.UniqueId -eq $osDisk.UniqueId -and
+                        $newDisk.Size -ge $osDisk.Size -and
+                        $newDisk.Size - $newDisk.AllocatedSize -le 1GB -and
+                        $sizeAfterPartition -ge 0 -and $sizeAfterPartition -le 1GB -and
+                        $sizeAfterFilesystem -ge 0 -and $sizeAfterFilesystem -le $newVolume.AllocationUnitSize
+                } catch {
+                    $recheckResult = "Failed to recheck the OS volume: $_"
+                }
+
+                # The CSE status keeps fewer than 200 characters of the error, so skip the DiskPart banner.
+                $diskpartError = ($diskpartOutput | Where-Object { "$_".Trim() } | Select-Object -Last 3) -join " "
+                $resizeResult = "diskpart.exe (exit code $diskpartExitCode): $diskpartError $recheckResult"
+                if ($isExpanded) {
+                    Logs-To-Event -TaskName "AKS.WindowsCSE.ResizeOSDrive" -TaskMessage "The OS volume is already expanded. Ignored failure of $resizeResult"
+                } else {
+                    Set-ExitCode -ExitCode $global:WINDOWS_CSE_ERROR_RESIZE_OS_DRIVE -ErrorMessage "Exhausted retries for $resizeResult"
+                }
+            }
         } else {
             Write-Log "No need to expand the OS volume due to ScheduledTask executed before CSE."
         }
