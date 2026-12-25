@@ -157,3 +157,82 @@ func TestRemoveLeadingV(t *testing.T) {
 		})
 	}
 }
+
+func TestGetCachedKubernetesVersion(t *testing.T) {
+	for _, tc := range []struct{ distro, release string }{
+		{"ubuntu", "r2204"},
+		{"ubuntu", "r2404"},
+		{"ubuntu", "r2604"},
+		{"azurelinux", "v3.0"},
+	} {
+		t.Run(tc.distro+"/"+tc.release, func(t *testing.T) {
+			kubeletVersions := GetExpectedPackageVersions("kubelet", tc.distro, tc.release)
+			require.NotEmpty(t, kubeletVersions)
+			version, err := GetCachedKubernetesVersion(tc.distro, tc.release, kubeletVersions[0])
+			require.NoError(t, err)
+			require.Contains(t, kubeletVersions, version)
+			require.Contains(t, GetExpectedPackageVersions("kubectl", tc.distro, tc.release), version)
+		})
+	}
+	_, err := GetCachedKubernetesVersion("ubuntu", "missing", "1.34.0")
+	require.ErrorContains(t, err, "components.json ubuntu/missing: no shared cached kubelet/kubectl version")
+}
+
+func TestSelectCachedKubernetesVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		kubelet      []string
+		kubectl      []string
+		controlPlane string
+		want         string
+		wantError    string
+	}{
+		{
+			name:         "oldest common patch independent of manifest order",
+			kubelet:      []string{"1.34.12", "1.35.1", "1.34.8", "1.34.9"},
+			kubectl:      []string{"1.35.1", "1.34.9", "1.34.12"},
+			controlPlane: "1.34.1",
+			want:         "1.34.9",
+		},
+		{
+			name:         "respect kubectl minor skew and reject newer kubelet",
+			kubelet:      []string{"1.33.15", "1.36.2", "1.35.1", "1.34.12"},
+			kubectl:      []string{"1.33.15", "1.36.2", "1.35.1", "1.34.12"},
+			controlPlane: "1.35.0",
+			want:         "1.34.12",
+		},
+		{
+			name:         "no common package version",
+			kubelet:      []string{"1.34.12"},
+			kubectl:      []string{"1.34.13"},
+			controlPlane: "1.34.0",
+			wantError:    "no shared cached kubelet/kubectl version",
+		},
+		{
+			name:         "no compatible package version",
+			kubelet:      []string{"1.33.15", "1.36.2", "2.35.0", "1.35.0-rc.1"},
+			kubectl:      []string{"1.33.15", "1.36.2", "2.35.0", "1.35.0-rc.1"},
+			controlPlane: "1.35.0",
+			wantError:    "no shared cached kubelet/kubectl version",
+		},
+		{name: "invalid control plane version", controlPlane: "invalid", wantError: "parse control plane version"},
+		{
+			name:         "invalid cached version",
+			kubelet:      []string{"invalid"},
+			kubectl:      []string{"invalid"},
+			controlPlane: "1.34.0",
+			wantError:    "parse cached Kubernetes version",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			version, err := selectCachedKubernetesVersion(tc.kubelet, tc.kubectl, tc.controlPlane)
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				require.Empty(t, version)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, tc.want, version)
+			}
+		})
+	}
+}
