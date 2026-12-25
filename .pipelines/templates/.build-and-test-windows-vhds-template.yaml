@@ -43,6 +43,9 @@ parameters:
   - name: useOverrides
     displayName: Use component overrides
     type: boolean
+  - name: requirePrivateWindowsPatch
+    type: boolean
+    default: false
   - name: enableBackfillCleanup
     displayName: Run cleanup job
     type: boolean
@@ -182,6 +185,7 @@ stages:
       windowsContainerImageJsonUrl: ${{ parameters.windowsContainerImageJsonUrl }}
       overrideBranch: ${{ parameters.overrideBranch }}
       useOverrides: ${{ parameters.useOverrides }}
+      requirePrivateWindowsPatch: ${{ parameters.requirePrivateWindowsPatch }}
       csePackageDir: ${{ parameters.csePublishDir }}
       cseFileName: ${{ parameters.cseFileName }}
 
@@ -205,6 +209,7 @@ stages:
       windowsContainerImageJsonUrl: ${{ parameters.windowsContainerImageJsonUrl }}
       overrideBranch: ${{ parameters.overrideBranch }}
       useOverrides: ${{ parameters.useOverrides }}
+      requirePrivateWindowsPatch: ${{ parameters.requirePrivateWindowsPatch }}
       csePackageDir: ${{ parameters.csePublishDir }}
       cseFileName: ${{ parameters.cseFileName }}
 
@@ -228,6 +233,7 @@ stages:
       windowsContainerImageJsonUrl: ${{ parameters.windowsContainerImageJsonUrl }}
       overrideBranch: ${{ parameters.overrideBranch }}
       useOverrides: ${{ parameters.useOverrides }}
+      requirePrivateWindowsPatch: ${{ parameters.requirePrivateWindowsPatch }}
       csePackageDir: ${{ parameters.csePublishDir }}
       cseFileName: ${{ parameters.cseFileName }}
 
@@ -251,6 +257,7 @@ stages:
       windowsContainerImageJsonUrl: ${{ parameters.windowsContainerImageJsonUrl }}
       overrideBranch: ${{ parameters.overrideBranch }}
       useOverrides: ${{ parameters.useOverrides }}
+      requirePrivateWindowsPatch: ${{ parameters.requirePrivateWindowsPatch }}
       csePackageDir: ${{ parameters.csePublishDir }}
       cseFileName: ${{ parameters.cseFileName }}
 
@@ -276,6 +283,7 @@ stages:
       windowsContainerImageJsonUrl: ${{ parameters.windowsContainerImageJsonUrl }}
       overrideBranch: ${{ parameters.overrideBranch }}
       useOverrides: ${{ parameters.useOverrides }}
+      requirePrivateWindowsPatch: ${{ parameters.requirePrivateWindowsPatch }}
       csePackageDir: ${{ parameters.csePublishDir }}
       cseFileName: ${{ parameters.cseFileName }}
 

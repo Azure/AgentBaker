@@ -9,6 +9,102 @@ BeforeAll {
     }
 }
 
+Describe 'Windows patch downloads' {
+    BeforeAll {
+        function Get-AuthenticodeSignature { param($LiteralPath) }
+        function Wait-Process { param($InputObject) }
+    }
+    BeforeEach {
+        $script:oldTemp = $env:TEMP
+        $env:TEMP = $TestDrive
+        $script:WindowsSettingsFile = Join-Path $TestDrive 'windows_settings.json'
+        $script:private = [pscustomobject]@{
+            id = 'KB123'; url = 'https://example.invalid/patch.msu'
+            windowsDownloadRequiresAzCopy = $true; sha256 = 'a' * 64
+        }
+        $global:windowsPatches = @($script:private)
+        @{WindowsBaseVersions = @{one = @{patches_to_apply = @($script:private)}; two = @{patches_to_apply = @($script:private)}}} |
+            ConvertTo-Json -Depth 8 | Set-Content $script:WindowsSettingsFile
+        Mock Write-Log {}
+        Mock Download-File {}
+        Mock Download-FileWithAzCopy { Set-Content -LiteralPath $Dest -Value 'test' }
+        Mock Get-FileHash { @{Hash = 'A' * 64} }
+        Mock Get-AuthenticodeSignature { @{Status = 'Valid'; SignerCertificate = @{Subject = 'CN=Windows, O=Microsoft Corporation, C=US'}} }
+        Mock Start-Process { [pscustomobject]@{ExitCode=3010} }
+        Mock Wait-Process {}
+    }
+    AfterEach {
+        $env:TEMP = $script:oldTemp
+        Remove-Variable windowsPatches -Scope Global -ErrorAction SilentlyContinue
+    }
+    It 'uses authenticated transfer and strips all private sources but keeps KB IDs' {
+        Install-WindowsPatches
+        Should -Invoke Download-FileWithAzCopy -Exactly -Times 1 -ParameterFilter { $PrivatePatch }
+        Should -Invoke Download-File -Times 0
+        Should -Invoke Start-Process -Exactly -Times 1 -ParameterFilter { $FilePath -eq 'wusa.exe' }
+        Get-ChildItem $TestDrive -Filter '*.msu' | Should -BeNullOrEmpty
+        $saved = Get-Content $script:WindowsSettingsFile -Raw
+        $saved | Should -Not -Match 'example.invalid|sha256'
+        $saved | Should -Match 'KB123'
+    }
+    It 'keeps public patches on curl in a mixed list' {
+        $script:order = [System.Collections.Generic.List[string]]::new()
+        Mock Download-FileWithAzCopy { $script:order.Add('private') }
+        Mock Download-File { $script:order.Add('public') }
+        $public = [pscustomobject]@{id='KB456';url='https://example.invalid/public.msu'}
+        $global:windowsPatches += $public
+        $settings = Get-Content $script:WindowsSettingsFile -Raw | ConvertFrom-Json
+        $settings.WindowsBaseVersions.one.patches_to_apply += $public
+        $settings | ConvertTo-Json -Depth 8 | Set-Content $script:WindowsSettingsFile
+        Install-WindowsPatches
+        Should -Invoke Download-File -Exactly -Times 1 -ParameterFilter { $URL -like '*/public.msu' }
+        Should -Invoke Download-FileWithAzCopy -Exactly -Times 1
+        Should -Invoke Start-Process -Exactly -Times 2
+        $script:order | Should -Be @('private', 'public')
+        $saved = (Get-Content $script:WindowsSettingsFile -Raw | ConvertFrom-Json).WindowsBaseVersions
+        $saved.one.patches_to_apply.Count | Should -Be 2
+        $saved.one.patches_to_apply[1].id | Should -Be $public.id
+        $saved.one.patches_to_apply[1].url | Should -Be $public.url
+        $saved.one.patches_to_apply[0].url | Should -BeNullOrEmpty
+        $saved.two.patches_to_apply[0].url | Should -BeNullOrEmpty
+    }
+    It 'scrubs every copy of a private URL even if another SKU lost its flag' {
+        $settings = Get-Content $script:WindowsSettingsFile -Raw | ConvertFrom-Json
+        $settings.WindowsBaseVersions.one.patches_to_apply = @([pscustomobject]@{id='KB123';url=$script:private.url})
+        $settings | ConvertTo-Json -Depth 8 | Set-Content $script:WindowsSettingsFile
+        Save-RedactedPatchSettings
+        Get-Content $script:WindowsSettingsFile -Raw | Should -Not -Match 'example.invalid|sha256'
+    }
+    It 'does not fall back to curl on a denied download' {
+        Mock Download-FileWithAzCopy { throw 'denied' }
+        { Install-WindowsPatches } | Should -Throw '*denied*'
+        Should -Invoke Download-File -Times 0
+        Should -Invoke Start-Process -Times 0
+    }
+    It 'rejects a query string before downloading' {
+        $script:private.url += '?example=1'
+        { Install-WindowsPatches } | Should -Throw '*credential-free*'
+        Should -Invoke Download-FileWithAzCopy -Times 0
+    }
+    It 'stops before signature verification on a digest mismatch' {
+        $script:private.sha256 = 'b' * 64
+        { Install-WindowsPatches } | Should -Throw '*mismatch*'
+        Should -Invoke Get-AuthenticodeSignature -Times 0
+        Should -Invoke Start-Process -Times 0
+        Get-ChildItem $TestDrive -Filter '*.msu' | Should -BeNullOrEmpty
+    }
+    It 'rejects valid signatures from another publisher' {
+        Mock Get-AuthenticodeSignature { @{Status='Valid'; SignerCertificate=@{Subject='CN=Test, O=Other'}} }
+        { Install-WindowsPatches } | Should -Throw '*Microsoft signature*'
+        Should -Invoke Start-Process -Times 0
+    }
+    It 'does not accept an already installed private patch as proof of installation' {
+        Mock Start-Process { [pscustomobject]@{ExitCode=2359302} }
+        { Install-WindowsPatches } | Should -Throw '*2359302*'
+        Get-ChildItem $TestDrive -Filter '*.msu' | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Register-ExpandVolumeTask' {
     BeforeAll {
         function global:New-ScheduledTaskAction { param($Execute, $Argument) }
@@ -178,6 +274,27 @@ Describe 'Download-File' {
     }
 }
 
+Describe 'Invoke-PrivatePatchCopy' {
+    BeforeEach {
+        $script:start = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+        $script:start.UseShellExecute = $false
+        $script:start.RedirectStandardOutput = $true
+        $script:start.RedirectStandardError = $true
+    }
+    It 'captures both streams and the native exit code without printing diagnostics' {
+        $script:start.Arguments = '-NoProfile -NonInteractive -Command "[Console]::Out.WriteLine(123); [Console]::Error.WriteLine(456); exit 1"'
+        $result = @(Invoke-PrivatePatchCopy $script:start)
+        $result.Count | Should -Be 1
+        $result[0].ExitCode | Should -Be 1
+        $result[0].Output | Should -Match '123'
+        $result[0].Output | Should -Match '456'
+    }
+    It 'stops a stalled process at the download deadline' {
+        $script:start.Arguments = '-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 30"'
+        { Invoke-PrivatePatchCopy $script:start -TimeoutSeconds 1 } | Should -Throw '*timed out*'
+    }
+}
+
 Describe 'Download-FileWithAzCopy' {
     BeforeEach {
         $script:tempDir = Join-Path ([System.IO.Path]::GetTempPath()) "pester-configure-windows-vhd-$(New-Guid)"
@@ -194,6 +311,68 @@ Describe 'Download-FileWithAzCopy' {
 
     AfterEach {
         Remove-Item -Path $script:tempDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    Context 'private Windows patch' {
+        BeforeEach {
+            $script:oldIdentity = $env:AZCOPY_MSI_RESOURCE_STRING
+            $script:oldLogin = $env:AZCOPY_AUTO_LOGIN_TYPE
+            $script:oldPlans = $env:AZCOPY_JOB_PLAN_LOCATION
+            $script:oldSyslog = $env:AZCOPY_DISABLE_SYSLOG
+            $env:AZCOPY_MSI_RESOURCE_STRING = '/subscriptions/test/resourceGroups/example/providers/Microsoft.ManagedIdentity/userAssignedIdentities/reader'
+            $env:AZCOPY_AUTO_LOGIN_TYPE = 'AZCLI'
+            $script:source = 'https://example.blob.core.windows.net/c/patch.msu'
+            $script:destination = Join-Path $script:tempDir 'file with spaces.msu'
+            $script:response = [pscustomobject]@{ExitCode=0; Output="INFO: Authenticating to source using Azure AD`r`n"}
+            Mock Invoke-PrivatePatchCopy {
+                $script:copy = $StartInfo
+                $script:response
+            }
+        }
+        AfterEach {
+            $env:AZCOPY_MSI_RESOURCE_STRING = $script:oldIdentity
+            $env:AZCOPY_AUTO_LOGIN_TYPE = $script:oldLogin
+        }
+        It 'scopes MSI, logging and plan files to the child and quotes paths' {
+            Download-FileWithAzCopy $script:source $script:destination -PrivatePatch
+            $script:copy.FileName | Should -Be (Join-Path $global:aksTempDir 'azcopy.exe')
+            $script:copy.Arguments | Should -Be ('copy "{0}" "{1}" --log-level=NONE --output-type=text --overwrite=false' -f $script:source, $script:destination)
+            $script:copy.UseShellExecute | Should -BeFalse
+            $script:copy.RedirectStandardOutput | Should -BeTrue
+            $script:copy.RedirectStandardError | Should -BeTrue
+            $child = $script:copy.EnvironmentVariables
+            $child['AZCOPY_AUTO_LOGIN_TYPE'] | Should -Be 'MSI'
+            $child['AZCOPY_MSI_RESOURCE_STRING'] | Should -Be $env:AZCOPY_MSI_RESOURCE_STRING
+            $child['AZCOPY_DISABLE_SYSLOG'] | Should -Be 'true'
+            $child['AZCOPY_JOB_PLAN_LOCATION'] | Should -Not -Exist
+            $env:AZCOPY_AUTO_LOGIN_TYPE | Should -Be 'AZCLI'
+            $env:AZCOPY_JOB_PLAN_LOCATION | Should -Be $script:oldPlans
+            $env:AZCOPY_DISABLE_SYSLOG | Should -Be $script:oldSyslog
+        }
+        It 'rejects anonymous success' {
+            $script:response.Output = 'Final Job Status: Completed'
+            { Download-FileWithAzCopy $script:source $script:destination -PrivatePatch } | Should -Throw '*did not confirm OAuth*'
+        }
+        It 'requires an identity before invoking AzCopy' {
+            $env:AZCOPY_MSI_RESOURCE_STRING = $null
+            { Download-FileWithAzCopy $script:source $script:destination -PrivatePatch } | Should -Throw '*Missing managed identity*'
+            Should -Invoke Invoke-PrivatePatchCopy -Times 0
+        }
+        It 'reports <Category> without logging the source' -ForEach @(
+            @{ Detail='403 Forbidden'; Category='access denied (403)' }
+            @{ Detail='dial tcp: lookup host: no such host'; Category='DNS lookup failed' }
+            @{ Detail='failed to perform Auto-login'; Category='identity authentication failed' }
+            @{ Detail='context deadline exceeded'; Category='network timeout' }
+            @{ Detail=''; Category='unclassified failure' }
+        ) {
+            $script:response.ExitCode = 1
+            $script:response.Output = "$Detail $script:source"
+            { Download-FileWithAzCopy $script:source $script:destination -PrivatePatch } |
+                Should -Throw "Private Windows patch download failed: $Category (AzCopy exit 1)"
+            $script:copy.EnvironmentVariables['AZCOPY_JOB_PLAN_LOCATION'] | Should -Not -Exist
+            $env:AZCOPY_AUTO_LOGIN_TYPE | Should -Be 'AZCLI'
+            Should -Invoke Write-Log -Times 0
+        }
     }
 
     Context 'without -RequireMSILogin (legacy callers: Get-PrivatePackagesToCacheOnVHD, Get-ContainerImages base image override)' {

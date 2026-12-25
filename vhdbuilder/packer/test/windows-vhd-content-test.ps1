@@ -416,6 +416,20 @@ function Test-PrivatePackageSignature {
 }
 
 function Test-PatchInstalled {
+    foreach ($sku in $windowsSettingsJson.WindowsBaseVersions.PSObject.Properties) {
+        foreach ($patch in $sku.Value.patches_to_apply) {
+            if ($patch.id -isnot [string] -or $patch.id -cnotmatch '^KB[0-9]+\z') {
+                throw "Invalid Windows patch ID in image settings"
+            }
+            if ($patch.PSObject.Properties['sha256'] -or $patch.url -match '^https?://[^/]+\.blob\.' -or
+                ($patch.windowsDownloadRequiresAzCopy -and $patch.url)) {
+                throw "Private Windows patch metadata was not removed before image capture"
+            }
+        }
+    }
+    if (Get-ChildItem 'C:\Users\*\AppData\Local\Temp\aks-patch-*.msu', 'C:\Windows\Temp\aks-patch-*.msu' -ErrorAction SilentlyContinue) {
+        throw "Temporary Windows patch files remain on the image"
+    }
     $hotfix = Get-HotFix
     $currenHotfixes = @()
     foreach ($hotfixID in $hotfix.HotFixID) {

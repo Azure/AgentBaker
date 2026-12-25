@@ -587,6 +587,10 @@ function GetAllCachedThings {
     $patchInfo = GetPatchInfo -windowsSku $windowsSku -windowsSettingsContent $windowsSettingsContent
     if ($null -ne $patchInfo -and $patchInfo.Count -gt 0) {
         foreach ($patch in $patchInfo) {
+            if ($patch.windowsDownloadRequiresAzCopy) {
+                $items += "Windows ${windowsSku} patch: managed identity download"
+                continue
+            }
             $items += "Windows ${windowsSku} patch: $($patch.id) $($patch.url)"
         }
     }

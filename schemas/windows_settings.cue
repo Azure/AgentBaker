@@ -12,8 +12,18 @@
 #WindowsRegistryKeys: [...#WindowsRegistryKey]
 
 #WindowsPatch: {
-  id: string
+  id: string & =~"^KB[0-9]+$"
   url: string
+  windowsDownloadRequiresAzCopy: *false | bool
+  sha256?: string & =~"^[0-9a-fA-F]{64}$"
+  if windowsDownloadRequiresAzCopy {
+    url: =~"^https://[A-Za-z0-9.-]+/[^?#@\"\\\\[:space:]]+[.]msu$"
+    sha256!: string
+  }
+  if !windowsDownloadRequiresAzCopy {
+    sha256?: _|_
+    url: !~"(?i)^https?://[^/]+[.]blob[.]"
+  }
 }
 
 #WindowsPatches: [...#WindowsPatch]

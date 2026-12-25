@@ -12,6 +12,48 @@ function compute_msi_resource_strings() {
 	fi
 
 	_msi_resource_strings_out=()
+	if [ "${OS_TYPE:-}" = "Windows" ]; then
+		local settings="${CDIR:-./vhdbuilder/packer}/windows/windows_settings.json"
+		local private_count required="${REQUIRE_PRIVATE_WINDOWS_PATCH:-false}"
+		# Overrides bypass schema validation. The whole file is baked into each SKU.
+		if ! private_count=$(jq -er --arg sku "$WINDOWS_SKU" '
+			def valid_patch:
+				(type == "object") and
+				(.id | type == "string" and test("^KB[0-9]+\\z")) and
+				(.url | type == "string" and length > 0) and
+				((keys - ["id","url","windowsDownloadRequiresAzCopy","sha256"]) == []) and
+				(if .windowsDownloadRequiresAzCopy == true then
+					(.url | test("^https://[A-Za-z0-9.-]+/[^?#@\"\\\\[:space:]]+[.]msu\\z")) and
+					(.sha256 | type == "string" and test("^[a-fA-F0-9]{64}\\z"))
+				else
+					(.windowsDownloadRequiresAzCopy == false or (has("windowsDownloadRequiresAzCopy") | not)) and
+					(has("sha256") | not) and
+					(.url | test("^https?://[^/]+[.]blob[.]"; "i") | not)
+				end);
+			.WindowsBaseVersions
+			| select(has($sku) and all(.[]; .patches_to_apply | type == "array" and all(.[]; valid_patch)))
+			| select([.[].patches_to_apply[]] | group_by(.url)
+				| all(.[]; map(.windowsDownloadRequiresAzCopy // false) | unique | length == 1))
+			| .[$sku].patches_to_apply | map(select(.windowsDownloadRequiresAzCopy)) | length
+		' "$settings" 2>/dev/null); then
+			echo "Invalid Windows patch settings: check KB IDs, URLs, download flags and digests across all SKUs" >&2
+			return 1
+		fi
+		if [ "$private_count" -gt 0 ]; then
+			case "${AZURE_MSI_RESOURCE_STRING:-}" in
+				*[[:space:]]*) ;;
+				/subscriptions/?*)
+					_msi_resource_strings_out+=("$AZURE_MSI_RESOURCE_STRING")
+					return 0
+					;;
+			esac
+			echo "A private Windows patch requires AZURE_MSI_RESOURCE_STRING" >&2
+			return 1
+		elif [ "${required,,}" = "true" ]; then
+			echo "Expected a private Windows patch for ${WINDOWS_SKU}; check the settings override" >&2
+			return 1
+		fi
+	fi
 	if [ -n "${AZURE_MSI_RESOURCE_STRING}" ] && { [ -n "${PRIVATE_PACKAGES_URL}" ] || [ -n "${WINDOWS_PRIVATE_PACKAGES_URL}" ] || [ -n "${WINDOWS_BASE_IMAGE_URL}" ] || [ -n "${WINDOWS_CONTAINERIMAGE_JSON_URL}" ] || [ "${windows_azcopy_private_package_present}" = "true" ]; }; then
 		echo "AZURE_MSI_RESOURCE_STRING is set and at least one of PRIVATE_PACKAGES_URL, WINDOWS_PRIVATE_PACKAGES_URL, WINDOWS_BASE_IMAGE_URL, WINDOWS_CONTAINERIMAGE_JSON_URL is set, or ${COMPONENTS_JSON} has a package with windowsDownloadRequiresAzCopy=true. Assigning UAMI to Packer VM for VHD Build."
 		_msi_resource_strings_out+=(${AZURE_MSI_RESOURCE_STRING})
