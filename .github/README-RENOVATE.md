@@ -4,6 +4,7 @@
 
 - [Table of Contents](#table-of-contents)
 - [TL;DR](#tldr)
+  - [Containerd generated-default review gate](#containerd-generated-default-review-gate)
 - [Renovate configurations](#renovate-configurations)
   - [Package rules](#package-rules)
     - [Disable `minor` update](#disable-minor-update)
@@ -29,6 +30,65 @@
   - [Debugging in local environment](#debugging-in-local-environment)
 # TL;DR
 This readme is mainly describing how the renovate.json is constructed and the reasoning behind. If you are adding a new component to be cached in VHD, please refer to this [Readme-components](../parts/linux/cloud-init/artifacts/README-COMPONENTS.md) for tutorial. If you are onboarding a newly added component to Renovate automatic updates, you can jump to the [Hands-on guide and FAQ](#hands-on-guide-and-faq).
+
+## Containerd generated-default review gate
+
+The `Containerd defaults reviewed` PR check compares the `containerd` package's
+Linux `latestVersion` and `previousLatestVersion` pins in `parts/common/components.json`
+against the PR merge base. It runs on every PR, not only Renovate PRs; unrelated
+changes pass without downloads. Equal updates across OS variants share one comparison.
+Added/removed pins and package-revision changes also require review.
+
+For each old/new upstream version, the gate verifies the official release archive's
+SHA256 and runs its Linux AMD64 binary's `containerd config default` in a
+non-root, read-only, network-disabled container. Static releases use `scratch`.
+Legacy 1.6 releases publish only a non-static archive, so they use the official
+Ubuntu 22.04 AMD64 image pinned by digest in `LEGACY_BASE` in the checker to
+provide glibc. The engine may download that base image during the build; the
+binary has no network access at execution time. No daemon is started.
+The expected diff and complete defaults are available in the job summary/artifact,
+including on a missing-review failure. Downloads or execution failures fail the
+check rather than being reported as an empty diff.
+
+A version bump fails until `.github/containerd-defaults-review.md` exactly matches
+the generated report for that merge base and those versions. Generate it locally
+from the repository root with Python 3.9+ and Docker:
+
+```bash
+BASE="$(git merge-base HEAD origin/dev)" # Use the actual PR target branch.
+python3 .github/scripts/check_containerd_defaults.py \
+  --base "$BASE" --output /tmp/containerd-defaults --update
+```
+
+Use `--engine podman` with Podman. The output is always Linux AMD64, even on an
+ARM64 workstation; that engine must support AMD64 emulation, including the older
+Go runtime used by 1.6. If emulation fails, generate the report on native AMD64
+Linux (as used in CI) rather than accepting an empty diff. Review the report,
+align the AKS templates and tests where necessary, and commit the report with
+the version bump. Re-run after changing versions or rebasing. Even when upstream
+defaults are identical, the report records the versions and the no-change result,
+so a patch bump cannot silently skip this review step. There is no label bypass.
+
+This enforces checked-in evidence in the PR diff, not proof that someone read it.
+The check is not yet branch-required. Repository administrators must make
+`Containerd defaults reviewed` a required
+status check and retain normal reviewer approval policies to block merging.
+Adding the workflow does not itself change branch rules.
+
+Renovate auto-merge is disabled for `moby-containerd` and `containerd2`, including
+patch updates in mixed dependency groups. Renovate does not create the review
+report: a maintainer must run the command above, review the evidence, and commit
+`.github/containerd-defaults-review.md` to the update branch before manual merge.
+The Renovate rule takes effect only after it reaches the default branch.
+
+Scope is **direct Linux containerd pins**, including 1.x. Windows is excluded.
+Versions inherited from image pins (`<SKIP>`, such as Kata/ACL base images) and
+downstream package patches are not resolved by this gate. Numeric package rebuild
+suffixes (`-6`, `-1.azl3`, `-1.cm2`) and stable Ubuntu rebuild suffixes
+(`-ubuntu24.04u6`) map to the same upstream release; unsupported/prerelease formats fail
+explicitly instead of guessing. Continue reviewing package/image release notes
+and validating the actual installed binary. The generated default is not the
+AKS merged config; preserve AKS overrides and conditional pull/runtime behavior.
 
 # Renovate configurations
 This readme file is specifically describing what the renovate.json for AgentBaker is doing and how to edit it when needed.
@@ -79,15 +139,19 @@ In summary, this package rule is saying it will apply auto-update without `autom
 
 Combining these 2 package rules together is actually asking Renovate not to update `major` and `minor`, but just `patch`, `pin` and `digest`.
 
-We configured auto-merge patch version for components `moby-runc` and `moby-containerd`. Please search `"matchPackageNames": ["moby-runc", "moby-containerd"]` in `renovate.json` for an example.
+The shared patch rule enables auto-merge for `moby-runc`, but a later narrow
+rule disables it for `moby-containerd` and `containerd2` so a maintainer can
+commit the generated-default review report.
 
-As of 01/23/2025, the PR merging policy is as follows.
+For these packages, the PR merging policy is as follows.
 | Components       | Major  | Minor  | Patch  |
 | --------         | ------ | ------ | ------ |
-| Runc, Containerd | Manual | Manual | Auto   |
+| Runc             | Manual | Manual | Auto   |
+| Containerd       | Manual | Manual | Manual |
 | Others           | Manual | Manual | Manual |
 
-The update of `Runc` and `Containerd` is owned by Node SIG and we have sufficient confidence to auto-merge it with our tests and PR gates. Thus it's set to `auto-merge`.
+The update of `Runc` and `Containerd` is owned by Node SIG. Containerd updates
+require manual report creation and review even when the update is only a patch.
 For other components, we are still relying on the owner teams to approve and merge. If there is a need to auto-merge a component, it's always configurable.
 
 ---
@@ -359,7 +423,7 @@ In general, if a component has the `"renovateTag": "<DO_NOT_UPDATE>"`, it means 
 
 As of 01/23/2025,
 - All the container images are onboarded to Renovate for auto-update.
-- PMC hosted packages, namely `runc` and `containerd`, are configured as auto-merge patch version.
+- PMC hosted `runc` patch updates can auto-merge; `containerd` updates require the manual generated-default review described above.
 - OCI artifacts hosted on MAR(aka MCR) such as `kubernetes-binaries` and `azure-acr-credential-provider` are onboarded for auto-update.
 - For Linux, the cni-plugins, azure-cni, cri-tools binaries are hosted at packages.aks.azure.com and are not onboarded for auto-update yet. The team has been working on this. cri-tools package will soon be available, then cni-plugins and azure-cni.
 
@@ -423,11 +487,11 @@ Notes:
 - When you add a new Dalec-built container image, you don't need to add its package name to `oss/v2/**` package rule because the `oss/v2/**` wildcard already covers all Dalec images.
 
 ## How to enable auto-merge for a component's patch version update?
-This is a common scenario where we want the PR to be merged automatically when a PR is created for a patch version update. You can refer to `moby-runc` and `moby-containerd` in `AgentBaker/.github/renovate.json` as an example.
+This is a common scenario where we want the PR to be merged automatically when a PR is created for a patch version update. You can refer to `moby-runc` in `AgentBaker/.github/renovate.json` as an example. Containerd has a later override disabling auto-merge.
 
 ```
    {
-      "matchPackageNames": ["moby-runc", "moby-containerd"],
+      "matchPackageNames": ["moby-runc"],
       "matchUpdateTypes": [
         "patch"
       ],
