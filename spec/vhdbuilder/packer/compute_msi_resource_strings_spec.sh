@@ -6,6 +6,7 @@ Describe 'compute_msi_resource_strings function'
   Include './vhdbuilder/packer/produce-packer-settings-functions.sh'
 
   setup_environment() {
+    unset OS_TYPE WINDOWS_SKU CDIR REQUIRE_PRIVATE_WINDOWS_PATCH
     unset AZURE_MSI_RESOURCE_STRING
     unset PRIVATE_PACKAGES_URL
     unset WINDOWS_PRIVATE_PACKAGES_URL
@@ -64,6 +65,52 @@ EOF
 EOF
     fi
   }
+
+  Describe 'Windows patch identity'
+    patch_setup() {
+      OS_TYPE=Windows
+      WINDOWS_SKU=target
+      AZURE_MSI_RESOURCE_STRING=/subscriptions/test/resourceGroups/example/providers/Microsoft.ManagedIdentity/userAssignedIdentities/reader
+      write_components_json false
+      CDIR=$(dirname "$COMPONENTS_JSON")
+      mkdir -p "$CDIR/windows"
+      jq -n '{WindowsBaseVersions:{target:{patches_to_apply:[
+        {url:"https://example.invalid/test.msu",windowsDownloadRequiresAzCopy:true,sha256:("a"*64)}
+      ]},other:{patches_to_apply:[]}}}' > "$CDIR/windows/windows_settings.json"
+    }
+    BeforeEach patch_setup
+
+    It 'attaches the identity for the selected SKU even with no private components'
+      When call compute_msi_resource_strings msi_resource_strings
+      The status should be success
+      The variable msi_resource_strings[0] should eq "$AZURE_MSI_RESOURCE_STRING"
+    End
+    It 'fails before Packer without a configured identity'
+      unset AZURE_MSI_RESOURCE_STRING
+      When call compute_msi_resource_strings msi_resource_strings
+      The status should be failure
+      The error should include 'requires AZURE_MSI_RESOURCE_STRING'
+    End
+    It 'does not attach for a different SKU'
+      WINDOWS_SKU=other
+      When call compute_msi_resource_strings msi_resource_strings
+      The status should be success
+      The output should include 'Skipping UAMI assignment'
+    End
+    It 'refuses stock settings when a private override is expected'
+      WINDOWS_SKU=other
+      REQUIRE_PRIVATE_WINDOWS_PATCH=True
+      When call compute_msi_resource_strings msi_resource_strings
+      The status should be failure
+      The error should include 'Expected a private Windows patch'
+    End
+    It 'does not consider Windows patches on Linux'
+      OS_TYPE=Linux
+      When call compute_msi_resource_strings msi_resource_strings
+      The status should be success
+      The output should include 'Skipping UAMI assignment'
+    End
+  End
 
   Describe 'no components.json signal, no legacy env vars'
     It 'leaves msi_resource_strings empty even when AZURE_MSI_RESOURCE_STRING is set'

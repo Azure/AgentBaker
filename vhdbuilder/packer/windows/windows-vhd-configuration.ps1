@@ -63,9 +63,8 @@ Write-Host "WindowsSettingsFile: $WindowsSettingsFile"
 
 $componentsJson = Get-Content $ComponentsJsonFile | Out-String | ConvertFrom-Json
 $windowsSettingsJson = Get-Content $WindowsSettingsFile | Out-String | ConvertFrom-Json
-$patch_data = GetPatchInfo $windowsSKU $windowsSettingsJson
-$global:patchUrls = $patch_data | % { $_.url }
-$global:patchIDs = $patch_data | % { $_.id }
+$global:windowsPatches = @(GetPatchInfo $windowsSKU $windowsSettingsJson)
+$global:patchIDs = $global:windowsPatches | ForEach-Object { $_.id }
 
 $global:imagesToPull = GetComponentsFromComponentsJson $componentsJson
 $global:ociArtifactsToPull = GetOCIArtifactsFromComponentsJson $componentsJson

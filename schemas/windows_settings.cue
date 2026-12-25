@@ -14,6 +14,12 @@
 #WindowsPatch: {
   id: string
   url: string
+  windowsDownloadRequiresAzCopy: *false | bool
+  sha256?: string & =~"^[0-9a-fA-F]{64}$"
+  if windowsDownloadRequiresAzCopy {
+    url: =~"^https://[^?#@]+[.]msu$"
+    sha256!: string
+  }
 }
 
 #WindowsPatches: [...#WindowsPatch]

@@ -9,6 +9,85 @@ BeforeAll {
     }
 }
 
+Describe 'Windows patch downloads' {
+    BeforeAll {
+        function Get-AuthenticodeSignature { param($LiteralPath) }
+        function Wait-Process { param($InputObject) }
+    }
+    BeforeEach {
+        $script:oldTemp = $env:TEMP
+        $env:TEMP = $TestDrive
+        $script:WindowsSettingsFile = Join-Path $TestDrive 'windows_settings.json'
+        $script:private = [pscustomobject]@{
+            id = 'KB123'; url = 'https://example.invalid/patch.msu'
+            windowsDownloadRequiresAzCopy = $true; sha256 = 'a' * 64
+        }
+        $global:windowsPatches = @($script:private)
+        @{WindowsBaseVersions = @{one = @{patches_to_apply = @($script:private)}; two = @{patches_to_apply = @($script:private)}}} |
+            ConvertTo-Json -Depth 8 | Set-Content $script:WindowsSettingsFile
+        Mock Write-Log {}
+        Mock Download-File {}
+        Mock Download-FileWithAzCopy { Set-Content -LiteralPath $Dest -Value 'test' }
+        Mock Get-FileHash { @{Hash = 'A' * 64} }
+        Mock Get-AuthenticodeSignature { @{Status = 'Valid'; SignerCertificate = @{Subject = 'CN=Windows, O=Microsoft Corporation, C=US'}} }
+        Mock Start-Process { [pscustomobject]@{ExitCode=3010} }
+        Mock Wait-Process {}
+    }
+    AfterEach {
+        $env:TEMP = $script:oldTemp
+        Remove-Variable windowsPatches -Scope Global -ErrorAction SilentlyContinue
+    }
+    It 'uses authenticated transfer and strips all private sources but keeps KB IDs' {
+        Install-WindowsPatches
+        Should -Invoke Download-FileWithAzCopy -Exactly -Times 1 -ParameterFilter { $PrivatePatch }
+        Should -Invoke Download-File -Times 0
+        Should -Invoke Start-Process -Exactly -Times 1 -ParameterFilter { $FilePath -eq 'wusa.exe' }
+        Get-ChildItem $TestDrive -Filter '*.msu' | Should -BeNullOrEmpty
+        $saved = Get-Content $script:WindowsSettingsFile -Raw
+        $saved | Should -Not -Match 'example.invalid|sha256'
+        $saved | Should -Match 'KB123'
+    }
+    It 'keeps public patches on curl in a mixed list' {
+        $script:order = [System.Collections.Generic.List[string]]::new()
+        Mock Download-FileWithAzCopy { $script:order.Add('private') }
+        Mock Download-File { $script:order.Add('public') }
+        $global:windowsPatches += [pscustomobject]@{id='KB456';url='https://example.invalid/public.msu'}
+        Install-WindowsPatches
+        Should -Invoke Download-File -Exactly -Times 1 -ParameterFilter { $URL -like '*/public.msu' }
+        Should -Invoke Download-FileWithAzCopy -Exactly -Times 1
+        Should -Invoke Start-Process -Exactly -Times 2
+        $script:order | Should -Be @('private', 'public')
+    }
+    It 'does not fall back to curl on a denied download' {
+        Mock Download-FileWithAzCopy { throw 'denied' }
+        { Install-WindowsPatches } | Should -Throw '*denied*'
+        Should -Invoke Download-File -Times 0
+        Should -Invoke Start-Process -Times 0
+    }
+    It 'rejects a query string before downloading' {
+        $script:private.url += '?example=1'
+        { Install-WindowsPatches } | Should -Throw '*credential-free*'
+        Should -Invoke Download-FileWithAzCopy -Times 0
+    }
+    It 'stops before signature verification on a digest mismatch' {
+        $script:private.sha256 = 'b' * 64
+        { Install-WindowsPatches } | Should -Throw '*mismatch*'
+        Should -Invoke Get-AuthenticodeSignature -Times 0
+        Should -Invoke Start-Process -Times 0
+        Get-ChildItem $TestDrive -Filter '*.msu' | Should -BeNullOrEmpty
+    }
+    It 'rejects valid signatures from another publisher' {
+        Mock Get-AuthenticodeSignature { @{Status='Valid'; SignerCertificate=@{Subject='CN=Test, O=Other'}} }
+        { Install-WindowsPatches } | Should -Throw '*Microsoft signature*'
+        Should -Invoke Start-Process -Times 0
+    }
+    It 'does not accept an already installed private patch as proof of installation' {
+        Mock Start-Process { [pscustomobject]@{ExitCode=2359302} }
+        { Install-WindowsPatches } | Should -Throw '*2359302*'
+        Get-ChildItem $TestDrive -Filter '*.msu' | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Register-ExpandVolumeTask' {
     BeforeAll {
         function global:New-ScheduledTaskAction { param($Execute, $Argument) }
