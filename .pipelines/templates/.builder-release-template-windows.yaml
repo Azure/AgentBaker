@@ -7,6 +7,9 @@ parameters:
   - name: useOverrides
     displayName: Use component overrides
     type: boolean
+  - name: requirePrivateWindowsPatch
+    type: boolean
+    default: false
   - name: dryrun
     displayName: Dry run
     type: boolean
@@ -106,6 +109,7 @@ steps:
     displayName: Determine VHD Skip
     env:
       USE_OVERRIDES: ${{ parameters.useOverrides }}
+      REQUIRE_PRIVATE_WINDOWS_PATCH: ${{ parameters.requirePrivateWindowsPatch }}
       WINDOWS_SKU: ${{ parameters.windowsSku }}
 
   - task: DownloadPipelineArtifact@2
@@ -145,6 +149,7 @@ steps:
         bash ./.pipelines/scripts/windows_build_vhd.sh
     displayName: Build and save VHD
     env:
+      REQUIRE_PRIVATE_WINDOWS_PATCH: ${{ parameters.requirePrivateWindowsPatch }}
       WINDOWS_SKU: ${{ parameters.windowsSku }}
       BRANCH: $(Build.SourceBranch)
       SUBSCRIPTION_ID: $(SUBSCRIPTION_ID)
