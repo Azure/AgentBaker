@@ -15,25 +15,40 @@ function compute_msi_resource_strings() {
 	if [ "${OS_TYPE:-}" = "Windows" ]; then
 		local settings="${CDIR:-./vhdbuilder/packer}/windows/windows_settings.json"
 		local private_count required="${REQUIRE_PRIVATE_WINDOWS_PATCH:-false}"
-		# Overrides are applied after repository schema validation. Check the effective SKU before building.
+		# Overrides bypass schema validation. The whole file is baked into each SKU.
 		if ! private_count=$(jq -er --arg sku "$WINDOWS_SKU" '
-			.WindowsBaseVersions[$sku].patches_to_apply
-			| if type != "array" then error("missing Windows patch list") else . end
-			| map(if has("windowsDownloadRequiresAzCopy") and (.windowsDownloadRequiresAzCopy | type) != "boolean"
-			      then error("invalid Windows patch download flag") else . end)
-			| map(select(.windowsDownloadRequiresAzCopy == true))
-			| if all(.[]; (.url | test("^https://[^?#@]+[.]msu$")) and (.sha256 | test("^[a-fA-F0-9]{64}$")))
-			  then length else error("invalid private Windows patch URL or digest") end
-		' "$settings"); then
+			def valid_patch:
+				(type == "object") and
+				(.id | type == "string" and test("^KB[0-9]+\\z")) and
+				(.url | type == "string" and length > 0) and
+				((keys - ["id","url","windowsDownloadRequiresAzCopy","sha256"]) == []) and
+				(if .windowsDownloadRequiresAzCopy == true then
+					(.url | test("^https://[A-Za-z0-9.-]+/[^?#@\"\\\\[:space:]]+[.]msu\\z")) and
+					(.sha256 | type == "string" and test("^[a-fA-F0-9]{64}\\z"))
+				else
+					(.windowsDownloadRequiresAzCopy == false or (has("windowsDownloadRequiresAzCopy") | not)) and
+					(has("sha256") | not) and
+					(.url | test("^https?://[^/]+[.]blob[.]"; "i") | not)
+				end);
+			.WindowsBaseVersions
+			| select(has($sku) and all(.[]; .patches_to_apply | type == "array" and all(.[]; valid_patch)))
+			| select([.[].patches_to_apply[]] | group_by(.url)
+				| all(.[]; map(.windowsDownloadRequiresAzCopy // false) | unique | length == 1))
+			| .[$sku].patches_to_apply | map(select(.windowsDownloadRequiresAzCopy)) | length
+		' "$settings" 2>/dev/null); then
+			echo "Invalid Windows patch settings: check KB IDs, URLs, download flags and digests across all SKUs" >&2
 			return 1
 		fi
 		if [ "$private_count" -gt 0 ]; then
-			if [[ ! "${AZURE_MSI_RESOURCE_STRING:-}" =~ ^/subscriptions/[^[:space:]]+$ ]]; then
-				echo "A private Windows patch requires AZURE_MSI_RESOURCE_STRING" >&2
-				return 1
-			fi
-			_msi_resource_strings_out+=("$AZURE_MSI_RESOURCE_STRING")
-			return 0
+			case "${AZURE_MSI_RESOURCE_STRING:-}" in
+				*[[:space:]]*) ;;
+				/subscriptions/?*)
+					_msi_resource_strings_out+=("$AZURE_MSI_RESOURCE_STRING")
+					return 0
+					;;
+			esac
+			echo "A private Windows patch requires AZURE_MSI_RESOURCE_STRING" >&2
+			return 1
 		elif [ "${required,,}" = "true" ]; then
 			echo "Expected a private Windows patch for ${WINDOWS_SKU}; check the settings override" >&2
 			return 1

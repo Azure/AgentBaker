@@ -146,6 +146,75 @@ function Invoke-AzCopyCopy
     .\azcopy.exe copy "$URL" "$Dest"
 }
 
+function Invoke-PrivatePatchCopy([System.Diagnostics.ProcessStartInfo]$StartInfo, [int]$TimeoutSeconds = 1800)
+{
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo = $StartInfo
+    try {
+        if (!$process.Start()) { throw 'Could not start AzCopy' }
+        # Drain both pipes concurrently. Neither stream is safe to print or persist.
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (!$process.WaitForExit($TimeoutSeconds * 1000)) {
+            $process.Kill()
+            $process.WaitForExit()
+            throw "Private Windows patch download timed out after $TimeoutSeconds seconds"
+        }
+        return [pscustomobject]@{
+            ExitCode = $process.ExitCode
+            Output = $stdout.GetAwaiter().GetResult() + "`n" + $stderr.GetAwaiter().GetResult()
+        }
+    }
+    finally {
+        $process.Dispose()
+    }
+}
+
+function Copy-PrivateWindowsPatch($URL, $Dest)
+{
+    if ([string]::IsNullOrWhiteSpace($env:AZCOPY_MSI_RESOURCE_STRING)) {
+        throw "Missing managed identity for Windows patch download"
+    }
+    $plans = Join-Path $global:aksTempDir "patch-plan-$(New-Guid)"
+    try {
+        New-Item -ItemType Directory -Path $plans -ErrorAction Stop | Out-Null
+        $start = New-Object System.Diagnostics.ProcessStartInfo
+        $start.FileName = Join-Path $global:aksTempDir 'azcopy.exe'
+        $start.Arguments = 'copy "{0}" "{1}" --log-level=NONE --output-type=text --overwrite=false' -f $URL, $Dest
+        $start.UseShellExecute = $false
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        # Only the child sees these settings. Do not inherit another identity selector.
+        $environment = $start.EnvironmentVariables
+        foreach ($key in 'AZCOPY_MSI_CLIENT_ID', 'AZCOPY_MSI_OBJECT_ID', 'AZCOPY_CRED_TYPE', 'AZCOPY_OAUTH_TOKEN_INFO') {
+            $environment.Remove($key)
+        }
+        $environment['AZCOPY_AUTO_LOGIN_TYPE'] = 'MSI'
+        $environment['AZCOPY_DISABLE_SYSLOG'] = 'true'
+        $environment['AZCOPY_JOB_PLAN_LOCATION'] = $plans
+        $result = Invoke-PrivatePatchCopy -StartInfo $start
+        if ($result.ExitCode -ne 0) {
+            $reason = switch -Regex ($result.Output) {
+                'no such host|name resolution|dial tcp: lookup|DNS lookup' { 'DNS lookup failed'; break }
+                'auto-login|managed identity|ManagedIdentityCredential|401 Unauthorized' { 'identity authentication failed'; break }
+                '403|AuthorizationPermissionMismatch|AccessDenied' { 'access denied (403)'; break }
+                '404|BlobNotFound' { 'blob not found (404)'; break }
+                'timed out|timeout|deadline exceeded' { 'network timeout'; break }
+                'connection refused|connection reset|dial tcp' { 'connection failed'; break }
+                default { 'unclassified failure' }
+            }
+            throw "Private Windows patch download failed: $reason (AzCopy exit $($result.ExitCode))"
+        }
+        # Auto-login alone does not prevent AzCopy from selecting anonymous access for public blobs.
+        if ($result.Output -notmatch '(?:^|[\r\n])INFO: Authenticating to source using Azure AD *(?:[\r\n]|$)') {
+            throw "AzCopy did not confirm OAuth for the private Windows patch source"
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $plans) { Remove-Item -LiteralPath $plans -Recurse -Force -ErrorAction Stop }
+    }
+}
+
 function Download-FileWithAzCopy
 {
     param (
@@ -182,25 +251,7 @@ function Download-FileWithAzCopy
     {
         if ($PrivatePatch)
         {
-            # Use in-memory authentication scoped to this copy; never persist a login or print the source.
-            if ([string]::IsNullOrWhiteSpace($env:AZCOPY_MSI_RESOURCE_STRING)) {
-                throw "Missing managed identity for Windows patch download"
-            }
-            $previousLogin = $env:AZCOPY_AUTO_LOGIN_TYPE
-            $previousPlans = $env:AZCOPY_JOB_PLAN_LOCATION
-            $plans = Join-Path $global:aksTempDir "patch-plan-$(New-Guid)"
-            try {
-                New-Item -ItemType Directory -Path $plans -ErrorAction Stop | Out-Null
-                $env:AZCOPY_JOB_PLAN_LOCATION = $plans
-                $env:AZCOPY_AUTO_LOGIN_TYPE = 'MSI'
-                .\azcopy.exe copy $URL $Dest --log-level=NONE --output-level=quiet --overwrite=false *> $null
-                if ($LASTEXITCODE) { throw "Private Windows patch download failed (AzCopy exit $LASTEXITCODE)" }
-            }
-            finally {
-                $env:AZCOPY_AUTO_LOGIN_TYPE = $previousLogin
-                $env:AZCOPY_JOB_PLAN_LOCATION = $previousPlans
-                if (Test-Path -LiteralPath $plans) { Remove-Item -LiteralPath $plans -Recurse -Force -ErrorAction Stop }
-            }
+            Copy-PrivateWindowsPatch -URL $URL -Dest $Dest
             return
         }
 
@@ -788,24 +839,29 @@ function Save-RedactedPatchSettings
     # The content test reads the KB IDs from this file on the captured image.
     # Scrub all SKUs, not just the one being built.
     $settings = Get-Content -LiteralPath $WindowsSettingsFile -Raw | ConvertFrom-Json
-    $changed = $false
+    $privateUrls = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($sku in $settings.WindowsBaseVersions.PSObject.Properties) {
         foreach ($entry in $sku.Value.patches_to_apply) {
             if ($entry.windowsDownloadRequiresAzCopy) {
-                $entry.url = ""
-                $entry.PSObject.Properties.Remove('sha256')
-                $changed = $true
+                [void]$privateUrls.Add($entry.url)
             }
         }
     }
-    if ($changed) {
-        $settings | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $WindowsSettingsFile -Encoding UTF8 -ErrorAction Stop
+    if (!$privateUrls.Count) { return }
+    foreach ($sku in $settings.WindowsBaseVersions.PSObject.Properties) {
+        foreach ($entry in $sku.Value.patches_to_apply) {
+            if ($privateUrls.Contains($entry.url)) {
+                $entry.url = ""
+                $entry.PSObject.Properties.Remove('sha256')
+            }
+        }
     }
+    $settings | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $WindowsSettingsFile -Encoding UTF8 -ErrorAction Stop
 }
 
 function Install-PrivateWindowsPatch($Patch)
 {
-    if ($Patch.url -cnotmatch '^https://[^?#@]+\.msu$' -or $Patch.sha256 -notmatch '^[a-f0-9]{64}$') {
+    if ($Patch.url -cnotmatch '^https://[A-Za-z0-9.-]+/[^?#@"\\\s]+\.msu\z' -or $Patch.sha256 -notmatch '^[a-f0-9]{64}\z') {
         throw "Private Windows patches require a credential-free HTTPS MSU URL and SHA-256"
     }
     $path = Join-Path $env:TEMP "aks-patch-$(New-Guid).msu"
@@ -817,7 +873,7 @@ function Install-PrivateWindowsPatch($Patch)
         if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') {
             throw "Windows patch requires a valid Microsoft signature"
         }
-        Write-Log "Verified managed identity patch download (SHA-256: $digest)"
+        Write-Log "Verified Windows patch digest and Microsoft signature (SHA-256: $digest)"
         $proc = Start-Process -FilePath wusa.exe -ArgumentList "`"$path`" /quiet /norestart" -PassThru -Wait
         if ($proc.ExitCode -notin 0,3010) { throw "Private Windows patch installation failed (wusa exit $($proc.ExitCode))" }
         Write-Log "Finished private Windows patch installation (wusa exit $($proc.ExitCode))"
