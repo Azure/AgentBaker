@@ -7,10 +7,16 @@ BeforeAll {
     function Write-Log {}
 
     # Always shadow these host commands so tests cannot pass, fail, or modify the machine
-    # based on its installed services, service configuration, or registry state.
+    # based on its installed services, service configuration, registry state, or disks.
     function Get-Service {}
     function sc.exe {}
     function reg.exe {}
+    function diskpart.exe {}
+    function Get-WmiObject {}
+    function Get-Partition {}
+    function Get-Disk {}
+    function Get-Volume {}
+    function Update-HostStorageCache {}
 
     $capturedContent = $null
     Mock Set-Content -MockWith {
@@ -84,79 +90,128 @@ Describe 'Update-ServiceFailureActions' {
 
 Describe 'Resize-OSDrive' {
     BeforeEach {
-        Mock Invoke-Executable
-    }
+        $script:diskpartExitCode = 0
+        $script:storage = @{ DiskId = 'os-disk'; DiskSize = 512GB; AllocatedSize = 30GB; PartitionOffset = 500MB; PartitionSize = 29GB; FilesystemSize = 29GB - 4KB; AllocationUnitSize = 4KB }
+        # Becomes visible only when the storage cache is refreshed after diskpart.exe runs.
+        $script:storageAfterDiskpart = $null
+        $script:diskpartCompleted = $false
 
-    BeforeAll {
-        Mock Get-Disk -MockWith {
-            Write-Host "Get-Disk $ErrorAction"
-            $valueObj = [PSCustomObject]@{
-                Size          = 1024 * 1024;
-                AllocatedSize = 1024 * 1024
+        Mock Logs-To-Event
+        Mock Set-ExitCode
+        Mock Get-WmiObject -MockWith { [PSCustomObject]@{ SystemDrive = 'C:' } }
+        Mock Get-Partition -MockWith { [PSCustomObject]@{ Offset = $script:storage.PartitionOffset; Size = $script:storage.PartitionSize } }
+        Mock Get-Disk -MockWith { [PSCustomObject]@{ UniqueId = $script:storage.DiskId; Size = $script:storage.DiskSize; AllocatedSize = $script:storage.AllocatedSize } }
+        Mock Get-Volume -MockWith { [PSCustomObject]@{ Size = $script:storage.FilesystemSize; AllocationUnitSize = $script:storage.AllocationUnitSize } }
+        Mock Update-HostStorageCache -MockWith {
+            if ($script:diskpartCompleted -and $script:storageAfterDiskpart) {
+                $script:storage = $script:storageAfterDiskpart
             }
-            return $valueObj
-        } -Verifiable
-
-        Mock Set-ExitCode -MockWith {
-            Param(
-                $ExitCode,
-                $ErrorMessage
-            )
-            Write-Host "Set-ExitCode $ExitCode $ErrorMessage"
-        } -Verifiable
-
-        Mock Invoke-Executable {
-            Param(
-                $Executable,
-                $ArgList,
-                $ExitCode
-            )
-            Write-Host "Invoke-Executable $Executable $ArgList $ExitCode"
-        } -Verifiable
-    }
-
-    Context 'success' {
-        It "Should call Invoke-Executable to Diskpart once" {
-            Mock Get-Disk -MockWith {
-                Write-Host "Get-Disk Size: 512GB, AllocatedSize: 30GB $ErrorAction"
-                $valueObj = [PSCustomObject]@{
-                    Size          = 512GB;
-                    AllocatedSize = 30GB
-                }
-                return $valueObj
-            } -Verifiable
-            Resize-OSDrive
-            Assert-MockCalled -CommandName "Invoke-Executable" -Exactly -Times 1
-            Assert-MockCalled -CommandName "Set-ExitCode" -Exactly -Times 0
         }
-
-        It "Should not call Invoke-Executable to Diskpart once" {
-            Mock Get-Disk -MockWith {
-                Write-Host "Get-Disk Size: 30GB, AllocatedSize: 30GB $ErrorAction"
-                $valueObj = [PSCustomObject]@{
-                    Size          = 30GB;
-                    AllocatedSize = 30GB
-                }
-                return $valueObj
-            } -Verifiable
-
-            Resize-OSDrive
-            Assert-MockCalled -CommandName "Invoke-Executable" -Exactly -Times 0
-            Assert-MockCalled -CommandName "Set-ExitCode" -Exactly -Times 0
+        Mock diskpart.exe -MockWith {
+            $script:diskpartCompleted = $true
+            $global:LASTEXITCODE = $script:diskpartExitCode
+            if ($script:diskpartExitCode -ne 0) {
+                '', 'Microsoft DiskPart version 10.0', '', 'Volume 2 is the selected volume.', '', 'Virtual Disk Service error:', 'There is not enough usable space.', ''
+            }
         }
     }
 
-    Context 'fail' {
+    It 'extends the volume without a recheck when diskpart.exe succeeds' {
+        Resize-OSDrive
+
+        Assert-MockCalled -CommandName 'diskpart.exe' -Exactly -Times 1 -ParameterFilter { $args[0] -eq '/s' -and $args[1] -like '*diskpart_extendOSVol.script' }
+        Assert-MockCalled -CommandName 'Update-HostStorageCache' -Exactly -Times 0
+        Assert-MockCalled -CommandName 'Set-ExitCode' -Exactly -Times 0
+    }
+
+    It 'does not run diskpart.exe when the disk has no space to extend into' {
+        $script:storage.DiskSize = 30GB
+
+        Resize-OSDrive
+
+        Assert-MockCalled -CommandName 'diskpart.exe' -Exactly -Times 0
+        Assert-MockCalled -CommandName 'Set-ExitCode' -Exactly -Times 0
+    }
+
+    It 'fails without running diskpart.exe when the disk cannot be queried' {
+        Mock Get-Disk -MockWith { throw 'Get-Disk failed' }
+
+        Resize-OSDrive
+
+        Assert-MockCalled -CommandName 'diskpart.exe' -Exactly -Times 0
+        Assert-MockCalled -CommandName 'Set-ExitCode' -Exactly -Times 1 -ParameterFilter { $ExitCode -eq $global:WINDOWS_CSE_ERROR_RESIZE_OS_DRIVE }
+    }
+
+    Context 'diskpart.exe fails' {
         BeforeEach {
-            Mock Get-Disk -MockWith {
-                throw "Get-Disk $ErrorAction"
-            } -Verifiable
+            $script:diskpartExitCode = -2147024809
+            $script:storageAfterDiskpart = @{ DiskId = 'os-disk'; DiskSize = 512GB; AllocatedSize = 512GB - 2MB; PartitionOffset = 500MB; PartitionSize = 512GB - 502MB; FilesystemSize = 512GB - 502MB - 4KB; AllocationUnitSize = 4KB }
         }
 
-        It "Should not call Invoke-Executable" {
+        It 'continues and reports the ignored failure when the volume is already expanded' {
             Resize-OSDrive
-            Assert-MockCalled -CommandName "Invoke-Executable" -Exactly -Times 0
-            Assert-MockCalled -CommandName "Set-ExitCode" -Exactly -Times 1 -ParameterFilter { $ExitCode -eq $global:WINDOWS_CSE_ERROR_RESIZE_OS_DRIVE }
+
+            Assert-MockCalled -CommandName 'diskpart.exe' -Exactly -Times 1
+            Assert-MockCalled -CommandName 'Set-ExitCode' -Exactly -Times 0
+            Assert-MockCalled -CommandName 'Logs-To-Event' -Exactly -Times 1 -ParameterFilter {
+                $TaskMessage -like '*already expanded*exit code -2147024809*not enough usable space*'
+            }
+        }
+
+        It 'exits with the native error when <State>' -TestCases @(
+            @{ State = 'the volume is not expanded'; Changes = @{ AllocatedSize = 30GB; PartitionSize = 29GB; FilesystemSize = 29GB - 4KB } }
+            @{ State = 'the volume is partially expanded'; Changes = @{ AllocatedSize = 500GB; PartitionSize = 499GB; FilesystemSize = 499GB - 4KB } }
+            @{ State = 'only the partition is expanded'; Changes = @{ FilesystemSize = 29GB - 4KB } }
+            @{ State = 'the filesystem ends 512MB before its partition'; Changes = @{ FilesystemSize = 512GB - 502MB - 512MB } }
+            @{ State = 'the filesystem ends over one allocation unit before its partition'; Changes = @{ FilesystemSize = 512GB - 502MB - 4KB - 512 } }
+            @{ State = 'the filesystem is larger than its partition'; Changes = @{ FilesystemSize = 512GB - 502MB + 4KB } }
+            @{ State = 'another partition uses the space'; Changes = @{ PartitionSize = 29GB; FilesystemSize = 29GB - 4KB } }
+            @{ State = 'the partition ends beyond the disk'; Changes = @{ PartitionOffset = 503MB } }
+            @{ State = 'the disk still fails the original check'; Changes = @{ AllocatedSize = 510GB } }
+            @{ State = 'the disk is smaller than before'; Changes = @{ DiskSize = 256GB; AllocatedSize = 256GB - 2MB; PartitionSize = 256GB - 502MB; FilesystemSize = 256GB - 502MB - 4KB } }
+            @{ State = 'the volume is on another disk'; Changes = @{ DiskId = 'other-disk' } }
+            @{ State = 'the disk size is unknown'; Changes = @{ DiskSize = $null } }
+            @{ State = 'the allocated size is unknown'; Changes = @{ AllocatedSize = $null } }
+            @{ State = 'the partition offset is unknown'; Changes = @{ PartitionOffset = $null } }
+            @{ State = 'the partition size is unknown'; Changes = @{ PartitionSize = $null } }
+            @{ State = 'the filesystem size is unknown'; Changes = @{ FilesystemSize = $null } }
+            @{ State = 'the allocation unit size is unknown'; Changes = @{ FilesystemSize = 512GB - 502MB; AllocationUnitSize = $null } }
+        ) {
+            param($State, $Changes)
+            foreach ($name in $Changes.Keys) { $script:storageAfterDiskpart[$name] = $Changes[$name] }
+
+            Resize-OSDrive
+
+            Assert-MockCalled -CommandName 'Set-ExitCode' -Exactly -Times 1
+            Assert-MockCalled -CommandName 'Set-ExitCode' -Exactly -Times 1 -ParameterFilter {
+                $ExitCode -eq $global:WINDOWS_CSE_ERROR_RESIZE_OS_DRIVE `
+                -and $ErrorMessage -like 'Exhausted retries for diskpart.exe (exit code -2147024809): Volume 2 is the selected volume. Virtual Disk Service error: There is not enough usable space. Disk size: *'
+            }
+        }
+
+        It 'exits when the disk cannot be identified' {
+            $script:storage.DiskId = $null
+            $script:storageAfterDiskpart.DiskId = $null
+
+            Resize-OSDrive
+
+            Assert-MockCalled -CommandName 'Set-ExitCode' -Exactly -Times 1 -ParameterFilter { $ExitCode -eq $global:WINDOWS_CSE_ERROR_RESIZE_OS_DRIVE }
+        }
+
+        It 'exits with the native error when <Command> fails during the recheck' -TestCases @(
+            @{ Command = 'Update-HostStorageCache' }
+            @{ Command = 'Get-Volume' }
+        ) {
+            param($Command)
+            Mock $Command -MockWith { throw 'storage query failed' }
+
+            Resize-OSDrive
+
+            Assert-MockCalled -CommandName 'Set-ExitCode' -Exactly -Times 1
+            Assert-MockCalled -CommandName 'Set-ExitCode' -Exactly -Times 1 -ParameterFilter {
+                $ExitCode -eq $global:WINDOWS_CSE_ERROR_RESIZE_OS_DRIVE `
+                -and $ErrorMessage -like '*exit code -2147024809*not enough usable space*storage query failed*'
+            }
         }
     }
 }
