@@ -1,0 +1,12 @@
+[Unit]
+Description=AKS node service manager POC: recover interrupted component updates
+# No Before= ordering on managed units: recovery restarts them via systemctl,
+# which would deadlock if they waited on this unit.
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/bin/aks-node-service recover -component node-problem-detector
+
+[Install]
+WantedBy=multi-user.target

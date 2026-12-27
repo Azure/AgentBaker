@@ -18,6 +18,7 @@ schedules:
     branches:
       include:
         - main
+        - dev
     always: true
 trigger:
   branches:

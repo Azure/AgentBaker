@@ -10,6 +10,7 @@
     "build_id": "{{env `BUILD_ID`}}",
     "commit": "{{env `GIT_VERSION`}}",
     "feature_flags": "{{env `FEATURE_FLAGS`}}",
+    "run_prefetch_optimization": "{{env `RUN_PREFETCH_OPTIMIZATION`}}",
     "kata_uvm_version": "{{env `KATA_UVM_VERSION`}}",
     "kata_uvm_kernel_version": "{{env `KATA_UVM_KERNEL_VERSION`}}",
     "system_collection_uri": "{{env `SYSTEM_COLLECTIONURI`}}",
