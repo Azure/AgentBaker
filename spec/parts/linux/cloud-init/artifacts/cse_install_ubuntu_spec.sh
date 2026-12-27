@@ -341,6 +341,27 @@ EOF
             The output should include "target moby-runc package version 1.4.3-10ubuntu22.04u1 is already installed"
             The output should not include "apt_get_install"
         End
+
+        It 'installs a pinned package revision over an older revision of the same runc release'
+            runc() { echo "runc version 1.4.5"; }
+            dpkg() { echo "ii  moby-runc"; }
+            dpkg-query() { echo "1.4.5-ubuntu24.04u1"; }
+
+            When call ensureRunc 1.4.5-ubuntu24.04u3 "" "${RUNC_DOWNLOADS_DIR}"
+
+            The output should include "apt_get_install 20 30 120 moby-runc=1.4.5-ubuntu24.04u3 --allow-downgrades"
+        End
+
+        It 'skips installation only when the pinned package revision is installed'
+            runc() { echo "runc version 1.4.5"; }
+            dpkg() { echo "ii  moby-runc"; }
+            dpkg-query() { echo "1.4.5-ubuntu24.04u3"; }
+
+            When call ensureRunc 1.4.5-ubuntu24.04u3 "" "${RUNC_DOWNLOADS_DIR}"
+
+            The output should include "target moby-runc package version 1.4.5-ubuntu24.04u3 is already installed"
+            The output should not include "apt_get_install"
+        End
     End
 
     Describe 'installCredentialProviderPackageFromBootstrapProfileRegistry'

@@ -1179,7 +1179,7 @@
             "versionsV2": [
               {
                 "renovateTag": "name=moby-runc, repository=production, os=ubuntu, release=24.04",
-                "latestVersion": "1.4.5"
+                "latestVersion": "1.4.5-ubuntu24.04u3"
               }
             ]
           },

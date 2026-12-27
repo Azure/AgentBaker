@@ -809,8 +809,8 @@ ensureRunc() {
                 return
             fi
             echo "installed moby-runc package version ${installedPackageVersion} does not match latest revision ${fullPackageVersion}"
-        else
-            echo "target moby-runc version ${CLEANED_TARGET_VERSION} is already installed. skipping installRunc."
+        elif [ "$(getInstalledDebPackageVersion "moby-runc")" = "${TARGET_VERSION}" ]; then
+            echo "target moby-runc package version ${TARGET_VERSION} is already installed. skipping installRunc."
             return
         fi
     fi
