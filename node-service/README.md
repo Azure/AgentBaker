@@ -17,7 +17,7 @@ validate -> stage (pull image if any) -> record pending -> activate -> health ch
 |---|---|
 | Registration | Hard-coded in `component.go`. Desired state can only pick a revision, config values and an image; units, paths and commands are platform-owned. |
 | Config validation | `/etc/default/node-exporter` keys are allow-listed; `NODE_EXPORTER_EXTRA_ARGS` accepts only `--collector.*` / `--no-collector.*` flags. |
-| Host-service mode | Writes config atomically, restarts `node-exporter.service`. The host binary is never changed. |
+| Host-service mode | Writes config atomically, runs `systemctl reset-failed` (so back-to-back candidate/restore restarts cannot hit systemd's start rate limit), restarts `node-exporter.service`. The host binary is never changed. |
 | Container mode | Pulls a digest-pinned image into containerd namespace `aks-node-service` (outside kubelet's `k8s.io` GC), writes `IMAGE=` to `/etc/aks-node-service/node-exporter/container.env`, stops the host unit and restart watcher, starts `aks-node-service-node-exporter.service`. |
 | Health | Unit active **and** `GET http://<node-ip>:19100/metrics` returns 200 with `node_` metrics, within `-health-timeout`. |
 | Recovery | Failed activation/health restores the previous revision (config + execution mode + image). `rollback` re-applies the previous committed revision. |

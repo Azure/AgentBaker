@@ -213,6 +213,7 @@ func TestApplyContainerImageSwitchesOwnershipAndPullFailureIsSafe(t *testing.T) 
 	for _, want := range []string{
 		"ctr -n aks-node-service images pull",
 		"systemctl disable --now node-exporter-restart.path node-exporter.service",
+		"systemctl reset-failed aks-node-service-node-exporter.service",
 		"systemctl restart aks-node-service-node-exporter.service",
 	} {
 		if !fr.called(want) {
