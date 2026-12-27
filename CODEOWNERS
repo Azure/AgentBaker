@@ -2,18 +2,18 @@
 
 # Code owners for cse_cmd.sh and nodecustomdata.yml. This is to ensure that the scriptless v-team is aware of the changes in order to sync with AKSNodeConfig
 
-cse_cmd.sh @Azure/agentbakeradmin @Devinwong @lilypan26 @r2k1 @timmy-wright @cameronmeissner @awesomenix @djsly
-nodecustomdata.yml @Devinwong @lilypan26 @r2k1 @timmy-wright @cameronmeissner @awesomenix @djsly
+cse_cmd.sh @Azure/agentbakeradmin @Devinwong @lilypan26 @r2k1 @timmy-wright @cameronmeissner @djsly
+nodecustomdata.yml @Devinwong @lilypan26 @r2k1 @timmy-wright @cameronmeissner @djsly
 
 # Code owners for testdata snapshots
 
 # These include security patch owners since security patch script changes will cause the related custom data snapshots to change
 
-pkg/agent/testdata/ @Azure/agentbakeradmin @yewmsft @YaoC @cameronmeissner @ganeshkumarashok @Devinwong @lilypan26 @djsly @phealy @r2k1 @timmy-wright @zachary-bailey @awesomenix @mxj220 @pdamianov-dev @calvin197 @SriHarsha001 @fcher @sinmentis @aboodasfari @janenotjung-hue @abigailliang-aks-sig-node
+pkg/agent/testdata/ @Azure/agentbakeradmin @yewmsft @YaoC @cameronmeissner @ganeshkumarashok @Devinwong @lilypan26 @djsly @phealy @r2k1 @timmy-wright @zachary-bailey @mxj220 @pdamianov-dev @calvin197 @SriHarsha001 @fcher @sinmentis @aboodasfari @janenotjung-hue @abigailliang-aks-sig-node
 
 # Code owners for the security patch release notes
 
-vhdbuilder/release-notes/security-patch/ @Azure/agentbakeradmin @yagmurbaydogan @yewmsft @cameronmeissner @ganeshkumarashok @Devinwong @lilypan26 @djsly @phealy @r2k1 @timmy-wright @zachary-bailey @awesomenix @mxj220 @pdamianov-dev @calvin197 @SriHarsha001 @fcher
+vhdbuilder/release-notes/security-patch/ @Azure/agentbakeradmin @yagmurbaydogan @yewmsft @cameronmeissner @ganeshkumarashok @Devinwong @lilypan26 @djsly @phealy @r2k1 @timmy-wright @zachary-bailey @mxj220 @pdamianov-dev @calvin197 @SriHarsha001 @fcher
 
 # Code owners for security patching
 
@@ -69,5 +69,5 @@ e2e/scenario/validators_localdns_fallback_test.go @Azure/agentbakeradmin @saewon
 
 # Code owners for Windows CSE files
 
-parts/windows/ @Azure/agentbakeradmin  @timmy-wright @r2k1 @benjamin-brady @djsly @awesomenix @cameronmeissner
-staging/cse/windows/ @Azure/agentbakeradmin  @timmy-wright @r2k1 @benjamin-brady @djsly @awesomenix @cameronmeissner
+parts/windows/ @Azure/agentbakeradmin  @timmy-wright @r2k1 @benjamin-brady @djsly @cameronmeissner
+staging/cse/windows/ @Azure/agentbakeradmin  @timmy-wright @r2k1 @benjamin-brady @djsly @cameronmeissner
