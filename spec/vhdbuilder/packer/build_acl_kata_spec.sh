@@ -33,9 +33,22 @@ EOF
         def runs($script): (.inline // "") | tostring | contains("/bin/bash -eux /home/packer/" + $script);
         ([.provisioners[] | runs("pre-install-dependencies.sh")] | index(true)) as $pre |
         ([.provisioners[] | runs("install-dependencies.sh")] | index(true)) as $install |
-        .provisioners[$pre - 2:$pre] == [
+        .provisioners[$pre - 4].destination as $host_version_file |
+        ($host_version_file | endswith("/kata-host-version.txt")) and
+        .provisioners[$pre - 5:$pre] == [
+          {
+            "type": "shell",
+            "script": "vhdbuilder/packer/validate-kata-uvm-version.sh",
+            "environment_vars": [
+              "FEATURE_FLAGS={{user `feature_flags`}}",
+              "OS_SKU=AzureContainerLinux",
+              "KATA_HOST_VERSION_FILE=/home/packer/kata-host-version.txt"
+            ]
+          },
+          {"type": "file", "direction": "download", "source": "/home/packer/kata-host-version.txt", "destination": $host_version_file},
+          {"type": "shell-local", "command": ("bash vhdbuilder/packer/select-kata-uvm.sh " + ($host_version_file | @sh))},
           {"type": "file", "source": "kata-containers.img", "destination": "/home/packer/kata-containers.img"},
-          {"type": "file", "content": "{{user `kata_uvm_version`}}\n", "destination": "/home/packer/kata-containers-version.txt"}
+          {"type": "file", "source": "kata-containers-version.txt", "destination": "/home/packer/kata-containers-version.txt"}
         ] and
         .provisioners[$install + 1] == {
           "type": "shell",
@@ -47,16 +60,15 @@ EOF
             "SYSTEM_TEAMPROJECTID={{user `system_team_project_id`}}"
           ]
         } and
-        .variables.kata_uvm_version == "{{env `KATA_UVM_VERSION`}}" and
         .variables.system_collection_uri == "{{env `SYSTEM_COLLECTIONURI`}}" and
         .variables.system_team_project_id == "{{env `SYSTEM_TEAMPROJECTID`}}" and
-        (.provisioners | del(.[$install + 1]) | del(.[$pre - 2:$pre])) == $base[0].provisioners and
-        (.variables | del(.kata_uvm_version, .system_collection_uri, .system_team_project_id)) == $base[0].variables and
+        (.provisioners | del(.[$install + 1]) | del(.[$pre - 5:$pre])) == $base[0].provisioners and
+        (.variables | del(.system_collection_uri, .system_team_project_id)) == $base[0].variables and
         .builders == $base[0].builders
       ' "$CAPTURED_TEMPLATE" >/dev/null
   }
 
-  It 'adds the guest image uploads and the version check around the build scripts'
+  It 'adds the guest image selection, the uploads and the version check around the build scripts'
     ACL_PACKER_TEMPLATE="$BASE_TEMPLATE"
     export ACL_PACKER_TEMPLATE
     When call build_and_validate_kata_template

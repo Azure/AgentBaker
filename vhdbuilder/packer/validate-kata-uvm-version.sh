@@ -10,6 +10,28 @@ case "${FEATURE_FLAGS:-}" in
   *) exit 0 ;;
 esac
 
+read_host_version() {
+  if [ "${OS_SKU:-}" = "AzureContainerLinux" ]; then
+    # ACL has no rpm command; tdnf reads the same database. Drop the epoch to match the rpm query.
+    host_version=$(tdnf -q --disablerepo='*' list installed kata-containers |
+      awk '$1 ~ /^kata-containers\./ { sub(/^[0-9]+:/, "", $2); print $2 }') || host_version=""
+  else
+    host_version=$(rpm -q --queryformat '%{VERSION}-%{RELEASE}\n' kata-containers) || host_version=""
+  fi
+  if [ -z "$host_version" ]; then
+    echo "Cannot determine installed kata-containers host RPM version" >&2
+    exit 1
+  fi
+}
+
+# With KATA_HOST_VERSION_FILE set, only write the host version, so that the guest can be chosen to match it.
+if [ -n "${KATA_HOST_VERSION_FILE:-}" ]; then
+  read_host_version
+  echo "Kata host RPM: $host_version"
+  printf '%s\n' "$host_version" > "$KATA_HOST_VERSION_FILE"
+  exit 0
+fi
+
 version_file=${1:-/home/packer/kata-containers-version.txt}
 if [ ! -s "$version_file" ]; then
   echo "Missing Kata UVM version file: $version_file. Rebuild pipeline 417429 with version metadata." >&2
@@ -22,17 +44,7 @@ case "$guest_version" in
     exit 1
     ;;
 esac
-if [ "${OS_SKU:-}" = "AzureContainerLinux" ]; then
-  # ACL has no rpm command; tdnf reads the same database. Drop the epoch to match the rpm query.
-  host_version=$(tdnf -q --disablerepo='*' list installed kata-containers |
-    awk '$1 ~ /^kata-containers\./ { sub(/^[0-9]+:/, "", $2); print $2 }') || host_version=""
-else
-  host_version=$(rpm -q --queryformat '%{VERSION}-%{RELEASE}\n' kata-containers) || host_version=""
-fi
-if [ -z "$host_version" ]; then
-  echo "Cannot determine installed kata-containers host RPM version" >&2
-  exit 1
-fi
+read_host_version
 
 echo "Kata host RPM: $host_version; UVM tools RPM: $guest_version"
 if [ "$host_version" != "$guest_version" ]; then

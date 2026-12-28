@@ -59,6 +59,11 @@ bypass both restoration and resolution. Restore a numeric architecture pin or
 revert this change to roll back; deleting or hiding a version is not a rollback
 mechanism here.
 
+The ACL Kata base image ships the Kata host packages, so the Kata guest image (UVM)
+follows the base image: once the build VM reports its `kata-containers` version,
+`select-kata-uvm.sh` keeps the newest UVM when it matches and otherwise uses the newest
+successful UVM build from that version. New builds and rebuilds get a matching pair.
+
 # Ubuntu BCC build
 
 Ubuntu BCC remains pinned to v0.29.0, fetched with a shallow tag clone, and built

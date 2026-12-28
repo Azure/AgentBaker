@@ -7,22 +7,42 @@ workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT
 # Packer picks its parser from the file extension, so keep the .json suffix.
 kata_template="${workdir}/vhd-image-builder-acl-kata.json"
+host_version_file="${workdir}/kata-host-version.txt"
 
-# The ACL Kata base image ships the Kata host packages. Upload the Kata guest image (UVM) and its
-# version before the build scripts run, and check the version against the installed host package
-# once install-dependencies.sh is done, as vhd-image-builder-mariner.json does for Azure Linux Kata.
-jq '
+# The ACL Kata base image ships the Kata host packages. Before the build scripts run, read the host
+# package version on the VM, let select-kata-uvm.sh pick the Kata guest image (UVM) built from it, and
+# upload that UVM and its version. Check the pair once install-dependencies.sh is done, as
+# vhd-image-builder-mariner.json does for Azure Linux Kata.
+jq --arg host_version_file "$host_version_file" '
   def provisioner_index($script):
     [.provisioners[] | (.inline // "") | tostring | contains("/bin/bash -eux /home/packer/" + $script)] | index(true)
     // error("no provisioner runs " + $script + " in the base template");
   provisioner_index("pre-install-dependencies.sh") as $pre |
   provisioner_index("install-dependencies.sh") as $install |
   .variables += {
-    "kata_uvm_version": "{{env `KATA_UVM_VERSION`}}",
     "system_collection_uri": "{{env `SYSTEM_COLLECTIONURI`}}",
     "system_team_project_id": "{{env `SYSTEM_TEAMPROJECTID`}}"
   } |
   .provisioners = .provisioners[:$pre] + [
+    {
+      "type": "shell",
+      "script": "vhdbuilder/packer/validate-kata-uvm-version.sh",
+      "environment_vars": [
+        "FEATURE_FLAGS={{user `feature_flags`}}",
+        "OS_SKU=AzureContainerLinux",
+        "KATA_HOST_VERSION_FILE=/home/packer/kata-host-version.txt"
+      ]
+    },
+    {
+      "type": "file",
+      "direction": "download",
+      "source": "/home/packer/kata-host-version.txt",
+      "destination": $host_version_file
+    },
+    {
+      "type": "shell-local",
+      "command": ("bash vhdbuilder/packer/select-kata-uvm.sh " + ($host_version_file | @sh))
+    },
     {
       "type": "file",
       "source": "kata-containers.img",
@@ -30,7 +50,7 @@ jq '
     },
     {
       "type": "file",
-      "content": "{{user `kata_uvm_version`}}\n",
+      "source": "kata-containers-version.txt",
       "destination": "/home/packer/kata-containers-version.txt"
     }
   ] + .provisioners[$pre:$install + 1] + [

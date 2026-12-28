@@ -117,5 +117,23 @@ Describe 'Kata UVM version validation'
       The status should be failure
       The stderr should include 'Cannot determine installed kata-containers host RPM version'
     End
+
+    It 'only writes the host package version when KATA_HOST_VERSION_FILE is set'
+      export KATA_HOST_VERSION_FILE="$SHELLSPEC_TMPBASE/kata-host-version.txt"
+      TDNF_VERSION="1:4.1.0.kata0-2.azl3"
+      When run bash vhdbuilder/packer/validate-kata-uvm-version.sh "$version_file.missing"
+      The status should be success
+      The output should include 'Kata host RPM: 4.1.0.kata0-2.azl3'
+      The contents of file "$KATA_HOST_VERSION_FILE" should equal '4.1.0.kata0-2.azl3'
+    End
+
+    It 'does not write a host version file when tdnf cannot list the host package'
+      export KATA_HOST_VERSION_FILE="$SHELLSPEC_TMPBASE/kata-host-version-failed.txt"
+      TDNF_STATUS=243
+      When run bash vhdbuilder/packer/validate-kata-uvm-version.sh
+      The status should be failure
+      The stderr should include 'Cannot determine installed kata-containers host RPM version'
+      The path "$KATA_HOST_VERSION_FILE" should not be exist
+    End
   End
 End

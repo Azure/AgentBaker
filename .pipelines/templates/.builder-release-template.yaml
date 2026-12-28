@@ -248,6 +248,8 @@ steps:
       LOCAL_DOCA_REPO_URL: $(LOCAL_DOCA_REPO_URL)
       CONTINUE_ON_LOCAL_REPO_DOWNLOAD_ERROR: $(CONTINUE_ON_LOCAL_REPO_DOWNLOAD_ERROR)
       IMAGE_VERSION: $(IMAGE_VERSION)
+      # select-kata-uvm.sh reads earlier Kata UVM builds for ACL Kata.
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 
   - task: AzureCLI@2
     inputs:
