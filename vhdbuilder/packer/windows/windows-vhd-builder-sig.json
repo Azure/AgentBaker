@@ -125,6 +125,7 @@
             "elevated_password": "{{.WinRMPassword}}",
             "environment_vars": [
                 "ProvisioningPhase=1",
+                "AZCOPY_MSI_RESOURCE_STRING={{user `msi_resource_strings`}}",
                 "WindowsSKU={{user `windows_sku`}}",
                 "CustomizedDiskSize={{user `os_disk_size_gb`}}",
                 "INSTALL_OPEN_SSH_SERVER={{ user `INSTALL_OPEN_SSH_SERVER` }}"

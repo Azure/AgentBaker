@@ -53,6 +53,10 @@ parameters:
     displayName: Use component overrides
     type: boolean
     default: false
+  - name: requirePrivateWindowsPatch
+    displayName: Require overrides and a private patch for every selected Windows SKU
+    type: boolean
+    default: false
   - name: overrideBranch
     displayName: Branch in aks-rp to use for overrides
     type: string
@@ -77,5 +81,6 @@ extends:
     installOpenSshServer: ${{ parameters.installOpenSshServer }}
     buildVmSize: ${{ parameters.buildVmSize }}
     useOverrides: ${{ parameters.useOverrides }}
+    requirePrivateWindowsPatch: ${{ parameters.requirePrivateWindowsPatch }}
     overrideBranch: ${{ parameters.overrideBranch }}
     allowProductionSigning: true

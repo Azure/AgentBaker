@@ -14,6 +14,23 @@ BeforeAll {
     Invoke-Expression $content
 }
 
+Describe 'Test-PatchInstalled image settings' {
+    It 'rejects <Case> in a different SKU before checking local hotfixes' -ForEach @(
+        @{ Case = 'unmarked blob'; Patch = @{id='KB123'; url='https://example.blob.core.windows.net/c/file.msu'}; Expected = '*metadata*' }
+        @{ Case = 'unmarked digest'; Patch = @{id='KB123'; url=''; sha256='a' * 64}; Expected = '*metadata*' }
+        @{ Case = 'empty array ID'; Patch = @{id=@(); url=''}; Expected = '*patch ID*' }
+        @{ Case = 'missing ID'; Patch = @{url=''}; Expected = '*patch ID*' }
+    ) {
+        $windowsSettingsJson = [pscustomobject]@{
+            WindowsBaseVersions = [pscustomobject]@{
+                current = @{ patches_to_apply = @() }
+                other = @{ patches_to_apply = @([pscustomobject]$Patch) }
+            }
+        }
+        { Test-PatchInstalled } | Should -Throw $Expected
+    }
+}
+
 Describe 'Test-PowerShellScriptSignatures' {
     BeforeAll {
         if (-not (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue)) {
