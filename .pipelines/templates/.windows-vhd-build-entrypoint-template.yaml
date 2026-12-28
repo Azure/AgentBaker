@@ -23,6 +23,9 @@ parameters:
     type: string
   - name: useOverrides
     type: boolean
+  - name: requirePrivateWindowsPatch
+    type: boolean
+    default: false
   - name: overrideBranch
     type: string
   - name: allowProductionSigning
@@ -56,6 +59,7 @@ stages:
       installOpenSshServer: ${{ parameters.installOpenSshServer }}
       overrideBranch: ${{ parameters.overrideBranch }}
       useOverrides: ${{ parameters.useOverrides }}
+      requirePrivateWindowsPatch: ${{ parameters.requirePrivateWindowsPatch }}
       ${{ if eq(parameters.useContainerUrlsFromJson, true) }}:
         windowsContainerImageJsonUrl: ${{ parameters.windowsContainerImageJsonUrl }}
       ${{ else }}:

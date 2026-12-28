@@ -63,6 +63,9 @@ parameters:
   - name: useOverrides
     displayName: Use component overrides
     type: boolean
+  - name: requirePrivateWindowsPatch
+    type: boolean
+    default: false
   - name: csePackageDir
     type: string
     displayName: Path to the CSE package to use for the build.
@@ -103,6 +106,7 @@ stages:
               windowsContainerImageJsonUrl: ${{ parameters.windowsContainerImageJsonUrl }}
               overrideBranch: ${{ parameters.overrideBranch }}
               useOverrides: ${{ parameters.useOverrides }}
+              requirePrivateWindowsPatch: ${{ parameters.requirePrivateWindowsPatch }}
               csePackageDir: ${{ parameters.csePackageDir }}
               csePackageFileName: ${{ parameters.cseFileName }}
 

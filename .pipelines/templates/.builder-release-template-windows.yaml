@@ -7,6 +7,9 @@ parameters:
   - name: useOverrides
     displayName: Use component overrides
     type: boolean
+  - name: requirePrivateWindowsPatch
+    type: boolean
+    default: false
   - name: dryrun
     displayName: Dry run
     type: boolean
@@ -84,6 +87,14 @@ steps:
       useOverrides: ${{ parameters.useOverrides }}
 
   - bash: |
+      # Component-only overrides are valid. A requested private patch must never fall back to stock settings.
+      if [[ "${REQUIRE_PRIVATE_WINDOWS_PATCH,,}" == true ]]; then
+        override="$(Pipeline.Workspace)/aks-rp/agentbakersvc/overrides/windows_settings.json"
+        if [[ "${USE_OVERRIDES,,}" != true ]] || ! cmp -s "$override" vhdbuilder/packer/windows/windows_settings.json; then
+          echo "Expected the Windows settings override for the private patch build" >&2
+          exit 1
+        fi
+      fi
       skip_vhd=$(jq -r ".WindowsBaseVersions.\"${WINDOWS_SKU}\".skip_vhd // false" <vhdbuilder/packer/windows/windows_settings.json)
       if [ "${skip_vhd}" = "true" ]; then
         echo "skip_vhd is set to true for ${WINDOWS_SKU}, skipping VHD build."
@@ -97,6 +108,8 @@ steps:
     name: skipVhd
     displayName: Determine VHD Skip
     env:
+      USE_OVERRIDES: ${{ parameters.useOverrides }}
+      REQUIRE_PRIVATE_WINDOWS_PATCH: ${{ parameters.requirePrivateWindowsPatch }}
       WINDOWS_SKU: ${{ parameters.windowsSku }}
 
   - task: DownloadPipelineArtifact@2
@@ -136,6 +149,7 @@ steps:
         bash ./.pipelines/scripts/windows_build_vhd.sh
     displayName: Build and save VHD
     env:
+      REQUIRE_PRIVATE_WINDOWS_PATCH: ${{ parameters.requirePrivateWindowsPatch }}
       WINDOWS_SKU: ${{ parameters.windowsSku }}
       BRANCH: $(Build.SourceBranch)
       SUBSCRIPTION_ID: $(SUBSCRIPTION_ID)
