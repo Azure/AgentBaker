@@ -692,7 +692,7 @@ function nodePrep {
 
     logs_to_events "AKS.CSE.enableAndStartCgroupTelemetry" enableAndStartCgroupTelemetry
 
-    if $REBOOTREQUIRED; then
+    if $REBOOTREQUIRED && [ "${MIG_NODE}" = true ]; then
         echo 'reboot required, rebooting node in 1 minute'
         /bin/bash -c "shutdown -r 1 &"
         if [ "$OS" = "$UBUNTU_OS_NAME" ]; then
@@ -716,11 +716,10 @@ function nodePrep {
                 systemctl unmask apt-daily.service apt-daily-upgrade.service
                 systemctl enable apt-daily.service apt-daily-upgrade.service
                 systemctl enable apt-daily.timer apt-daily-upgrade.timer
-                systemctl restart --no-block apt-daily.timer apt-daily-upgrade.timer
-                # this is the DOWNLOAD service
-                # meaning we are wasting IO without even triggering an upgrade
-                # -________________-
-                systemctl restart --no-block apt-daily.service
+                if ! $REBOOTREQUIRED; then
+                    systemctl restart --no-block apt-daily.timer apt-daily-upgrade.timer
+                    systemctl restart --no-block apt-daily.service
+                fi
 
             fi
             if [ "${SKIP_WAAGENT_HOLD}" = "true" ]; then
@@ -746,10 +745,20 @@ function nodePrep {
                     # At 6:00:00 UTC (1 hour random fuzz) download and install package updates.
                     systemctl unmask dnf-automatic-install.service || exit $ERR_SYSTEMCTL_START_FAIL
                     systemctl unmask dnf-automatic-install.timer || exit $ERR_SYSTEMCTL_START_FAIL
-                    systemctlEnableAndStart dnf-automatic-install.timer 30 || exit $ERR_SYSTEMCTL_START_FAIL
+                    if $REBOOTREQUIRED; then
+                        systemctl enable dnf-automatic-install.timer || exit $ERR_SYSTEMCTL_START_FAIL
+                    else
+                        systemctlEnableAndStart dnf-automatic-install.timer 30 || exit $ERR_SYSTEMCTL_START_FAIL
+                    fi
                     # The check-restart service which will inform kured of required restarts should already be running
                 fi
             fi
+        fi
+        # Whole-GPU recovery keeps the normal update policy, but must not
+        # start an upgrade before the reboot that releases the kubelet gate.
+        if $REBOOTREQUIRED; then
+            echo 'MIG disable pending, rebooting node in 1 minute'
+            shutdown -r 1 || exit "$ERR_ENABLE_MANAGED_GPU_EXPERIENCE"
         fi
     fi
 }

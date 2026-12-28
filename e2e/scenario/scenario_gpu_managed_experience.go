@@ -320,8 +320,33 @@ var _ = Register(newUbuntuNvidiaDevicePluginScenario(
 	false,
 ))
 
+// Pod readiness and NVML discovery can both succeed with MIG enabled but no
+// compute instances. Require CUDA to enumerate every requested whole GPU.
+func validateWholeA100s(ctx context.Context, s *Scenario, count int) error {
+	script := fmt.Sprintf(`set -euo pipefail
+nvidia-smi --query-gpu=mig.mode.current,mig.mode.pending --format=csv,noheader |
+    awk -F', *' 'NF != 2 || $1 != "Disabled" || $2 != "Disabled" { bad=1 } END { exit (bad || NR != %d) }'
+python3 - <<'PY'
+import ctypes
+cuda = ctypes.CDLL("libcuda.so.1")
+devices = ctypes.c_int()
+rc = cuda.cuInit(0)
+if rc:
+    raise SystemExit(f"cuInit failed: {rc}")
+rc = cuda.cuDeviceGetCount(ctypes.byref(devices))
+if rc or devices.value != %d:
+    raise SystemExit(f"cuDeviceGetCount: rc={rc}, devices={devices.value}")
+PY`, count, count)
+	_, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, script, 0, "expected whole A100s visible to CUDA")
+	return err
+}
+
 func newUbuntuNvidiaDevicePluginScenario(name, description string, cluster func(context.Context, ClusterRequest) (*Cluster, error),
 	vhd *config.Image, osVersion, vmSize string, isGRIDDriver bool) *Scenario {
+	var rebootWait time.Duration
+	if vmSize == "Standard_NC24ads_A100_v4" {
+		rebootWait = 5 * time.Minute
+	}
 	return &Scenario{
 		Name:        name,
 		Description: description,
@@ -329,8 +354,9 @@ func newUbuntuNvidiaDevicePluginScenario(name, description string, cluster func(
 			GPU: true,
 		},
 		Config: Config{
-			Cluster: cluster,
-			VHD:     vhd,
+			Cluster:               cluster,
+			VHD:                   vhd,
+			WaitForSSHAfterReboot: rebootWait,
 			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 				nbc.AgentPoolProfile.VMSize = vmSize
 				nbc.ConfigGPUDriverIfNeeded = true
@@ -380,6 +406,11 @@ func newUbuntuNvidiaDevicePluginScenario(name, description string, cluster func(
 				// Resource advertisement depends on the device plugin service.
 				if err := ValidateNodeAdvertisesGPUResources(ctx, s, 1, "nvidia.com/gpu"); err != nil {
 					return err
+				}
+				if vmSize == "Standard_NC24ads_A100_v4" {
+					if err := validateWholeA100s(ctx, s, 1); err != nil {
+						return err
+					}
 				}
 
 				// Validate that GPU workloads can be scheduled. Only meaningful once the GPU
@@ -619,8 +650,9 @@ func newUbuntu2404NvidiaDevicePluginNC96Scenario() *Scenario {
 			GPU: true,
 		},
 		Config: Config{
-			Cluster: ClusterKubenet,
-			VHD:     config.VHDUbuntu2404Gen2Containerd,
+			Cluster:               ClusterKubenet,
+			VHD:                   config.VHDUbuntu2404Gen2Containerd,
+			WaitForSSHAfterReboot: 5 * time.Minute,
 			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 				nbc.AgentPoolProfile.VMSize = vmSize
 				nbc.ConfigGPUDriverIfNeeded = true
@@ -663,6 +695,9 @@ nvidia-smi`
 					return err
 				}
 				if err := ValidateNodeAdvertisesExactGPUResources(ctx, s, map[string]int64{"nvidia.com/gpu": gpuCount}); err != nil {
+					return err
+				}
+				if err := validateWholeA100s(ctx, s, gpuCount); err != nil {
 					return err
 				}
 				if err := ValidateGPUWorkloadSchedulable(ctx, s, gpuCount, "nvidia.com/gpu"); err != nil {
