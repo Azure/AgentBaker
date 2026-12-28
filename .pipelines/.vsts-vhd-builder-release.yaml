@@ -1132,6 +1132,7 @@ stages:
               useOverrides: ${{ parameters.useOverrides }}
               overrideBranch: ${{ parameters.overrideBranch }}
               artifactName: acl-kata-tl-gen2
+              aclKata: true
       # The COSI jobs upload to PMC, so a candidate (aclstaging) run leaves them out.
       - ${{ if ne(parameters.ACL_BASE_IMAGE_SOURCE, 'aclstaging') }}:
           - template: ./templates/.builder-cosi-convert-job-template.yaml
