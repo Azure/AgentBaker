@@ -44,7 +44,7 @@ in the same job and reuses those files. For local builds, run `build-tools` befo
 
 # ACL base image versions
 
-ACL pipelines default both architecture versions to `latest` in
+ACL pipelines default both architecture versions and the Kata base image version to `latest` in
 [acl-image-versions.yaml](../../.pipelines/templates/acl-image-versions.yaml).
 For new builds, each job resolves its highest numeric production ACG version
 published before pipeline start and available in the final build region, including
@@ -58,6 +58,11 @@ Official rebuilds reuse the image definition's recorded version from
 bypass both restoration and resolution. Restore a numeric architecture pin or
 revert this change to roll back; deleting or hiding a version is not a rollback
 mechanism here.
+
+The ACL Kata base image ships the Kata host packages, so the Kata guest image (UVM)
+follows the base image: once the build VM reports its `kata-containers` version,
+`select-kata-uvm.sh` keeps the newest UVM when it matches and otherwise uses the newest
+successful UVM build from that version. New builds and rebuilds get a matching pair.
 
 # Ubuntu BCC build
 
