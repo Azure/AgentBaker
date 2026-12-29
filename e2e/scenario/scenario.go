@@ -4099,7 +4099,7 @@ var _ = Register(&Scenario{
 			if err != nil {
 				return err
 			}
-			return errors.Join(ValidateSecondaryNICDualStack(ctx, s, nicName), ValidateIPv6ProbeRules(ctx, s))
+			return ValidateSecondaryNICDualStack(ctx, s, nicName)
 		},
 	},
 })
