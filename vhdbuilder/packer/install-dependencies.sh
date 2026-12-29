@@ -29,6 +29,7 @@ source /home/packer/provision_installs_distro.sh
 source /home/packer/provision_source.sh
 source /home/packer/provision_source_benchmarks.sh
 source /home/packer/provision_source_distro.sh
+source /home/packer/provision_configs_chrony.sh
 source /home/packer/tool_installs.sh
 source /home/packer/tool_installs_distro.sh
 source /home/packer/install-ig.sh
@@ -1211,6 +1212,10 @@ if ! isMarinerOrAzureLinux "$OS"; then
   overrideNetworkConfig || exit 1
   disableNtpAndTimesyncdInstallChrony || exit 1
 fi
+
+install_chrony_time_sync_service || exit 1
+systemctl daemon-reload
+verify_chrony_time_sync_service || exit 1
 
 # ACL inherits Azure Linux behaviors but isMarinerOrAzureLinux returns false,
 # so these must be called separately (mirrored in the Mariner/AzureLinux block below).

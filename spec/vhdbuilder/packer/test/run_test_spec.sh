@@ -1,6 +1,29 @@
 #!/bin/bash
 # shellcheck disable=SC2016,SC2034,SC2286,SC2288,SC2329
 
+Describe 'CVM content-test VM selection'
+  content_test_options() (
+    set -eu
+    OS_TYPE=Linux OS_SKU=Ubuntu FEATURE_FLAGS=minimal,cvm
+    # shellcheck source=/dev/null
+    source <(sed -n '/^if .*grep -q "cvm" /,/^fi$/p' vhdbuilder/packer/test/run-test.sh)
+    echo "$TARGET_COMMAND_STRING"
+  )
+
+  Parameters
+    Standard_DC4es_v6 Standard_DC8ads_v5 Standard_DC4es_v6
+    '' Standard_DC4es_v6 Standard_DC4es_v6
+    '' '' Standard_DC8ads_v5
+  End
+  It "uses size $3 with content override '$1' and shared override '$2'"
+    CVM_CONTENT_TEST_VM_SIZE="$1" CVM_TEST_VM_SIZE="$2"
+    When run content_test_options
+    The status should be success
+    The output should include "--size $3 --security-type ConfidentialVM"
+    The output should include '--specialized true'
+  End
+End
+
 Describe 'Linux content-test Run Command retries'
   az() {
     if [ "$1 $2" = 'group delete' ]; then echo cleanup; return; fi
