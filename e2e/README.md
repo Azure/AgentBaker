@@ -67,6 +67,13 @@ Use `<OS/image>_<distinguishing configuration>[_<lifecycle>]`, for example
   Update repository references, list old/new names in the PR, and flag external
   exact-name selectors for update.
 
+The Ubuntu `PreinstalledBinaries_PMCInstall` and Azure Linux V3 `PreinstalledBinaries`
+CSE timing scenarios select a shared kubelet/kubectl package version from
+`parts/common/components.json` compatible with the control plane. They force package
+extraction, require extraction timings for both binaries, and reject kubelet/kubectl
+cache-miss downloads. The manifest does not guarantee that an older VHD has those
+packages; use a matching VHD build rather than allowing PMC acquisition.
+
 ### Configuring a separate scenario
 
 - Choose a cluster from [cache.go](scenario/cache.go).
