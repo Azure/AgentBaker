@@ -19,6 +19,10 @@
   {{- if ne .MaxConcurrentUnpacks nil }}
   max_concurrent_unpacks = {{ .GetMaxConcurrentUnpacks }}
   {{- end }}
+{{- template "containerd-unpackConfig" . }}
+{{- end }}
+{{- end }}
+{{- define "containerd-unpackConfig" }}
   {{- range .GetUnpackConfig }}
   [[plugins."io.containerd.transfer.v1.local".unpack_config]]
     platform = "{{ .GetPlatform }}"
@@ -37,4 +41,14 @@
     {{- end }}
   {{- end }}
 {{- end }}
+{{- define "containerd-v2-transferConfig" }}
+[plugins."io.containerd.transfer.v1.local"]
+{{- $transfer := .GetContainerdConfig.GetTransferConfig }}
+  max_concurrent_downloads = {{ if and $transfer (ne $transfer.MaxConcurrentDownloads nil) }}{{ $transfer.GetMaxConcurrentDownloads }}{{ else }}3{{ end }}
+  concurrent_layer_fetch_buffer = {{ $transfer.GetConcurrentLayerFetchBuffer }}
+  max_concurrent_uploaded_layers = {{ if and $transfer (ne $transfer.MaxConcurrentUploadedLayers nil) }}{{ $transfer.GetMaxConcurrentUploadedLayers }}{{ else }}3{{ end }}
+  check_platform_supported = {{ $transfer.GetCheckPlatformSupported }}
+  config_path = "{{ $transfer.GetConfigPath }}"
+  max_concurrent_unpacks = {{ if and $transfer (ne $transfer.MaxConcurrentUnpacks nil) }}{{ $transfer.GetMaxConcurrentUnpacks }}{{ else }}1{{ end }}
+{{- template "containerd-unpackConfig" $transfer }}
 {{- end }}
