@@ -13,6 +13,7 @@ ConditionKernelVersion=>=5.15
 # 107s on Azure Linux). A failure repeating more slowly than the threshold never
 # accumulates StartLimitBurst starts inside the window, so it never reaches 'failed' --
 # which is the state NPD observes and the OnFailure= handoff below fires on.
+# localdns.sh's wait for the network (120s) is bounded below the threshold for the same reason.
 StartLimitIntervalSec=720
 StartLimitBurst=5
 # OnFailure= starts the DNS fallback, which NAT-redirects 169.254.10.10 and

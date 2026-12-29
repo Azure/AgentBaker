@@ -150,6 +150,7 @@ EOF
             TMPD=$(mktemp -d)
             LOCALDNS_LIMITS_SCRIPT="./parts/linux/cloud-init/artifacts/localdns-limits.sh"
             LOCALDNS_EVENTS_DIR="$TMPD/events"
+            LOCALDNS_FALLBACK_TELEMETRY_DIR="$TMPD/runtime"
             __SOURCED__=1 . "$FALLBACK"
             RESOLV="$TMPD/resolv.conf"
             RESOLV_WAIT_SECONDS=1
@@ -165,24 +166,25 @@ EOF
 
         # Redirecting while localdns is serving would silently take its traffic
         # away. Only terminal 'failed' is a safe moment.
-        It 'refuses while localdns is active'
+        It 'refuses while localdns is active, without a retry'
             LOCALDNS_STATE=active
             When run apply_rules
-            The status should be failure
+            The status should equal "$EXIT_NO_RETRY"
             The stderr should include "not failed; not redirecting"
         End
 
-        It 'refuses while localdns is still activating'
+        It 'refuses while localdns is still activating, without a retry'
             LOCALDNS_STATE=activating
             When run apply_rules
-            The status should be failure
+            The status should equal "$EXIT_NO_RETRY"
             The stderr should include "not failed; not redirecting"
         End
 
-        It 'refuses when no usable upstream is present'
+        # After a network outage the upstream comes back later; the unit retries.
+        It 'fails transiently when no usable upstream is present'
             printf 'nameserver 169.254.10.10\n' > "$RESOLV"
             When run apply_rules
-            The status should be failure
+            The status should equal "$EXIT_RETRY"
             The stderr should include "no upstream nameserver"
         End
 
@@ -209,9 +211,47 @@ EOF
             The stderr should include 'Failed to write LocalDNS fallback failure event'
         End
 
-        It 'refuses when neither kube-proxy chains nor a cilium socket are found'
+        It 'logs every retry but reports one event across concurrent attempts'
+            RESOLV_WAIT_SECONDS=0
+            : > "$RESOLV"
+            retry_fallback() {
+                (apply_rules; :) 2>"$TMPD/first.log" &
+                first=$!
+                (apply_rules; :) 2>"$TMPD/second.log" &
+                second=$!
+                wait "$first" || echo "first=$?"
+                wait "$second" || echo "second=$?"
+                jq -sr 'length' "$LOCALDNS_EVENTS_DIR"/*.json
+            }
+            When call retry_fallback
+            The output should equal "first=1
+second=1
+1"
+            The contents of file "$TMPD/first.log" should include 'no upstream nameserver'
+            The contents of file "$TMPD/second.log" should include 'no upstream nameserver'
+        End
+
+        It 'retries telemetry delivery and reports again after LocalDNS recovers'
+            RESOLV_WAIT_SECONDS=0
+            : > "$RESOLV"
+            report_after_recovery() {
+                (LOCALDNS_EVENTS_DIR="$RESOLV/events"; apply_rules) || echo "delivery failed=$?"
+                (apply_rules) || echo "reported=$?"
+                localdns_reset_fallback_failure
+                (apply_rules) || echo "reported again=$?"
+                jq -sr 'length' "$LOCALDNS_EVENTS_DIR"/*.json
+            }
+            When call report_after_recovery
+            The output should equal "delivery failed=1
+reported=1
+reported again=1
+2"
+            The stderr should include 'Failed to write LocalDNS fallback failure event'
+        End
+
+        It 'fails transiently when neither kube-proxy chains nor a cilium socket are found'
             When run apply_rules
-            The status should be failure
+            The status should equal "$EXIT_RETRY"
             The stderr should include "neither kube-proxy kube-dns chains nor a Cilium agent socket"
         End
     End
@@ -219,6 +259,9 @@ EOF
     Describe 'apply_rules on a kube-proxy node'
         setup() {
             TMPD=$(mktemp -d)
+            LOCALDNS_LIMITS_SCRIPT="./parts/linux/cloud-init/artifacts/localdns-limits.sh"
+            LOCALDNS_EVENTS_DIR="$TMPD/events"
+            LOCALDNS_FALLBACK_TELEMETRY_DIR="$TMPD/runtime"
             __SOURCED__=1 . "$FALLBACK"
             RESOLV="$TMPD/resolv.conf"
             RESOLV_WAIT_SECONDS=1
@@ -274,6 +317,24 @@ EOF
             The contents of file "$RULES" should include "-I PREROUTING 1 -j LOCALDNS-FALLBACK"
             The contents of file "$RULES" should include "-I OUTPUT 1 -j LOCALDNS-FALLBACK"
         End
+
+        It 'reports a new outage after successfully installing fallback rules'
+            RESOLV_WAIT_SECONDS=0
+            report_after_fallback_success() {
+                : > "$RESOLV"
+                (apply_rules) || echo "first outage=$?"
+                printf 'nameserver 168.63.129.16\n' > "$RESOLV"
+                apply_rules || return 1
+                : > "$RESOLV"
+                (apply_rules) || echo "second outage=$?"
+                jq -sr 'length' "$LOCALDNS_EVENTS_DIR"/*.json
+            }
+            When call report_after_fallback_success
+            The output should equal "first outage=1
+second outage=1
+2"
+            The stderr should include 'applied (kube-proxy)'
+        End
     End
 
     Describe 'apply_rules on a cilium node'
@@ -288,6 +349,7 @@ EOF
             # [ -S ] needs a real unix socket, so stand in for the probe itself.
             cilium_agent_present() { return 0; }
             HOST_ROUTING=true
+            AGENT_ANSWERS=true
             BACKENDS="10.244.0.5
 10.244.1.7"
             systemctl() { echo failed; }
@@ -297,7 +359,10 @@ EOF
                 return 0
             }
             kube_dns_chain() { echo ""; }
-            cilium_legacy_host_routing() { [ "$HOST_ROUTING" = true ]; }
+            cilium_config() {
+                [ "$AGENT_ANSWERS" = true ] || return 7
+                echo "{\"status\":{\"daemonConfigurationMap\":{\"EnableHostLegacyRouting\":${HOST_ROUTING}}}}"
+            }
             cilium_kube_dns_backends() { echo "$BACKENDS"; }
         }
         cleanup() { rm -rf "$TMPD"; }
@@ -306,17 +371,25 @@ EOF
 
         # eBPF host routing redirects pod egress past netfilter entirely, so a
         # nat rule would never see the packet. Refusing is the honest answer.
-        It 'refuses when cilium uses eBPF host routing'
+        It 'refuses when cilium uses eBPF host routing, without a retry'
             HOST_ROUTING=false
             When run apply_rules
-            The status should be failure
+            The status should equal "$EXIT_NO_RETRY"
             The stderr should include "bypasses netfilter"
         End
 
-        It 'refuses when the agent reports no active backends'
+        # Previously indistinguishable from eBPF host routing.
+        It 'fails transiently when the agent does not answer'
+            AGENT_ANSWERS=false
+            When run apply_rules
+            The status should equal "$EXIT_RETRY"
+            The stderr should include "Cilium agent did not answer"
+        End
+
+        It 'fails transiently when the agent reports no active backends'
             BACKENDS=""
             When run apply_rules
-            The status should be failure
+            The status should equal "$EXIT_RETRY"
             The stderr should include "no active kube-dns backends"
         End
 
@@ -383,6 +456,25 @@ Describe 'localdns-fallback.service unit wiring'
     # start that matters.
     It 'has an unbounded start budget so early no-op fires cannot rate-limit the real one'
         When run grep -q "^StartLimitIntervalSec=0$" "$UNIT"
+        The status should be success
+    End
+
+    # A refusal caused by a network outage (no upstream nameserver, Cilium agent
+    # not answering) clears once the network is back; without a retry the
+    # fallback stays dead.
+    It 'retries a failed apply'
+        When run grep -q "^Restart=on-failure$" "$UNIT"
+        The status should be success
+    End
+
+    It 'retries every 10 seconds'
+        When run grep -q "^RestartSec=10$" "$UNIT"
+        The status should be success
+    End
+
+    It 'does not retry a permanent refusal (EXIT_NO_RETRY in localdns-fallback.sh)'
+        exit_no_retry=$(sed -n 's/^EXIT_NO_RETRY=//p' ./parts/linux/cloud-init/artifacts/localdns-fallback.sh)
+        When run grep -q "^RestartPreventExitStatus=${exit_no_retry}$" "$UNIT"
         The status should be success
     End
 

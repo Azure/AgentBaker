@@ -244,14 +244,22 @@ replace_azurednsip_in_corefile() {
         return 1
     fi
 
-    if [ ! -f "$RESOLV_CONF" ]; then
-        echo "$RESOLV_CONF not found."
-        return 1
-    fi
-
-    # Get the upstream VNET DNS servers from /run/systemd/resolve/resolv.conf.
-    UPSTREAM_VNET_DNS_SERVERS=$(awk '/^nameserver/ {print $2}' "$RESOLV_CONF" | paste -sd' ')
-    if [ -z "${UPSTREAM_VNET_DNS_SERVERS}" ] || [ "$UPSTREAM_VNET_DNS_SERVERS" = '""' ]; then
+    # The asynchronous reload can empty or replace resolv.conf after the startup
+    # check passes. Retry the read that supplies the CoreDNS config for up to 3s.
+    local retries=0
+    while true; do
+        UPSTREAM_VNET_DNS_SERVERS=$(
+            awk '/^nameserver/ && NF >= 2 && $2 != "\"\"" {print $2}' "$RESOLV_CONF" 2>/dev/null | paste -sd' '
+        ) || UPSTREAM_VNET_DNS_SERVERS=""
+        [ -n "$UPSTREAM_VNET_DNS_SERVERS" ] && break
+        [ "$retries" -eq 12 ] && break
+        sleep 0.25
+        retries=$((retries + 1))
+    done
+    if [ -z "${UPSTREAM_VNET_DNS_SERVERS}" ]; then
+        if [ ! -f "$RESOLV_CONF" ]; then
+            echo "$RESOLV_CONF not found."
+        fi
         echo "No Upstream VNET DNS servers found in $RESOLV_CONF."
         localdns_emit_runtime_failure startup "No upstream DNS servers found in ${RESOLV_CONF}."
         return 1
@@ -663,6 +671,7 @@ verify_network_dropin_dir() {
 
 # Initialize network variables that may not be set during restarts or cleanup traps.
 # This function can be called both during startup and in cleanup functions to ensure variables are available.
+# Pass --no-telemetry when retrying so transient failures do not write startup failure events.
 initialize_network_variables() {
     local alternate_nameserver
     # Determine the default route interface if not already set.
@@ -671,12 +680,14 @@ initialize_network_variables() {
         DEFAULT_ROUTE_INTERFACE="$(ip -j route get "${AZURE_DNS_IP}" 2>/dev/null | jq -r 'if type == "array" and length > 0 then .[0].dev else empty end')"
         if ! verify_default_route_interface; then
             echo "Failed to determine default route interface during variable initialization."
-            alternate_nameserver=unavailable
-            if [ -n "${FIRST_DNS_SERVER:-}" ] && [ "${FIRST_DNS_SERVER}" != "${LOCALDNS_NODE_LISTENER_IP}" ]; then
-                alternate_nameserver=present
+            if [ "${1:-}" != "--no-telemetry" ]; then
+                alternate_nameserver=unavailable
+                if [ -n "${FIRST_DNS_SERVER:-}" ] && [ "${FIRST_DNS_SERVER}" != "${LOCALDNS_NODE_LISTENER_IP}" ]; then
+                    alternate_nameserver=present
+                fi
+                localdns_emit_runtime_failure startup \
+                    "Unable to determine the default route interface. alternate_nameserver=${alternate_nameserver}"
             fi
-            localdns_emit_runtime_failure startup \
-                "Unable to determine the default route interface. alternate_nameserver=${alternate_nameserver}"
             return 1
         fi
     fi
@@ -684,10 +695,14 @@ initialize_network_variables() {
     # Get the network file associated with the default route interface if not already set.
     # This will typically be /run/systemd/network/10-netplan-eth0.network.
     if [ -z "${NETWORK_FILE:-}" ]; then
-        NETWORK_FILE="$(networkctl --json=short status "${DEFAULT_ROUTE_INTERFACE}" 2>/dev/null | jq -r '.NetworkFile')"
+        NETWORK_FILE="$(networkctl --json=short status "${DEFAULT_ROUTE_INTERFACE}" 2>/dev/null | jq -r '.NetworkFile // empty')"
         if ! verify_network_file; then
             echo "Failed to determine network file during variable initialization."
-            localdns_emit_runtime_failure startup "Failed to determine network file during variable initialization."
+            if [ "${1:-}" != "--no-telemetry" ]; then
+                localdns_emit_runtime_failure startup "Failed to determine network file during variable initialization."
+            fi
+            # Clear it so a retry looks it up again instead of skipping on a bad value.
+            NETWORK_FILE=""
             return 1
         fi
     fi
@@ -897,6 +912,38 @@ wait_for_localdns_removed_from_resolv_conf() {
     echo "Timed out waiting for localdns to be removed from resolv.conf after ${max_wait_seconds} seconds."
     echo "Current DNS: $(awk '/^nameserver/ {print $2}' "$RESOLV_CONF" 2>/dev/null | paste -sd' ')"
     return 1
+}
+
+# Wait for a default route and upstream DNS servers, extending the systemd start timeout meanwhile.
+# Arguments:
+#   $1: max_wait_seconds - Maximum time to wait for the network.
+wait_for_upstream_network() {
+    local max_wait_seconds="$1"
+    local deadline=$((SECONDS + max_wait_seconds))
+
+    if initialize_network_variables --no-telemetry && wait_for_localdns_removed_from_resolv_conf 5; then
+        return 0
+    fi
+
+    echo "Waiting up to ${max_wait_seconds} seconds for a default route and upstream DNS servers."
+    while [ "${SECONDS}" -lt "${deadline}" ]; do
+        if [ -n "${NOTIFY_SOCKET:-}" ]; then
+            systemd-notify "${SYSTEMD_NOTIFY_FLAGS[@]}" EXTEND_TIMEOUT_USEC=90000000
+        fi
+        sleep 2
+        if { initialize_network_variables --no-telemetry && wait_for_localdns_removed_from_resolv_conf 1; } >/dev/null 2>&1; then
+            echo "Network is available. Default route interface: ${DEFAULT_ROUTE_INTERFACE}."
+            return 0
+        fi
+    done
+
+    echo "Timed out after ${max_wait_seconds} seconds waiting for the network."
+    initialize_network_variables || return 1
+    if ! wait_for_localdns_removed_from_resolv_conf 1; then
+        localdns_emit_runtime_failure startup "DNS configuration was not refreshed within timeout."
+        return 1
+    fi
+    return 0
 }
 
 # Disable DNS provided by DHCP and point the system at localdns.
@@ -1456,15 +1503,19 @@ verify_localdns_slicefile || exit $ERR_LOCALDNS_SLICEFILE_NOTFOUND
 # /opt/azure/containers/localdns/binary/coredns.
 verify_localdns_binary || exit $ERR_LOCALDNS_BINARY_ERR
 
-# Set required network environment variables.
+# Systemd notify: pass --no-block where systemd-notify supports it.
 # ---------------------------------------------------------------------------------------------------------------------
-initialize_network_variables || exit $ERR_LOCALDNS_FAIL
+SYSTEMD_NOTIFY_FLAGS=()
+case "$(systemd-notify --help 2>&1)" in
+    *--no-block*) SYSTEMD_NOTIFY_FLAGS=(--no-block) ;;
+esac
 
 # Clean up any existing iptables rules and DNS configuration before starting.
 # ---------------------------------------------------------------------------------------------------------------------
 cleanup_iptables_and_dns || exit $ERR_LOCALDNS_FAIL
 
-# During startup, wait for the DNS configuration to be fully refreshed.
+# Set required network environment variables, and wait for the DNS configuration to be fully refreshed.
+# ---------------------------------------------------------------------------------------------------------------------
 # This ensures systemd-resolved has removed localdns from resolv.conf before we read upstream DNS servers.
 # The wait is necessary because networkctl reload is async - there's a delay before systemd-resolved
 # updates /run/systemd/resolve/resolv.conf. The next step (replace_azurednsip_in_corefile) reads
@@ -1472,9 +1523,9 @@ cleanup_iptables_and_dns || exit $ERR_LOCALDNS_FAIL
 # (localdns IP) as a nameserver, which would create a circular dependency in the corefile.
 # Note: the shutdown path does not need this wait because it doesn't read from resolv.conf afterward -
 # it just cleans up and exits, so systemd-resolved can complete the update asynchronously.
-if ! wait_for_localdns_removed_from_resolv_conf 5; then
-    echo "Error: DNS configuration was not refreshed within timeout."
-    localdns_emit_runtime_failure startup "DNS configuration was not refreshed within timeout."
+# The wait is bounded below the restart budget threshold in localdns.service.
+if ! wait_for_upstream_network 120; then
+    echo "Error: default route or upstream DNS servers not available within timeout."
     exit $ERR_LOCALDNS_FAIL
 fi
 
@@ -1571,6 +1622,9 @@ disable_dhcp_use_clusterlistener || exit $ERR_LOCALDNS_FAIL
 wait_for_network_reload_settled "${UPSTREAM_VNET_DNS_SERVERS}" "${NETWORK_RELOAD_SETTLE_TIMEOUT}" ||
     echo "WARNING: Could not confirm the systemd-networkd reload converged, DNS queries may fail briefly."
 
+if declare -F localdns_reset_fallback_failure >/dev/null; then
+    localdns_reset_fallback_failure
+fi
 echo "Startup complete - serving node and pod DNS traffic."
 
 # Export initial resource metrics so the exporter has data before the first watchdog tick.
@@ -1590,12 +1644,6 @@ fi
 
 # Systemd notify: send ready if service is Type=notify.
 # --------------------------------------------------------------------------------------------------------------------
-# Pass --no-block where systemd-notify supports it.
-SYSTEMD_NOTIFY_FLAGS=()
-case "$(systemd-notify --help 2>&1)" in
-    *--no-block*) SYSTEMD_NOTIFY_FLAGS=(--no-block) ;;
-esac
-
 if [ -n "${NOTIFY_SOCKET:-}" ]; then
    systemd-notify "${SYSTEMD_NOTIFY_FLAGS[@]}" --ready
 fi

@@ -94,7 +94,7 @@ EOF
             rm -rf "$LOCALDNS_SLICE_PATH"
             rm -rf "$COREDNS_BINARY_PATH"
             rm -rf "$RESOLV_CONF"
-            rm -rf "${TEST_DIR}/run" "${TEST_DIR}/var" "${TEST_DIR}/blocker"
+            rm -rf "${TEST_DIR}/run" "${TEST_DIR}/var" "${TEST_DIR}/blocker" "$LOCALDNS_EVENTS_DIR"
         }
         BeforeEach 'setup'
         AfterEach 'cleanup'
@@ -456,12 +456,45 @@ EOF
             The stdout should include ""$RESOLV_CONF" not found."
         End
 
-        It 'should fail if UpstreamDNSIP is not found in resolv.conf'
-cat <<EOF > "$RESOLV_CONF"
-invalid
-EOF
-            When run replace_azurednsip_in_corefile
-            The status should be failure
+        It 'uses the upstream DNS that returns on the last retry after the startup check passed'
+            sleep_calls=0
+            sleep() {
+                [ "$1" = 0.25 ] || return 1
+                sleep_calls=$((sleep_calls + 1))
+                if [ "$sleep_calls" -eq 12 ]; then
+                    printf 'nameserver 10.0.0.5\n' > "$RESOLV_CONF"
+                fi
+            }
+            render_after_reload() {
+                printf 'nameserver 168.63.129.16\n' > "$RESOLV_CONF"
+                wait_for_localdns_removed_from_resolv_conf 5 || return 1
+                : > "$RESOLV_CONF"
+                replace_azurednsip_in_corefile || return 1
+                echo "retries=$sleep_calls"
+            }
+            When call render_after_reload
+            The status should be success
+            The stdout should include 'retries=12'
+            The contents of file "${UPDATED_LOCALDNS_CORE_FILE}" should include 'forward . 10.0.0.5'
+            The path "$LOCALDNS_EVENTS_DIR" should not be exist
+        End
+
+        It 'reports one startup failure after exhausting retries for an empty resolv.conf'
+            : > "$RESOLV_CONF"
+            sleep_calls=0
+            sleep() { sleep_calls=$((sleep_calls + 1)); }
+            read_retry_result() {
+                local status=0
+                replace_azurednsip_in_corefile || status=$?
+                echo "retries=$sleep_calls"
+                jq -sr '"startup_events=\(length)", .[].TaskName' "$LOCALDNS_EVENTS_DIR"/*.json
+                return "$status"
+            }
+            When call read_retry_result
+            The status should equal 1
+            The stdout should include 'retries=12'
+            The stdout should include 'startup_events=1'
+            The stdout should include 'AKS.Runtime.localDNS.startup.Failed'
             The file "${UPDATED_LOCALDNS_CORE_FILE}" should be exist
             The stdout should include "No Upstream VNET DNS servers found in "$RESOLV_CONF"."
             The contents of file "${UPDATED_LOCALDNS_CORE_FILE}" should include "forward . 168.63.129.16"
@@ -2172,7 +2205,8 @@ EOF
                 echo 'NOTIFY_SOCKET=/run/systemd/notify'
                 echo 'WATCHDOG_USEC=60000000'
                 # The shipped startup sequence: probe --no-block support once, then send READY=1.
-                sed -n '/^SYSTEMD_NOTIFY_FLAGS=()$/,/^fi$/p' "$LOCALDNS_SRC"
+                sed -n '/^SYSTEMD_NOTIFY_FLAGS=()$/,/^esac$/p' "$LOCALDNS_SRC"
+                sed -n '/^if \[ -n "\${NOTIFY_SOCKET:-}" \]; then$/,/^fi$/p' "$LOCALDNS_SRC"
                 echo 'start_localdns_watchdog'
             } > "$harness"
         }
@@ -2209,11 +2243,11 @@ EOF
         It 'passes the flags on every systemd-notify call'
             # A call without "${SYSTEMD_NOTIFY_FLAGS[@]}" would wait for the acknowledgement again.
             check_notify_calls() {
-                echo "flagged=$(grep -cE '^[^#]*systemd-notify "\$\{SYSTEMD_NOTIFY_FLAGS\[@\]\}" (WATCHDOG=1|WATCHDOG=trigger|--ready)$' "$LOCALDNS_SRC")"
+                echo "flagged=$(grep -cE '^[^#]*systemd-notify "\$\{SYSTEMD_NOTIFY_FLAGS\[@\]\}" (WATCHDOG=1|WATCHDOG=trigger|--ready|EXTEND_TIMEOUT_USEC=[0-9]+)$' "$LOCALDNS_SRC")"
                 grep -nE '^[^#]*systemd-notify ' "$LOCALDNS_SRC" | grep -vF -e '"${SYSTEMD_NOTIFY_FLAGS[@]}"' -e 'systemd-notify --help' || true
             }
             When call check_notify_calls
-            The output should equal "flagged=3"
+            The output should equal "flagged=4"
         End
     End
 
@@ -2451,6 +2485,163 @@ EOF
             When run wait_for_localdns_removed_from_resolv_conf 2
             The status should be success
             The stdout should include "DNS configuration refreshed successfully"
+        End
+    End
+
+#------------------------------------------------------------------------------------------------------------------------------------
+# This section tests - wait_for_upstream_network
+# This function is defined in parts/linux/cloud-init/artifacts/localdns.sh file.
+#------------------------------------------------------------------------------------------------------------------------------------
+    Describe 'initialize_network_variables'
+        setup() {
+            Include "./parts/linux/cloud-init/artifacts/localdns.sh"
+            TEST_DIR="$(mktemp -d)"
+            LOCALDNS_EVENTS_DIR="${TEST_DIR}/events"
+            GOOD_NETWORK_FILE="${TEST_DIR}/10-netplan-eth0.network"
+            touch "${GOOD_NETWORK_FILE}"
+            NETWORKCTL_STATUS_JSON="{\"NetworkFile\":\"${TEST_DIR}/not-there-yet.network\"}"
+            ip() { echo '[{"dev":"eth0"}]'; }
+            networkctl() { echo "${NETWORKCTL_STATUS_JSON}"; }
+            unset DEFAULT_ROUTE_INTERFACE NETWORK_FILE NETWORK_DROPIN_DIR NETWORK_DROPIN_FILE
+        }
+        cleanup() { rm -rf "$TEST_DIR"; }
+        BeforeEach 'setup'
+        AfterEach 'cleanup'
+
+        # A failed lookup must not leave a value behind that makes the next retry skip the lookup,
+        # or the DNS drop-in ends up in a directory networkd ignores (e.g. /run/systemd/network/null.d).
+        It 'looks the network file up again after a failed lookup'
+            retry_after_missing_network_file() {
+                if initialize_network_variables; then return 1; fi
+                NETWORKCTL_STATUS_JSON="{\"NetworkFile\":\"${GOOD_NETWORK_FILE}\"}"
+                initialize_network_variables && echo "NETWORK_FILE=${NETWORK_FILE} DROPIN_DIR=${NETWORK_DROPIN_DIR}"
+            }
+            When call retry_after_missing_network_file
+            The status should be success
+            The output should include "Failed to determine network file"
+            The output should include "NETWORK_FILE=${GOOD_NETWORK_FILE}"
+            The output should include "DROPIN_DIR=/run/systemd/network/10-netplan-eth0.network.d"
+        End
+    End
+
+    Describe 'wait_for_upstream_network'
+        setup() {
+            Include "./parts/linux/cloud-init/artifacts/localdns.sh"
+            TEST_DIR=$(mktemp -d)
+            RESOLV_CONF="${TEST_DIR}/resolv.conf"
+            ROUTE_MARKER="${TEST_DIR}/route-up"
+            NETWORK_FILE_PATH="${TEST_DIR}/10-netplan-eth0.network"
+            NOTIFY_LOG="${TEST_DIR}/notify.log"
+            LOCALDNS_EVENTS_DIR="${TEST_DIR}/events"
+            unset DEFAULT_ROUTE_INTERFACE NETWORK_FILE NETWORK_DROPIN_DIR NETWORK_DROPIN_FILE
+            touch "$NETWORK_FILE_PATH"
+            echo "nameserver 168.63.129.16" > "$RESOLV_CONF"
+            NOTIFY_SOCKET=/run/systemd/notify
+            SYSTEMD_NOTIFY_FLAGS=(--no-block)
+            systemd-notify() { echo "$*" >> "$NOTIFY_LOG"; }
+            # The default route is present once the marker file exists.
+            ip() {
+                if [ -f "$ROUTE_MARKER" ]; then
+                    printf '[{"dev":"eth0"}]\n'
+                else
+                    printf '[]\n'
+                fi
+            }
+            networkctl() { printf '{"NetworkFile":"%s"}\n' "$NETWORK_FILE_PATH"; }
+        }
+        cleanup() {
+            rm -rf "$TEST_DIR"
+        }
+        BeforeEach 'setup'
+        AfterEach 'cleanup'
+
+        wait_for_upstream_network_and_read_events() {
+            local status=0
+            wait_for_upstream_network "$1" || status=$?
+            jq -sr '"startup_events=\(length)", (.[] | "\(.TaskName)|\(.Message)")' "$LOCALDNS_EVENTS_DIR"/*.json
+            return "$status"
+        }
+
+        It 'returns at once when the network is available, without extending the start timeout'
+            touch "$ROUTE_MARKER"
+            When call wait_for_upstream_network 10
+            The status should be success
+            The stdout should include "DNS configuration refreshed successfully"
+            The stdout should not include "Waiting up to"
+            The file "$NOTIFY_LOG" should not be exist
+        End
+
+        It 'waits for a default route that comes back, extending the start timeout meanwhile'
+            (sleep 3 && touch "$ROUTE_MARKER") &
+            When call wait_for_upstream_network 20
+            The status should be success
+            The stdout should include "Waiting up to 20 seconds"
+            The stdout should include "Network is available. Default route interface: eth0."
+            The contents of file "$NOTIFY_LOG" should include "--no-block EXTEND_TIMEOUT_USEC=90000000"
+            The path "$LOCALDNS_EVENTS_DIR" should not be exist
+        End
+
+        It 'waits for upstream nameservers that come back with the route already up'
+            touch "$ROUTE_MARKER"
+            : > "$RESOLV_CONF"
+            # Past the first attempt's 5s resolv.conf wait.
+            (sleep 7 && echo "nameserver 168.63.129.16" > "$RESOLV_CONF") &
+            When call wait_for_upstream_network 20
+            The status should be success
+            The stdout should include "Waiting up to 20 seconds"
+            The stdout should include "Network is available."
+        End
+
+        It 'fails after max_wait_seconds when the network does not come back'
+            When call wait_for_upstream_network_and_read_events 3
+            The status should be failure
+            The stdout should include "Timed out after 3 seconds waiting for the network."
+            The stdout should include 'startup_events=1'
+            The stdout should include 'AKS.Runtime.localDNS.startup.Failed|Unable to determine the default route interface. alternate_nameserver=present'
+        End
+
+        It 'emits one startup failure when the network file is still missing after retries'
+            touch "$ROUTE_MARKER"
+            rm "$NETWORK_FILE_PATH"
+            When call wait_for_upstream_network_and_read_events 3
+            The status should be failure
+            The stdout should include 'startup_events=1'
+            The stdout should include 'AKS.Runtime.localDNS.startup.Failed|Failed to determine network file during variable initialization.'
+        End
+
+        It 'emits one startup failure when resolv.conf is still stale on the final attempt'
+            touch "$ROUTE_MARKER"
+            echo "nameserver ${LOCALDNS_NODE_LISTENER_IP}" > "$RESOLV_CONF"
+            When call wait_for_upstream_network_and_read_events 6
+            The status should be failure
+            The stdout should include 'startup_events=1'
+            The stdout should include 'AKS.Runtime.localDNS.startup.Failed|DNS configuration was not refreshed within timeout.'
+        End
+
+        It 'does not notify systemd outside a Type=notify unit'
+            NOTIFY_SOCKET=""
+            When call wait_for_upstream_network 3
+            The status should be failure
+            The stdout should include "Timed out after 3 seconds"
+            The file "$NOTIFY_LOG" should not be exist
+        End
+
+        # A waiting start that times out must still fit StartLimitBurst starts inside
+        # StartLimitIntervalSec, or a lasting outage would never reach 'failed'.
+        It 'is bounded below the restart budget threshold of localdns.service'
+            check_bound() {
+                local unit="./parts/linux/cloud-init/artifacts/localdns.service"
+                local bound interval burst restart_sec
+                bound=$(sed -n 's/^if ! wait_for_upstream_network \([0-9]*\); then$/\1/p' ./parts/linux/cloud-init/artifacts/localdns.sh)
+                interval=$(sed -n 's/^StartLimitIntervalSec=//p' "$unit")
+                burst=$(sed -n 's/^StartLimitBurst=//p' "$unit")
+                restart_sec=$(sed -n 's/^RestartSec=//p' "$unit")
+                echo "bound=${bound} threshold=$((interval / burst))"
+                [ -n "$bound" ] && [ $((bound + restart_sec)) -lt $((interval / burst)) ]
+            }
+            When call check_bound
+            The status should be success
+            The stdout should equal "bound=120 threshold=144"
         End
     End
 
