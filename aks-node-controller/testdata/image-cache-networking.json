@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "source": "networking",
+  "agentPool": "pool",
+  "revision": "df49f010bc298a8bc7b9070c5cfb221bf7e343397700b5549a6fd68f904a5465",
+  "sourceConfigHash": "4fe234bfc537e0b54a8f032c97093492f06d2ed93b1c42e328ee9104d535df79",
+  "images": [
+    {
+      "reference": "registry.example/network:v1",
+      "workload": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "network-agent"
+      },
+      "container": "agent"
+    }
+  ]
+}

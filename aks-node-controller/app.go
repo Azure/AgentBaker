@@ -94,7 +94,13 @@ type App struct {
 	goalStateReporter func(context.Context, bool, string) error
 	// checkHotfixFetcher overrides the real LPS hotfix-pointer GET for testing, letting
 	// unit tests inject a canned pointer body or errors without real networking.
-	checkHotfixFetcher func(ctx context.Context) ([]byte, error)
+	checkHotfixFetcher       func(ctx context.Context) ([]byte, error)
+	imageCacheFetcher        func(context.Context, string) ([]byte, error)
+	imageCachePuller         func(context.Context, string) (imageCachePullOutput, error)
+	imageCacheRetryWait      func(context.Context) error
+	imageFetcherPath         string
+	imageCacheStatusPath     string
+	imageCacheUnitStatusPath string
 	// fetchAttestedToken overrides retrieval of the IMDS attested-data token used as the
 	// Authorization header for the check-hotfix LPS fetch. When nil, the real IMDS endpoint
 	// is queried.
@@ -150,6 +156,8 @@ func (a *App) Run(ctx context.Context, args []string) int {
 			return errors.New("missing command argument")
 		},
 		Commands: []*cli.Command{
+			a.imageCacheUnitCommand(),
+			a.imageCachePrepullCommand(),
 			{
 				Name:  "provision",
 				Usage: "Run node provisioning",
@@ -696,6 +704,16 @@ func (a *App) Provision(ctx context.Context, flags ProvisionFlags) (*ProvisionRe
 		provisionResult.Error = err.Error()
 		return provisionResult, err
 	}
+
+	mode, input := imageCacheModeJSON, flags.ProvisionConfig
+	if flags.NBCCmd != "" {
+		mode, input = imageCacheModeNBC, flags.NBCCmd
+	}
+	input, err = filepath.Abs(input)
+	if err != nil {
+		return provisionResult, fmt.Errorf("resolving bootstrap path: %w", err)
+	}
+	cmd.Env = append(cmd.Env, "ANC_IMAGE_CACHE_MODE="+mode, "ANC_IMAGE_CACHE_INPUT="+input)
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	cmd.Stdout = io.MultiWriter(os.Stdout, &stdoutBuf)

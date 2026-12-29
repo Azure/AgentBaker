@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"time"
 
 	lpsv1 "github.com/Azure/agentbaker/aks-live-patching/pkg/gen/akslivepatching/v1"
 	"google.golang.org/grpc"
@@ -69,6 +70,17 @@ func (a *App) fetchHotfixOverGRPC(ctx context.Context) ([]byte, error) {
 		return nil, fmt.Errorf("resolving LPS endpoint: %w", err)
 	}
 
+	data, err := a.fetchLPSComponentAt(ctx, ancComponentName, lpsFetchTimeout, fqdn, caPEM)
+	if err != nil {
+		return nil, mapGRPCError(err)
+	}
+	return data, nil
+}
+
+func (a *App) fetchLPSComponentAt(ctx context.Context, componentName string, timeout time.Duration, fqdn string, caPEM []byte, options ...grpc.CallOption) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
 	token, err := a.attestedToken(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("imds attested token: %w", err)
@@ -87,12 +99,7 @@ func (a *App) fetchHotfixOverGRPC(ctx context.Context) ([]byte, error) {
 		return nil, fmt.Errorf("dialing LPS gRPC: %w", err)
 	}
 	defer conn.Close()
-	slog.Info("check-hotfix LPS gRPC dial", "dialHost", fqdn, "alpn", lpsALPNProto, "component", ancComponentName)
-
-	// Bound the whole round-trip (cold connect + RPC); on expiry we fail open to the cold-start
-	// pointer. See the lpsFetchTimeout const doc for the deadline tradeoff.
-	ctx, cancel := context.WithTimeout(ctx, lpsFetchTimeout)
-	defer cancel()
+	slog.Info("LPS gRPC dial", "dialHost", fqdn, "alpn", lpsALPNProto, "component", componentName)
 
 	// Carry the attested-data document that authenticates the node in request metadata, plus
 	// the VM resource ID when known.
@@ -102,9 +109,12 @@ func (a *App) fetchHotfixOverGRPC(ctx context.Context) ([]byte, error) {
 	}
 
 	client := lpsv1.NewLivePatchingServiceClient(conn)
-	resp, err := client.GetComponentConfig(ctx, &lpsv1.GetComponentConfigRequest{ComponentName: ancComponentName})
+	resp, err := client.GetComponentConfig(ctx, &lpsv1.GetComponentConfigRequest{ComponentName: componentName}, options...)
 	if err != nil {
-		return nil, mapGRPCError(err)
+		return nil, err
+	}
+	if componentName != ancComponentName && resp.GetComponentName() != componentName {
+		return nil, fmt.Errorf("LPS returned component %q for %q", resp.GetComponentName(), componentName)
 	}
 	// The shared live-patching contract carries the component config as a JSON-encoded UTF-8
 	// string; the parse/stage path operates on bytes, so convert without interpreting.
