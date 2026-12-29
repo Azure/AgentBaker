@@ -666,6 +666,14 @@
       "Name": "3354477710",
       "Value": "1",
       "Type": "DWORD"
+    },
+    {
+      "Comment": "2026-6B: fix bugcheck in ksecdd.sys with process-isolated containers",
+      "WindowsSkuMatch": "2025*",
+      "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Policies\\Microsoft\\FeatureManagement\\Overrides",
+      "Name": "538944143",
+      "Value": "1",
+      "Type": "DWORD"
     }
   ]
 }
