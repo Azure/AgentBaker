@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -38,7 +40,7 @@ func TestBuildCmdFromProvisionConfigValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.json")
 			require.NoError(t, os.WriteFile(path, []byte(tc.input), 0o600))
-			cmd, err := buildCmdFromProvisionConfig(t.Context(), path, "unused-gpu-path")
+			cmd, _, err := buildCmdFromProvisionConfig(t.Context(), path, "unused-gpu-path")
 			require.ErrorContains(t, err, tc.want)
 			require.Nil(t, cmd)
 		})
@@ -64,7 +66,7 @@ func TestBuildCmdFromProvisionConfigValidation(t *testing.T) {
 			}
 		}`
 		require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
-		cmd, err := buildCmdFromProvisionConfig(t.Context(), path, writeTestGPUComponentsFile(t))
+		cmd, _, err := buildCmdFromProvisionConfig(t.Context(), path, writeTestGPUComponentsFile(t))
 		require.NoError(t, err)
 		env := envSliceToMap(cmd.Env)
 		require.NotContains(t, env["KUBELET_FLAGS"], "docker-endpoint")
@@ -680,6 +682,56 @@ func TestApp_Provision(t *testing.T) {
 	})
 }
 
+func TestApp_ProvisionScriptlessMode(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		config        bool
+		nbc           bool
+		inheritedMode string
+		mode          string
+		wantMode      string
+	}{
+		{"explicit phase3", true, false, "stale", "phase3", "phase3"},
+		{"original scriptless without intent", true, false, "phase3", "", ""},
+		{"NBC missing for explicit NBC intent", true, false, "phase3", "nbc", ""},
+		{"unrecognized intent", true, false, "phase3", "unknown", ""},
+		{"nbc only", false, true, "phase3", "", "nbc_cse_cmd"},
+		{"nbc replaces phase1 marker", false, true, "cse_cmd", "", "nbc_cse_cmd"},
+		{"config and nbc compare", true, true, "phase3", "phase3", "nbc_cse_cmd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AKS_SCRIPTLESS_MODE", tc.inheritedMode)
+			flags := ProvisionFlags{}
+			if tc.config {
+				config, err := os.ReadFile("parser/testdata/test_aksnodeconfig.json")
+				require.NoError(t, err)
+				flags.ProvisionConfig = filepath.Join(t.TempDir(), "config.json")
+				if tc.mode != "" {
+					config = bytes.Replace(config, []byte("{"), []byte(fmt.Sprintf(`{"provisioning_mode":%q,`, tc.mode)), 1)
+				}
+				require.NoError(t, os.WriteFile(flags.ProvisionConfig, config, 0o600))
+			}
+			if tc.nbc {
+				flags.NBCCmd = filepath.Join(t.TempDir(), "nbc-cmd.sh")
+				require.NoError(t, os.WriteFile(flags.NBCCmd, []byte("#!/bin/bash\ntrue\n"), 0o600))
+			}
+			called := false
+			tt := NewTestApp(t, TestAppConfig{
+				RunFunc: func(cmd *exec.Cmd) error {
+					called = true
+					assert.Equal(t, tc.wantMode, envSliceToMap(cmd.Environ())["AKS_SCRIPTLESS_MODE"])
+					return nil
+				},
+			})
+
+			_, err := tt.App.Provision(t.Context(), flags)
+
+			require.NoError(t, err)
+			assert.True(t, called)
+		})
+	}
+}
+
 func TestApp_Provision_DryRun(t *testing.T) {
 	tt := NewTestApp(t, TestAppConfig{})
 	tt.App.cmdRun = cmdRunner // Use real cmdRunner to test dry-run override
@@ -690,6 +742,37 @@ func TestApp_Provision_DryRun(t *testing.T) {
 	}
 }
 
+func TestApp_ProvisionModePreservesFailure(t *testing.T) {
+	config, err := os.ReadFile("parser/testdata/test_aksnodeconfig.json")
+	require.NoError(t, err)
+	config = bytes.Replace(config, []byte("{"), []byte(`{"provisioning_mode":"phase3",`), 1)
+	path := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.WriteFile(path, config, 0o600))
+	tt := NewTestApp(t, TestAppConfig{RunFunc: func(cmd *exec.Cmd) error {
+		cmd.Path = "/bin/sh"
+		cmd.Args = []string{"sh", "-c", `printf '%s' "$AKS_SCRIPTLESS_MODE"; exit 7`}
+		return cmd.Run()
+	}})
+	result, err := tt.App.Provision(t.Context(), ProvisionFlags{ProvisionConfig: path})
+	require.Error(t, err)
+	require.Equal(t, "7", result.ExitCode)
+	require.Contains(t, result.Output, "phase3")
+}
+
+func TestApp_ProvisionMissingNBCCmdDoesNotFallBack(t *testing.T) {
+	t.Setenv("AKS_SCRIPTLESS_MODE", "phase3")
+	tt := NewTestApp(t, TestAppConfig{RunFunc: func(_ *exec.Cmd) error {
+		t.Fatal("missing explicit NBC input must not execute a config-only fallback")
+		return nil
+	}})
+	result, err := tt.App.Provision(t.Context(), ProvisionFlags{
+		ProvisionConfig: "parser/testdata/test_aksnodeconfig.json",
+		NBCCmd:          filepath.Join(t.TempDir(), "missing-nbc.sh"),
+	})
+	require.ErrorContains(t, err, "read NBC command file")
+	require.Equal(t, "240", result.ExitCode)
+}
+
 func TestRemoveProvisioningInputs(t *testing.T) {
 	dir := t.TempDir()
 	flags := ProvisionFlags{
@@ -698,7 +781,6 @@ func TestRemoveProvisioningInputs(t *testing.T) {
 	}
 	require.NoError(t, os.WriteFile(flags.NBCCmd, []byte(`TLS_BOOTSTRAP_TOKEN="bootstrap-secret" /bin/true`), 0o600))
 	require.NoError(t, os.WriteFile(flags.ProvisionConfig, []byte(`{"bootstrapping_config":`), 0o600))
-
 	for range 2 {
 		require.NoError(t, removeProvisioningInputs(flags))
 		require.NoFileExists(t, flags.NBCCmd)
@@ -707,7 +789,7 @@ func TestRemoveProvisioningInputs(t *testing.T) {
 	require.NoError(t, removeProvisioningInputs(ProvisionFlags{}))
 }
 
-func TestRemoveProvisioningInputsAttemptsBothFiles(t *testing.T) {
+func TestRemoveProvisioningInputsAttemptsAllFiles(t *testing.T) {
 	dir := t.TempDir()
 	flags := ProvisionFlags{
 		NBCCmd:          filepath.Join(dir, "nbc.sh"),
@@ -717,7 +799,6 @@ func TestRemoveProvisioningInputsAttemptsBothFiles(t *testing.T) {
 	child := filepath.Join(flags.NBCCmd, "must-not-be-removed")
 	require.NoError(t, os.WriteFile(child, nil, 0o600))
 	require.NoError(t, os.WriteFile(flags.ProvisionConfig, []byte("{}"), 0o600))
-
 	require.ErrorContains(t, removeProvisioningInputs(flags), flags.NBCCmd)
 	require.FileExists(t, child)
 	require.NoFileExists(t, flags.ProvisionConfig)
@@ -1031,7 +1112,7 @@ func TestParseEnvVarsFromNBCCmdContent(t *testing.T) {
 // filtering out OS env vars (same as compareEnvs does).
 func compareEnvsConfigEnv(t *testing.T) map[string]string {
 	t.Helper()
-	cmd, err := buildCmdFromProvisionConfig(context.Background(), "parser/testdata/test_aksnodeconfig.json", writeTestGPUComponentsFile(t))
+	cmd, _, err := buildCmdFromProvisionConfig(context.Background(), "parser/testdata/test_aksnodeconfig.json", writeTestGPUComponentsFile(t))
 	require.NoError(t, err)
 	osEnv := envSliceToMap(os.Environ())
 	allEnv := envSliceToMap(cmd.Env)

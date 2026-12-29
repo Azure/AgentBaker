@@ -23,6 +23,12 @@ fi;
 {{/* Keep the environment assignments below contiguous through the nohup invocation at the end of this file. */ -}}
 {{/* The CSE command is flattened into one shell command, so all assignments below are passed to nohup. */ -}}
 {{/* Be careful not to add runtime control flow or command separators that break the flattening logic. */ -}}
+{{/* NBC scripts inherit ANC's runtime marker instead of claiming Phase 1. */ -}}
+{{if EnableScriptlessCSECmd}}
+{{if not IsScriptlessProvisioning}}
+AKS_SCRIPTLESS_MODE=cse_cmd
+{{end}}
+{{end}}
 ADMINUSER={{GetParameter "linuxAdminUsername"}}
 MOBY_VERSION={{GetParameter "mobyVersion"}}
 TENANT_ID={{GetVariable "tenantID"}}

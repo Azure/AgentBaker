@@ -183,4 +183,8 @@ message Configuration {
   // Indicates whether the node should be provisioned using only custom data.
   // When true, the node will not rely on CSE for reporting provisioning status.
   bool custom_data_only_provisioning = 47;
+
+  // Producer-selected mode for telemetry only; does not select the execution path.
+  // Set to "phase3" only by an explicit Phase 3 selector, never inferred from config delivery.
+  string provisioning_mode = 48;
 }
