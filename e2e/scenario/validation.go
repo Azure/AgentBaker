@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -49,6 +50,7 @@ func ValidateCommonLinux(ctx context.Context, s *Scenario) error {
 	defer logging.LogStep(ctx, "running common Linux validation")()
 
 	parallelErr := runValidators(ctx, s,
+		ValidateKubeletConfigFile,
 		ValidateTLSBootstrapping,
 		ValidateKubeletServingCertificateRotation,
 		ValidateSystemdWatchdogForKubernetes132Plus,
@@ -63,7 +65,11 @@ func ValidateCommonLinux(ctx context.Context, s *Scenario) error {
 		ValidateScriptlessCSECmd,
 		ValidateScriptlessNBCCSECmd,
 		ValidateScriptlessPhase3,
+		ValidateScriptlessComparison,
+		ValidateANCHotfix,
 		ValidateNodeExporter,
+		ValidateBakedNPD,
+		ValidateKMPP,
 		ValidateCommonSysctlConfig,
 		ValidateAKSLogDirectory,
 		ValidateKubeletNodeIPIfSupported,
@@ -84,12 +90,37 @@ func ValidateCommonLinux(ctx context.Context, s *Scenario) error {
 	)
 }
 
+func ValidateANCHotfix(ctx context.Context, s *Scenario) error {
+	if enableScriptlessCompilation(s) {
+		logging.Logf(ctx, "SKIP: ANC hotfix validation cannot inspect a downloaded hotfix because this scenario injects a test ANC binary")
+		return nil
+	}
+
+	if (!s.VHD.Distro.IsUbuntuDistro() && !s.VHD.Distro.IsAzureLinuxV3Distro()) || s.VHD.Distro.IsAzureLinuxOSGuardDistro() {
+		logging.Logf(ctx, "SKIP: ANC hotfix validation is only supported on Ubuntu and Azure Linux V3, got %s", s.VHD.Distro)
+		return nil
+	}
+
+	script, err := os.ReadFile(repoPath("e2e/scenario/validate_anc_hotfix.sh"))
+	if err != nil {
+		return fmt.Errorf("read ANC hotfix validation script: %w", err)
+	}
+	command := "sudo /bin/bash <<'ANC_HOTFIX_VALIDATION'\n" + string(script) + "\nANC_HOTFIX_VALIDATION\n"
+	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, command, 0, "ANC hotfix validation failed")
+	if err != nil {
+		return err
+	}
+	logging.Logf(ctx, "ANC hotfix validation: %s", strings.TrimSpace(result.stdout))
+	return nil
+}
+
 func ValidateCommonWindows(ctx context.Context, s *Scenario) error {
 	defer logging.LogStep(ctx, "running common Windows validation")()
 
 	return runValidators(ctx, s,
 		ValidateTLSBootstrapping,
 		ValidateKubeletServingCertificateRotation,
+		ValidateWindowsExporter,
 	)
 }
 
@@ -145,6 +176,7 @@ func ValidateCommonLocalDNS(ctx context.Context, s *Scenario) error {
 	errs := []error{
 		ValidateLocalDNSService(ctx, s, "enabled"),
 		ValidateLocalDNSResolution(ctx, s, "169.254.10.10"),
+		ValidateLocalDNSConntrackRules(ctx, s),
 		ValidateLocalDNSExporterMetrics(ctx, s),
 	}
 	if !s.IsHostsPluginEnabled() {
@@ -194,6 +226,10 @@ func ValidateServicePrincipalData(ctx context.Context, s *Scenario) error {
 }
 
 func startPodAndCheckItRuns(ctx context.Context, s *Scenario, pod *corev1.Pod) error {
+	return startPodAndCheckItRunsWithValidation(ctx, s, pod, nil)
+}
+
+func startPodAndCheckItRunsWithValidation(ctx context.Context, s *Scenario, pod *corev1.Pod, validate func() error) error {
 	kube := s.Runtime.Kube
 	pod = pod.DeepCopy()
 	pod.Name = uniqueKubernetesResourceName(pod.Name)
@@ -233,6 +269,9 @@ func startPodAndCheckItRuns(ctx context.Context, s *Scenario, pod *corev1.Pod) e
 			pod.Name, pod.Namespace, s.Runtime.VM.KubeName, timeForReady.Round(time.Millisecond), readinessWarningThreshold))
 	logging.Logf(ctx, "node health validation: test pod %q in namespace %q is running on node %q",
 		pod.Name, pod.Namespace, s.Runtime.VM.KubeName)
+	if validate != nil {
+		return validate()
+	}
 	return nil
 }
 
@@ -297,7 +336,7 @@ func getIPTablesRulesCompatibleWithEBPFHostRouting() (map[string][]string, []str
 		"filter": {
 			`-A FORWARD -d 168.63.129.16/32 -p tcp -m tcp --dport 32526 -j DROP`,
 			`-A FORWARD -d 168.63.129.16/32 -p tcp -m tcp --dport 80 -j DROP`,
-			`-A INPUT -p udp --dport 68 -j ACCEPT`,
+			`^-A INPUT -p udp(?: -m udp)? --dport 68 -j ACCEPT$`,
 		},
 		"mangle": {
 			`-A FORWARD -d 168\.63\.129\.16/32 -p tcp -m tcp --dport 80 -j DROP`,
@@ -311,6 +350,7 @@ func getIPTablesRulesCompatibleWithEBPFHostRouting() (map[string][]string, []str
 		},
 		"raw": {
 			`^-A (PREROUTING|OUTPUT) -d 169\.254\.10\.(10|11)\/32 -p (tcp|udp) -m comment --comment "localdns: skip conntrack" -m (tcp|udp) --dport 53 -j NOTRACK$`,
+			`^-A OUTPUT -s 169\.254\.10\.(10|11)\/32 -p (tcp|udp) -m comment --comment "localdns: skip conntrack" -m (tcp|udp) --sport 53 -j NOTRACK$`,
 		},
 		"security": {
 			`-A OUTPUT -d 168\.63\.129\.16/32 -p tcp -m tcp --dport 53 -j ACCEPT`,

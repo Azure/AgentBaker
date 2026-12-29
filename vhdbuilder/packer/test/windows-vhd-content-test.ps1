@@ -8,7 +8,9 @@
 param (
     $windowsSKU,
     $skipValidateReofferUpdate,
-    $validatecontainerBaseImageFromUrl = $false
+    $validatecontainerBaseImageFromUrl = $false,
+    [string]$csePackageFileName = 'aks-windows-cse-scripts-current.zip',
+    [string]$signingPipelineId
 )
 
 # On a rare occasion, these functions aren't imported properly. So let's pre-define them.
@@ -122,6 +124,55 @@ function DownloadFileWithRetry {
             throw "Curl exited with '$curlExitCode' while attemping to download '$logURL' to '$Dest'. This often means VHD out of space."
         }
         throw "Curl exited with '$curlExitCode' while attemping to download '$logURL' to '$Dest'"
+    }
+}
+
+function Test-PowerShellScriptSignatures {
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$PackagePath,
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('491013', '491023')]
+        [string]$SigningPipelineId,
+        [string[]]$ScriptDirectories = @('c:\k', $global:aksToolsDir)
+    )
+
+    $ErrorActionPreference = 'Stop'
+    if (-not (Test-Path -LiteralPath $PackagePath -PathType Leaf)) {
+        throw "Missing cached CSE ZIP for PowerShell signature check: $PackagePath"
+    }
+
+    $extractDirectory = Join-Path ([IO.Path]::GetTempPath()) "aks-script-signatures-$([Guid]::NewGuid())"
+    New-Item -ItemType Directory -Path $extractDirectory | Out-Null
+    try {
+        Expand-Archive -LiteralPath $PackagePath -DestinationPath $extractDirectory
+        $scripts = @(Get-ChildItem -Path $extractDirectory -Recurse -File -Force -Include *.ps1, *.psm1)
+        foreach ($extension in @('.ps1', '.psm1')) {
+            if ($extension -notin $scripts.Extension) {
+                throw "No $extension files found in cached CSE ZIP: $PackagePath"
+            }
+        }
+        $scripts += Get-ChildItem -Path $ScriptDirectories -Recurse -File -Force -Include *.ps1, *.psm1
+
+        foreach ($path in $scripts.FullName) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $path
+            # Test signing certificates need not be trusted on the VHD.
+            if (-not $signature.SignerCertificate) {
+                throw "Missing Authenticode signature on PowerShell script: $path"
+            }
+            if ($SigningPipelineId -eq '491013' -and $signature.Status -ne 'Valid') {
+                throw "Invalid production Authenticode signature on ${path}: $($signature.Status) - $($signature.StatusMessage)"
+            }
+        }
+        if ($SigningPipelineId -eq '491013') {
+            Write-OutputWithTimestamp "Validated production signatures on $($scripts.Count) PowerShell scripts and modules."
+        }
+        else {
+            Write-OutputWithTimestamp "Signatures are present on $($scripts.Count) PowerShell scripts and modules; test signature validity was not checked."
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath $extractDirectory -Recurse -Force
     }
 }
 
@@ -365,6 +416,20 @@ function Test-PrivatePackageSignature {
 }
 
 function Test-PatchInstalled {
+    foreach ($sku in $windowsSettingsJson.WindowsBaseVersions.PSObject.Properties) {
+        foreach ($patch in $sku.Value.patches_to_apply) {
+            if ($patch.id -isnot [string] -or $patch.id -cnotmatch '^KB[0-9]+\z') {
+                throw "Invalid Windows patch ID in image settings"
+            }
+            if ($patch.PSObject.Properties['sha256'] -or $patch.url -match '^https?://[^/]+\.blob\.' -or
+                ($patch.windowsDownloadRequiresAzCopy -and $patch.url)) {
+                throw "Private Windows patch metadata was not removed before image capture"
+            }
+        }
+    }
+    if (Get-ChildItem 'C:\Users\*\AppData\Local\Temp\aks-patch-*.msu', 'C:\Windows\Temp\aks-patch-*.msu' -ErrorAction SilentlyContinue) {
+        throw "Temporary Windows patch files remain on the image"
+    }
     $hotfix = Get-HotFix
     $currenHotfixes = @()
     foreach ($hotfixID in $hotfix.HotFixID) {
@@ -708,19 +773,54 @@ function Test-WindowsDefenderPlatformUpdate {
     }
 }
 
-function Test-ToolsToCacheOnVHD {
-    $toolsDir = "c:\aks-tools"
-    $toolsList = @("DU\du.exe", "DU\du64.exe", "DU\du64a.exe")
+function Test-WindowsExporterOnVHD {
+    # The Install-WindowsExporterOnVHD step in configure-windows-vhd.ps1 must have:
+    #   1. Extracted windows-exporter.exe into C:\k\windows-exporter
+    #   2. Placed windows-exporter-config.yml alongside it
+    #   3. Created the VHD assets marker and extension skip marker
+    # The service is registered by CSE BasePrep (staging/cse/windows/windowsexporterfunc.ps1),
+    # which does not run during the VHD build, so the service must not exist on the VHD itself.
+    $exporterDir = "C:\k\windows-exporter"
+    $expected = @(
+        (Join-Path $exporterDir "windows-exporter.exe"),
+        (Join-Path $exporterDir "windows-exporter-config.yml"),
+        (Join-Path $exporterDir "windows-exporter-assets.complete"),
+        "C:\k\skip_vhd_windows_exporter"
+    )
 
-    foreach ($tool in $toolsList) {
-        $toolPath = Join-Path -Path $toolsDir -ChildPath $tool
-        if (!(Test-Path -Path $toolPath)) {
-            Write-ErrorWithTimestamp "Failed to get tool: $toolPath"
-            exit 1
+    $missing = @()
+    foreach ($path in $expected)
+    {
+        if (-not (Test-Path -Path $path))
+        {
+            $missing += $path
         }
-        else {
-            Write-OutputWithTimestamp "Got tool: $toolPath"
+        else
+        {
+            Write-OutputWithTimestamp "windows-exporter asset present: $path"
         }
+    }
+
+    if ($missing.Count -gt 0)
+    {
+        Write-ErrorWithTimestamp "Missing windows-exporter VHD assets: $($missing -join ', ')"
+        exit 1
+    }
+
+    $exporterBinary = Join-Path $exporterDir "windows-exporter.exe"
+    $versionOutput = (& $exporterBinary --version 2>&1) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $versionOutput -notmatch '(?i)windows[_-]exporter.*version')
+    {
+        Write-ErrorWithTimestamp "windows-exporter binary version check failed (exit code $LASTEXITCODE): $versionOutput"
+        exit 1
+    }
+    Write-OutputWithTimestamp "windows-exporter binary is executable: $versionOutput"
+
+    $svc = Get-Service "aks-windows-exporter" -ErrorAction SilentlyContinue
+    if ($svc)
+    {
+        Write-ErrorWithTimestamp "Service aks-windows-exporter should not be registered on the VHD (CSE registers it at provisioning); found state: $($svc.Status)"
+        exit 1
     }
 }
 
@@ -856,6 +956,9 @@ function Test-ValidateImageBinarySignature {
 
 Write-OutputWithTimestamp "Starting Tests"
 
+Write-OutputWithTimestamp "Test: PowerShellScriptSignatures"
+Test-PowerShellScriptSignatures -PackagePath (Join-Path $global:cacheDir $csePackageFileName) -SigningPipelineId $signingPipelineId
+
 Write-OutputWithTimestamp "Test: FilesToCacheOnVHD"
 Test-FilesToCacheOnVHD
 
@@ -877,8 +980,8 @@ Test-ExcludeUDPSourcePort
 Write-OutputWithTimestamp "Test: WindowsDefenderPlatformUpdate"
 Test-WindowsDefenderPlatformUpdate
 
-Write-OutputWithTimestamp "Test: ToolsToCacheOnVHD"
-Test-ToolsToCacheOnVHD
+Write-OutputWithTimestamp "Test: WindowsExporterOnVHD"
+Test-WindowsExporterOnVHD
 
 Write-OutputWithTimestamp "Test: ExpandVolumeTask"
 Test-ExpandVolumeTask

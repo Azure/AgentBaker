@@ -110,15 +110,59 @@ Describe 'Install-Containerd-Based-On-Kubernetes-Version' {
       Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
     }
 
-    It 'full URL is set' {
-      $expectedURL = "https://privatecontainer.com/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"
-      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl "https://privatecontainer.com/v1.7.0-azure.1/binaries/containerd-v1.7.0-azure.1-windows-amd64.tar.gz" -KubernetesVersion "1.32.1" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
+    It 'preserves the full URL for containerd <Version>' -ForEach @(
+      @{ Version = '1.7.0-azure.1' }
+      @{ Version = '2.0.14-azure.1' }
+      @{ Version = '2.0.4-azure.2' }
+    ) {
+      $expectedURL = "https://privatecontainer.com/v${Version}/binaries/containerd-v${Version}-windows-amd64.tar.gz"
+      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $expectedURL -KubernetesVersion "1.32.1" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
       Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
     }
 
     It 'full URL is set however not matching the template, use as passed in we need to handle' {
       $expectedURL = "https://privatecontainer.com/v1.2.3-windows-amd64.tar.gz"
       & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $expectedURL -KubernetesVersion "1.32.1" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir"
+      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
+    }
+  }
+
+  Context 'containerd component package URLs' {
+    BeforeAll {
+      Mock Get-WindowsVersion -MockWith { return $global:WindowsVersion2025 }
+      Mock Install-ContainerdFromComponentPackages
+      $expectedHcsshimUrl = "https://packages.aks.azure.com/dalec-packages/hcsshim/0.15.0/windows/amd64/hcsshim_0.15.0-1_amd64.zip"
+      $expectedMobyContainerdUrl = "https://packages.aks.azure.com/dalec-packages/moby-containerd/2.3.7/windows/amd64/moby-containerd_2.3.7-4_amd64.zip"
+      $expectedCrictlUrl = "https://packages.aks.azure.com/dalec-packages/kubernetes-cri-tools/1.37.0/windows/amd64/kubernetes-cri-tools_1.37.0-6_amd64.zip"
+    }
+
+    It 'installs from the component packages when all three URLs are set' {
+      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $ContainerdWindowsPackageDownloadURL -KubernetesVersion "1.38.0" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir" -HcsshimUrl $expectedHcsshimUrl -MobyContainerdUrl $expectedMobyContainerdUrl -CrictlUrl $expectedCrictlUrl
+      Assert-MockCalled -CommandName "Install-ContainerdFromComponentPackages" -Exactly -Times 1 -ParameterFilter {
+        $HcsshimUrl -ceq $expectedHcsshimUrl -and $MobyContainerdUrl -ceq $expectedMobyContainerdUrl -and $CrictlUrl -ceq $expectedCrictlUrl -and
+        $CNIBinDir -eq "cniBinPath" -and $CNIConfDir -eq "cniConfigPath" -and $KubeDir -eq "kubeDir"
+      }
+      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 0
+    }
+
+    It 'uses the combined package when the VHD has no component package installer' {
+      Mock Logs-To-Event
+      Mock Get-Command -MockWith { $null } -ParameterFilter { $Name -eq 'Install-ContainerdFromComponentPackages' }
+      $expectedURL = $ContainerdWindowsPackageDownloadURL + $LatestContainerd2Package
+      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $ContainerdWindowsPackageDownloadURL -KubernetesVersion "1.38.0" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir" -HcsshimUrl $expectedHcsshimUrl -MobyContainerdUrl $expectedMobyContainerdUrl -CrictlUrl $expectedCrictlUrl
+      Assert-MockCalled -CommandName "Install-ContainerdFromComponentPackages" -Exactly -Times 0
+      Assert-MockCalled -CommandName "Logs-To-Event" -Exactly -Times 1 -ParameterFilter { $TaskName -eq 'AKS.WindowsCSE.ContainerdComponentPackagesUnsupported' }
+      Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
+    }
+
+    It 'uses the combined package when <Case>' -ForEach @(
+      @{ Case = 'no URLs are set'; Hcsshim = ''; Moby = ''; Crictl = '' }
+      @{ Case = 'only some URLs are set'; Hcsshim = 'https://example.com/hcsshim.zip'; Moby = 'https://example.com/moby-containerd.zip'; Crictl = '' }
+      @{ Case = 'a URL is whitespace'; Hcsshim = 'https://example.com/hcsshim.zip'; Moby = 'https://example.com/moby-containerd.zip'; Crictl = '   ' }
+    ) {
+      $expectedURL = $ContainerdWindowsPackageDownloadURL + $LatestContainerd2Package
+      & Install-Containerd-Based-On-Kubernetes-Version -ContainerdUrl $ContainerdWindowsPackageDownloadURL -KubernetesVersion "1.38.0" -CNIBinDir "cniBinPath" -CNIConfDir "cniConfigPath" -KubeDir "kubeDir" -HcsshimUrl $Hcsshim -MobyContainerdUrl $Moby -CrictlUrl $Crictl
+      Assert-MockCalled -CommandName "Install-ContainerdFromComponentPackages" -Exactly -Times 0
       Assert-MockCalled -CommandName "Install-Containerd" -Exactly -Times 1 -ParameterFilter { $ContainerdUrl -eq $expectedURL }
     }
   }
@@ -593,7 +637,6 @@ Describe "Update-BaseUrl" {
 Describe "Start-NodeResetScriptTask" {
   BeforeEach {
     $script:taskInfoCallCount = 0
-    $global:KubeletHealthzEndpoint = "http://127.0.0.1:10248/healthz"
     Mock Start-ScheduledTask -MockWith {}
     Mock Get-ScheduledTask -MockWith { return [pscustomobject]@{ State = "Ready" } }
     Mock Get-ScheduledTaskInfo -MockWith {
@@ -613,12 +656,15 @@ Describe "Start-NodeResetScriptTask" {
     }
   }
 
-  It "waits for a new successful run and healthy kubelet" {
+  AfterEach {
+    Remove-Variable -Name KubeletHealthzEndpoint -Scope Global -ErrorAction SilentlyContinue
+  }
+
+  It "waits for a new successful run" {
     Start-NodeResetScriptTask
     Assert-MockCalled -CommandName Start-ScheduledTask -Exactly -Times 1
-    Assert-MockCalled -CommandName Invoke-WebRequest -Exactly -Times 1 -ParameterFilter {
-      $Uri -eq "http://127.0.0.1:10248/healthz" -and $TimeoutSec -eq 1 -and $ErrorAction -eq "Stop"
-    }
+    Assert-MockCalled -CommandName Invoke-WebRequest -Exactly -Times 0
+    Assert-MockCalled -CommandName Get-Service -Exactly -Times 0
     Assert-MockCalled -CommandName Set-ExitCode -Exactly -Times 0
   }
 
@@ -666,43 +712,58 @@ Describe "Start-NodeResetScriptTask" {
     Assert-MockCalled -CommandName Invoke-WebRequest -Exactly -Times 0
   }
 
-  It "retries until kubelet becomes healthy" {
-    $script:healthCheckCallCount = 0
-    Mock Invoke-WebRequest -MockWith {
-      $script:healthCheckCallCount++
-      if ($script:healthCheckCallCount -lt 3) {
-        throw "connection refused"
+  It "returns after task success with unavailable kubelet (endpoint: '<Endpoint>', service: '<ServiceStatus>')" -TestCases @(
+    @{ Endpoint = "http://127.0.0.1:10248/healthz"; ServiceStatus = "Stopped" }
+    @{ Endpoint = "http://127.0.0.1:10248/healthz"; ServiceStatus = $null }
+    @{ Endpoint = ""; ServiceStatus = "Stopped" }
+    @{ Endpoint = ""; ServiceStatus = $null }
+  ) {
+    param($Endpoint, $ServiceStatus)
+    # Older CustomData can still supply the endpoint after the helper is updated.
+    $global:KubeletHealthzEndpoint = $Endpoint
+    Mock Invoke-WebRequest -MockWith { throw "connection refused" }
+    Mock Get-Service -MockWith {
+      if ($null -ne $ServiceStatus) {
+        return [pscustomobject]@{ Status = $ServiceStatus }
       }
-      return [pscustomobject]@{ StatusCode = 200 }
+      return $null
     }
 
     Start-NodeResetScriptTask
 
-    Assert-MockCalled -CommandName Invoke-WebRequest -Exactly -Times 3
-    Assert-MockCalled -CommandName Start-Sleep -Exactly -Times 2 -ParameterFilter { $Seconds -eq 1 }
-  }
-
-  It "fails when kubelet does not become healthy" {
-    Mock Invoke-WebRequest -MockWith { throw "connection refused" }
-
-    { Start-NodeResetScriptTask } | Should -Throw "*kubelet did not become healthy*connection refused*"
-    Assert-MockCalled -CommandName Invoke-WebRequest -Exactly -Times 30
-  }
-
-  It "checks the service state when the health endpoint is disabled" {
-    $global:KubeletHealthzEndpoint = ""
-
-    Start-NodeResetScriptTask
-
     Assert-MockCalled -CommandName Invoke-WebRequest -Exactly -Times 0
+    Assert-MockCalled -CommandName Get-Service -Exactly -Times 0
+    Assert-MockCalled -CommandName Start-Sleep -Exactly -Times 0
     Assert-MockCalled -CommandName Set-ExitCode -Exactly -Times 0
   }
 
-  It "fails when the health endpoint is disabled and kubelet is not running" {
-    $global:KubeletHealthzEndpoint = ""
-    Mock Get-Service -MockWith { return [pscustomobject]@{ Status = "Stopped" } }
+  It "times out when the task never starts" {
+    Mock Get-ScheduledTaskInfo -MockWith {
+      return [pscustomobject]@{ LastRunTime = [datetime]"2026-01-01"; LastTaskResult = 0 }
+    }
 
-    { Start-NodeResetScriptTask } | Should -Throw "*kubelet service is not running*"
+    { Start-NodeResetScriptTask -TimeoutSeconds -1 } | Should -Throw "*NodeResetScriptTask is not finished*"
     Assert-MockCalled -CommandName Invoke-WebRequest -Exactly -Times 0
+    Assert-MockCalled -CommandName Set-ExitCode -Exactly -Times 1
+  }
+
+  It "times out when the task remains running" {
+    Mock Get-ScheduledTask -MockWith { return [pscustomobject]@{ State = "Running" } }
+
+    { Start-NodeResetScriptTask -TimeoutSeconds -1 } | Should -Throw "*NodeResetScriptTask is not finished*"
+    Assert-MockCalled -CommandName Invoke-WebRequest -Exactly -Times 0
+    Assert-MockCalled -CommandName Set-ExitCode -Exactly -Times 1
+  }
+
+  It "times out when Ready still reports a running result" {
+    Mock Get-ScheduledTaskInfo -MockWith {
+      $script:taskInfoCallCount++
+      $runTime = if ($script:taskInfoCallCount -eq 1) { [datetime]"2026-01-01" } else { [datetime]"2026-01-02" }
+      return [pscustomobject]@{ LastRunTime = $runTime; LastTaskResult = 0x00041301 }
+    }
+
+    { Start-NodeResetScriptTask -TimeoutSeconds -1 } | Should -Throw "*NodeResetScriptTask is not finished*"
+    Assert-MockCalled -CommandName Invoke-WebRequest -Exactly -Times 0
+    Assert-MockCalled -CommandName Set-ExitCode -Exactly -Times 1
   }
 }

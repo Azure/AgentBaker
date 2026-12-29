@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math/rand"
-	"net"
 	neturl "net/url"
 	"slices"
 	"sort"
@@ -163,6 +162,7 @@ const (
 	AKSCBLMarinerV2Gen2Kata                 Distro = "aks-cblmariner-v2-gen2-kata"
 	AKSAzureLinuxV2Gen2Kata                 Distro = "aks-azurelinux-v2-gen2-kata"
 	AKSAzureLinuxV3Gen2Kata                 Distro = "aks-azurelinux-v3-gen2-kata"
+	AKSAzureLinuxV3Gen2KataCC               Distro = "aks-azurelinux-v3-gen2-kata-cc"
 	AKSCBLMarinerV2Gen2TL                   Distro = "aks-cblmariner-v2-gen2-tl"
 	AKSAzureLinuxV2Gen2TL                   Distro = "aks-azurelinux-v2-gen2-tl"
 	AKSAzureLinuxV3Gen2TL                   Distro = "aks-azurelinux-v3-gen2-tl"
@@ -203,6 +203,9 @@ const (
 	AKSACLArm64Gen2TL                       Distro = "aks-acl-arm64-gen2-tl"
 	AKSACLGen2FIPSTL                        Distro = "aks-acl-gen2-fips-tl"
 	AKSACLArm64Gen2FIPSTL                   Distro = "aks-acl-arm64-gen2-fips-tl"
+	AKSACLCVMGen2                           Distro = "aks-acl-cvm-gen2"
+	AKSACLKataGen2TL                        Distro = "aks-acl-kata-gen2-tl"
+	AKSACLCVMGen2FIPS                       Distro = "aks-acl-cvm-gen2-fips"
 
 	// Windows string const.
 	// AKSWindows2019 stands for distro of windows server 2019 SIG image with docker.
@@ -254,6 +257,7 @@ var AKSDistrosAvailableOnVHD = []Distro{
 	AKSAzureLinuxV3Gen2FIPS,
 	AKSCBLMarinerV2Gen2Kata,
 	AKSAzureLinuxV2Gen2Kata,
+	AKSAzureLinuxV3Gen2KataCC,
 	AKSCBLMarinerV2Gen2TL,
 	AKSAzureLinuxV2Gen2TL,
 	AKSAzureLinuxV3Gen2TL,
@@ -295,6 +299,9 @@ var AKSDistrosAvailableOnVHD = []Distro{
 	AKSACLArm64Gen2TL,
 	AKSACLGen2FIPSTL,
 	AKSACLArm64Gen2FIPSTL,
+	AKSACLCVMGen2,
+	AKSACLKataGen2TL,
+	AKSACLCVMGen2FIPS,
 }
 
 type CustomConfigurationComponent string
@@ -326,7 +333,8 @@ func (d Distro) IsAzureLinuxCgroupV2VHDDistro() bool {
 }
 
 func (d Distro) IsKataDistro() bool {
-	return d == AKSCBLMarinerV2Gen2Kata || d == AKSAzureLinuxV3Gen2Kata || d == AKSAzureLinuxV2Gen2Kata || d == AKSCBLMarinerV2KataGen2TL || d == CustomizedImageKata
+	return d == AKSCBLMarinerV2Gen2Kata || d == AKSAzureLinuxV3Gen2Kata || d == AKSAzureLinuxV3Gen2KataCC ||
+		d == AKSAzureLinuxV2Gen2Kata || d == AKSCBLMarinerV2KataGen2TL || d == AKSACLKataGen2TL || d == CustomizedImageKata
 }
 
 func (d Distro) IsFlatcarDistro() bool {
@@ -343,6 +351,9 @@ func (d Distro) IsAzureLinuxOSGuardDistro() bool {
 
 func (d Distro) IsAzureLinuxV3Distro() bool {
 	return slices.Contains(AvailableAzureLinuxV3Distros, d)
+}
+func (d Distro) IsUbuntuDistro() bool {
+	return slices.Contains(AvailableUbuntuDistros, d)
 }
 
 /*
@@ -711,6 +722,13 @@ type KubernetesConfig struct {
 	NetworkPluginMode                 string            `json:"networkPluginMode,omitempty"`
 	EbpfDataplane                     EbpfDataplane     `json:"ebpfDataplane,omitempty"`
 	BlockIptables                     bool              `json:"blockIptables,omitempty"`
+
+	// WindowsHcsshimURL, WindowsMobyContainerdURL and WindowsCrictlURL point to the DALEC Windows
+	// packages of one tested component set. When all three are set, Windows CSE installs containerd
+	// from them instead of the combined package in WindowsContainerdURL.
+	WindowsHcsshimURL        string `json:"windowsHcsshimURL,omitempty"`
+	WindowsMobyContainerdURL string `json:"windowsMobyContainerdURL,omitempty"`
+	WindowsCrictlURL         string `json:"windowsCrictlURL,omitempty"`
 }
 
 /*
@@ -787,7 +805,7 @@ type SysctlConfig struct {
 	NetNetfilterNfConntrackMax     *int32 `json:"netNetfilterNfConntrackMax,omitempty"`
 	NetNetfilterNfConntrackBuckets *int32 `json:"netNetfilterNfConntrackBuckets,omitempty"`
 	FsInotifyMaxUserWatches        *int32 `json:"fsInotifyMaxUserWatches,omitempty"`
-	FsFileMax                      *int32 `json:"fsFileMax,omitempty"`
+	FsFileMax                      *int64 `json:"fsFileMax,omitempty"`
 	FsAioMaxNr                     *int32 `json:"fsAioMaxNr,omitempty"`
 	FsNrOpen                       *int32 `json:"fsNrOpen,omitempty"`
 	KernelThreadsMax               *int32 `json:"kernelThreadsMax,omitempty"`
@@ -1617,29 +1635,6 @@ func (config *NodeBootstrappingConfiguration) GetOrderedKubeletConfigStringForPo
 	return strings.TrimSuffix(buf.String(), ", ")
 }
 
-// GetKubeletHealthzEndpoint returns the local URL matching the effective Windows kubelet configuration.
-func (config *NodeBootstrappingConfiguration) GetKubeletHealthzEndpoint(customKc *CustomKubeletConfig) string {
-	kubeletConfig := config.getWindowsKubeletConfig(customKc)
-
-	address := kubeletConfig["--healthz-bind-address"]
-	port := kubeletConfig["--healthz-port"]
-	if port == "" {
-		port = "10248"
-	}
-	if port == "0" {
-		return ""
-	}
-
-	switch address {
-	case "", "0.0.0.0":
-		address = "127.0.0.1"
-	case "::":
-		address = "::1"
-	}
-
-	return fmt.Sprintf("http://%s/healthz", net.JoinHostPort(address, port))
-}
-
 /*
 GetOrderedKubeproxyConfigStringForPowershell returns an ordered string of key/val pairs
 for Powershell script consumption.
@@ -1787,27 +1782,33 @@ type NodeBootstrappingConfiguration struct {
 	kubeconfig. */
 	// ref: https://kubernetes.io/docs/reference/command-line-tools-reference/kubelet-tls-bootstrapping.
 	KubeletClientTLSBootstrapToken *string
-	SecureTLSBootstrappingConfig   *SecureTLSBootstrappingConfig
-	FIPSEnabled                    bool
-	HTTPProxyConfig                *HTTPProxyConfig
-	KubeletConfig                  map[string]string
-	KubeproxyConfig                map[string]string
-	EnableRuncShimV2               bool
-	GPUInstanceProfile             string
-	PrimaryScaleSetName            string
-	SIGConfig                      SIGConfig
-	IsARM64                        bool
-	CustomCATrustConfig            *CustomCATrustConfig
-	DisableUnattendedUpgrades      bool
-	SSHStatus                      SSHStatus
-	DisableCustomData              bool
-	OutboundType                   string
-	EnableIMDSRestriction          bool
+	// RemoveBootstrapKubeconfig determines whether we will remove/cleanup kubelet's bootstrap-kubeconfig
+	// after kubelet successfuly bootstraps its initial client certificate via either form of TLS bootstrapping.
+	RemoveBootstrapKubeconfig    bool
+	SecureTLSBootstrappingConfig *SecureTLSBootstrappingConfig
+	FIPSEnabled                  bool
+	HTTPProxyConfig              *HTTPProxyConfig
+	KubeletConfig                map[string]string
+	KubeproxyConfig              map[string]string
+	EnableRuncShimV2             bool
+	GPUInstanceProfile           string
+	PrimaryScaleSetName          string
+	SIGConfig                    SIGConfig
+	IsARM64                      bool
+	CustomCATrustConfig          *CustomCATrustConfig
+	DisableUnattendedUpgrades    bool
+	SSHStatus                    SSHStatus
+	DisableCustomData            bool
+	OutboundType                 string
+	EnableIMDSRestriction        bool
 	// InsertIMDSRestrictionRuleToMangleTable is only checked when EnableIMDSRestriction is true.
 	// When this is true, iptables rule will be inserted to `mangle` table. This is for Linux Cilium
 	// CNI, which will overwrite the `filter` table so that we can only insert to `mangle` table to avoid
 	// our added rule is overwritten by Cilium.
 	InsertIMDSRestrictionRuleToMangleTable bool
+	// EnableKMPP enables the KMPP key isolation service on the node and exposes it through /var/run/kmpp/dbus.
+	// Set by RP when the Azure Key Vault Secrets Store addon runs in KMPP mode. Azure Linux 3.0 only.
+	EnableKMPP bool
 	// EnabledFeatures is a generic set of feature toggles delivered to the node as KEY=VALUE
 	// lines in enabled_features.sh, which the aks-node-controller wrapper reads and exports as
 	// environment variables (e.g. "ENABLE_PROVISIONING_HOTFIX" -> "true") to gate provisioning
@@ -1829,16 +1830,39 @@ type NodeBootstrappingConfiguration struct {
 	// When EnableScriptlessCSECmd is true, the rendered CSE commands are executed directly on the node.
 	EnableScriptlessCSECmd bool
 
+	// VHDHasInitAKSCloudScript reports that the node's VHD has an init-aks-cloud.sh that scriptless custom-cloud
+	// CustomData can rely on, so CustomData omits its copy and the node runs the VHD script. Like other VHD scripts,
+	// it gets later changes through new VHDs or a scripts hotfix, but a hotfix can't change a run that early
+	// initialization does before hotfix acquisition (see aks-node-controller/README.md). The caller sets it from the
+	// node image version: VHDs 202610.30.0 and later qualify. Older VHDs need the copy. Before 202607.20.0 they have
+	// only init-aks-custom-cloud.sh, and later ones lack fixes such as parsing compact JSON certificate responses.
+	// Remove the field and the copy once scriptless custom-cloud nodes no longer use older VHDs.
+	VHDHasInitAKSCloudScript bool `json:"VHDHasInitAKSCloudScript"`
+
 	// EnableScriptlessNBCCSECmd enables scriptless phase 2 in which the cse cmd generated from NBC is passed to
 	// AKS Node Controller and uses the NBC cmd to start provisioning.
 	EnableScriptlessNBCCSECmd bool
 
-	// ScriptlessCSEProvisionMode specifies the provisioning mode for scriptless phase 2,
+	// EnableScriptlessAKSNodeConfig enables Phase 3 provisioning using only AKSNodeConfigJSON.
+	// It takes precedence over EnableScriptlessNBCCSECmd and EnableScriptlessCSECmd:
+	// no NBC command is rendered or delivered, and ANC does not enter comparison mode.
+	// Requires a non-empty serialized JSON object. Windows is unsupported.
+	// AKSNodeConfigJSON owns the provisioning phase and is passed through unchanged.
+	// For pre-provisioning, the caller must set PreProvisionOnly in AKSNodeConfigJSON.
+	EnableScriptlessAKSNodeConfig bool
+
+	// ScriptlessCSEProvisionMode specifies the delivery mode for scriptless phases 2 and 3,
 	// which uses CSE to provide provision nbc or aks nc configs
 	ScriptlessCSEProvisionMode bool
 
-	// Pass AKSNodeConfig as serialized JSON string to compare generated provisioning with NBC cse cmd for scriptless phase 3
+	// AKSNodeConfigJSON is the serialized provisioning config required by EnableScriptlessAKSNodeConfig.
+	// Otherwise, it is optional and accompanies the NBC command for Phase 2.5 comparison.
 	AKSNodeConfigJSON string
+
+	// CustomDataOnlyProvisioning indicates whether the node should be provisioned using only custom data.
+	// When true, the node will not rely on CSE for reporting provisioning status.
+	// Linux validation disables this for Flatcar, ACL, and Azure Linux, including in scriptless Phase 3.
+	CustomDataOnlyProvisioning bool
 
 	// StandardSecondaryNICCount is the number of Standard-type secondary network
 	// interfaces configured on the agent pool. The node bootstrapping scripts use
@@ -1846,6 +1870,15 @@ type NodeBootstrappingConfiguration struct {
 	// Dynamic-type secondary NICs are not included in this count as they are
 	// configured by CNS rather than the node bootstrapping scripts.
 	StandardSecondaryNICCount int
+
+	// RouteTableName overrides the derived CSE route table name when non-nil, including an empty value.
+	RouteTableName *string
+	// SubnetName overrides the derived CSE subnet name when non-nil, including an empty value.
+	SubnetName *string
+}
+
+func (c *NodeBootstrappingConfiguration) IsCustomDataOnlyProvisioningEnabled() bool {
+	return c != nil && c.CustomDataOnlyProvisioning
 }
 
 func (config *NodeBootstrappingConfiguration) IsAzureLinux() bool {
@@ -2685,6 +2718,11 @@ type LocalDNSOverrides struct {
 	FailfastAllUnhealthyUpstreams *bool `json:"failfastAllUnhealthyUpstreams,omitempty"`
 	// Configures CoreDNS forward plugin health checking behavior for upstream servers.
 	HealthCheck *LocalDNSHealthCheck `json:"healthCheck,omitempty"`
+	// Policy applied on top of serve_stale when choosing between a stale
+	// positive answer and a cached negative one, on the default server block
+	// only. Valid values - PreferPositive. Empty leaves CoreDNS on its default.
+	// Requires a node image with CoreDNS >= 1.14.7.
+	ServeStalePolicy string `json:"serveStalePolicy,omitempty"`
 }
 
 // ShouldEnableLocalDNS returns true if AgentPoolProfile, LocalDNSProfile is not nil and

@@ -5,72 +5,104 @@ import (
 	"testing"
 	"time"
 
+	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
 	"github.com/Azure/agentbaker/e2e/components"
 	"github.com/Azure/agentbaker/e2e/config"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
-	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v7"
-	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/containerservice/armcontainerservice/v8"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v8"
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v3"
 )
 
-func TestFullyManagedGPUNetworkIsolatedConfiguration(t *testing.T) {
-	s := newUbuntu2404FullyManagedGPUNetworkIsolatedScenario()
-	require.Equal(t, "Ubuntu2404_FullyManagedGPU_NetworkIsolated", s.Name)
-	require.True(t, s.Tags.GPU)
-	require.True(t, s.Tags.NetworkIsolated)
-	require.True(t, s.Tags.NonAnonymousACR)
-	require.Same(t, config.VHDUbuntu2404Gen2Containerd, s.VHD)
-	require.NotNil(t, s.Cluster)
-	require.NotNil(t, s.Validator)
-	require.False(t, s.SkipDefaultValidation)
-	require.Empty(t, s.SkipReason)
-	require.Nil(t, s.SkipIf)
-	count := 0
-	for _, registered := range List() {
-		if registered.Name == s.Name {
-			count++
+func TestFullyManagedGPUNetworkIsolatedScenario(t *testing.T) {
+	var matches []*Scenario
+	for _, s := range List() {
+		if s.Name == "Ubuntu2404_FullyManagedGPU_NetworkIsolated" {
+			matches = append(matches, s)
 		}
 	}
-	require.Equal(t, 1, count, "scenario must be discoverable by the E2E runner")
+	require.Len(t, matches, 1)
+	s := freshScenario(matches[0])
+	tags := s.EffectiveTags()
+	require.True(t, tags.GPU && tags.NetworkIsolated && tags.NonAnonymousACR)
+	require.False(t, s.SkipDefaultValidation)
+	require.NotNil(t, s.Validator)
 
-	for _, location := range []string{"westus2", "westus3"} {
-		t.Run(location, func(t *testing.T) {
-			cluster := &Cluster{Model: &armcontainerservice.ManagedCluster{Location: to.Ptr(location)}}
-			nbc := &datamodel.NodeBootstrappingConfiguration{
-				ContainerService: &datamodel.ContainerService{Properties: &datamodel.Properties{
-					OrchestratorProfile: &datamodel.OrchestratorProfile{
-						OrchestratorVersion: "1.34.8",
-						KubernetesConfig:    &datamodel.KubernetesConfig{},
-					},
-				}},
-				AgentPoolProfile: &datamodel.AgentPoolProfile{KubernetesConfig: &datamodel.KubernetesConfig{}},
-				K8sComponents:    &datamodel.K8sComponents{},
-				KubeletConfig:    map[string]string{},
-			}
-			s.BootstrapConfigMutator(cluster, nbc)
-			vmss := &armcompute.VirtualMachineScaleSet{SKU: &armcompute.SKU{}}
-			s.VMConfigMutator(vmss)
-			require.Equal(t, "Standard_NC4as_T4_v3", nbc.AgentPoolProfile.VMSize)
-			require.Equal(t, nbc.AgentPoolProfile.VMSize, *vmss.SKU.Name)
-			require.NotContains(t, vmss.Tags, "EnableManagedGPUExperience")
-			require.True(t, nbc.EnableManagedGPU)
-			require.True(t, nbc.ConfigGPUDriverIfNeeded)
-			require.True(t, nbc.EnableGPUDevicePluginIfNeeded)
-			require.True(t, nbc.EnableNvidia)
-			require.True(t, nbc.ManagedGPUExperienceAFECEnabled)
-			require.Equal(t, datamodel.OutboundTypeBlock, nbc.OutboundType)
-			privateEgress := nbc.ContainerService.Properties.SecurityProfile.PrivateEgress
-			require.True(t, privateEgress.Enabled)
-			require.Equal(t, config.PrivateACRNameNotAnon(location)+".azurecr.io/aks-managed-repository", privateEgress.ContainerRegistryServer)
-			require.True(t, nbc.AgentPoolProfile.KubernetesConfig.UseManagedIdentity)
-			require.True(t, nbc.ContainerService.Properties.OrchestratorProfile.KubernetesConfig.UseManagedIdentity)
-			require.Equal(t, "/var/lib/kubelet/credential-provider-config.yaml", nbc.KubeletConfig["--image-credential-provider-config"])
-			require.Equal(t, "/var/lib/kubelet/credential-provider", nbc.KubeletConfig["--image-credential-provider-bin-dir"])
-			require.Contains(t, nbc.K8sComponents.LinuxCredentialProviderURL, "/v1.34.8/binaries/")
-		})
+	original := config.Config.DisableScriptless
+	config.Config.DisableScriptless = false
+	t.Cleanup(func() { config.Config.DisableScriptless = original })
+	cluster := nodeConfigTestCluster("1.36.5")
+	s.Runtime = &ScenarioRuntime{Cluster: cluster, EnableScriptlessNBCCSECmd: true}
+	nbc, err := getBaseNBC(t.Context(), cluster, s.VHD)
+	require.NoError(t, err)
+	require.NoError(t, prepareNodeConfiguration(t.Context(), s, nbc))
+	require.True(t, nbc.EnableScriptlessAKSNodeConfig)
+	cfg := s.Runtime.AKSNodeConfig
+	require.Equal(t, "Standard_NC4as_T4_v3", nbc.AgentPoolProfile.VMSize)
+	require.Equal(t, nbc.AgentPoolProfile.VMSize, cfg.VmSize)
+	require.True(t, nbc.EnableManagedGPU && nbc.EnableGPUDevicePluginIfNeeded)
+	require.True(t, cfg.GpuConfig.EnableManagedGpu && cfg.GpuConfig.GpuDevicePlugin)
+	require.Equal(t, datamodel.OutboundTypeBlock, nbc.OutboundType)
+	require.Empty(t, cfg.OutboundCommand)
+	registry := config.PrivateACRNameNotAnon(*cluster.Model.Location) + ".azurecr.io/aks-managed-repository"
+	egress := nbc.ContainerService.Properties.SecurityProfile.PrivateEgress
+	require.True(t, egress.Enabled)
+	require.Equal(t, registry, egress.ContainerRegistryServer)
+	require.Equal(t, registry, cfg.BootstrapProfileContainerRegistryServer)
+	require.True(t, nbc.AgentPoolProfile.KubernetesConfig.UseManagedIdentity)
+	require.True(t, cfg.AuthConfig.UseManagedIdentityExtension)
+	require.NotEmpty(t, cfg.KubeBinaryConfig.LinuxCredentialProviderUrl)
+	require.Equal(t, nbc.K8sComponents.LinuxCredentialProviderURL, cfg.KubeBinaryConfig.LinuxCredentialProviderUrl)
+	for _, flag := range []string{"--image-credential-provider-config", "--image-credential-provider-bin-dir"} {
+		require.NotEmpty(t, nbc.KubeletConfig[flag])
+		require.Equal(t, nbc.KubeletConfig[flag], cfg.KubeletConfig.KubeletFlags[flag])
 	}
+}
+
+func TestNC96A100ManagedGPUScenario(t *testing.T) {
+	var matches []*Scenario
+	for _, s := range List() {
+		if s.Name == "Ubuntu2404_NvidiaDevicePluginRunning_NC96A100" {
+			matches = append(matches, s)
+		}
+	}
+	require.Len(t, matches, 1)
+	s := matches[0]
+	require.Equal(t, "westus2", s.Location)
+	require.Equal(t, config.VHDUbuntu2404Gen2Containerd, s.VHD)
+	require.True(t, s.Tags.GPU)
+	require.Empty(t, s.SkipReason)
+	require.False(t, s.SkipDefaultValidation)
+	require.NotNil(t, s.Validator)
+	require.NotNil(t, s.VMConfigMutatorWithError)
+	require.Nil(t, s.Runtime)
+
+	const vmSize = "Standard_NC96ads_A100_v4"
+	nbc := &datamodel.NodeBootstrappingConfiguration{AgentPoolProfile: &datamodel.AgentPoolProfile{}}
+	s.BootstrapConfigMutator(nil, nbc)
+	require.Equal(t, vmSize, nbc.AgentPoolProfile.VMSize)
+	require.True(t, nbc.ConfigGPUDriverIfNeeded)
+	require.True(t, nbc.EnableGPUDevicePluginIfNeeded)
+	require.True(t, nbc.EnableNvidia)
+	require.True(t, nbc.ManagedGPUExperienceAFECEnabled)
+	require.True(t, nbc.EnableManagedGPU)
+	require.Empty(t, nbc.GPUInstanceProfile)
+	require.Empty(t, nbc.MIGProfileLayout)
+
+	cfg := &aksnodeconfigv1.Configuration{GpuConfig: &aksnodeconfigv1.GpuConfig{}}
+	s.AKSNodeConfigMutator(nil, cfg)
+	require.Equal(t, vmSize, cfg.VmSize)
+	require.True(t, cfg.GpuConfig.ConfigGpuDriver)
+	require.True(t, cfg.GpuConfig.GpuDevicePlugin)
+	require.True(t, cfg.GpuConfig.GetEnableNvidia())
+	require.True(t, cfg.GpuConfig.ManagedGpuExperienceAfecEnabled)
+	require.True(t, cfg.GpuConfig.EnableManagedGpu)
+	require.Empty(t, cfg.GpuConfig.GpuInstanceProfile)
+	require.Empty(t, cfg.GpuConfig.MigProfileLayout)
+
+	vmss := &armcompute.VirtualMachineScaleSet{SKU: &armcompute.SKU{}}
+	s.VMConfigMutator(vmss)
+	require.Equal(t, vmSize, *vmss.SKU.Name)
 }
 
 func TestCreateVMExtensionLinuxAKSNodeTiming(t *testing.T) {

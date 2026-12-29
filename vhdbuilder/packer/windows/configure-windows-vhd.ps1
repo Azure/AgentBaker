@@ -91,8 +91,24 @@ function Download-File
     }
 
     Write-Log "Downloading $URL to $Dest"
-    curl.exe -f --retry $retryCount --retry-delay $retryDelay -L $URL -o $Dest
-    $curlExitCode = $LASTEXITCODE
+    # curl handles HTTP/timeout retries; also retry transient DNS, connection and transfer failures.
+    $retryableCurlExitCodes = @(5, 6, 7, 16, 18, 35, 52, 55, 56, 92, 95, 96)
+    $delay = if ($retryDelay -gt 0) { $retryDelay } else { 1 }
+    for ($attempt = 0; ; $attempt++)
+    {
+        curl.exe -f --retry $retryCount --retry-delay $retryDelay -L $URL -o $Dest
+        $curlExitCode = $LASTEXITCODE
+        if ($curlExitCode -notin $retryableCurlExitCodes -or $attempt -ge $retryCount)
+        {
+            break
+        }
+        Write-Log "Curl exited with '$curlExitCode'; retrying download in $delay seconds (retry $($attempt + 1) of $retryCount)"
+        Start-Sleep -Seconds $delay
+        if ($retryDelay -eq 0)
+        {
+            $delay = [Math]::Min($delay * 2, 600)
+        }
+    }
     if ($curlExitCode)
     {
         $logURL = $URL
@@ -130,6 +146,75 @@ function Invoke-AzCopyCopy
     .\azcopy.exe copy "$URL" "$Dest"
 }
 
+function Invoke-PrivatePatchCopy([System.Diagnostics.ProcessStartInfo]$StartInfo, [int]$TimeoutSeconds = 1800)
+{
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo = $StartInfo
+    try {
+        if (!$process.Start()) { throw 'Could not start AzCopy' }
+        # Drain both pipes concurrently. Neither stream is safe to print or persist.
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (!$process.WaitForExit($TimeoutSeconds * 1000)) {
+            $process.Kill()
+            $process.WaitForExit()
+            throw "Private Windows patch download timed out after $TimeoutSeconds seconds"
+        }
+        return [pscustomobject]@{
+            ExitCode = $process.ExitCode
+            Output = $stdout.GetAwaiter().GetResult() + "`n" + $stderr.GetAwaiter().GetResult()
+        }
+    }
+    finally {
+        $process.Dispose()
+    }
+}
+
+function Copy-PrivateWindowsPatch($URL, $Dest)
+{
+    if ([string]::IsNullOrWhiteSpace($env:AZCOPY_MSI_RESOURCE_STRING)) {
+        throw "Missing managed identity for Windows patch download"
+    }
+    $plans = Join-Path $global:aksTempDir "patch-plan-$(New-Guid)"
+    try {
+        New-Item -ItemType Directory -Path $plans -ErrorAction Stop | Out-Null
+        $start = New-Object System.Diagnostics.ProcessStartInfo
+        $start.FileName = Join-Path $global:aksTempDir 'azcopy.exe'
+        $start.Arguments = 'copy "{0}" "{1}" --log-level=NONE --output-type=text --overwrite=false' -f $URL, $Dest
+        $start.UseShellExecute = $false
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        # Only the child sees these settings. Do not inherit another identity selector.
+        $environment = $start.EnvironmentVariables
+        foreach ($key in 'AZCOPY_MSI_CLIENT_ID', 'AZCOPY_MSI_OBJECT_ID', 'AZCOPY_CRED_TYPE', 'AZCOPY_OAUTH_TOKEN_INFO') {
+            $environment.Remove($key)
+        }
+        $environment['AZCOPY_AUTO_LOGIN_TYPE'] = 'MSI'
+        $environment['AZCOPY_DISABLE_SYSLOG'] = 'true'
+        $environment['AZCOPY_JOB_PLAN_LOCATION'] = $plans
+        $result = Invoke-PrivatePatchCopy -StartInfo $start
+        if ($result.ExitCode -ne 0) {
+            $reason = switch -Regex ($result.Output) {
+                'no such host|name resolution|dial tcp: lookup|DNS lookup' { 'DNS lookup failed'; break }
+                'auto-login|managed identity|ManagedIdentityCredential|401 Unauthorized' { 'identity authentication failed'; break }
+                '403|AuthorizationPermissionMismatch|AccessDenied' { 'access denied (403)'; break }
+                '404|BlobNotFound' { 'blob not found (404)'; break }
+                'timed out|timeout|deadline exceeded' { 'network timeout'; break }
+                'connection refused|connection reset|dial tcp' { 'connection failed'; break }
+                default { 'unclassified failure' }
+            }
+            throw "Private Windows patch download failed: $reason (AzCopy exit $($result.ExitCode))"
+        }
+        # Auto-login alone does not prevent AzCopy from selecting anonymous access for public blobs.
+        if ($result.Output -notmatch '(?:^|[\r\n])INFO: Authenticating to source using Azure AD *(?:[\r\n]|$)') {
+            throw "AzCopy did not confirm OAuth for the private Windows patch source"
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $plans) { Remove-Item -LiteralPath $plans -Recurse -Force -ErrorAction Stop }
+    }
+}
+
 function Download-FileWithAzCopy
 {
     param (
@@ -142,7 +227,8 @@ function Download-FileWithAzCopy
         # SAS-bearing URL that `azcopy copy` can still authenticate with directly even if
         # `azcopy login` fails (e.g. no managed identity attached at all) - don't break that
         # existing fallback behavior for them.
-        [Switch]$RequireMSILogin = $false
+        [Switch]$RequireMSILogin = $false,
+        [Switch]$PrivatePatch
     )
 
 
@@ -163,6 +249,12 @@ function Download-FileWithAzCopy
     pushd "$global:aksTempDir"
     try
     {
+        if ($PrivatePatch)
+        {
+            Copy-PrivateWindowsPatch -URL $URL -Dest $Dest
+            return
+        }
+
         $env:AZCOPY_JOB_PLAN_LOCATION = "$global:aksTempDir\azcopy"
         $env:AZCOPY_LOG_LOCATION = "$global:aksTempDir\azcopy"
 
@@ -195,9 +287,11 @@ function Download-FileWithAzCopy
     }
     finally
     {
-        Write-Log "--- START AzCopy Log"
-        Get-Content "$env:AZCOPY_LOG_LOCATION\*.log" -ErrorAction SilentlyContinue | Write-Log
-        Write-Log "--- END AzCopy Log"
+        if (!$PrivatePatch) {
+            Write-Log "--- START AzCopy Log"
+            Get-Content "$env:AZCOPY_LOG_LOCATION\*.log" -ErrorAction SilentlyContinue | Write-Log
+            Write-Log "--- END AzCopy Log"
+        }
         popd
     }
 }
@@ -225,6 +319,22 @@ function Invoke-PackageDownload
     }
 }
 
+function Get-OrasDownloadUrl
+{
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Version
+    )
+
+    if ($Version -notmatch '^(?<upstream>\d+\.\d+\.\d+)-\d+$') {
+        throw "Expected an ORAS package version including the DALEC revision, got '${Version}'"
+    }
+
+    $upstreamVersion = $Matches.upstream
+    $orasZip = "oras_${Version}_amd64.zip"
+    return "https://packages.aks.azure.com/dalec-packages/oras/${upstreamVersion}/windows/amd64/${orasZip}"
+}
+
 function Pull-OCIArtifact
 {
     param (
@@ -245,8 +355,8 @@ function Pull-OCIArtifact
             throw "Unable to resolve ORAS version from components.json"
         }
 
-        $orasZip = "oras_${orasVersion}_windows_amd64.zip"
-        $orasUrl = "https://github.com/oras-project/oras/releases/download/v${orasVersion}/${orasZip}"
+        $orasUrl = Get-OrasDownloadUrl -Version $orasVersion
+        $orasZip = Split-Path -Path $orasUrl -Leaf
 
         Write-Log "Downloading oras v${orasVersion}"
         Invoke-WebRequest -UseBasicParsing $orasUrl -OutFile "$global:aksTempDir\$orasZip"
@@ -446,6 +556,8 @@ function Get-ContainerImages
     $crictlPath = (Get-Command crictl.exe -ErrorAction SilentlyContinue).Path
     $configPath = Join-Path (Split-Path -Parent $crictlPath) "crictl.yaml"
 
+    # Every servercore/nanoserver entry maps to the same tarballs, so import each one once.
+    $importedBaseImageUrls = @{}
     foreach ($image in $imagesToPull)
     {
         $imagePrefix = $image.Split(":")[0]
@@ -470,6 +582,13 @@ function Get-ContainerImages
 
             foreach ($url in $containerBaseImageurls)
             {
+                if ($importedBaseImageUrls.ContainsKey($url))
+                {
+                    Write-Log "Skipping $url for $image, already imported"
+                    continue
+                }
+                $importedBaseImageUrls[$url] = $true
+
                 $fileName = [IO.Path]::GetFileName($url.Split("?")[0])
                 $tmpDest = [IO.Path]::Combine([System.IO.Path]::GetTempPath(), $fileName)
                 Write-Log "Downloading image $image to $tmpDest"
@@ -567,21 +686,6 @@ function LogFilesInDirectory
     }
 }
 
-function Get-ToolsToVHD
-{
-    if (!(Test-Path -Path $global:aksToolsDir))
-    {
-        New-Item -ItemType Directory -Path $global:aksToolsDir -Force | Out-Null
-    }
-
-    Write-Log "Getting DU (Windows Disk Usage)"
-    Download-File -URL "https://download.sysinternals.com/files/DU.zip" -Dest "$global:aksToolsDir\DU.zip"
-    Expand-Archive -Path "$global:aksToolsDir\DU.zip" -DestinationPath "$global:aksToolsDir\DU" -Force
-    Remove-Item -Path "$global:aksToolsDir\DU.zip" -Force
-
-    LogFilesInDirectory "$global:aksToolsDir\DU"
-}
-
 function Register-ExpandVolumeTask
 {
     if (!(Test-Path -Path $global:aksToolsDir))
@@ -589,20 +693,8 @@ function Register-ExpandVolumeTask
         New-Item -ItemType Directory -Path $global:aksToolsDir -Force | Out-Null
     }
 
-    # Leverage existing folder 'c:\aks-tools' to store the task scripts
-    $taskScript = @'
-        $osDrive = ((Get-WmiObject Win32_OperatingSystem -ErrorAction Stop).SystemDrive).TrimEnd(":")
-        $diskpartScriptPath = "c:\aks-tools\diskpart.script"
-        [String]::Format("select volume {0}`nextend`nexit", $osDrive) | Out-File -Encoding "UTF8" $diskpartScriptPath -Force
-        Start-Process -FilePath diskpart.exe -ArgumentList "/s $diskpartScriptPath" -Wait
-        # Run once and remove the task. Sequence: taks invokes ps1, ps1 invokes diskpart.
-        Unregister-ScheduledTask -TaskName "aks-expand-volume" -Confirm:$false
-        Remove-Item -Path "c:\aks-tools\expand-volume.ps1" -Force
-        Remove-Item -Path $diskpartScriptPath -Force
-'@
-
     $taskScriptPath = Join-Path $global:aksToolsDir "expand-volume.ps1"
-    $taskScript | Set-Content -Path $taskScriptPath -Force
+    Copy-Item -LiteralPath 'c:/k/expand-volume.ps1' -Destination $taskScriptPath -Force -ErrorAction Stop
 
     # It sometimes failed with below error
     # New-ScheduledTask : Cannot validate argument on parameter 'Action'. The argument is null or empty. Provide an argument
@@ -742,12 +834,66 @@ function Install-OpenSSH
     Write-Log "Updated $ConfigPath for CVEs"
 }
 
+function Save-RedactedPatchSettings
+{
+    # The content test reads the KB IDs from this file on the captured image.
+    # Scrub all SKUs, not just the one being built.
+    $settings = Get-Content -LiteralPath $WindowsSettingsFile -Raw | ConvertFrom-Json
+    $privateUrls = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($sku in $settings.WindowsBaseVersions.PSObject.Properties) {
+        foreach ($entry in $sku.Value.patches_to_apply) {
+            if ($entry.windowsDownloadRequiresAzCopy) {
+                [void]$privateUrls.Add($entry.url)
+            }
+        }
+    }
+    if (!$privateUrls.Count) { return }
+    foreach ($sku in $settings.WindowsBaseVersions.PSObject.Properties) {
+        foreach ($entry in $sku.Value.patches_to_apply) {
+            if ($privateUrls.Contains($entry.url)) {
+                $entry.url = ""
+                $entry.PSObject.Properties.Remove('sha256')
+            }
+        }
+    }
+    $settings | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $WindowsSettingsFile -Encoding UTF8 -ErrorAction Stop
+}
+
+function Install-PrivateWindowsPatch($Patch)
+{
+    if ($Patch.url -cnotmatch '^https://[A-Za-z0-9.-]+/[^?#@"\\\s]+\.msu\z' -or $Patch.sha256 -notmatch '^[a-f0-9]{64}\z') {
+        throw "Private Windows patches require a credential-free HTTPS MSU URL and SHA-256"
+    }
+    $path = Join-Path $env:TEMP "aks-patch-$(New-Guid).msu"
+    try {
+        Download-FileWithAzCopy -URL $Patch.url -Dest $path -PrivatePatch
+        $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($digest -ne $Patch.sha256) { throw "Windows patch SHA-256 mismatch" }
+        $signature = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') {
+            throw "Windows patch requires a valid Microsoft signature"
+        }
+        Write-Log "Verified Windows patch digest and Microsoft signature (SHA-256: $digest)"
+        $proc = Start-Process -FilePath wusa.exe -ArgumentList "`"$path`" /quiet /norestart" -PassThru -Wait
+        if ($proc.ExitCode -notin 0,3010) { throw "Private Windows patch installation failed (wusa exit $($proc.ExitCode))" }
+        Write-Log "Finished private Windows patch installation (wusa exit $($proc.ExitCode))"
+    }
+    finally {
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+    }
+}
+
 function Install-WindowsPatches
 {
     Write-Log "Installing Windows patches"
-    Write-Log "The length of patchUrls is $( $patchUrls.Length )"
-    foreach ($patchUrl in $patchUrls)
+    Save-RedactedPatchSettings
+    foreach ($patch in $global:windowsPatches)
     {
+        if ($patch.windowsDownloadRequiresAzCopy) {
+            Install-PrivateWindowsPatch $patch
+            continue
+        }
+        $patchUrl = $patch.url
         $pathOnly = $patchUrl.Split("?")[0]
         $fileName = Split-Path $pathOnly -Leaf
         $fileExtension = [IO.Path]::GetExtension($fileName)
@@ -830,6 +976,76 @@ function Set-WinRmServiceAutoStart
 {
     Write-Log "Setting WinRM service start to auto"
     sc.exe config winrm start=auto
+}
+
+function Install-WindowsExporterOnVHD
+{
+    # Stage windows-exporter assets into C:\k\windows-exporter. The CSE
+    # (staging/cse/windows/windowsexporterfunc.ps1) registers the aks-windows-exporter
+    # service disabled in BasePrep and enables/starts it in NodePrep.
+    #
+    # The baked skip marker disables aks-vm-extension before node provisioning.
+    $exporterCacheDir   = "c:\akse-cache\windows-exporter"
+    $exporterInstallDir = "C:\k\windows-exporter"
+    $exporterConfigSrc  = "c:\k\windows-exporter-config.yml"
+    $exporterAssetsFile = Join-Path $exporterInstallDir "windows-exporter-assets.complete"
+
+    if (-not (Test-Path $exporterCacheDir))
+    {
+        throw "windows-exporter cache directory not found at $exporterCacheDir"
+    }
+
+    $expectedExporterZipName = [IO.Path]::GetFileName($global:windowsExporterPackageUrl.Split('?')[0])
+
+    $exporterZips = @(Get-ChildItem -Path $exporterCacheDir -Filter "windows-exporter_*_amd64.zip" -File)
+    $exporterZip = @($exporterZips | Where-Object { $_.Name -eq $expectedExporterZipName }) | Select-Object -First 1
+    if (-not $exporterZip)
+    {
+        $foundExporterZipNames = @($exporterZips | ForEach-Object { $_.Name })
+        throw "No expected windows-exporter zip found under $exporterCacheDir. Expected: $expectedExporterZipName. Found: $($foundExporterZipNames -join ', ')"
+    }
+    Write-Log "Using windows-exporter package $($exporterZip.Name) resolved from components.json"
+
+    New-Item -ItemType Directory -Path $exporterInstallDir -Force | Out-Null
+
+    Write-Log "Extracting $($exporterZip.FullName) to $exporterInstallDir"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    # Clean any prior extraction to avoid zip-extract "already exists" failures on re-runs
+    Get-ChildItem -Path $exporterInstallDir -Force -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($exporterZip.FullName, $exporterInstallDir)
+
+    $exporterBinary = Join-Path $exporterInstallDir "windows-exporter.exe"
+    if (-not (Test-Path $exporterBinary))
+    {
+        # Some zip payloads nest the binary under a subfolder; flatten into install dir.
+        $nestedBinary = Get-ChildItem -Path $exporterInstallDir -Filter "windows-exporter.exe" -Recurse -File |
+                        Select-Object -First 1
+        if ($nestedBinary)
+        {
+            Move-Item -Path $nestedBinary.FullName -Destination $exporterBinary -Force
+        }
+    }
+    if (-not (Test-Path $exporterBinary))
+    {
+        throw "windows-exporter.exe not found after extracting $($exporterZip.Name)"
+    }
+
+    if (Test-Path $exporterConfigSrc)
+    {
+        Copy-Item -Path $exporterConfigSrc -Destination (Join-Path $exporterInstallDir "windows-exporter-config.yml") -Force
+    }
+    else
+    {
+        throw "windows-exporter config not staged at $exporterConfigSrc"
+    }
+
+    # Commit the markers only after staging is complete. Marker write failures fail the build.
+    New-Item -ItemType File -Path $exporterAssetsFile -Force -ErrorAction Stop | Out-Null
+    New-Item -ItemType File -Path "C:\k\skip_vhd_windows_exporter" -Force -ErrorAction Stop | Out-Null
+
+    LogFilesInDirectory $exporterInstallDir
+    Write-Log "windows-exporter staged on VHD; assets marker $exporterAssetsFile created"
 }
 
 function Set-WinRmServiceDelayedStart
@@ -1127,9 +1343,9 @@ try
             Update-Registry
             Get-ContainerImages
             Get-FilesToCacheOnVHD
-            Get-ToolsToVHD
             Get-PrivatePackagesToCacheOnVHD
             Install-WindowsCiliumNetworking
+            Install-WindowsExporterOnVHD
             # Update all the registry keys again in case the steps in between reset them. Ok, some of the steps in between do reset them. But there's a risk that the steps also need
             # the keys set. So we kinda have to do both now :cry:
             Update-Registry

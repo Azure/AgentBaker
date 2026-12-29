@@ -68,10 +68,9 @@ jobs:
         run: |
 
           $config = New-PesterConfiguration
-          # Also runs windows-files-check.tests.ps1, which lives under vhdbuilder/packer/test/
-          # (colocated with the windows-files-check.ps1 script it tests) rather than under
-          # vhdbuilder/packer/windows/ - include it explicitly so it's not silently skipped by CI.
-          $config.Run.Path = @("vhdbuilder/packer/windows/", "vhdbuilder/packer/test/windows-files-check.tests.ps1", "vhdbuilder/packer/test/windows-vhd-content-test.tests.ps1")
+          # Include the selected suites under vhdbuilder/packer/test/ explicitly;
+          # they are not discovered from vhdbuilder/packer/windows/.
+          $config.Run.Path = @("vhdbuilder/packer/windows/", "vhdbuilder/packer/test/windows-files-check.tests.ps1", "vhdbuilder/packer/test/windows-vhd-content-test.tests.ps1", "vhdbuilder/packer/test/windows-signing-pipeline.tests.ps1")
           $config.Run.PassThru = $true
           #$config.CodeCoverage.CoveragePercentTarget = 80
           $config.CodeCoverage.OutputPath = "coverage/vhdbuilder_packer_windows.xml"
@@ -128,7 +127,7 @@ jobs:
       # windows-ut-publish.yml, a separate workflow_run-triggered workflow, instead - see
       # that file for why this can't just be a second job here.
       - name: Upload test results and coverage reports
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: (!cancelled())
         with:
           name: pester-coverage

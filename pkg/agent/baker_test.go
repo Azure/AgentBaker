@@ -2,6 +2,7 @@ package agent
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"crypto/rand"
 	"encoding/base64"
@@ -26,6 +27,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/require"
 	"github.com/vincent-petithory/dataurl"
+	"gopkg.in/yaml.v3"
 )
 
 // this regex looks for groups of the following forms, returning KEY and VALUE as submatches.
@@ -35,17 +37,65 @@ import (
 - KEY="VALUE WITH WHITSPACE". */
 const cseRegexString = `([^=\s]+)=(\"[^\"]*\"|[^\s]*)`
 
-const expectedlocalDNSCorefileWithoutOverrides = `# ***********************************************************************************
-# WARNING: Changes to this file will be overwritten and not persisted.
-# ***********************************************************************************
-# whoami (used for health check of DNS)
-health-check.localdns.local:53 {
-    bind 169.254.10.10 169.254.10.11
-    whoami
+func TestScriptlessAKSNodeConfigSkipsNBCRendering(t *testing.T) {
+	for _, phase1 := range []bool{false, true} {
+		for _, phase2 := range []bool{false, true} {
+			t.Run(fmt.Sprintf("phase1=%t/phase2=%t", phase1, phase2), func(t *testing.T) {
+				// Deliberately omit the NBC fields required by getLinuxNodeCSECommand.
+				config := &datamodel.NodeBootstrappingConfiguration{
+					EnableScriptlessAKSNodeConfig: true,
+					EnableScriptlessCSECmd:        phase1,
+					EnableScriptlessNBCCSECmd:     phase2,
+					AKSNodeConfigJSON:             " {\"version\":\"v1\"}\n",
+				}
+				files := InitializeTemplateGenerator().getScriptlessConfiguration(config)
+				require.Len(t, files, 1)
+				require.Equal(t, aksNodeConfigFilepath, files[0].path)
+				compressed, err := base64.StdEncoding.DecodeString(files[0].content)
+				require.NoError(t, err)
+				decoded, err := getGzipDecodedValue(compressed)
+				require.NoError(t, err)
+				require.Equal(t, config.AKSNodeConfigJSON, string(decoded))
+				require.True(t, supportsScriptlessProvisioning(config))
+				config.PreProvisionOnly = true
+				require.True(t, supportsScriptlessProvisioning(config))
+			})
+		}
+	}
 }
-# VnetDNS overrides apply to DNS traffic from pods with dnsPolicy:default or kubelet (referred to as VnetDNS traffic).
-# KubeDNS overrides apply to DNS traffic from pods with dnsPolicy:ClusterFirst (referred to as KubeDNS traffic).
-`
+
+func TestScriptlessAKSNodeConfigPreservesJSONProvisioningPhase(t *testing.T) {
+	generator := InitializeTemplateGenerator()
+	for _, preProvisionOnly := range []bool{true, false} {
+		for _, mixedFlags := range []bool{false, true} {
+			for _, field := range []string{
+				"",
+				`,"pre_provision_only":false`,
+				`,"pre_provision_only":true`,
+				`,"preProvisionOnly":false`,
+				`,"preProvisionOnly":true`,
+			} {
+				t.Run(fmt.Sprintf("nbcBake=%t/mixed=%t/field=%s", preProvisionOnly, mixedFlags, field), func(t *testing.T) {
+					config := newNodeCustomDataRenderConfig(datamodel.AKSUbuntuContainerd2204Gen2)
+					config.PreProvisionOnly = preProvisionOnly
+					config.EnableScriptlessAKSNodeConfig = true
+					config.EnableScriptlessNBCCSECmd = mixedFlags
+					config.EnableScriptlessCSECmd = mixedFlags
+					input := " \n" + `{"version":"v1","future":{"number":9007199254740993}` + field + "}\n"
+					config.AKSNodeConfigJSON = input
+
+					require.NoError(t, ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config))
+					require.Equal(t, input, config.AKSNodeConfigJSON)
+					payload, err := base64.StdEncoding.DecodeString(generator.getNodeBootstrappingPayload(config))
+					require.NoError(t, err)
+					require.Contains(t, string(payload), getBase64EncodedGzippedCustomScriptFromStr(config.AKSNodeConfigJSON))
+					require.NotContains(t, string(payload), aksNbcCmdFilepath)
+					require.Equal(t, "/opt/azure/containers/aks-node-controller provision-wait", generator.getNodeBootstrappingCmd(config))
+				})
+			}
+		}
+	}
+}
 
 func TestRenderLinuxNodeCustomDataTemplateUsesBakerPlatformFunctions(t *testing.T) {
 	template := []byte(`#cloud-config
@@ -118,6 +168,61 @@ func newNodeCustomDataRenderConfig(distro datamodel.Distro) *datamodel.NodeBoots
 	}
 }
 
+func TestLinuxNodeBootstrappingPayloadSizeBudget(t *testing.T) {
+	for _, distro := range []datamodel.Distro{
+		datamodel.AKSUbuntuContainerd2204Gen2,
+		datamodel.AKSUbuntuContainerd2404Gen2,
+		datamodel.AKSUbuntuMinimalContainerd2604Gen2,
+		datamodel.AKSCBLMarinerV2Gen2,
+		datamodel.AKSAzureLinuxV2Gen2,
+		datamodel.AKSAzureLinuxV3Gen2,
+	} {
+		for _, cloud := range []struct {
+			name   string
+			custom bool
+		}{
+			{name: "public"},
+			{name: "custom", custom: true},
+		} {
+			t.Run(fmt.Sprintf("%s/%s", distro, cloud.name), func(t *testing.T) {
+				config := newNodeCustomDataRenderConfig(distro)
+				// Exercise legacy NPS-style delivery with provisioning scripts in customData.
+				config.EnableKubeletConfigFile = true
+				config.EnableScriptlessCSECmd = false
+				config.EnableScriptlessNBCCSECmd = false
+				config.EnableScriptlessAKSNodeConfig = false
+				config.PreProvisionOnly = false
+				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{EnableLocalDNS: true}
+				if cloud.custom {
+					config.ContainerService.Properties.CustomCloudEnv = &datamodel.CustomCloudEnv{
+						Name: "akscustom",
+					}
+				}
+
+				payload := InitializeTemplateGenerator().getLinuxNodeBootstrappingPayload(config)
+				compressed, err := base64.StdEncoding.Strict().DecodeString(payload)
+				require.NoError(t, err)
+				decoded, err := getGzipDecodedValue(compressed)
+				require.NoError(t, err)
+				require.True(t, strings.HasPrefix(string(decoded), "#cloud-config\n"))
+				require.False(t, config.ScriptlessCSEProvisionMode)
+				require.Contains(t, string(decoded), cseConfigLocalDNSScriptFilepath)
+
+				// Ensure the custom-cloud measurement includes its required initializer.
+				if cloud.custom {
+					require.Contains(t, string(decoded), initAKSCloudFilepath)
+				} else {
+					require.NotContains(t, string(decoded), initAKSCloudFilepath)
+				}
+
+				// Check the final base64-encoded payload against Compute's customData limit.
+				t.Logf("customData: %d encoded characters, %d characters remaining", len(payload), MaxCustomDataLength-len(payload))
+				require.LessOrEqual(t, len(payload), MaxCustomDataLength, "legacy customData exceeds Compute's encoded size limit")
+			})
+		}
+	}
+}
+
 func TestWindowsPreProvisionCustomDataOmitsTLSBootstrapToken(t *testing.T) {
 	const bootstrapToken = "bake00.0123456789abcdef"
 
@@ -174,6 +279,116 @@ func TestWindowsPreProvisionCustomDataOmitsTLSBootstrapToken(t *testing.T) {
 	require.Contains(t, bakeCustomData, "Write-BootstrapKubeConfig")
 	require.Contains(t, bakeCustomData, "if (-not $PreProvisionOnly)")
 	require.Contains(t, provisionCustomData, fmt.Sprintf(`$global:TLSBootstrapToken="%s"`, bootstrapToken))
+}
+
+func TestWindowsCustomDataUsesBundledSSHFunctions(t *testing.T) {
+	for _, preProvisionOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("PreProvisionOnly=%t", preProvisionOnly), func(t *testing.T) {
+			config := newNodeCustomDataRenderConfig(datamodel.AKSWindows2022Containerd)
+			config.AgentPoolProfile.OSType = datamodel.Windows
+			config.ContainerService.Properties.WindowsProfile = &datamodel.WindowsProfile{}
+			config.PreProvisionOnly = preProvisionOnly
+			payload := InitializeTemplateGenerator().getWindowsNodeBootstrappingPayload(config)
+			require.LessOrEqual(t, len(payload), MaxCustomDataLength)
+			decoded, err := base64.StdEncoding.DecodeString(payload)
+			require.NoError(t, err)
+			customData := string(decoded)
+			require.Contains(t, customData, `Install-OpenSSH -Enabled $sshEnabled -SSHKeys $global:SSHKeys`)
+			require.Contains(t, customData, `$installOpenSSH.Parameters.ContainsKey('Enabled')`)
+			require.NotContains(t, customData, "Set-SSHAccess")
+			loadHelpers := strings.Index(customData, ". Get-HelperScripts")
+			loadSSH := strings.Index(customData, `'c:\AzureData\windows\sshfunc.ps1'`)
+			require.GreaterOrEqual(t, loadHelpers, 0)
+			require.GreaterOrEqual(t, loadSSH, 0)
+			require.Less(t, loadSSH, loadHelpers)
+
+			matches := regexp.MustCompile(`\$zippedFiles="([^"]+)"`).FindStringSubmatch(customData)
+			require.Len(t, matches, 2)
+			archive, err := base64.StdEncoding.DecodeString(matches[1])
+			require.NoError(t, err)
+			reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+			require.NoError(t, err)
+			var names []string
+			for _, file := range reader.File {
+				names = append(names, file.Name)
+			}
+			require.ElementsMatch(t, []string{kubernetesWindowsCSEHelperPS1, kubernetesWindowsSendLogsPS1}, names)
+		})
+	}
+}
+
+func TestWindowsCustomDataPassesContainerdComponentPackageURLs(t *testing.T) {
+	const (
+		hcsshimURL        = "https://packages.aks.azure.com/dalec-packages/hcsshim/0.15.0/windows/amd64/hcsshim_0.15.0-1_amd64.zip"
+		mobyContainerdURL = "https://packages.aks.azure.com/dalec-packages/moby-containerd/2.3.7/windows/amd64/moby-containerd_2.3.7-4_amd64.zip"
+		crictlURL         = "https://packages.aks.azure.com/dalec-packages/kubernetes-cri-tools/1.37.0/windows/amd64/kubernetes-cri-tools_1.37.0-6_amd64.zip"
+	)
+	render := func(hcsshim, mobyContainerd, crictl string) string {
+		t.Helper()
+		config := newNodeCustomDataRenderConfig(datamodel.AKSWindows2025)
+		config.AgentPoolProfile.OSType = datamodel.Windows
+		config.ContainerService.Properties.WindowsProfile = &datamodel.WindowsProfile{}
+		kubernetesConfig := config.ContainerService.Properties.OrchestratorProfile.KubernetesConfig
+		kubernetesConfig.WindowsHcsshimURL = hcsshim
+		kubernetesConfig.WindowsMobyContainerdURL = mobyContainerd
+		kubernetesConfig.WindowsCrictlURL = crictl
+		payload := InitializeTemplateGenerator().getWindowsNodeBootstrappingPayload(config)
+		require.LessOrEqual(t, len(payload), MaxCustomDataLength)
+		decoded, err := base64.StdEncoding.DecodeString(payload)
+		require.NoError(t, err)
+		return string(decoded)
+	}
+
+	customData := render(hcsshimURL, mobyContainerdURL, crictlURL)
+	require.Contains(t, customData, fmt.Sprintf(`$global:WindowsHcsshimUrl="%s"`, hcsshimURL))
+	require.Contains(t, customData, fmt.Sprintf(`$global:WindowsMobyContainerdUrl="%s"`, mobyContainerdURL))
+	require.Contains(t, customData, fmt.Sprintf(`$global:WindowsCrictlUrl="%s"`, crictlURL))
+	require.Contains(t, customData, "-HcsshimUrl $global:WindowsHcsshimUrl -MobyContainerdUrl $global:WindowsMobyContainerdUrl -CrictlUrl $global:WindowsCrictlUrl")
+
+	legacyCustomData := render("", "", "")
+	require.Contains(t, legacyCustomData, `$global:WindowsHcsshimUrl=""`)
+	require.Contains(t, legacyCustomData, `$global:WindowsMobyContainerdUrl=""`)
+	require.Contains(t, legacyCustomData, `$global:WindowsCrictlUrl=""`)
+}
+
+func TestWindowsCustomDataOmitsPostResetHealthGate(t *testing.T) {
+	for _, preProvisionOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("PreProvisionOnly=%t", preProvisionOnly), func(t *testing.T) {
+			config := newNodeCustomDataRenderConfig(datamodel.AKSWindows2022Containerd)
+			config.AgentPoolProfile.OSType = datamodel.Windows
+			config.ContainerService.Properties.WindowsProfile = &datamodel.WindowsProfile{}
+			config.PreProvisionOnly = preProvisionOnly
+			config.KubeletConfig = map[string]string{
+				"--healthz-bind-address": "127.0.0.1",
+				"--healthz-port":         "10248",
+			}
+
+			payload := InitializeTemplateGenerator().getWindowsNodeBootstrappingPayload(config)
+			decoded, err := base64.StdEncoding.DecodeString(payload)
+			require.NoError(t, err)
+			customData := string(decoded)
+			require.NotContains(t, customData, "KubeletHealthzEndpoint")
+			require.Contains(t, customData, `"--healthz-bind-address=127.0.0.1"`)
+			require.Contains(t, customData, `"--healthz-port=10248"`)
+			require.Contains(t, customData, "Start-NodeResetScriptTask")
+
+			matches := regexp.MustCompile(`\$zippedFiles="([^"]+)"`).FindStringSubmatch(customData)
+			require.Len(t, matches, 2)
+			archive, err := base64.StdEncoding.DecodeString(matches[1])
+			require.NoError(t, err)
+			reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+			require.NoError(t, err)
+			helper, err := reader.Open(kubernetesWindowsCSEHelperPS1)
+			require.NoError(t, err)
+			defer helper.Close()
+			helperContents, err := io.ReadAll(helper)
+			require.NoError(t, err)
+			currentHelper, err := parts.Templates.ReadFile(kubernetesWindowsCSEHelperPS1)
+			require.NoError(t, err)
+			require.Equal(t, currentHelper, helperContents)
+			require.NotContains(t, string(helperContents), "KubeletHealthzEndpoint")
+		})
+	}
 }
 
 type decodedValue struct {
@@ -288,10 +503,15 @@ var _ = Describe("Assert generated customData and cseCmd", func() {
 			})
 		})
 
-		Describe(".supportsScriptlessPhase2()", func() {
-			It("given EnableScriptlessNBCCSECmd, PreProvisionOnly is true and no CustomCATrustConfig, it returns false", func() {
+		Describe(".supportsScriptlessProvisioning()", func() {
+			It("given EnableScriptlessNBCCSECmd and PreProvisionOnly, it returns true", func() {
+				config.EnableScriptlessNBCCSECmd = true
 				config.PreProvisionOnly = true
-				Expect(supportsScriptlessPhase2(config)).To(BeFalse())
+				Expect(supportsScriptlessProvisioning(config)).To(BeTrue())
+			})
+			It("given PreProvisionOnly without EnableScriptlessNBCCSECmd, it returns false", func() {
+				config.PreProvisionOnly = true
+				Expect(supportsScriptlessProvisioning(config)).To(BeFalse())
 			})
 		})
 
@@ -319,771 +539,6 @@ var _ = Describe("Assert generated customData and cseCmd", func() {
 			})
 		})
 
-		// ------------------------------- Start of tests related to Localdns ---------------------------------------
-		Describe(".ShouldEnableLocalDNS()", func() {
-			// Expect ShouldEnableLocalDNS func to return false if LocalDNSProfile is nil.
-			It("returns false when AgentPoolProfile is nil", func() {
-				config.AgentPoolProfile = nil
-				Expect(config.AgentPoolProfile.ShouldEnableLocalDNS()).To(BeFalse())
-			})
-			// Expect ShouldEnableLocalDNS func to return false if LocalDNSProfile is nil.
-			It("returns false when LocalDNSProfile is nil", func() {
-				config.AgentPoolProfile.LocalDNSProfile = nil
-				Expect(config.AgentPoolProfile.ShouldEnableLocalDNS()).To(BeFalse())
-			})
-			// Expect ShouldEnableLocalDNS func to return false if LocalDNSProfile is empty.
-			It("returns false when LocalDNSProfile is empty", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{}
-				Expect(config.AgentPoolProfile.ShouldEnableLocalDNS()).To(BeFalse())
-			})
-			// Expect ShouldEnableLocalDNS func to return false if EnableLocalDNS is false.
-			It("returns false when EnableLocalDNS is false", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS: false,
-				}
-				Expect(config.AgentPoolProfile.ShouldEnableLocalDNS()).To(BeFalse())
-			})
-			// Expect ShouldEnableLocalDNS func to return true if EnableLocalDNS is true.
-			It("returns true when EnableLocalDNS is true", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS: true,
-				}
-				Expect(config.AgentPoolProfile.ShouldEnableLocalDNS()).To(BeTrue())
-			})
-		})
-
-		Describe(".GetLocalDNSCPULimitInPercentage()", func() {
-			// Expect default CPUlimit to be returned.
-			It("returns default CPULimit - 200.0%", func() {
-				config.AgentPoolProfile.LocalDNSProfile = nil
-				Expect(config.AgentPoolProfile.GetLocalDNSCPULimitInPercentage()).To(ContainSubstring("200.0%"))
-			})
-			// Expect default CPUlimit to be returned if CPULimitInMilliCores is nil.
-			It("returns default CPULimit - 200.0% when CPULimitInMilliCores is nil", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS:       true,
-					CPULimitInMilliCores: nil,
-				}
-				Expect(config.AgentPoolProfile.GetLocalDNSCPULimitInPercentage()).To(ContainSubstring("200.0%"))
-			})
-			// Expect input value to be returned even if EnableLocalDNS is false.
-			It("returns input value of CPULimit - 500.0% even when EnableLocalDNS is false", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS:       false,
-					CPULimitInMilliCores: to.Int32Ptr(5000),
-				}
-				Expect(config.AgentPoolProfile.GetLocalDNSCPULimitInPercentage()).To(ContainSubstring("500.0%"))
-			})
-			// Expect input value to be returned if EnableLocalDNS is true.
-			It("returns input value of CPULimit - 489.7%", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS:       true,
-					CPULimitInMilliCores: to.Int32Ptr(4897),
-				}
-				Expect(config.AgentPoolProfile.GetLocalDNSCPULimitInPercentage()).To(ContainSubstring("489.7%"))
-			})
-		})
-
-		Describe(".GetLocalDNSMemoryLimitInMB()", func() {
-			// Expect default memorylimit to be returned if LocalDNSProfile is nil.
-			It("returns default MemoryLimitInMB - 128M", func() {
-				config.AgentPoolProfile.LocalDNSProfile = nil
-				Expect(config.AgentPoolProfile.GetLocalDNSMemoryLimitInMB()).To(ContainSubstring("128M"))
-			})
-			// Expect default memorylimit to be returned if MemoryLimitInMB is nil.
-			It("returns default MemoryLimitInMB - 128M", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS:  true,
-					MemoryLimitInMB: nil,
-				}
-				Expect(config.AgentPoolProfile.GetLocalDNSMemoryLimitInMB()).To(ContainSubstring("128M"))
-			})
-			// Expect input value of memorylimit to be returned if EnableLocalDNS is false.
-			It("returns input value of MemoryLimitInMB - 438M", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS:  false,
-					MemoryLimitInMB: to.Int32Ptr(438),
-				}
-				Expect(config.AgentPoolProfile.GetLocalDNSMemoryLimitInMB()).To(ContainSubstring("438M"))
-			})
-			// Expect input value of memorylimit to be returned if EnableLocalDNS is true.
-			It("returns input value of MemoryLimitInMB - 1024M", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS:  true,
-					MemoryLimitInMB: to.Int32Ptr(1024),
-				}
-				Expect(config.AgentPoolProfile.GetLocalDNSMemoryLimitInMB()).To(ContainSubstring("1024M"))
-			})
-		})
-
-		Describe("GetLocalDNSCriticalFQDNs template func", func() {
-			It("returns empty string when LocalDNSProfile is nil", func() {
-				config.AgentPoolProfile.LocalDNSProfile = nil
-				funcMap := getContainerServiceFuncMap(config)
-				fn, ok := funcMap["GetLocalDNSCriticalFQDNs"].(func() string)
-				Expect(ok).To(BeTrue())
-				Expect(fn()).To(Equal(""))
-			})
-			It("returns empty string when CriticalFQDNs is nil", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS: true,
-					CriticalFQDNs:  nil,
-				}
-				funcMap := getContainerServiceFuncMap(config)
-				fn, ok := funcMap["GetLocalDNSCriticalFQDNs"].(func() string)
-				Expect(ok).To(BeTrue())
-				Expect(fn()).To(Equal(""))
-			})
-			It("returns comma-separated FQDNs", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS: true,
-					CriticalFQDNs: []string{
-						"mcr.microsoft.com",
-						"packages.microsoft.com",
-						"login.microsoftonline.com",
-					},
-				}
-				funcMap := getContainerServiceFuncMap(config)
-				fn, ok := funcMap["GetLocalDNSCriticalFQDNs"].(func() string)
-				Expect(ok).To(BeTrue())
-				Expect(fn()).To(Equal("mcr.microsoft.com,packages.microsoft.com,login.microsoftonline.com"))
-			})
-			It("returns single FQDN without trailing comma", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS: true,
-					CriticalFQDNs:  []string{"mcr.microsoft.com"},
-				}
-				funcMap := getContainerServiceFuncMap(config)
-				fn, ok := funcMap["GetLocalDNSCriticalFQDNs"].(func() string)
-				Expect(ok).To(BeTrue())
-				Expect(fn()).To(Equal("mcr.microsoft.com"))
-			})
-		})
-
-		Describe("GetLocalDNSHostsPluginRefreshIntervalInSeconds template func", func() {
-			It("returns empty string when LocalDNSProfile is nil", func() {
-				config.AgentPoolProfile.LocalDNSProfile = nil
-				funcMap := getContainerServiceFuncMap(config)
-				fn, ok := funcMap["GetLocalDNSHostsPluginRefreshIntervalInSeconds"].(func() string)
-				Expect(ok).To(BeTrue())
-				Expect(fn()).To(Equal(""))
-			})
-			It("returns empty string when refresh interval is nil", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS: true,
-				}
-				funcMap := getContainerServiceFuncMap(config)
-				fn, ok := funcMap["GetLocalDNSHostsPluginRefreshIntervalInSeconds"].(func() string)
-				Expect(ok).To(BeTrue())
-				Expect(fn()).To(Equal(""))
-			})
-			It("returns empty string when refresh interval is non-positive", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS:                      true,
-					HostsPluginRefreshIntervalInSeconds: to.Int32Ptr(0),
-				}
-				funcMap := getContainerServiceFuncMap(config)
-				fn, ok := funcMap["GetLocalDNSHostsPluginRefreshIntervalInSeconds"].(func() string)
-				Expect(ok).To(BeTrue())
-				Expect(fn()).To(Equal(""))
-			})
-			It("returns the refresh interval in seconds", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS:                      true,
-					HostsPluginRefreshIntervalInSeconds: to.Int32Ptr(30),
-				}
-				funcMap := getContainerServiceFuncMap(config)
-				fn, ok := funcMap["GetLocalDNSHostsPluginRefreshIntervalInSeconds"].(func() string)
-				Expect(ok).To(BeTrue())
-				Expect(fn()).To(Equal("30"))
-			})
-		})
-
-		Describe(".GetGeneratedLocalDNSCoreFile()", func() {
-			// Expect no error and a non-empty corefile when LocalDNSOverrides are nil.
-			It("handles nil LocalDNSOverrides", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS:       true,
-					CPULimitInMilliCores: to.Int32Ptr(2008),
-					MemoryLimitInMB:      to.Int32Ptr(128),
-					VnetDNSOverrides:     nil,
-					KubeDNSOverrides:     nil,
-				}
-				localDNSCoreFile, err := GenerateLocalDNSCoreFile(config, config.AgentPoolProfile, true)
-				Expect(err).To(BeNil())
-				Expect(localDNSCoreFile).ToNot(BeEmpty())
-				Expect(localDNSCoreFile).To(ContainSubstring(expectedlocalDNSCorefileWithoutOverrides))
-			})
-
-			// Expect no error and a non-empty corefile when LocalDNSOverrides are empty.
-			It("handles empty LocalDNSOverrides", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS:       true,
-					CPULimitInMilliCores: to.Int32Ptr(2008),
-					MemoryLimitInMB:      to.Int32Ptr(128),
-					VnetDNSOverrides:     map[string]*datamodel.LocalDNSOverrides{},
-					KubeDNSOverrides:     map[string]*datamodel.LocalDNSOverrides{},
-				}
-				localDNSCoreFile, err := GenerateLocalDNSCoreFile(config, config.AgentPoolProfile, true)
-				Expect(err).To(BeNil())
-				Expect(localDNSCoreFile).ToNot(BeEmpty())
-				Expect(localDNSCoreFile).To(ContainSubstring(expectedlocalDNSCorefileWithoutOverrides))
-			})
-
-			// Expect no error and a non-empty corefile when LocalDNSOverrides are empty.
-			It("handles empty KubeDNSOverrides and non-empty VnetDNSOverrides", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS:       true,
-					CPULimitInMilliCores: to.Int32Ptr(2008),
-					MemoryLimitInMB:      to.Int32Ptr(128),
-					VnetDNSOverrides: map[string]*datamodel.LocalDNSOverrides{
-						".": {
-							QueryLogging:                "Log",
-							Protocol:                    "PreferUDP",
-							ForwardDestination:          "VnetDNS",
-							ForwardPolicy:               "Sequential",
-							MaxConcurrent:               to.Int32Ptr(1000),
-							CacheDurationInSeconds:      to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds: to.Int32Ptr(3600),
-							ServeStale:                  "Immediate",
-						},
-						"cluster.local": {
-							QueryLogging:                "Error",
-							Protocol:                    "ForceTCP",
-							ForwardDestination:          "ClusterCoreDNS",
-							ForwardPolicy:               "Sequential",
-							MaxConcurrent:               to.Int32Ptr(1000),
-							CacheDurationInSeconds:      to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds: to.Int32Ptr(3600),
-							ServeStale:                  "Disable",
-						},
-						"testdomain456.com": {
-							QueryLogging:                "Log",
-							Protocol:                    "PreferUDP",
-							ForwardDestination:          "ClusterCoreDNS",
-							ForwardPolicy:               "Sequential",
-							MaxConcurrent:               to.Int32Ptr(1000),
-							CacheDurationInSeconds:      to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds: to.Int32Ptr(3600),
-							ServeStale:                  "Verify",
-						},
-					},
-					KubeDNSOverrides: map[string]*datamodel.LocalDNSOverrides{
-						".": {
-							QueryLogging:                "Error",
-							Protocol:                    "PreferUDP",
-							ForwardDestination:          "ClusterCoreDNS",
-							ForwardPolicy:               "Sequential",
-							MaxConcurrent:               to.Int32Ptr(2000),
-							CacheDurationInSeconds:      to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds: to.Int32Ptr(72000),
-							ServeStale:                  "Verify",
-						},
-					},
-				}
-				localDNSCoreFile, err := GenerateLocalDNSCoreFile(config, config.AgentPoolProfile, true)
-				Expect(err).To(BeNil())
-				Expect(localDNSCoreFile).ToNot(BeEmpty())
-
-				expectedlocalDNSCorefile := `# ***********************************************************************************
-# WARNING: Changes to this file will be overwritten and not persisted.
-# ***********************************************************************************
-# whoami (used for health check of DNS)
-health-check.localdns.local:53 {
-    bind 169.254.10.10 169.254.10.11
-    whoami
-}
-# VnetDNS overrides apply to DNS traffic from pods with dnsPolicy:default or kubelet (referred to as VnetDNS traffic).
-.:53 {
-    log
-    bind 169.254.10.10
-    # Check /etc/localdns/hosts first for critical AKS FQDNs (mcr.microsoft.com, packages.aks.azure.com, etc.)
-    hosts /etc/localdns/hosts {
-        ttl 5
-        reload 5s
-        fallthrough
-    }
-    forward . 168.63.129.16 {
-        prefer_udp
-        policy sequential
-        max_concurrent 1000
-    }
-    ready 169.254.10.10:8181
-    cache 3600 {
-        success 9984
-        denial 9984
-        serve_stale 3600s immediate
-        servfail 0
-    }
-    loop
-    nsid localdns
-    prometheus :9253
-    template ANY ANY internal.cloudapp.net {
-        match "^(?:[^.]+\.){4,}internal\.cloudapp\.net\.$"
-        rcode NXDOMAIN
-        fallthrough
-    }
-    template ANY ANY reddog.microsoft.com {
-        rcode NXDOMAIN
-    }
-}
-cluster.local:53 {
-    errors
-    bind 169.254.10.10
-    forward . 10.0.0.10 {
-        force_tcp
-        policy sequential
-        max_concurrent 1000
-    }
-    ready 169.254.10.10:8181
-    cache 3600 {
-        success 9984
-        denial 9984
-        servfail 0
-    }
-    loop
-    nsid localdns
-    prometheus :9253
-}
-testdomain456.com:53 {
-    log
-    bind 169.254.10.10
-    forward . 10.0.0.10 {
-        prefer_udp
-        policy sequential
-        max_concurrent 1000
-    }
-    ready 169.254.10.10:8181
-    cache 3600 {
-        success 9984
-        denial 9984
-        serve_stale 3600s verify
-        servfail 0
-    }
-    loop
-    nsid localdns
-    prometheus :9253
-}
-# KubeDNS overrides apply to DNS traffic from pods with dnsPolicy:ClusterFirst (referred to as KubeDNS traffic).
-.:53 {
-    errors
-    bind 169.254.10.11
-    # Check /etc/localdns/hosts first for critical AKS FQDNs (mcr.microsoft.com, packages.aks.azure.com, etc.)
-    hosts /etc/localdns/hosts {
-        ttl 5
-        reload 5s
-        fallthrough
-    }
-    forward . 10.0.0.10 {
-        prefer_udp
-        policy sequential
-        max_concurrent 2000
-    }
-    ready 169.254.10.11:8181
-    cache 3600 {
-        success 9984
-        denial 9984
-        serve_stale 72000s verify
-        servfail 0
-    }
-    loop
-    nsid localdns-pod
-    prometheus :9253
-    template ANY ANY internal.cloudapp.net {
-        match "^(?:[^.]+\.){4,}internal\.cloudapp\.net\.$"
-        rcode NXDOMAIN
-        fallthrough
-    }
-    template ANY ANY reddog.microsoft.com {
-        rcode NXDOMAIN
-    }
-}
-`
-				Expect(localDNSCoreFile).To(ContainSubstring(expectedlocalDNSCorefile))
-			})
-
-			// Expect no error and correct localdns corefile.
-			It("generates a valid localdnsCorefile", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS:       true,
-					CPULimitInMilliCores: to.Int32Ptr(2008),
-					MemoryLimitInMB:      to.Int32Ptr(128),
-					VnetDNSOverrides: map[string]*datamodel.LocalDNSOverrides{
-						".": {
-							QueryLogging:                "Log",
-							Protocol:                    "PreferUDP",
-							ForwardDestination:          "VnetDNS",
-							ForwardPolicy:               "Sequential",
-							MaxConcurrent:               to.Int32Ptr(1000),
-							CacheDurationInSeconds:      to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds: to.Int32Ptr(3600),
-							ServeStale:                  "Verify",
-						},
-						"cluster.local": {
-							QueryLogging:                "Error",
-							Protocol:                    "ForceTCP",
-							ForwardDestination:          "ClusterCoreDNS",
-							ForwardPolicy:               "Sequential",
-							MaxConcurrent:               to.Int32Ptr(1000),
-							CacheDurationInSeconds:      to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds: to.Int32Ptr(3600),
-							ServeStale:                  "Disable",
-						},
-						"testdomain456.com": {
-							QueryLogging:                "Log",
-							Protocol:                    "PreferUDP",
-							ForwardDestination:          "ClusterCoreDNS",
-							ForwardPolicy:               "Sequential",
-							MaxConcurrent:               to.Int32Ptr(1000),
-							CacheDurationInSeconds:      to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds: to.Int32Ptr(3600),
-							ServeStale:                  "Verify",
-						},
-					},
-					KubeDNSOverrides: map[string]*datamodel.LocalDNSOverrides{
-						".": {
-							QueryLogging:                "Error",
-							Protocol:                    "PreferUDP",
-							ForwardDestination:          "ClusterCoreDNS",
-							ForwardPolicy:               "Sequential",
-							MaxConcurrent:               to.Int32Ptr(1000),
-							CacheDurationInSeconds:      to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds: to.Int32Ptr(3600),
-							ServeStale:                  "Verify",
-						},
-						"cluster.local": {
-							QueryLogging:                "Log",
-							Protocol:                    "ForceTCP",
-							ForwardDestination:          "ClusterCoreDNS",
-							ForwardPolicy:               "RoundRobin",
-							MaxConcurrent:               to.Int32Ptr(1000),
-							CacheDurationInSeconds:      to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds: to.Int32Ptr(3600),
-							ServeStale:                  "Disable",
-						},
-						"testdomain567.com": {
-							QueryLogging:                "Error",
-							Protocol:                    "PreferUDP",
-							ForwardDestination:          "VnetDNS",
-							ForwardPolicy:               "Random",
-							MaxConcurrent:               to.Int32Ptr(1000),
-							CacheDurationInSeconds:      to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds: to.Int32Ptr(3600),
-							ServeStale:                  "Immediate",
-						},
-					},
-				}
-				localDNSCoreFile, err := GenerateLocalDNSCoreFile(config, config.AgentPoolProfile, true)
-				Expect(err).To(BeNil())
-				Expect(localDNSCoreFile).ToNot(BeEmpty())
-
-				expectedlocalDNSCorefile := `# ***********************************************************************************
-# WARNING: Changes to this file will be overwritten and not persisted.
-# ***********************************************************************************
-# whoami (used for health check of DNS)
-health-check.localdns.local:53 {
-    bind 169.254.10.10 169.254.10.11
-    whoami
-}
-# VnetDNS overrides apply to DNS traffic from pods with dnsPolicy:default or kubelet (referred to as VnetDNS traffic).
-.:53 {
-    log
-    bind 169.254.10.10
-    # Check /etc/localdns/hosts first for critical AKS FQDNs (mcr.microsoft.com, packages.aks.azure.com, etc.)
-    hosts /etc/localdns/hosts {
-        ttl 5
-        reload 5s
-        fallthrough
-    }
-    forward . 168.63.129.16 {
-        prefer_udp
-        policy sequential
-        max_concurrent 1000
-    }
-    ready 169.254.10.10:8181
-    cache 3600 {
-        success 9984
-        denial 9984
-        serve_stale 3600s verify
-        servfail 0
-    }
-    loop
-    nsid localdns
-    prometheus :9253
-    template ANY ANY internal.cloudapp.net {
-        match "^(?:[^.]+\.){4,}internal\.cloudapp\.net\.$"
-        rcode NXDOMAIN
-        fallthrough
-    }
-    template ANY ANY reddog.microsoft.com {
-        rcode NXDOMAIN
-    }
-}
-cluster.local:53 {
-    errors
-    bind 169.254.10.10
-    forward . 10.0.0.10 {
-        force_tcp
-        policy sequential
-        max_concurrent 1000
-    }
-    ready 169.254.10.10:8181
-    cache 3600 {
-        success 9984
-        denial 9984
-        servfail 0
-    }
-    loop
-    nsid localdns
-    prometheus :9253
-}
-testdomain456.com:53 {
-    log
-    bind 169.254.10.10
-    forward . 10.0.0.10 {
-        prefer_udp
-        policy sequential
-        max_concurrent 1000
-    }
-    ready 169.254.10.10:8181
-    cache 3600 {
-        success 9984
-        denial 9984
-        serve_stale 3600s verify
-        servfail 0
-    }
-    loop
-    nsid localdns
-    prometheus :9253
-}
-# KubeDNS overrides apply to DNS traffic from pods with dnsPolicy:ClusterFirst (referred to as KubeDNS traffic).
-.:53 {
-    errors
-    bind 169.254.10.11
-    # Check /etc/localdns/hosts first for critical AKS FQDNs (mcr.microsoft.com, packages.aks.azure.com, etc.)
-    hosts /etc/localdns/hosts {
-        ttl 5
-        reload 5s
-        fallthrough
-    }
-    forward . 10.0.0.10 {
-        prefer_udp
-        policy sequential
-        max_concurrent 1000
-    }
-    ready 169.254.10.11:8181
-    cache 3600 {
-        success 9984
-        denial 9984
-        serve_stale 3600s verify
-        servfail 0
-    }
-    loop
-    nsid localdns-pod
-    prometheus :9253
-    template ANY ANY internal.cloudapp.net {
-        match "^(?:[^.]+\.){4,}internal\.cloudapp\.net\.$"
-        rcode NXDOMAIN
-        fallthrough
-    }
-    template ANY ANY reddog.microsoft.com {
-        rcode NXDOMAIN
-    }
-}
-cluster.local:53 {
-    log
-    bind 169.254.10.11
-    forward . 10.0.0.10 {
-        force_tcp
-        policy round_robin
-        max_concurrent 1000
-    }
-    ready 169.254.10.11:8181
-    cache 3600 {
-        success 9984
-        denial 9984
-        servfail 0
-    }
-    loop
-    nsid localdns-pod
-    prometheus :9253
-}
-testdomain567.com:53 {
-    errors
-    bind 169.254.10.11
-    forward . 168.63.129.16 {
-        prefer_udp
-        policy random
-        max_concurrent 1000
-    }
-    ready 169.254.10.11:8181
-    cache 3600 {
-        success 9984
-        denial 9984
-        serve_stale 3600s immediate
-        servfail 0
-    }
-    loop
-    nsid localdns-pod
-    prometheus :9253
-}
-`
-				Expect(localDNSCoreFile).To(ContainSubstring(expectedlocalDNSCorefile))
-			})
-
-			It("omits failfast when explicitly disabled for localdns forward knobs", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS: true,
-					VnetDNSOverrides: map[string]*datamodel.LocalDNSOverrides{
-						".": {
-							QueryLogging:                  "Log",
-							Protocol:                      "PreferUDP",
-							ForwardDestination:            "VnetDNS",
-							ForwardPolicy:                 "Sequential",
-							MaxConcurrent:                 to.Int32Ptr(1000),
-							CacheDurationInSeconds:        to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds:   to.Int32Ptr(3600),
-							ServeStale:                    "Immediate",
-							FailfastAllUnhealthyUpstreams: to.BoolPtr(false),
-							HealthCheck: &datamodel.LocalDNSHealthCheck{
-								Duration: to.StringPtr("1s"),
-							},
-						},
-					},
-				}
-
-				localDNSCoreFile, err := GenerateLocalDNSCoreFile(config, config.AgentPoolProfile, false)
-				Expect(err).To(BeNil())
-				Expect(localDNSCoreFile).To(ContainSubstring("health_check 1s"))
-				Expect(localDNSCoreFile).ToNot(ContainSubstring("failfast_all_unhealthy_upstreams"))
-			})
-
-			It("renders localdns forward health knobs", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS: true,
-					VnetDNSOverrides: map[string]*datamodel.LocalDNSOverrides{".": {
-						QueryLogging: "Log", Protocol: "PreferUDP", ForwardDestination: "VnetDNS", ForwardPolicy: "Sequential",
-						MaxConcurrent: to.Int32Ptr(1000), CacheDurationInSeconds: to.Int32Ptr(3600), ServeStaleDurationInSeconds: to.Int32Ptr(3600), ServeStale: "Immediate",
-						FailfastAllUnhealthyUpstreams: to.BoolPtr(true),
-						HealthCheck: &datamodel.LocalDNSHealthCheck{
-							Duration: to.StringPtr("1s"),
-							NoRec:    to.BoolPtr(true),
-							Domain:   to.StringPtr("health.local."),
-						},
-					}},
-					KubeDNSOverrides: map[string]*datamodel.LocalDNSOverrides{".": {
-						QueryLogging: "Error", Protocol: "PreferUDP", ForwardDestination: "ClusterCoreDNS", ForwardPolicy: "Sequential",
-						MaxConcurrent: to.Int32Ptr(1000), CacheDurationInSeconds: to.Int32Ptr(3600), ServeStaleDurationInSeconds: to.Int32Ptr(3600), ServeStale: "Immediate",
-						HealthCheck: &datamodel.LocalDNSHealthCheck{Duration: to.StringPtr("2s"), Domain: to.StringPtr("")},
-					}},
-				}
-				localDNSCoreFile, err := GenerateLocalDNSCoreFile(config, config.AgentPoolProfile, false)
-				Expect(err).To(BeNil())
-				Expect(localDNSCoreFile).To(ContainSubstring("health_check 1s no_rec domain health.local."))
-				Expect(localDNSCoreFile).To(ContainSubstring("failfast_all_unhealthy_upstreams"))
-				Expect(localDNSCoreFile).To(ContainSubstring("health_check 2s"))
-				Expect(localDNSCoreFile).ToNot(ContainSubstring("domain \n"))
-			})
-
-			// Expect a valid corefile WITHOUT hosts plugin blocks when includeHostsPlugin=false.
-			// This is the fallback corefile used when enableAKSLocalDNSHostsSetup fails at provisioning time.
-			It("generates a valid localdnsCorefile without hosts plugin when includeHostsPlugin is false", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS:       true,
-					EnableHostsPlugin:    true,
-					CPULimitInMilliCores: to.Int32Ptr(2008),
-					MemoryLimitInMB:      to.Int32Ptr(128),
-					VnetDNSOverrides: map[string]*datamodel.LocalDNSOverrides{
-						".": {
-							QueryLogging:                "Log",
-							Protocol:                    "PreferUDP",
-							ForwardDestination:          "VnetDNS",
-							ForwardPolicy:               "Sequential",
-							MaxConcurrent:               to.Int32Ptr(1000),
-							CacheDurationInSeconds:      to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds: to.Int32Ptr(3600),
-							ServeStale:                  "Immediate",
-						},
-					},
-					KubeDNSOverrides: map[string]*datamodel.LocalDNSOverrides{
-						".": {
-							QueryLogging:                "Error",
-							Protocol:                    "PreferUDP",
-							ForwardDestination:          "ClusterCoreDNS",
-							ForwardPolicy:               "Sequential",
-							MaxConcurrent:               to.Int32Ptr(2000),
-							CacheDurationInSeconds:      to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds: to.Int32Ptr(72000),
-							ServeStale:                  "Verify",
-						},
-					},
-				}
-				// Generate with includeHostsPlugin=false (the no-hosts fallback)
-				localDNSCoreFile, err := GenerateLocalDNSCoreFile(config, config.AgentPoolProfile, false)
-				Expect(err).To(BeNil())
-				Expect(localDNSCoreFile).ToNot(BeEmpty())
-
-				// The no-hosts corefile must NOT contain hosts plugin blocks
-				Expect(localDNSCoreFile).ToNot(ContainSubstring("hosts /etc/localdns/hosts"))
-				Expect(localDNSCoreFile).ToNot(ContainSubstring("# Check /etc/localdns/hosts"))
-
-				// But it should still contain the standard corefile structure
-				Expect(localDNSCoreFile).To(ContainSubstring("health-check.localdns.local:53"))
-				Expect(localDNSCoreFile).To(ContainSubstring("bind 169.254.10.10"))
-				Expect(localDNSCoreFile).To(ContainSubstring("bind 169.254.10.11"))
-				Expect(localDNSCoreFile).To(ContainSubstring("forward . 168.63.129.16"))
-				Expect(localDNSCoreFile).To(ContainSubstring("prefer_udp"))
-				Expect(localDNSCoreFile).To(ContainSubstring("nsid localdns"))
-				Expect(localDNSCoreFile).To(ContainSubstring("nsid localdns-pod"))
-			})
-
-			// Verify that includeHostsPlugin=true produces hosts blocks and includeHostsPlugin=false does not,
-			// when using the same LocalDNSProfile configuration.
-			It("produces different output for includeHostsPlugin true vs false", func() {
-				config.AgentPoolProfile.LocalDNSProfile = &datamodel.LocalDNSProfile{
-					EnableLocalDNS:       true,
-					EnableHostsPlugin:    true,
-					CPULimitInMilliCores: to.Int32Ptr(2008),
-					MemoryLimitInMB:      to.Int32Ptr(128),
-					VnetDNSOverrides: map[string]*datamodel.LocalDNSOverrides{
-						".": {
-							QueryLogging:                "Log",
-							Protocol:                    "PreferUDP",
-							ForwardDestination:          "VnetDNS",
-							ForwardPolicy:               "Sequential",
-							MaxConcurrent:               to.Int32Ptr(1000),
-							CacheDurationInSeconds:      to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds: to.Int32Ptr(3600),
-							ServeStale:                  "Immediate",
-						},
-					},
-					KubeDNSOverrides: map[string]*datamodel.LocalDNSOverrides{
-						".": {
-							QueryLogging:                "Error",
-							Protocol:                    "PreferUDP",
-							ForwardDestination:          "ClusterCoreDNS",
-							ForwardPolicy:               "Sequential",
-							MaxConcurrent:               to.Int32Ptr(1000),
-							CacheDurationInSeconds:      to.Int32Ptr(3600),
-							ServeStaleDurationInSeconds: to.Int32Ptr(3600),
-							ServeStale:                  "Verify",
-						},
-					},
-				}
-				withHosts, err := GenerateLocalDNSCoreFile(config, config.AgentPoolProfile, true)
-				Expect(err).To(BeNil())
-				withoutHosts, err := GenerateLocalDNSCoreFile(config, config.AgentPoolProfile, false)
-				Expect(err).To(BeNil())
-
-				// With hosts should have the hosts plugin block
-				Expect(withHosts).To(ContainSubstring("hosts /etc/localdns/hosts"))
-				// Without hosts should NOT have it
-				Expect(withoutHosts).ToNot(ContainSubstring("hosts /etc/localdns/hosts"))
-				// Both should still be valid corefiles
-				Expect(withHosts).To(ContainSubstring("health-check.localdns.local:53"))
-				Expect(withoutHosts).To(ContainSubstring("health-check.localdns.local:53"))
-			})
-		})
 	})
 })
 
@@ -1215,6 +670,10 @@ var _ = Describe("GetGPUDriverType", func() {
 	It("should use cuda-lts with nc v3", func() {
 		Expect(GetGPUDriverType("standard_nc6_v3")).To(Equal("cuda-lts"))
 	})
+	It("should use cuda-lts with GB", func() {
+		Expect(GetGPUDriverType("Standard_ND128isr_NDR_GB200_v6")).To(Equal("cuda-lts"))
+		Expect(GetGPUDriverType("Standard_ND128isr_GB300_v6")).To(Equal("cuda-lts"))
+	})
 	It("should keep cuda (legacy R470) with nc v1 (K80)", func() {
 		Expect(GetGPUDriverType("standard_nc6")).To(Equal("cuda"))
 	})
@@ -1250,6 +709,13 @@ var _ = Describe("GetAKSGPUImageSHA", func() {
 	})
 	It("should use newest AKSGPUCudaLTSVersionSuffix with non grid SKU", func() {
 		Expect(GetAKSGPUImageSHA("standard_nc6_v3")).To(Equal(datamodel.AKSGPUCudaLTSVersionSuffix))
+	})
+})
+
+var _ = Describe("GPUNeedsFabricManager", func() {
+	It("should not use Fabric Manager with GB", func() {
+		Expect(GPUNeedsFabricManager("Standard_ND128isr_NDR_GB200_v6")).To(BeFalse())
+		Expect(GPUNeedsFabricManager("Standard_ND128isr_GB300_v6")).To(BeFalse())
 	})
 })
 
@@ -1368,6 +834,17 @@ var _ = Describe("getLinuxNodeCSECommand", func() {
 		Expect(cseCmd).To(ContainSubstring("handleCloudInitStatus"))
 		Expect(cseCmd).To(ContainSubstring("cloud-init status --wait"))
 		Expect(cseCmd).To(ContainSubstring("cloudInitExitCode=$?"))
+		Expect(cseCmd).To(ContainSubstring("REPO_DEPOT_ENDPOINT="))
+		Expect(cseCmd).To(ContainSubstring("CSE_CONFIG_CHRONY_FILEPATH=\"/opt/azure/containers/provision_configs_chrony.sh\""))
+	})
+
+	It("should pass pre-provision mode to the main CSE", func() {
+		baseConfig.PreProvisionOnly = true
+
+		cseCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+
+		Expect(cseCmd).To(ContainSubstring("PRE_PROVISION_ONLY=\"true\""))
+		Expect(cseCmd).NotTo(ContainSubstring("PRE_PROVISION_ONLY=\"true\" REPO_DEPOT_ENDPOINT="))
 	})
 
 	It("should handle configuration with custom kubelet config", func() {
@@ -1578,6 +1055,25 @@ var _ = Describe("getLinuxNodeCSECommand", func() {
 		Expect(vars).To(HaveKeyWithValue("ARTIFACT_STREAMING_ENABLED", "true"))
 	})
 
+	It("should default ENABLE_KMPP to false", func() {
+		cseCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+
+		vars := decodeCSEVars(cseCmd)
+		Expect(vars).To(HaveKeyWithValue("ENABLE_KMPP", "false"))
+	})
+
+	It("should handle KMPP configuration", func() {
+		baseConfig.EnableKMPP = true
+
+		cseCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+
+		Expect(cseCmd).NotTo(BeEmpty())
+		Expect(strings.Contains(cseCmd, "\n")).To(BeFalse())
+
+		vars := decodeCSEVars(cseCmd)
+		Expect(vars).To(HaveKeyWithValue("ENABLE_KMPP", "true"))
+	})
+
 	It("should handle custom CA trust certificates", func() {
 		baseConfig.CustomCATrustConfig = &datamodel.CustomCATrustConfig{
 			CustomCATrustCerts: []string{"cert1", "cert2"},
@@ -1630,6 +1126,18 @@ var _ = Describe("getLinuxNodeCSECommand", func() {
 		vars := decodeCSEVars(cseCmd)
 		Expect(vars).To(HaveKeyWithValue("DISABLE_SSH", "true"))
 		Expect(vars).To(HaveKeyWithValue("DISABLE_PUBKEY_AUTH", "false"))
+	})
+
+	It("should set CUSTOM_DATA_ONLY_PROVISIONING", func() {
+		baseConfig.CustomDataOnlyProvisioning = true
+
+		cseCmd := templateGenerator.getLinuxNodeCSECommand(baseConfig)
+
+		Expect(cseCmd).NotTo(BeEmpty())
+		Expect(strings.Contains(cseCmd, "\n")).To(BeFalse())
+
+		vars := decodeCSEVars(cseCmd)
+		Expect(vars).To(HaveKeyWithValue("CUSTOM_DATA_ONLY_PROVISIONING", "true"))
 	})
 
 	It("should handle FIPS enabled configuration", func() {
@@ -1826,6 +1334,92 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 		}
 	}
 
+	It("should deliver only AKSNodeConfig for Phase 3 through custom data or CSE", func() {
+		for _, distro := range []datamodel.Distro{
+			datamodel.AKSUbuntuContainerd2204Gen2,
+			datamodel.AKSAzureLinuxV3Gen2,
+			datamodel.AKSFlatcarGen2,
+			datamodel.AKSACLGen2TL,
+		} {
+			for _, cseDelivery := range []bool{false, true} {
+				By(fmt.Sprintf("distro=%s CSE delivery=%t", distro, cseDelivery))
+				config := newConfig(false)
+				config.AgentPoolProfile.Distro = distro
+				config.EnableScriptlessAKSNodeConfig = true
+				config.EnableScriptlessNBCCSECmd = false
+				config.ScriptlessCSEProvisionMode = cseDelivery
+				config.AKSNodeConfigJSON = `{"version":"v1","kubernetes_version":"1.34.0"}`
+				config.EnabledFeatures = map[string]string{"ENABLE_PROVISIONING_HOTFIX": "true"}
+				generator := InitializeTemplateGenerator()
+
+				payload, err := base64.StdEncoding.DecodeString(generator.getLinuxNodeBootstrappingPayload(config))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(payload)).NotTo(ContainSubstring(aksNbcCmdFilepath))
+				Expect(string(payload)).To(ContainSubstring(aksNodeCustomDataFilepath))
+				Expect(string(payload)).To(ContainSubstring(enabledFeaturesFilepath))
+				if config.IsFlatcar() || config.IsACL() {
+					Expect(json.Valid(payload)).To(BeTrue())
+				}
+
+				cmd := generator.getNodeBootstrappingCmd(config)
+				provisioningPayload := string(payload)
+				if cseDelivery {
+					Expect(string(payload)).NotTo(ContainSubstring(aksNodeConfigFilepath))
+					prefix, suffix, ok := strings.Cut(cseScriptlessPhase2Template, "%s")
+					Expect(ok).To(BeTrue())
+					Expect(cmd).To(HavePrefix(prefix))
+					Expect(cmd).To(HaveSuffix(suffix))
+					blob := strings.TrimSuffix(strings.TrimPrefix(cmd, prefix), suffix)
+					compressed, err := base64.StdEncoding.DecodeString(blob)
+					Expect(err).NotTo(HaveOccurred())
+					decoded, err := getGzipDecodedValue(compressed)
+					Expect(err).NotTo(HaveOccurred())
+					provisioningPayload = string(decoded)
+				} else {
+					Expect(cmd).To(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
+				}
+				Expect(provisioningPayload).To(ContainSubstring(aksNodeConfigFilepath))
+				Expect(provisioningPayload).To(ContainSubstring(getBase64EncodedGzippedCustomScriptFromStr(config.AKSNodeConfigJSON)))
+				Expect(provisioningPayload).NotTo(ContainSubstring(aksNbcCmdFilepath))
+				Expect(provisioningPayload).NotTo(ContainSubstring("--nbc-cmd"))
+			}
+		}
+	})
+
+	It("should keep Phase 3 config-only when its payload exceeds the custom data limit", func() {
+		config := newConfig(false)
+		config.EnableScriptlessAKSNodeConfig = true
+		// Incompressible content ensures this actually crosses the encoded size limit.
+		data := make([]byte, MaxCustomDataLength)
+		_, err := rand.Read(data)
+		Expect(err).NotTo(HaveOccurred())
+		config.AKSNodeConfigJSON = fmt.Sprintf(`{"version":"v1","data":"%s"}`, base64.StdEncoding.EncodeToString(data))
+		generator := InitializeTemplateGenerator()
+		Expect(len(base64.StdEncoding.EncodeToString([]byte(generator.getScriptlessNBCCmd(config))))).To(BeNumerically(">=", MaxCustomDataLength))
+
+		payload := generator.getLinuxNodeBootstrappingPayload(config)
+		Expect(config.ScriptlessCSEProvisionMode).To(BeTrue())
+		Expect(len(payload)).To(BeNumerically("<", MaxCustomDataLength))
+		decodedPayload, err := base64.StdEncoding.DecodeString(payload)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(decodedPayload)).NotTo(ContainSubstring(aksNbcCmdFilepath))
+		Expect(string(decodedPayload)).NotTo(ContainSubstring(aksNodeConfigFilepath))
+
+		cmd := generator.getNodeBootstrappingCmd(config)
+		prefix, suffix, ok := strings.Cut(cseScriptlessPhase2Template, "%s")
+		Expect(ok).To(BeTrue())
+		Expect(cmd).To(HavePrefix(prefix))
+		Expect(cmd).To(HaveSuffix(suffix))
+		blob := strings.TrimSuffix(strings.TrimPrefix(cmd, prefix), suffix)
+		compressed, err := base64.StdEncoding.DecodeString(blob)
+		Expect(err).NotTo(HaveOccurred())
+		decoded, err := getGzipDecodedValue(compressed)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(decoded)).To(ContainSubstring(getBase64EncodedGzippedCustomScriptFromStr(config.AKSNodeConfigJSON)))
+		Expect(string(decoded)).NotTo(ContainSubstring(aksNbcCmdFilepath))
+		Expect(string(decoded)).NotTo(ContainSubstring("--nbc-cmd"))
+	})
+
 	It("should persist nodecustomdata in the scriptless NBC boothook", func() {
 		templateGenerator := InitializeTemplateGenerator()
 		config := newConfig(false)
@@ -1836,12 +1430,34 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 
 		renderConfig := *config
 		renderConfig.EnableScriptlessCSECmd = true
-		nodeCustomData := getCustomDataFromJSON(templateGenerator.getLinuxNodeCustomDataJSONObject(&renderConfig))
+		nodeCustomData := templateGenerator.getLinuxNodeCustomData(&renderConfig)
 		encodedNodeCustomData := getBase64EncodedGzippedCustomScriptFromStr(nodeCustomData)
 
 		Expect(string(decodedPayload)).To(ContainSubstring(aksNodeCustomDataFilepath))
 		Expect(string(decodedPayload)).To(ContainSubstring(encodedNodeCustomData))
 		Expect(string(decodedPayload)).To(ContainSubstring("/opt/azure/containers/provision_preload.sh"))
+	})
+
+	It("should place the hotfix marker after file writes and before starting aks-node-controller", func() {
+		templateGenerator := InitializeTemplateGenerator()
+		config := newConfig(false)
+		config.EnabledFeatures = map[string]string{"ENABLE_PROVISIONING_HOTFIX": "true"}
+
+		payload := templateGenerator.getScriptlessBoothook(config)
+		decodedPayload, err := base64.StdEncoding.DecodeString(payload)
+		Expect(err).NotTo(HaveOccurred())
+
+		rendered := string(decodedPayload)
+		// LastIndex, not Index: each path appears twice per write (the redirect line and the
+		// trailing chmod), so Index would point at the start of a write and leave the encoded
+		// payload between the two occurrences outside the assertion.
+		lastFileWrite := strings.LastIndex(rendered, aksNbcCmdFilepath)
+		hotfixMarker := strings.Index(rendered, "#hotfix-marker")
+		controllerStart := strings.Index(rendered, `logger -t aks-boothook "launching aks-node-controller`)
+
+		Expect(lastFileWrite).To(BeNumerically(">=", 0))
+		Expect(hotfixMarker).To(BeNumerically(">", lastFileWrite))
+		Expect(controllerStart).To(BeNumerically(">", hotfixMarker))
 	})
 
 	It("should embed the encoded AKSNodeConfig in the scriptless NBC boothook when provided", func() {
@@ -2028,7 +1644,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 
 		renderConfig := *config
 		renderConfig.EnableScriptlessCSECmd = true
-		nodeCustomData := getCustomDataFromJSON(templateGenerator.getLinuxNodeCustomDataJSONObject(&renderConfig))
+		nodeCustomData := templateGenerator.getLinuxNodeCustomData(&renderConfig)
 
 		Expect(nodeCustomData).To(ContainSubstring(initAKSCloudFilepath))
 		Expect(nodeCustomData).To(ContainSubstring("permissions: \"0744\""))
@@ -2045,7 +1661,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 
 		renderConfig := *config
 		renderConfig.EnableScriptlessCSECmd = true
-		nodeCustomData := getCustomDataFromJSON(templateGenerator.getLinuxNodeCustomDataJSONObject(&renderConfig))
+		nodeCustomData := templateGenerator.getLinuxNodeCustomData(&renderConfig)
 
 		Expect(nodeCustomData).To(ContainSubstring(initAKSCloudFilepath))
 		Expect(nodeCustomData).To(ContainSubstring("permissions: \"0744\""))
@@ -2062,7 +1678,7 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 
 		renderConfig := *config
 		renderConfig.EnableScriptlessCSECmd = true
-		nodeCustomData := getCustomDataFromJSON(templateGenerator.getLinuxNodeCustomDataJSONObject(&renderConfig))
+		nodeCustomData := templateGenerator.getLinuxNodeCustomData(&renderConfig)
 
 		Expect(nodeCustomData).To(ContainSubstring(initAKSCloudFilepath))
 		Expect(nodeCustomData).To(ContainSubstring("permissions: \"0744\""))
@@ -2080,16 +1696,86 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 
 		renderConfig := *config
 		renderConfig.EnableScriptlessCSECmd = true
-		nodeCustomData := getCustomDataFromJSON(templateGenerator.getLinuxNodeCustomDataJSONObject(&renderConfig))
+		nodeCustomData := templateGenerator.getLinuxNodeCustomData(&renderConfig)
 
 		Expect(nodeCustomData).To(ContainSubstring(initAKSCloudFilepath))
 		Expect(nodeCustomData).To(ContainSubstring("permissions: \"0744\""))
 		Expect(nodeCustomData).To(ContainSubstring("encoding: gzip"))
 	})
 
-	It("should fall back to regular custom data when pre-provisioning is enabled", func() {
+	It("should drop only the scriptless initAKSCloud copy when the VHD has the script", func() {
+		released, err := parts.Templates.ReadFile(kubernetesNodeCustomDataYaml)
+		Expect(err).NotTo(HaveOccurred())
+		template := string(released)
+		// An init-aks-cloud.sh hotfix adds the traditional entry, which ignores VHDHasInitAKSCloudScript, to the
+		// scriptless section (hotfix/hotfix_generate.py). Hotfix branches already have it, so compare counts.
+		blockStart := strings.Index(template, "{{if IsAKSCustomCloud}}\n- path: {{GetInitAKSCloudFilepath}}")
+		Expect(blockStart).To(BeNumerically(">=", 0))
+		block := template[blockStart:]
+		block = block[:strings.Index(block, "{{end}}\n")+len("{{end}}\n")]
+		scriptlessStart := strings.Index(template, "{{if EnableScriptlessCSECmd}}\n")
+		Expect(scriptlessStart).To(BeNumerically(">=", 0))
+		scriptlessStart += len("{{if EnableScriptlessCSECmd}}\n")
+		hotfixed := template[:scriptlessStart] + block + template[scriptlessStart:]
+
+		initAKSCloudEntries := func(tmpl string, scriptless, vhdHasScript bool) []string {
+			config := newConfig(false)
+			config.ContainerService.Properties.CustomCloudEnv = &datamodel.CustomCloudEnv{
+				Name: "akscustom",
+			}
+			config.EnableScriptlessCSECmd = scriptless
+			config.VHDHasInitAKSCloudScript = vhdHasScript
+			rendered, err := RenderLinuxNodeCustomDataTemplate([]byte(tmpl), config)
+			Expect(err).NotTo(HaveOccurred())
+			var payload struct {
+				WriteFiles []struct {
+					Path    string `yaml:"path"`
+					Content string `yaml:"content"`
+				} `yaml:"write_files"`
+			}
+			Expect(yaml.Unmarshal([]byte(rendered), &payload)).To(Succeed())
+			var contents []string
+			for _, file := range payload.WriteFiles {
+				if file.Path == initAKSCloudFilepath {
+					contents = append(contents, file.Content)
+				}
+			}
+			return contents
+		}
+
+		for _, variant := range []string{template, hotfixed} {
+			withCopy := initAKSCloudEntries(variant, true, false)
+			withoutCopy := initAKSCloudEntries(variant, true, true)
+			Expect(withCopy).NotTo(BeEmpty())
+			Expect(withoutCopy).To(HaveLen(len(withCopy) - 1))
+			for _, content := range append(withCopy, withoutCopy...) {
+				Expect(content).NotTo(BeEmpty())
+				Expect(content).To(Equal(withCopy[0]))
+			}
+
+			// Legacy CustomData is unchanged.
+			legacy := initAKSCloudEntries(variant, false, false)
+			Expect(legacy).To(HaveLen(1))
+			Expect(initAKSCloudEntries(variant, false, true)).To(Equal(legacy))
+		}
+		Expect(initAKSCloudEntries(hotfixed, true, true)).NotTo(BeEmpty())
+	})
+
+	It("should use scriptless custom data when pre-provisioning is enabled", func() {
 		templateGenerator := InitializeTemplateGenerator()
 		config := newConfig(true)
+
+		payload := templateGenerator.getLinuxNodeBootstrappingPayload(config)
+		decodedPayload, err := base64.StdEncoding.DecodeString(payload)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(string(decodedPayload)).To(ContainSubstring(aksNodeCustomDataFilepath))
+	})
+
+	It("should fall back to regular custom data when scriptless provisioning is unsupported", func() {
+		templateGenerator := InitializeTemplateGenerator()
+		config := newConfig(true)
+		config.EnableScriptlessNBCCSECmd = false
 
 		payload := templateGenerator.getLinuxNodeBootstrappingPayload(config)
 		decodedPayload, err := base64.StdEncoding.DecodeString(payload)
@@ -2098,16 +1784,20 @@ var _ = Describe("getLinuxNodeBootstrappingPayload", func() {
 		decompressedPayload, err := getGzipDecodedValue(decodedPayload)
 		Expect(err).NotTo(HaveOccurred())
 
-		expectedCustomData := getCustomDataFromJSON(templateGenerator.getLinuxNodeCustomDataJSONObject(config))
+		expectedCustomData := templateGenerator.getLinuxNodeCustomData(config)
 
 		Expect(string(decompressedPayload)).To(Equal(expectedCustomData))
-		Expect(string(decompressedPayload)).NotTo(ContainSubstring(aksNodeCustomDataFilepath))
-		Expect(string(decompressedPayload)).NotTo(ContainSubstring(aksNbcCmdFilepath))
+		var cloudConfig cloudInit
+		Expect(yaml.Unmarshal(decompressedPayload, &cloudConfig)).To(Succeed())
+		for _, file := range cloudConfig.WriteFiles {
+			Expect(file.Path).NotTo(Equal(aksNodeCustomDataFilepath))
+			Expect(file.Path).NotTo(Equal(aksNbcCmdFilepath))
+		}
 	})
 })
 
 var _ = Describe("getNodeBootstrappingCmd", func() {
-	It("should use the regular linux CSE command when pre-provisioning is enabled", func() {
+	It("should use the provision-wait CSE command when pre-provisioning is enabled", func() {
 		templateGenerator := InitializeTemplateGenerator()
 		agentPoolProfile := &datamodel.AgentPoolProfile{
 			Name:   "nodepool1",
@@ -2139,8 +1829,7 @@ var _ = Describe("getNodeBootstrappingCmd", func() {
 			PreProvisionOnly:          true,
 		}
 
-		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(Equal(templateGenerator.getLinuxNodeCSECommand(config)))
-		Expect(templateGenerator.getNodeBootstrappingCmd(config)).NotTo(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
+		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
 	})
 
 	newScriptlessCmdTestConfig := func() *datamodel.NodeBootstrappingConfiguration {
@@ -2224,6 +1913,123 @@ var _ = Describe("getNodeBootstrappingCmd", func() {
 
 		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(Equal(templateGenerator.getLinuxNodeCSECommand(config)))
 		Expect(templateGenerator.getNodeBootstrappingCmd(config)).NotTo(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
+
+		payload, err := base64.StdEncoding.DecodeString(templateGenerator.getNodeBootstrappingPayload(config))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(payload)).NotTo(ContainSubstring("# azure-experimental-node-ready"))
+	})
+
+	It("should put provisioning in CustomData and retain the CSE wait command when CustomData-only provisioning is enabled", func() {
+		templateGenerator := InitializeTemplateGenerator()
+		config := newScriptlessCmdTestConfig()
+		config.CustomDataOnlyProvisioning = true
+
+		payload, err := base64.StdEncoding.DecodeString(templateGenerator.getNodeBootstrappingPayload(config))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(payload)).To(HavePrefix("#cloud-boothook\n"))
+		Expect(string(payload)).To(ContainSubstring(aksNbcCmdFilepath))
+		Expect(string(payload)).NotTo(ContainSubstring(enabledFeaturesFilepath))
+		Expect(string(payload)).To(ContainSubstring("# azure-experimental-node-ready"))
+		Expect(string(payload)).NotTo(ContainSubstring("/etc/cloud/cloud.cfg.d/81_azure_skip_ready_report.cfg"))
+		Expect(string(payload)).NotTo(ContainSubstring("experimental_skip_ready_report: true"))
+		Expect(string(payload)).To(ContainSubstring("/var/lib/waagent/experimental_skip_ready_report"))
+		Expect(string(payload)).To(ContainSubstring("if [ -s /sys/class/dmi/id/product_uuid ]; then"))
+		Expect(string(payload)).To(ContainSubstring("cat /sys/class/dmi/id/product_uuid > /var/lib/waagent/provisioned"))
+		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
+	})
+
+	It("should omit the Ready reporting handoff when CSE delivery is already selected", func() {
+		templateGenerator := InitializeTemplateGenerator()
+		config := newScriptlessCmdTestConfig()
+		config.CustomDataOnlyProvisioning = false
+		config.ScriptlessCSEProvisionMode = true
+		config.EnableScriptlessNBCCSECmd = true
+
+		payload, err := base64.StdEncoding.DecodeString(templateGenerator.getNodeBootstrappingPayload(config))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(payload)).NotTo(ContainSubstring("# azure-experimental-node-ready"))
+		Expect(string(payload)).NotTo(ContainSubstring("/var/lib/waagent/experimental_skip_ready_report"))
+		Expect(string(payload)).To(ContainSubstring("fetch_provision_config.py"))
+		Expect(config.IsCustomDataOnlyProvisioningEnabled()).To(BeFalse())
+		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(Equal(fmt.Sprintf(
+			cseScriptlessPhase2Template,
+			getBase64EncodedGzippedCustomScriptFromStr(templateGenerator.getScriptlessNBCCmd(config)),
+		)))
+	})
+
+	It("should fall back to CSE when CustomData-only provisioning exceeds the CustomData limit", func() {
+		templateGenerator := InitializeTemplateGenerator()
+		config := newScriptlessCmdTestConfig()
+		config.CustomDataOnlyProvisioning = true
+		certificate := make([]byte, 87*1024)
+		_, err := rand.Read(certificate)
+		Expect(err).NotTo(HaveOccurred())
+		config.CustomCATrustConfig = &datamodel.CustomCATrustConfig{
+			CustomCATrustCerts: []string{string(certificate)},
+		}
+
+		encodedPayload := templateGenerator.getNodeBootstrappingPayload(config)
+		Expect(len(encodedPayload)).To(BeNumerically("<", MaxCustomDataLength))
+		payload, err := base64.StdEncoding.DecodeString(encodedPayload)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(config.IsCustomDataOnlyProvisioningEnabled()).To(BeFalse())
+		Expect(config.ScriptlessCSEProvisionMode).To(BeTrue())
+		Expect(string(payload)).To(HavePrefix("#cloud-boothook\n"))
+		Expect(string(payload)).NotTo(ContainSubstring("# azure-experimental-node-ready"))
+		Expect(string(payload)).NotTo(ContainSubstring("/var/lib/waagent/experimental_skip_ready_report"))
+		Expect(string(payload)).NotTo(ContainSubstring(aksNbcCmdFilepath))
+		Expect(string(payload)).To(ContainSubstring("fetch_provision_config.py"))
+		Expect(templateGenerator.getNodeBootstrappingCmd(config)).NotTo(BeEmpty())
+	})
+
+	It("should support CustomData-only provisioning for pre-provisioning", func() {
+		templateGenerator := InitializeTemplateGenerator()
+		config := newScriptlessCmdTestConfig()
+		config.PreProvisionOnly = true
+		config.CustomDataOnlyProvisioning = true
+
+		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
+		config.EnableScriptlessNBCCSECmd = true
+		Expect(templateGenerator.getNodeBootstrappingCmd(config)).To(Equal("/opt/azure/containers/aks-node-controller provision-wait"))
+	})
+
+	It("should disable CustomData-only provisioning for unsupported images", func() {
+		templateGenerator := InitializeTemplateGenerator()
+		for _, distro := range []datamodel.Distro{
+			datamodel.AKSFlatcarGen2,
+			datamodel.AKSACLGen2TL,
+			datamodel.AKSAzureLinuxV3Gen2,
+		} {
+			for _, phase3 := range []bool{false, true} {
+				description := fmt.Sprintf("distro=%s/phase3=%t", distro, phase3)
+				By(description)
+				config := newScriptlessCmdTestConfig()
+				config.AgentPoolProfile.Distro = distro
+				config.CustomDataOnlyProvisioning = true
+				config.EnableScriptlessAKSNodeConfig = phase3
+				config.AKSNodeConfigJSON = `{"version":"v1"}`
+
+				Expect(ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config)).To(Succeed(), description)
+				Expect(config.IsCustomDataOnlyProvisioningEnabled()).To(BeFalse(), description)
+				Expect(templateGenerator.getNodeBootstrappingCmd(config)).NotTo(BeEmpty(), description)
+
+				payload, err := base64.StdEncoding.DecodeString(templateGenerator.getNodeBootstrappingPayload(config))
+				Expect(err).NotTo(HaveOccurred(), description)
+				Expect(string(payload)).NotTo(ContainSubstring("# azure-experimental-node-ready"), description)
+				Expect(string(payload)).NotTo(ContainSubstring("/var/lib/waagent/experimental_skip_ready_report"), description)
+			}
+		}
+	})
+
+	It("should allow CustomData-only provisioning for cloud-init images", func() {
+		for _, phase3 := range []bool{false, true} {
+			config := newScriptlessCmdTestConfig()
+			config.CustomDataOnlyProvisioning = true
+			config.EnableScriptlessAKSNodeConfig = phase3
+			config.AKSNodeConfigJSON = `{"version":"v1"}`
+			Expect(ValidateAndSetLinuxNodeBootstrappingConfigurationWithError(config)).To(Succeed())
+			Expect(config.IsCustomDataOnlyProvisioningEnabled()).To(BeTrue())
+		}
 	})
 })
 

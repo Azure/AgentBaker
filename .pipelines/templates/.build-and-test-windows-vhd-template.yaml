@@ -36,10 +36,6 @@ parameters:
     type: boolean
     displayName: Enable Trusted Launch on the SIG image definition
     default: False
-  - name: trustedLaunchSupported
-    type: boolean
-    displayName: Determines if the image is capable of supporting Trusted Launch
-    default: False
   - name: skipExtensionCheck
     displayName: Skip Extension Check
     type: boolean
@@ -67,6 +63,9 @@ parameters:
   - name: useOverrides
     displayName: Use component overrides
     type: boolean
+  - name: requirePrivateWindowsPatch
+    type: boolean
+    default: false
   - name: csePackageDir
     type: string
     displayName: Path to the CSE package to use for the build.
@@ -83,6 +82,9 @@ stages:
       - job: build_${{ parameters.stageName }}
         dependsOn: [ ]
         timeoutInMinutes: 180
+        variables:
+          CSE_SIGNING_PIPELINE_ID: $[stageDependencies.Package.PackageWindowsCSE.outputs['signCSE.SIGNING_PIPELINE_ID']]
+          CSE_SIGNING_BUILD_ID: $[stageDependencies.Package.PackageWindowsCSE.outputs['signCSE.SIGNING_BUILD_ID']]
         steps:
           - template: ./.builder-release-template-windows.yaml
             parameters:
@@ -91,7 +93,7 @@ stages:
               hyperVGeneration: ${{ parameters.hyperVGeneration }}
               architecture: ${{ parameters.architecture }}
               enableTrustedLaunch: ${{ parameters.enableTrustedLaunch }}
-              trustedLaunchSupported: ${{ parameters.trustedLaunchSupported }}
+              trustedLaunchSupported: ${{ eq(parameters.hyperVGeneration, 'V2') }}
               buildVmSize: ${{ parameters.buildVmSize }}
               build: ${{ parameters.build }}
               vhddebug: ${{ parameters.vhddebug }}
@@ -104,6 +106,7 @@ stages:
               windowsContainerImageJsonUrl: ${{ parameters.windowsContainerImageJsonUrl }}
               overrideBranch: ${{ parameters.overrideBranch }}
               useOverrides: ${{ parameters.useOverrides }}
+              requirePrivateWindowsPatch: ${{ parameters.requirePrivateWindowsPatch }}
               csePackageDir: ${{ parameters.csePackageDir }}
               csePackageFileName: ${{ parameters.cseFileName }}
 

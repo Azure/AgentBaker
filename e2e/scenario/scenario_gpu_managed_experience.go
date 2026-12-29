@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
@@ -14,7 +16,7 @@ import (
 	"github.com/Azure/agentbaker/e2e/logging"
 	"github.com/Azure/agentbaker/pkg/agent/datamodel"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
-	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v7"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v8"
 )
 
 func getDCGMPackageNames(os string) []string {
@@ -289,134 +291,115 @@ curl -fL --retry 3 --retry-all-errors -o '%s' "%s/$package"`,
 	}
 }
 
-var _ = Register(&Scenario{
-	Name:        "Ubuntu2404_NvidiaDevicePluginRunning",
-	Description: "Tests that NVIDIA device plugin and DCGM Exporter work on Ubuntu 24.04 via NBC EnableManagedGPU without a VMSS tag",
-	Tags: Tags{
-		GPU: true,
-	},
-	Config: Config{
-		Cluster: ClusterKubenet,
-		VHD:     config.VHDUbuntu2404Gen2Containerd,
-		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
-			nbc.AgentPoolProfile.VMSize = "Standard_NV6ads_A10_v5"
-			nbc.ConfigGPUDriverIfNeeded = true
-			nbc.EnableGPUDevicePluginIfNeeded = true
-			nbc.EnableNvidia = true
-			nbc.ManagedGPUExperienceAFECEnabled = true
-			nbc.EnableManagedGPU = true
-		},
-		VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
-			vmss.SKU.Name = to.Ptr("Standard_NV6ads_A10_v5")
-			// Do not set EnableManagedGPUExperience: this test verifies that
-			// the NBC EnableManagedGPU field activates the managed GPU path.
+var _ = Register(newUbuntuNvidiaDevicePluginScenario(
+	"Ubuntu2204_NvidiaDevicePluginRunning_WithoutVMSSTag",
+	"Tests that NVIDIA device plugin and DCGM Exporter work on Ubuntu 22.04 via bootstrap and provisioning config without a VMSS tag",
+	ClusterKubenet,
+	config.VHDUbuntu2204Gen2Containerd,
+	"r2204",
+	"Standard_NV6ads_A10_v5",
+	true,
+))
 
-			// Enable the AKS VM extension for GPU nodes
-			extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
-			if err != nil {
-				return fmt.Errorf("create AKS VM extension: %w", err)
-			}
-			vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
-			return nil
-		},
-		Validator: func(ctx context.Context, s *Scenario) error {
-			os := "ubuntu"
-			osVersion := "r2404"
+var _ = Register(newUbuntuNvidiaDevicePluginScenario(
+	"Ubuntu2404_NvidiaDevicePluginRunning",
+	"Tests that NVIDIA device plugin and DCGM Exporter work on Ubuntu 24.04 via bootstrap and provisioning config without a VMSS tag",
+	ClusterKubenet,
+	config.VHDUbuntu2404Gen2Containerd,
+	"r2404",
+	"Standard_NV6ads_A10_v5",
+	true,
+))
 
-			// Validate that the NVIDIA device plugin binary was installed correctly
-			devicePluginVersion, err := expectedPackageVersion("nvidia-device-plugin", os, osVersion)
-			if err != nil {
-				return err
-			}
-			if err := errors.Join(
-				ValidateInstalledPackageVersion(ctx, s, "nvidia-device-plugin", devicePluginVersion),
-				// Validate that the NVIDIA device plugin systemd service is running
-				ValidateNvidiaDevicePluginServiceRunning(ctx, s),
-			); err != nil {
-				return err
-			}
-			// Resource advertisement depends on the device plugin service.
-			if err := ValidateNodeAdvertisesGPUResources(ctx, s, 1, "nvidia.com/gpu"); err != nil {
-				return err
-			}
+var _ = Register(networkIsolatedManagedGPUScenario())
 
-			// Validate that GPU workloads can be scheduled. Only meaningful once the GPU
-			// resources above are advertised, otherwise the pod simply never gets scheduled.
-			if err := ValidateGPUWorkloadSchedulable(ctx, s, 1, "nvidia.com/gpu"); err != nil {
-				return err
-			}
+func networkIsolatedManagedGPUScenario() *Scenario {
+	s := newUbuntuNvidiaDevicePluginScenario(
+		"Ubuntu2404_FullyManagedGPU_NetworkIsolated",
+		"Tests a managed T4 GPU workload, DCGM exporter and NPD recovery with private ACR and public MCR blocked",
+		ClusterAzureNetworkIsolated,
+		config.VHDUbuntu2404Gen2Containerd,
+		"r2404",
+		"Standard_NC4as_T4_v3",
+		false,
+	)
+	s.Tags.NetworkIsolated = true
+	s.Tags.NonAnonymousACR = true
 
-			// Validate that the NVIDIA DCGM packages were installed correctly
-			if err := errors.Join(
-				validateDCGMPackageVersions(ctx, s, os, osVersion),
-				validateDCGMExporterRunning(ctx, s, "DCGM_FI_DEV_GPU_UTIL"),
-			); err != nil {
-				return err
-			}
+	gpuNBC, gpuANC := s.BootstrapConfigMutator, s.AKSNodeConfigMutator
+	s.BootstrapConfigMutator = func(cluster *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
+		gpuNBC(cluster, nbc)
+		configureNetworkIsolatedUbuntuNBC(cluster, nbc)
+	}
+	s.AKSNodeConfigMutator = func(cluster *Cluster, cfg *aksnodeconfigv1.Configuration) {
+		gpuANC(cluster, cfg)
+		configureNetworkIsolatedUbuntuANC(cluster, cfg)
+	}
 
-			// Let's run the NPD validation tests to verify that the nvidia
-			// device plugin & DCGM services are reporting status correctly
-			if err := ValidateNodeProblemDetector(ctx, s); err != nil {
-				return err
-			}
-			// Restart NPD to ensure it picks up the managed GPU experience marker file,
-			// which may have been created after NPD's initial startup during provisioning.
-			if err := RestartNodeProblemDetector(ctx, s); err != nil {
-				return err
-			}
-			if err := validateNPDNvidiaConditions(ctx, s); err != nil {
-				return err
-			}
-			// Verify NVIDIA GRID license status checks are reporting status correctly.
-			return validateNPDNvidiaGridLicense(ctx, s)
-		},
-	},
-})
+	validateGPU := s.Validator
+	s.Validator = func(ctx context.Context, s *Scenario) error {
+		if err := ValidateFileExists(ctx, s, "/opt/azure/outbound-check-skipped"); err != nil {
+			return err
+		}
+		// Pin the resolved address so a DNS timeout cannot masquerade as blocked egress.
+		const probe = `read -r ip _ < <(getent ahostsv4 mcr.microsoft.com) || exit 1
+curl -q --ipv4 --noproxy '*' --resolve "mcr.microsoft.com:443:$ip" --connect-timeout 5 --max-time 10 \
+  --silent --show-error --output /dev/null --write-out '%{time_connect}' https://mcr.microsoft.com/v2/`
+		result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, probe, 28, "direct public MCR connection must time out")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(result.stdout) != "0.000000" {
+			return fmt.Errorf("public MCR connection succeeded before timeout (time_connect=%s)", result.stdout)
+		}
+		return validateGPU(ctx, s)
+	}
+	return s
+}
 
-var _ = Register(newUbuntu2404FullyManagedGPUNetworkIsolatedScenario())
+var _ = Register(newUbuntuNvidiaDevicePluginScenario(
+	"Ubuntu2604Minimal_NvidiaDevicePluginRunning",
+	"Tests that NVIDIA device plugin and DCGM Exporter work on Ubuntu 26.04 minimal via bootstrap and provisioning config without a VMSS tag",
+	ClusterLatestKubernetesVersionKubenet,
+	config.VHDUbuntu2604MinimalGen2Containerd,
+	"r2604",
+	"Standard_NC24ads_A100_v4",
+	false,
+))
 
-func newUbuntu2404FullyManagedGPUNetworkIsolatedScenario() *Scenario {
-	// The smallest T4 SKU uses the VHD-cached CUDA driver. A10 needs a GRID
-	// image download from MCR, which is deliberately blocked in this scenario.
-	const vmSize = "Standard_NC4as_T4_v3"
+func newUbuntuNvidiaDevicePluginScenario(name, description string, cluster func(context.Context, ClusterRequest) (*Cluster, error),
+	vhd *config.Image, osVersion, vmSize string, isGRIDDriver bool) *Scenario {
 	return &Scenario{
-		Name:        "Ubuntu2404_FullyManagedGPU_NetworkIsolated",
-		Description: "Validates managed GPU provisioning, workloads, DCGM and NPD on a network-isolated T4 node with public MCR access blocked",
+		Name:        name,
+		Description: description,
 		Tags: Tags{
-			GPU:             true,
-			NetworkIsolated: true,
-			NonAnonymousACR: true,
+			GPU: true,
 		},
 		Config: Config{
-			Cluster: ClusterAzureNetworkIsolated,
-			VHD:     config.VHDUbuntu2404Gen2Containerd,
-			BootstrapConfigMutator: func(cluster *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
+			Cluster: cluster,
+			VHD:     vhd,
+			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 				nbc.AgentPoolProfile.VMSize = vmSize
 				nbc.ConfigGPUDriverIfNeeded = true
 				nbc.EnableGPUDevicePluginIfNeeded = true
 				nbc.EnableNvidia = true
 				nbc.ManagedGPUExperienceAFECEnabled = true
 				nbc.EnableManagedGPU = true
-				nbc.OutboundType = datamodel.OutboundTypeBlock
-				nbc.ContainerService.Properties.SecurityProfile = &datamodel.SecurityProfile{
-					PrivateEgress: &datamodel.PrivateEgress{
-						Enabled:                 true,
-						ContainerRegistryServer: fmt.Sprintf("%s.azurecr.io/aks-managed-repository", config.PrivateACRNameNotAnon(*cluster.Model.Location)),
-					},
-				}
-				nbc.ContainerService.Properties.OrchestratorProfile.KubernetesConfig.UseManagedIdentity = true
-				nbc.AgentPoolProfile.KubernetesConfig.UseManagedIdentity = true
-				nbc.K8sComponents.LinuxCredentialProviderURL = fmt.Sprintf(
-					"https://packages.aks.azure.com/cloud-provider-azure/v%s/binaries/azure-acr-credential-provider-linux-amd64-v%s.tar.gz",
-					nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion,
-					nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion)
-				nbc.KubeletConfig["--image-credential-provider-config"] = "/var/lib/kubelet/credential-provider-config.yaml"
-				nbc.KubeletConfig["--image-credential-provider-bin-dir"] = "/var/lib/kubelet/credential-provider"
 			},
-			VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
-				vmss.SKU.Name = to.Ptr(vmSize)
+			AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+				cfg.VmSize = vmSize
+				cfg.GpuConfig.ConfigGpuDriver = true
+				cfg.GpuConfig.GpuDevicePlugin = true
+				cfg.GpuConfig.EnableNvidia = to.Ptr(true)
+				cfg.GpuConfig.ManagedGpuExperienceAfecEnabled = true
+				cfg.GpuConfig.EnableManagedGpu = true
 			},
 			VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
+				vmss.SKU.Name = to.Ptr(vmSize)
+				// Do not set EnableManagedGPUExperience: these scenarios verify that
+				// the managed GPU configuration activates the managed GPU path.
+
+				// Enable the AKS VM extension for GPU nodes
 				extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
 				if err != nil {
 					return fmt.Errorf("create AKS VM extension: %w", err)
@@ -425,50 +408,61 @@ func newUbuntu2404FullyManagedGPUNetworkIsolatedScenario() *Scenario {
 				return nil
 			},
 			Validator: func(ctx context.Context, s *Scenario) error {
-				if err := ValidateDirectoryContent(ctx, s, "/opt/azure", []string{"outbound-check-skipped"}); err != nil {
-					return err
-				}
-				// A marker only proves the CSE preflight was skipped. Require working
-				// DNS and a timed-out direct connection, not a DNS or TLS failure.
-				if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
-					"getent ahostsv4 mcr.microsoft.com", 0, "MCR DNS must resolve before checking blocked egress"); err != nil {
-					return err
-				}
-				if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
-					"curl --ipv4 --noproxy '*' --connect-timeout 5 --max-time 10 --silent --show-error https://mcr.microsoft.com/v2/",
-					28, "direct public MCR access must time out on the network-isolated node"); err != nil {
-					return err
-				}
+				os := "ubuntu"
 
-				devicePluginVersion, err := expectedPackageVersion("nvidia-device-plugin", "ubuntu", "r2404")
+				// Validate that the NVIDIA device plugin binary was installed correctly
+				devicePluginVersion, err := expectedPackageVersion("nvidia-device-plugin", os, osVersion)
 				if err != nil {
 					return err
 				}
 				if err := errors.Join(
+					ValidateFileExists(ctx, s, "/opt/azure/containers/nvidia-gpu-driver-mode"),
+					ValidateFileHasContent(ctx, s, "/opt/azure/containers/nvidia-gpu-driver-mode", "DevicePlugin"),
 					ValidateInstalledPackageVersion(ctx, s, "nvidia-device-plugin", devicePluginVersion),
+					// Validate that the NVIDIA device plugin systemd service is running
 					ValidateNvidiaDevicePluginServiceRunning(ctx, s),
 				); err != nil {
 					return err
 				}
+				// Resource advertisement depends on the device plugin service.
 				if err := ValidateNodeAdvertisesGPUResources(ctx, s, 1, "nvidia.com/gpu"); err != nil {
 					return err
 				}
+
+				// Validate that GPU workloads can be scheduled. Only meaningful once the GPU
+				// resources above are advertised, otherwise the pod simply never gets scheduled.
 				if err := ValidateGPUWorkloadSchedulable(ctx, s, 1, "nvidia.com/gpu"); err != nil {
 					return err
 				}
+
+				// Validate that the NVIDIA DCGM packages were installed correctly
 				if err := errors.Join(
-					validateDCGMPackageVersions(ctx, s, "ubuntu", "r2404"),
+					validateDCGMPackageVersions(ctx, s, os, osVersion),
 					validateDCGMExporterRunning(ctx, s, "DCGM_FI_DEV_GPU_UTIL"),
 				); err != nil {
 					return err
 				}
+
+				// Let's run the NPD validation tests to verify that the nvidia
+				// device plugin & DCGM services are reporting status correctly
 				if err := ValidateNodeProblemDetector(ctx, s); err != nil {
 					return err
 				}
+				// Restart NPD to ensure it picks up the managed GPU experience marker file,
+				// which may have been created after NPD's initial startup during provisioning.
 				if err := RestartNodeProblemDetector(ctx, s); err != nil {
 					return err
 				}
-				return validateNPDNvidiaConditions(ctx, s)
+				if err := validateNPDNvidiaConditions(ctx, s); err != nil {
+					return err
+				}
+
+				// If the node is not using the GRID driver, we can skip the GRID license validation.
+				if isGRIDDriver {
+					// Verify NVIDIA GRID license status checks are reporting status correctly.
+					return validateNPDNvidiaGridLicense(ctx, s)
+				}
+				return nil
 			},
 		},
 	}
@@ -489,6 +483,13 @@ var _ = Register(&Scenario{
 			nbc.EnableGPUDevicePluginIfNeeded = true
 			nbc.EnableNvidia = true
 			nbc.ManagedGPUExperienceAFECEnabled = true
+		},
+		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+			cfg.VmSize = "Standard_NV6ads_A10_v5"
+			cfg.GpuConfig.ConfigGpuDriver = true
+			cfg.GpuConfig.GpuDevicePlugin = true
+			cfg.GpuConfig.EnableNvidia = to.Ptr(true)
+			cfg.GpuConfig.ManagedGpuExperienceAfecEnabled = true
 		},
 		VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
 			vmss.SKU.Name = to.Ptr("Standard_NV6ads_A10_v5")
@@ -576,6 +577,13 @@ var _ = Register(&Scenario{
 			nbc.EnableNvidia = true
 			nbc.ManagedGPUExperienceAFECEnabled = true
 		},
+		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+			cfg.VmSize = "Standard_NC4as_T4_v3"
+			cfg.GpuConfig.ConfigGpuDriver = true
+			cfg.GpuConfig.GpuDevicePlugin = true
+			cfg.GpuConfig.EnableNvidia = to.Ptr(true)
+			cfg.GpuConfig.ManagedGpuExperienceAfecEnabled = true
+		},
 		VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
 			vmss.SKU.Name = to.Ptr("Standard_NC4as_T4_v3")
 			if vmss.Tags == nil {
@@ -641,23 +649,94 @@ var _ = Register(&Scenario{
 	},
 })
 
+var _ = Register(newUbuntu2404NvidiaDevicePluginNC96Scenario())
+
+// newUbuntu2404NvidiaDevicePluginNC96Scenario covers CDI provisioning and managed
+// GPU operation on the four-GPU x86 A100 size that exceeded the toolkit's 90s timeout.
+func newUbuntu2404NvidiaDevicePluginNC96Scenario() *Scenario {
+	const (
+		vmSize   = "Standard_NC96ads_A100_v4"
+		gpuCount = 4
+	)
+	return &Scenario{
+		Name:        "Ubuntu2404_NvidiaDevicePluginRunning_NC96A100",
+		Description: "Tests CDI refresh with a 300-second timeout and managed GPU workloads on four A100 GPUs",
+		Location:    "westus2",
+		Tags: Tags{
+			GPU: true,
+		},
+		Config: Config{
+			Cluster: ClusterKubenet,
+			VHD:     config.VHDUbuntu2404Gen2Containerd,
+			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
+				nbc.AgentPoolProfile.VMSize = vmSize
+				nbc.ConfigGPUDriverIfNeeded = true
+				nbc.EnableGPUDevicePluginIfNeeded = true
+				nbc.EnableNvidia = true
+				nbc.ManagedGPUExperienceAFECEnabled = true
+				nbc.EnableManagedGPU = true
+			},
+			AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+				cfg.VmSize = vmSize
+				cfg.GpuConfig.ConfigGpuDriver = true
+				cfg.GpuConfig.GpuDevicePlugin = true
+				cfg.GpuConfig.EnableNvidia = to.Ptr(true)
+				cfg.GpuConfig.ManagedGpuExperienceAfecEnabled = true
+				cfg.GpuConfig.EnableManagedGpu = true
+			},
+			VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
+				vmss.SKU.Name = to.Ptr(vmSize)
+			},
+			VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
+				extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
+				if err != nil {
+					return fmt.Errorf("create AKS VM extension: %w", err)
+				}
+				vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
+				return nil
+			},
+			Validator: func(ctx context.Context, s *Scenario) error {
+				// A successful oneshot is inactive. Check its result and output, not is-active.
+				const cdiCheck = `set -e
+test "$(systemctl show nvidia-cdi-refresh.service --property=TimeoutStartUSec --value)" = "5min"
+test "$(systemctl show nvidia-cdi-refresh.service --property=Result --value)" = "success"
+test "$(systemctl show nvidia-cdi-refresh.service --property=ExecMainStatus --value)" = "0"
+test -s /var/run/cdi/nvidia.yaml
+nvidia-smi`
+				if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, cdiCheck, 0, "CDI refresh must succeed with a 300-second timeout"); err != nil {
+					return err
+				}
+				if err := ValidateNvidiaDevicePluginServiceRunning(ctx, s); err != nil {
+					return err
+				}
+				if err := ValidateNodeAdvertisesExactGPUResources(ctx, s, map[string]int64{"nvidia.com/gpu": gpuCount}); err != nil {
+					return err
+				}
+				if err := ValidateGPUWorkloadSchedulable(ctx, s, gpuCount, "nvidia.com/gpu"); err != nil {
+					return err
+				}
+				return errors.Join(
+					validateDCGMPackageVersions(ctx, s, "ubuntu", "r2404"),
+					validateDCGMExporterRunning(ctx, s, "DCGM_FI_DEV_GPU_UTIL"),
+				)
+			},
+		},
+	}
+}
+
 var _ = Register(newUbuntu2404NvidiaDevicePluginMIGSingleScenario(
 	"Ubuntu2404_NvidiaDevicePluginRunning_MIG",
 	"Tests that NVIDIA device plugin and DCGM Exporter work with MIG enabled on Ubuntu 24.04 GPU nodes",
-	func(nbc *datamodel.NodeBootstrappingConfiguration) {
-		nbc.GPUInstanceProfile = "MIG2g"
-	},
+	"MIG2g", nil,
 ))
 
 var _ = Register(newUbuntu2404NvidiaDevicePluginMIGSingleScenario(
 	"Ubuntu2404_NvidiaDevicePluginRunning_MIGProfileLayout_Single",
 	"Tests that NVIDIA device plugin and DCGM Exporter work with MIGProfileLayout and the Single MIG strategy",
-	func(nbc *datamodel.NodeBootstrappingConfiguration) {
-		nbc.MIGProfileLayout = []string{"MIG2g", "MIG2g", "MIG2g"}
-	},
+	"", []string{"MIG2g", "MIG2g", "MIG2g"},
 ))
 
-func newUbuntu2404NvidiaDevicePluginMIGSingleScenario(name, description string, setMIGProfile func(*datamodel.NodeBootstrappingConfiguration)) *Scenario {
+func newUbuntu2404NvidiaDevicePluginMIGSingleScenario(name, description, gpuInstanceProfile string, migProfileLayout []string) *Scenario {
 	return &Scenario{
 		Name:        name,
 		Description: description,
@@ -674,9 +753,20 @@ func newUbuntu2404NvidiaDevicePluginMIGSingleScenario(name, description string, 
 				nbc.ConfigGPUDriverIfNeeded = true
 				nbc.EnableGPUDevicePluginIfNeeded = true
 				nbc.EnableNvidia = true
-				setMIGProfile(nbc)
+				nbc.GPUInstanceProfile = gpuInstanceProfile
+				nbc.MIGProfileLayout = slices.Clone(migProfileLayout)
 				nbc.EnableManagedGPU = true
 				nbc.MigStrategy = "Single"
+			},
+			AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+				cfg.VmSize = "Standard_NC24ads_A100_v4"
+				cfg.GpuConfig.ConfigGpuDriver = true
+				cfg.GpuConfig.GpuDevicePlugin = true
+				cfg.GpuConfig.EnableNvidia = to.Ptr(true)
+				cfg.GpuConfig.GpuInstanceProfile = gpuInstanceProfile
+				cfg.GpuConfig.MigProfileLayout = slices.Clone(migProfileLayout)
+				cfg.GpuConfig.EnableManagedGpu = true
+				cfg.GpuConfig.MigStrategy = "Single"
 			},
 			VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
 				vmss.SKU.Name = to.Ptr("Standard_NC24ads_A100_v4")
@@ -772,6 +862,15 @@ func newUbuntu2404_NvidiaDevicePluginRunning_MIG_MultiGPUScenario() *Scenario {
 				nbc.EnableManagedGPU = true
 				nbc.MigStrategy = "Single"
 			},
+			AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+				cfg.VmSize = multiGPUA100VMSize
+				cfg.GpuConfig.ConfigGpuDriver = true
+				cfg.GpuConfig.GpuDevicePlugin = true
+				cfg.GpuConfig.EnableNvidia = to.Ptr(true)
+				cfg.GpuConfig.GpuInstanceProfile = "MIG2g"
+				cfg.GpuConfig.EnableManagedGpu = true
+				cfg.GpuConfig.MigStrategy = "Single"
+			},
 			VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
 				vmss.SKU.Name = to.Ptr(multiGPUA100VMSize)
 
@@ -810,90 +909,6 @@ func newUbuntu2404_NvidiaDevicePluginRunning_MIG_MultiGPUScenario() *Scenario {
 }
 
 var _ = Register(&Scenario{
-	Name:        "Ubuntu2204_NvidiaDevicePluginRunning_WithoutVMSSTag",
-	Description: "Tests that NVIDIA device plugin and DCGM Exporter work via NBC EnableManagedGPU field without VMSS tag",
-	Tags: Tags{
-		GPU: true,
-	},
-	Config: Config{
-		Cluster: ClusterKubenet,
-		VHD:     config.VHDUbuntu2204Gen2Containerd,
-		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
-			nbc.AgentPoolProfile.VMSize = "Standard_NV6ads_A10_v5"
-			nbc.ConfigGPUDriverIfNeeded = true
-			nbc.EnableGPUDevicePluginIfNeeded = true
-			nbc.EnableNvidia = true
-			nbc.ManagedGPUExperienceAFECEnabled = true
-			nbc.EnableManagedGPU = true
-		},
-		VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
-			vmss.SKU.Name = to.Ptr("Standard_NV6ads_A10_v5")
-			// Explicitly DO NOT set the EnableManagedGPUExperience VMSS tag
-			// to test that NBC EnableManagedGPU field works independently
-
-			// Enable the AKS VM extension for GPU nodes
-			extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
-			if err != nil {
-				return fmt.Errorf("create AKS VM extension: %w", err)
-			}
-			vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
-			return nil
-		},
-		Validator: func(ctx context.Context, s *Scenario) error {
-			os := "ubuntu"
-			osVersion := "r2204"
-
-			// Validate that the NVIDIA device plugin binary was installed correctly
-			devicePluginVersion, err := expectedPackageVersion("nvidia-device-plugin", os, osVersion)
-			if err != nil {
-				return err
-			}
-			if err := errors.Join(
-				ValidateInstalledPackageVersion(ctx, s, "nvidia-device-plugin", devicePluginVersion),
-				// Validate that the NVIDIA device plugin systemd service is running
-				ValidateNvidiaDevicePluginServiceRunning(ctx, s),
-			); err != nil {
-				return err
-			}
-			// Resource advertisement depends on the device plugin service.
-			if err := ValidateNodeAdvertisesGPUResources(ctx, s, 1, "nvidia.com/gpu"); err != nil {
-				return err
-			}
-
-			// Validate that GPU workloads can be scheduled. Only meaningful once the GPU
-			// resources above are advertised, otherwise the pod simply never gets scheduled.
-			if err := ValidateGPUWorkloadSchedulable(ctx, s, 1, "nvidia.com/gpu"); err != nil {
-				return err
-			}
-
-			// Validate that the NVIDIA DCGM packages were installed correctly
-			if err := errors.Join(
-				validateDCGMPackageVersions(ctx, s, os, osVersion),
-				validateDCGMExporterRunning(ctx, s, "DCGM_FI_DEV_GPU_UTIL"),
-			); err != nil {
-				return err
-			}
-
-			// Let's run the NPD validation tests to verify that the nvidia
-			// device plugin & DCGM services are reporting status correctly
-			if err := ValidateNodeProblemDetector(ctx, s); err != nil {
-				return err
-			}
-			// Restart NPD to ensure it picks up the managed GPU experience marker file,
-			// which may have been created after NPD's initial startup during provisioning.
-			if err := RestartNodeProblemDetector(ctx, s); err != nil {
-				return err
-			}
-			if err := validateNPDNvidiaConditions(ctx, s); err != nil {
-				return err
-			}
-			// Verify NVIDIA GRID license status checks are reporting status correctly.
-			return validateNPDNvidiaGridLicense(ctx, s)
-		},
-	},
-})
-
-var _ = Register(&Scenario{
 	Name:        "Ubuntu2404_NvidiaDevicePluginRunning_MIG_Mixed",
 	Description: "Tests that NVIDIA device plugin work with MIG Mixed mode on Ubuntu 24.04 GPU nodes",
 	Location:    "westus2",
@@ -912,6 +927,15 @@ var _ = Register(&Scenario{
 			nbc.GPUInstanceProfile = "MIG1g"
 			nbc.EnableManagedGPU = true
 			nbc.MigStrategy = "Mixed"
+		},
+		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+			cfg.VmSize = "Standard_NC24ads_A100_v4"
+			cfg.GpuConfig.ConfigGpuDriver = true
+			cfg.GpuConfig.GpuDevicePlugin = true
+			cfg.GpuConfig.EnableNvidia = to.Ptr(true)
+			cfg.GpuConfig.GpuInstanceProfile = "MIG1g"
+			cfg.GpuConfig.EnableManagedGpu = true
+			cfg.GpuConfig.MigStrategy = "Mixed"
 		},
 		VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
 			vmss.SKU.Name = to.Ptr("Standard_NC24ads_A100_v4")
@@ -960,7 +984,7 @@ var _ = Register(&Scenario{
 
 var _ = Register(&Scenario{
 	Name:        "Ubuntu2404_DraDriverNvidiaGpuRunning",
-	Description: "Tests DRA driver works on Ubuntu 24.04 VHD with containerd v2",
+	Description: "Tests DRA driver and persisted driver mode on Ubuntu 24.04 VHD with containerd v2",
 	Tags: Tags{
 		GPU: true,
 	},
@@ -974,6 +998,12 @@ var _ = Register(&Scenario{
 			nbc.EnableNvidia = true
 			nbc.EnableManagedGPUDRA = true
 		},
+		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+			cfg.VmSize = "Standard_NV6ads_A10_v5"
+			cfg.GpuConfig.ConfigGpuDriver = true
+			cfg.GpuConfig.EnableNvidia = to.Ptr(true)
+			cfg.GpuConfig.EnableManagedGpuDra = true
+		},
 		VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
 			vmss.SKU.Name = to.Ptr("Standard_NV6ads_A10_v5")
 
@@ -986,11 +1016,10 @@ var _ = Register(&Scenario{
 			return nil
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			containerdVersions := components.GetExpectedPackageVersions("containerd", "ubuntu", "r2404")
-			runcVersions := components.GetExpectedPackageVersions("runc", "ubuntu", "r2404")
 			if err := errors.Join(
-				ValidateContainerd2Properties(ctx, s, containerdVersions),
-				ValidateRuncVersion(ctx, s, runcVersions),
+				ValidateFileExists(ctx, s, "/opt/azure/containers/nvidia-gpu-driver-mode"),
+				ValidateFileHasContent(ctx, s, "/opt/azure/containers/nvidia-gpu-driver-mode", "DRA"),
+				ValidateContainerdConfigDump(ctx, s),
 				ValidateContainerRuntimePlugins(ctx, s),
 			); err != nil {
 				return err
@@ -1005,7 +1034,7 @@ var _ = Register(&Scenario{
 
 var _ = Register(&Scenario{
 	Name:        "Ubuntu2404_DraDriverNvidiaGpuRunning_AKSNodeController",
-	Description: "Tests DRA driver works on Ubuntu 24.04 VHD with containerd v2 using aks-node-controller",
+	Description: "Tests DRA driver and persisted driver mode on Ubuntu 24.04 VHD with containerd v2 using aks-node-controller",
 	Tags: Tags{
 		GPU:        true,
 		Scriptless: true,
@@ -1038,11 +1067,10 @@ var _ = Register(&Scenario{
 			return nil
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			containerdVersions := components.GetExpectedPackageVersions("containerd", "ubuntu", "r2404")
-			runcVersions := components.GetExpectedPackageVersions("runc", "ubuntu", "r2404")
 			if err := errors.Join(
-				ValidateContainerd2Properties(ctx, s, containerdVersions),
-				ValidateRuncVersion(ctx, s, runcVersions),
+				ValidateFileExists(ctx, s, "/opt/azure/containers/nvidia-gpu-driver-mode"),
+				ValidateFileHasContent(ctx, s, "/opt/azure/containers/nvidia-gpu-driver-mode", "DRA"),
+				ValidateContainerdConfigDump(ctx, s),
 				ValidateContainerRuntimePlugins(ctx, s),
 			); err != nil {
 				return err
@@ -1051,6 +1079,66 @@ var _ = Register(&Scenario{
 				return err
 			}
 			return ValidateDRAWorkloadSchedulable(ctx, s)
+		},
+	},
+})
+
+var _ = Register(&Scenario{
+	Name:        "Ubuntu2404_NvidiaDRADriver_With_MIG_Mixed",
+	Description: "Tests DRA driver and workload allocation of MIG 1g.10gb devices with MIG Mixed mode on Ubuntu 24.04 GPU nodes",
+	Location:    "westus2",
+	Tags: Tags{
+		GPU: true,
+	},
+	Config: Config{
+		Cluster:               ClusterKubenet,
+		VHD:                   config.VHDUbuntu2404Gen2Containerd,
+		WaitForSSHAfterReboot: 5 * time.Minute,
+		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
+			nbc.AgentPoolProfile.VMSize = "Standard_NC24ads_A100_v4"
+			nbc.ConfigGPUDriverIfNeeded = true
+			nbc.EnableNvidia = true
+			nbc.EnableManagedGPUDRA = true
+			nbc.GPUInstanceProfile = "MIG1g"
+			nbc.MigStrategy = "Mixed"
+		},
+		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
+			cfg.VmSize = "Standard_NC24ads_A100_v4"
+			cfg.GpuConfig.ConfigGpuDriver = true
+			cfg.GpuConfig.EnableNvidia = to.Ptr(true)
+			cfg.GpuConfig.EnableManagedGpuDra = true
+			cfg.GpuConfig.GpuInstanceProfile = "MIG1g"
+			cfg.GpuConfig.MigStrategy = "Mixed"
+		},
+		VMConfigMutatorWithError: func(ctx context.Context, vmss *armcompute.VirtualMachineScaleSet) error {
+			vmss.SKU.Name = to.Ptr("Standard_NC24ads_A100_v4")
+
+			extension, err := createVMExtensionLinuxAKSNode(ctx, vmss.Location)
+			if err != nil {
+				return fmt.Errorf("create AKS VM extension: %w", err)
+			}
+			vmss.Properties = addVMExtensionToVMSS(vmss.Properties, extension)
+			return nil
+		},
+		Validator: func(ctx context.Context, s *Scenario) error {
+			if err := ValidateMIGModeEnabled(ctx, s, 1); err != nil {
+				return err
+			}
+			if err := ValidateMIGInstancesCreated(ctx, s, "MIG 1g.10gb", 7); err != nil {
+				return err
+			}
+			if err := ValidateDraDriverNvidiaGpuServiceRunning(ctx, s); err != nil {
+				return err
+			}
+			if err := errors.Join(
+				ValidateFileExists(ctx, s, "/opt/azure/containers/nvidia-gpu-driver-mode"),
+				ValidateFileHasContent(ctx, s, "/opt/azure/containers/nvidia-gpu-driver-mode", "DRA"),
+				ValidateContainerdConfigDump(ctx, s),
+				ValidateContainerRuntimePlugins(ctx, s),
+			); err != nil {
+				return err
+			}
+			return ValidateDRAWithMIGWorkloadSchedulable(ctx, s, "1g.10gb")
 		},
 	},
 })
