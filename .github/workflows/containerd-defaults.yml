@@ -1,0 +1,51 @@
+name: Containerd Default Config Review
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  containerd-defaults:
+    name: Containerd defaults reviewed
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Test containerd default-diff gate
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_containerd_defaults.py'
+      - name: Require generated defaults review for changed Linux containerd pins
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          OUTPUT: ${{ runner.temp }}/containerd-defaults
+        run: |
+          set -eu
+          MERGE_BASE="$(git merge-base HEAD "$BASE_SHA")"
+          python3 .github/scripts/check_containerd_defaults.py \
+            --base "$MERGE_BASE" --output "$OUTPUT"
+      - name: Publish generated diff in job summary
+        if: (!cancelled())
+        env:
+          OUTPUT: ${{ runner.temp }}/containerd-defaults
+        run: |
+          if [ -f "$OUTPUT/review.md" ]; then
+            cat "$OUTPUT/review.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload generated defaults and review diff
+        if: (!cancelled())
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: containerd-defaults-review
+          path: ${{ runner.temp }}/containerd-defaults
+          if-no-files-found: warn
+          retention-days: 14
