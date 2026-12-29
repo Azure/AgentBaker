@@ -64,7 +64,7 @@ func LoadConfig() error {
 		// confused by substring matching.
 		switch gpuImageRepo(image.DownloadURL) {
 		case "aks-gpu-cuda-lts":
-			NvidiaCudaLTSDriverVersion = version
+			NvidiaCudaLTSDriverVersion = strings.TrimPrefix(version, "v")
 			AKSGPUCudaLTSVersionSuffix = suffix
 		case "aks-gpu-cuda":
 			// Pre-LTS CUDA image, pinned to the R580 line (V100-capable). Loaded so its version is

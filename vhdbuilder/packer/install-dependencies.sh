@@ -905,7 +905,7 @@ cacheGPUContainerImageComponents() {
       # shellcheck disable=SC2001
       imageName=$(echo "$downloadURL" | sed 's/:.*$//')
 
-      if [ "$imageName" = "mcr.microsoft.com/aks/aks-gpu-cuda-lts" ]; then
+      if [ "$imageName" = "mcr.microsoft.com/aks/v2/gpu/aks-gpu-cuda-lts" ]; then
         latestVersion=$(echo "${imageToBePulled}" | jq -r '.gpuVersion.latestVersion')
         NVIDIA_DRIVER_IMAGE="$imageName"
         NVIDIA_DRIVER_IMAGE_TAG="$latestVersion"

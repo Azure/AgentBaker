@@ -37,6 +37,7 @@ func isExpectedDiffCSEVar(key string) bool {
 		"REPO_DEPOT_ENDPOINT",
 		"SKIP_WAAGENT_HOLD",
 		"GPU_IMAGE_SHA",
+		"GPU_CUDA_LTS_IMAGE_TAG",
 		"SUBNET",
 		"ROUTE_TABLE",
 		"VM_TYPE",

@@ -75,7 +75,7 @@ func TestLoadConfig(t *testing.T) {
 	if !versionPattern.MatchString(NvidiaCudaLTSDriverVersion) {
 		t.Errorf("NvidiaCudaLTSDriverVersion '%s' does not match expected format", NvidiaCudaLTSDriverVersion)
 	}
-	if !suffixPattern.MatchString(AKSGPUCudaLTSVersionSuffix) {
+	if !regexp.MustCompile(`^[1-9]\d{0,12}$`).MatchString(AKSGPUCudaLTSVersionSuffix) {
 		t.Errorf("AKSGPUCudaLTSVersionSuffix '%s' does not match expected format", AKSGPUCudaLTSVersionSuffix)
 	}
 }
@@ -95,6 +95,7 @@ func TestGPUGridDriverBranches(t *testing.T) {
 // LoadConfig switch that maps each repo to its own driver version/suffix.
 func TestGPUImageRepo(t *testing.T) {
 	cases := map[string]string{
+		"mcr.microsoft.com/aks/v2/gpu/aks-gpu-cuda-lts:*":    "aks-gpu-cuda-lts",
 		"mcr.microsoft.com/aks/aks-gpu-cuda-lts:*":           "aks-gpu-cuda-lts",
 		"mcr.microsoft.com/aks/aks-gpu-grid:*":               "aks-gpu-grid",
 		"mcr.microsoft.com/aks/aks-gpu-grid-v20:*":           "aks-gpu-grid-v20",

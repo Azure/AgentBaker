@@ -744,10 +744,10 @@
   ],
   "GPUContainerImages": [
     {
-      "downloadURL": "mcr.microsoft.com/aks/aks-gpu-cuda-lts:*",
+      "downloadURL": "mcr.microsoft.com/aks/v2/gpu/aks-gpu-cuda-lts:*",
       "gpuVersion": {
-        "renovateTag": "registry=https://mcr.microsoft.com, name=aks/aks-gpu-cuda-lts",
-        "latestVersion": "580.196.11-20261209224623"
+        "renovateTag": "registry=https://mcr.microsoft.com, name=aks/v2/gpu/aks-gpu-cuda-lts",
+        "latestVersion": "v580.196.11-1"
       }
     },
     {
