@@ -320,9 +320,24 @@ var _ = Register(newUbuntuNvidiaDevicePluginScenario(
 	false,
 ))
 
+// A pod can be Ready and nvidia-smi can succeed even when CUDA sees no devices.
+func validateCUDADeviceCount(ctx context.Context, s *Scenario, expected int) error {
+	probe := fmt.Sprintf(`python3 - <<'PY'
+import ctypes
+cuda = ctypes.CDLL("libcuda.so.1")
+count = ctypes.c_int()
+rc = cuda.cuInit(0) or cuda.cuDeviceGetCount(ctypes.byref(count))
+if rc or count.value != %d:
+    raise SystemExit(f"CUDA enumeration failed: rc={rc}, devices={count.value}")
+PY`, expected)
+	_, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, probe, 0, "enumerate CUDA devices")
+	return err
+}
+
 func newUbuntuNvidiaDevicePluginScenario(name, description string, cluster func(context.Context, ClusterRequest) (*Cluster, error),
 	vhd *config.Image, osVersion, vmSize string, isGRIDDriver bool) *Scenario {
-	return &Scenario{
+	isA100 := vmSize == "Standard_NC24ads_A100_v4"
+	scenario := &Scenario{
 		Name:        name,
 		Description: description,
 		Tags: Tags{
@@ -381,6 +396,11 @@ func newUbuntuNvidiaDevicePluginScenario(name, description string, cluster func(
 				if err := ValidateNodeAdvertisesGPUResources(ctx, s, 1, "nvidia.com/gpu"); err != nil {
 					return err
 				}
+				if isA100 {
+					if err := validateCUDADeviceCount(ctx, s, 1); err != nil {
+						return err
+					}
+				}
 
 				// Validate that GPU workloads can be scheduled. Only meaningful once the GPU
 				// resources above are advertised, otherwise the pod simply never gets scheduled.
@@ -419,6 +439,10 @@ func newUbuntuNvidiaDevicePluginScenario(name, description string, cluster func(
 			},
 		},
 	}
+	if isA100 {
+		scenario.WaitForSSHAfterReboot = 5 * time.Minute
+	}
+	return scenario
 }
 
 var _ = Register(&Scenario{
@@ -619,8 +643,9 @@ func newUbuntu2404NvidiaDevicePluginNC96Scenario() *Scenario {
 			GPU: true,
 		},
 		Config: Config{
-			Cluster: ClusterKubenet,
-			VHD:     config.VHDUbuntu2404Gen2Containerd,
+			Cluster:               ClusterKubenet,
+			VHD:                   config.VHDUbuntu2404Gen2Containerd,
+			WaitForSSHAfterReboot: 5 * time.Minute,
 			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 				nbc.AgentPoolProfile.VMSize = vmSize
 				nbc.ConfigGPUDriverIfNeeded = true
@@ -663,6 +688,9 @@ nvidia-smi`
 					return err
 				}
 				if err := ValidateNodeAdvertisesExactGPUResources(ctx, s, map[string]int64{"nvidia.com/gpu": gpuCount}); err != nil {
+					return err
+				}
+				if err := validateCUDADeviceCount(ctx, s, gpuCount); err != nil {
 					return err
 				}
 				if err := ValidateGPUWorkloadSchedulable(ctx, s, gpuCount, "nvidia.com/gpu"); err != nil {

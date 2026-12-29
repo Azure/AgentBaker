@@ -396,6 +396,74 @@ setupAmdAma() {
     fi
 }
 
+# Return validated GPU indices and current/pending modes, one card per line.
+readMIGModes() {
+    local states attempt
+    # Also used before kubelet starts, when CSE retry helpers aren't loaded.
+    for attempt in 1 2 3; do
+        if states=$(timeout -k 5 15 nvidia-smi --query-gpu=index,mig.mode.current,mig.mode.pending --format=csv,noheader); then
+            printf '%s\n' "$states" | awk -F', *' -v count="${1:-0}" '
+                NF != 3 || $1 != NR-1 || $2 !~ /^(Enabled|Disabled)$/ || $3 !~ /^(Enabled|Disabled)$/ { exit 1 }
+                { print $1, $2, $3 }
+                END { if (count && NR != count) exit 1 }'
+            return $?
+        fi
+        if [ "$attempt" -lt 3 ]; then sleep 1; fi
+    done
+    echo "Failed to query A100 MIG modes" >&2
+    return 1
+}
+
+verifyWholeGPUs() {
+    local states gate="${KUBELET_SERVICE_DROPIN_DIR:-/etc/systemd/system/kubelet.service.d}/10-aks-mig-recovery.conf"
+    # systemd can retain the pre-start command until its next daemon-reload.
+    [ -f "$gate" ] || return 0
+    states=$(readMIGModes "$1") || return 1
+    if grep -q Enabled <<< "$states"; then
+        echo "Expected MIG disabled on $1 GPUs after reboot, got: $states" >&2
+        return 1
+    fi
+    rm -f "$gate"
+}
+
+gateWholeGPUReboot() {
+    local plugin=$1 count=$2 kubelet="${KUBELET_SERVICE_DROPIN_DIR:-/etc/systemd/system/kubelet.service.d}"
+    # The runtime drop-in is also the marker. Both units skip this boot;
+    # only the kubelet verification survives the reboot.
+    local marker="${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}/$plugin.service.d/10-aks-mig-recovery.conf"
+    mkdir -p "$kubelet" "$(dirname "$marker")" || return 1
+    printf '[Unit]\nConditionPathExists=!%s\n' "$marker" > "$marker" || return 1
+    cat > "$kubelet/10-aks-mig-recovery.conf" <<EOF || return 1
+[Unit]
+ConditionPathExists=!$marker
+[Service]
+ExecStartPre=/bin/bash -c 'source /opt/azure/containers/provision_configs_gpu.sh && verifyWholeGPUs $count'
+EOF
+    systemctl daemon-reload || return 1
+    REBOOTREQUIRED=true
+}
+
+# A100 retains MIG mode across VM assignments, but not its instances.
+reconcileWholeGPUs() {
+    local plugin=$1 states index current pending count=0
+    states=$(readMIGModes) || return 1
+    grep -q Enabled <<< "$states" || return 0
+    while read -r index current pending; do
+        count=$((count + 1))
+        [ "$pending" = Enabled ] || continue
+        timeout -k 5 30 nvidia-smi -i "$index" -mig 0 || return 1
+    done <<< "$states"
+
+    states=$(readMIGModes "$count") || return 1
+    if grep -q 'Enabled$' <<< "$states"; then
+        echo "Failed to disable MIG on $count A100 GPUs, got: $states" >&2
+        return 1
+    fi
+    if grep -q Enabled <<< "$states"; then
+        logs_to_events "AKS.CSE.gateWholeGPUReboot" gateWholeGPUReboot "$plugin" "$count" || return 1
+    fi
+}
+
 # Records the caller-selected gpuProfile.nvidia.driverMode as "DRA" or
 # "DevicePlugin" in a root-owned, readable file. Missing or unrecognized modes
 # succeed without changing the file. This is configuration, not evidence of service
@@ -433,21 +501,13 @@ configureManagedGPUExperience() {
         exit $ERR_ENABLE_MANAGED_GPU_EXPERIENCE
     fi
 
-    local managed_gpu_marker="/opt/azure/containers/managed-gpu-experience.enabled"
+    local managed_gpu_marker="/opt/azure/containers/managed-gpu-experience.enabled" mode plugin sku
     if [ "${ENABLE_MANAGED_GPU_EXPERIENCE}" = "true" ]; then
-        logs_to_events "AKS.CSE.configureNvidiaGPUDriverMode" configureNvidiaGPUDriverMode "DevicePlugin" || exit "${ERR_ENABLE_MANAGED_GPU_EXPERIENCE}"
-        logs_to_events "AKS.CSE.installNvidiaManagedExpPkgFromCache" "installNvidiaManagedExpPkgFromCache" || exit $ERR_NVIDIA_DCGM_INSTALL
-        logs_to_events "AKS.CSE.startNvidiaManagedExpServices" "startNvidiaManagedExpServices" || exit $ERR_NVIDIA_DCGM_EXPORTER_FAIL
-        addKubeletNodeLabel "kubernetes.azure.com/dcgm-exporter=enabled"
-        mkdir -p "$(dirname "${managed_gpu_marker}")"
-        touch "${managed_gpu_marker}"
+        mode=DevicePlugin
+        plugin=nvidia-device-plugin
     elif [ "${ENABLE_MANAGED_GPU_EXPERIENCE_DRA}" = "true" ]; then
-        logs_to_events "AKS.CSE.configureNvidiaGPUDriverMode" configureNvidiaGPUDriverMode "DRA" || exit "${ERR_ENABLE_MANAGED_GPU_EXPERIENCE}"
-        logs_to_events "AKS.CSE.installNvidiaManagedExpPkgFromCache" "installNvidiaManagedExpPkgFromCache" || exit $ERR_NVIDIA_DCGM_INSTALL
-        # defer startNvidiaManagedExpServices() after kubelet starts
-        addKubeletNodeLabel "kubernetes.azure.com/dcgm-exporter=enabled"
-        mkdir -p "$(dirname "${managed_gpu_marker}")"
-        touch "${managed_gpu_marker}"
+        mode=DRA
+        plugin=dra-driver-nvidia-gpu
     else
         # EnableManagedGPUExperience is mutable, so services may have been
         # installed on a previous CSE run. Stop them if they exist.
@@ -459,7 +519,28 @@ configureManagedGPUExperience() {
         logs_to_events "AKS.CSE.stop.nvidia-dcgm-exporter" "systemctlDisableAndStop nvidia-dcgm-exporter"
         logs_to_events "AKS.CSE.stop.compute-domain-kubelet-plugin" "systemctlDisableStopAndResetFailed compute-domain-kubelet-plugin"
         rm -f "${managed_gpu_marker}"
+        return
     fi
+
+    # Both bootstrap formats derive MIG_NODE from the scalar profile or layout.
+    if [ "${IS_VHD,,}" = true ] && [ "$CONFIG_GPU_DRIVER_IF_NEEDED" = true ] && [ "$MIG_NODE" = false ]; then
+        sku=$(get_compute_sku) || exit "$ERR_ENABLE_MANAGED_GPU_EXPERIENCE"
+        case "${sku,,}" in
+            standard_nc*ads_a100_v4|standard_nd*_a100_v4|standard_nd96asr_v4|standard_nd96ams_v4)
+                logs_to_events "AKS.CSE.reconcileWholeGPUs" reconcileWholeGPUs "$plugin" || exit "$ERR_ENABLE_MANAGED_GPU_EXPERIENCE"
+                ;;
+        esac
+    fi
+
+    logs_to_events "AKS.CSE.configureNvidiaGPUDriverMode" configureNvidiaGPUDriverMode "$mode" || exit "$ERR_ENABLE_MANAGED_GPU_EXPERIENCE"
+    logs_to_events "AKS.CSE.installNvidiaManagedExpPkgFromCache" installNvidiaManagedExpPkgFromCache || exit $ERR_NVIDIA_DCGM_INSTALL
+    # DRA starts after kubelet.
+    if [ "$mode" = DevicePlugin ]; then
+        logs_to_events "AKS.CSE.startNvidiaManagedExpServices" startNvidiaManagedExpServices || exit $ERR_NVIDIA_DCGM_EXPORTER_FAIL
+    fi
+    addKubeletNodeLabel "kubernetes.azure.com/dcgm-exporter=enabled"
+    mkdir -p "$(dirname "${managed_gpu_marker}")"
+    touch "${managed_gpu_marker}"
 }
 
 startNvidiaManagedExpServices() {
