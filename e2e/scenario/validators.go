@@ -4927,6 +4927,16 @@ func ValidateSecondaryNICDualStack(ctx context.Context, s *Scenario, ifaceName s
 	)
 }
 
+// ValidateIPv6ProbeRules checks that ipv6_nftables.service loaded the rules a dual-stack node needs to answer the health
+// probes of Azure's IPv6 load balancer. Without them, traffic through such a load balancer times out.
+func ValidateIPv6ProbeRules(ctx context.Context, s *Scenario) error {
+	if _, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, "sudo nft list table ip6 azureSLBProbe", 0,
+		"the nftables rules for IPv6 health probes should be loaded"); err != nil {
+		return fmt.Errorf("check that the nftables rules for IPv6 health probes are loaded: %w", err)
+	}
+	return nil
+}
+
 func ValidateDraDriverNvidiaGpuServiceRunning(ctx context.Context, s *Scenario) error {
 	logging.Logf(ctx, "validating DRA driver NVIDIA GPU systemd service is running")
 
