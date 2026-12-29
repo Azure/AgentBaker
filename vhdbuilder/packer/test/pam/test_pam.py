@@ -409,7 +409,7 @@ def change_password_w_retries(user, bad_pw):
                 print("\n-----Password unchanged!!")
                 done = True
 
-        child.expect([r"\$ ", pexpect.EOF], timeout=1)
+        child.expect([r"\$ ", pexpect.EOF], timeout=PROMPT_TIMEOUT_SECONDS)
 
     except Exception as e:
         print("\n-----Unexpected error while attempting to change password: "
