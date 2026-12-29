@@ -4,6 +4,7 @@
 
 - [Table of Contents](#table-of-contents)
 - [TL;DR](#tldr)
+  - [Containerd generated-default review gate](#containerd-generated-default-review-gate)
 - [Renovate configurations](#renovate-configurations)
   - [Package rules](#package-rules)
     - [Disable `minor` update](#disable-minor-update)
@@ -29,6 +30,51 @@
   - [Debugging in local environment](#debugging-in-local-environment)
 # TL;DR
 This readme is mainly describing how the renovate.json is constructed and the reasoning behind. If you are adding a new component to be cached in VHD, please refer to this [Readme-components](../parts/linux/cloud-init/artifacts/README-COMPONENTS.md) for tutorial. If you are onboarding a newly added component to Renovate automatic updates, you can jump to the [Hands-on guide and FAQ](#hands-on-guide-and-faq).
+
+## Containerd generated-default review gate
+
+The `Containerd defaults reviewed` PR check compares the `containerd` package's
+Linux `latestVersion` and `previousLatestVersion` pins in `parts/common/components.json`
+against the PR merge base. It runs on every PR, not only Renovate PRs; unrelated
+changes pass without downloads. Equal updates across OS variants share one comparison.
+Added/removed pins and package-revision changes also require review.
+
+For each old/new upstream version, the gate verifies the official release archive's
+SHA256 and runs its static Linux AMD64 binary's `containerd config default` in a
+non-root, read-only, network-disabled scratch container. No daemon is started.
+The expected diff and complete defaults are available in the job summary/artifact,
+including on a missing-review failure. Downloads or execution failures fail the
+check rather than being reported as an empty diff.
+
+A version bump fails until `.github/containerd-defaults-review.md` exactly matches
+the generated report for that merge base and those versions. Generate it locally
+from the repository root with Python 3.9+ and Docker:
+
+```bash
+BASE="$(git merge-base HEAD origin/dev)" # Use the actual PR target branch.
+python3 .github/scripts/check_containerd_defaults.py \
+  --base "$BASE" --output /tmp/containerd-defaults --update
+```
+
+Use `--engine podman` with Podman. The output is always Linux AMD64, even on an
+ARM64 workstation; that engine must support AMD64 emulation. Review the report,
+align the AKS templates and tests where necessary, and commit the report with
+the version bump. Re-run after changing versions or rebasing. Even when upstream
+defaults are identical, the report records the versions and the no-change result,
+so a patch bump cannot silently skip this review step. There is no label bypass.
+
+This enforces checked-in evidence in the PR diff, not proof that someone read it.
+Repository administrators must make `Containerd defaults reviewed` a required
+status check and retain normal reviewer approval policies to block merging.
+Adding the workflow does not itself change branch rules or Renovate auto-merge.
+
+Scope is **direct Linux containerd pins**, including 1.x. Windows is excluded.
+Versions inherited from image pins (`<SKIP>`, such as Kata/ACL base images) and
+downstream package patches are not resolved by this gate. Numeric package rebuild
+suffixes map to the same upstream release; unsupported/prerelease formats fail
+explicitly instead of guessing. Continue reviewing package/image release notes
+and validating the actual installed binary. The generated default is not the
+AKS merged config; preserve AKS overrides and conditional pull/runtime behavior.
 
 # Renovate configurations
 This readme file is specifically describing what the renovate.json for AgentBaker is doing and how to edit it when needed.

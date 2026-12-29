@@ -1,6 +1,8 @@
-version = 2
+version = 3
 oom_score = -999{{if getHasDataDir .KubeletConfig}}
-root = "{{.KubeletConfig.GetContainerDataDir}}"{{- end}}
+root = "{{.KubeletConfig.GetContainerDataDir}}"{{- else}}
+root = "/var/lib/containerd"{{- end}}
+{{- template "containerd-v2-defaults" . }}
 {{- if .GetIsKata }}
 [plugins."io.containerd.snapshotter.v1.erofs"]
   default_size = "10G"
@@ -13,20 +15,47 @@ root = "{{.KubeletConfig.GetContainerDataDir}}"{{- end}}
 [plugins."io.containerd.differ.v1.erofs"]
   mkfs_options = ["-T0", "--mkfs-time", "--sort=none"]
   enable_tar_index = false
+{{- else}}
+[plugins."io.containerd.snapshotter.v1.erofs"]
+  root_path = ""
+  ovl_mount_options = []
+  enable_fsverity = false
+  set_immutable = false
+  default_size = ""
+  dmverity_mode = ""
+
+[plugins."io.containerd.service.v1.diff-service"]
+  default = ["walking"]
+  sync_fs = false
+
+[plugins."io.containerd.differ.v1.erofs"]
+  mkfs_options = []
+  enable_tar_index = false
+  enable_dmverity = false
 {{- end}}
 [plugins."io.containerd.cri.v1.images"]
+  discard_unpacked_layers = false
+  max_concurrent_downloads = 3
+  concurrent_layer_fetch_buffer = 0
+  stats_collect_period = 10
+  use_local_image_pull = false
+  image_pull_with_sync_fs = {{ .GetContainerdConfig.GetImagePullWithSyncFs }}
+{{- $imagePullProgressTimeout := "5m0s" }}
 {{- with .GetContainerdConfig }}
-  {{- if ne .ImagePullWithSyncFs nil }}
-  image_pull_with_sync_fs = {{ .GetImagePullWithSyncFs }}
-  {{- end }}
   {{- if ne .ImagePullProgressTimeout nil }}
-  image_pull_progress_timeout = "{{ .GetImagePullProgressTimeout }}"
+    {{- $imagePullProgressTimeout = .GetImagePullProgressTimeout }}
   {{- end }}
 {{- end }}
+  image_pull_progress_timeout = "{{ $imagePullProgressTimeout }}"
 {{- if .GetEnableArtifactStreaming }}
   snapshotter = "overlaybd"
   disable_snapshot_annotations = false
+{{- else}}
+  snapshotter = "overlayfs"
+  disable_snapshot_annotations = true
 {{- end}}
+  [plugins."io.containerd.cri.v1.images".image_decryption]
+    key_model = "node"
   [plugins."io.containerd.cri.v1.images".pinned_images]
     sandbox = "{{ .KubeBinaryConfig.GetPodInfraContainerImageUrl }}"
   {{- if isKubernetesVersionGe .GetKubernetesVersion "1.22.0"}}
@@ -36,6 +65,8 @@ root = "{{.KubeletConfig.GetContainerDataDir}}"{{- end}}
   [plugins."io.containerd.cri.v1.images".registry.headers]
     X-Meta-Source-Client = ["azure/aks"]
 [plugins."io.containerd.cri.v1.runtime".containerd]
+    ignore_blockio_not_enabled_errors = false
+    ignore_rdt_not_enabled_errors = false
     default_runtime_name = "runc"
     [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc]
       runtime_type = "io.containerd.runc.v2"
@@ -46,15 +77,22 @@ root = "{{.KubeletConfig.GetContainerDataDir}}"{{- end}}
       runtime_type = "io.containerd.runc.v2"
     [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.untrusted.options]
       BinaryName = "/usr/bin/runc"
-  {{- if getEnsureNoDupePromiscuousBridge .GetNetworkConfig }}
   [plugins."io.containerd.cri.v1.runtime".cni]
-    bin_dir = "/opt/cni/bin"
+    bin_dirs = ["/opt/cni/bin"]
     conf_dir = "/etc/cni/net.d"
+    max_conf_num = 1
+    setup_serially = false
+    ip_pref = ""
+    use_internal_loopback = false
+  {{- if getEnsureNoDupePromiscuousBridge .GetNetworkConfig }}
     conf_template = "/etc/containerd/kubenet_template.conf"
+  {{- else}}
+    conf_template = ""
   {{- end}}
-{{- template "containerd-transferConfig" . }}
+{{- template "containerd-v2-transferConfig" . }}
 [metrics]
   address = "0.0.0.0:10257"
+  grpc_histogram = false
 {{- if .GetEnableArtifactStreaming }}
 [proxy_plugins]
   [proxy_plugins.overlaybd]

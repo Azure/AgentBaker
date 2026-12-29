@@ -34,6 +34,45 @@ not yet been validated and requires a rebuilt VHD containing this ANC binary.
 
 ## Usage
 
+### Linux containerd 2.x configuration baseline
+
+The v2 GPU and no-GPU templates in `parser/templates` and `pkg/agent/baker.go`
+use the Linux `containerd config default` output from containerd 2.3.7 as their
+baseline. Keep both renderers aligned; their default output shares
+`pkg/agent/testdata/containerd-v2-default.toml`. Regenerate that fixture with
+`GENERATE_TEST_DATA=true go test ./pkg/agent -run '^TestContainerdV2Templates$'`
+from the repository root.
+
+The templates retain config schema **3**, supported since containerd 2.0.
+Schema 4 from the 2.3 dump is not accepted by older 2.x binaries, including
+images selected by distro rather than detected binary version. Server settings
+therefore stay in `[grpc]`, `[ttrpc]`, `[debug]`, and `[metrics]`; 2.3 migrates
+them to server plugins. Older binaries ignore newer default-only fields with
+unknown-key warnings. Imports, task platforms, and unset per-runtime options
+remain inherited from the installed binary rather than pinning the capture's
+drop-in path, AMD64 platform, or runtime-specific defaults.
+
+AKS still overrides the OOM score, data directory, pause image, registry path
+and headers, metrics address, runtime binaries and systemd cgroups. Artifact
+streaming still uses overlaybd with snapshot annotations, and kubenet without
+Calico still uses its CNI template. The CNI binary directory uses `bin_dirs`;
+2.0 ignores that field and retains its identical `/opt/cni/bin` default.
+Kata continues to select the legacy template even with a 2.x binary.
+Containerd 1.x and Windows templates are separate and unchanged.
+
+The transfer plugin now explicitly includes all six 2.3 defaults. ANC's optional
+transfer settings override individual defaults, including explicit zero/false.
+No `unpack_config` is pinned unless supplied: containerd populates it during
+initialization for the host platform and available snapshotters.
+On containerd 2.1+, `use_local_image_pull = false` preserves the normal transfer path. Containerd
+2.3 still falls back to local pulls for incompatible CRI settings, including
+artifact streaming's `disable_snapshot_annotations = false` and an explicit
+`image_pull_with_sync_fs = true`; the templates do not suppress that fallback.
+
+Linux containerd pin updates must include the
+[generated-default review report](../.github/README-RENOVATE.md#containerd-generated-default-review-gate)
+required by the PR gate.
+
 ### Experimental custom node settings
 
 RP's public `experimentalSettings` maps are converted to explicit internal fields
