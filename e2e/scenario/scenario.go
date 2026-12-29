@@ -1244,38 +1244,42 @@ var _ = Register(&Scenario{
 		NonAnonymousACR: true,
 	},
 	Config: Config{
-		Cluster: ClusterAzureNetworkIsolated,
-		VHD:     config.VHDUbuntu2204Gen2Containerd,
-		BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
-			nbc.OutboundType = datamodel.OutboundTypeBlock
-			nbc.ContainerService.Properties.SecurityProfile = &datamodel.SecurityProfile{
-				PrivateEgress: &datamodel.PrivateEgress{
-					Enabled:                 true,
-					ContainerRegistryServer: fmt.Sprintf("%s.azurecr.io/aks-managed-repository", config.PrivateACRNameNotAnon(config.Config.DefaultLocation)),
-				},
-			}
-			nbc.ContainerService.Properties.OrchestratorProfile.KubernetesConfig.UseManagedIdentity = true
-			nbc.AgentPoolProfile.KubernetesConfig.UseManagedIdentity = true
-			nbc.K8sComponents.LinuxCredentialProviderURL = fmt.Sprintf(
-				"https://packages.aks.azure.com/cloud-provider-azure/v%s/binaries/azure-acr-credential-provider-linux-amd64-v%s.tar.gz",
-				nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion,
-				nbc.ContainerService.Properties.OrchestratorProfile.OrchestratorVersion)
-			nbc.KubeletConfig["--image-credential-provider-config"] = "/var/lib/kubelet/credential-provider-config.yaml"
-			nbc.KubeletConfig["--image-credential-provider-bin-dir"] = "/var/lib/kubelet/credential-provider"
-		},
-		AKSNodeConfigMutator: func(_ *Cluster, cfg *aksnodeconfigv1.Configuration) {
-			cfg.OutboundCommand = ""
-			cfg.BootstrapProfileContainerRegistryServer = fmt.Sprintf("%s.azurecr.io/aks-managed-repository", config.PrivateACRNameNotAnon(config.Config.DefaultLocation))
-			cfg.AuthConfig.UseManagedIdentityExtension = true
-			cfg.KubeBinaryConfig.LinuxCredentialProviderUrl = fmt.Sprintf("https://packages.aks.azure.com/cloud-provider-azure/v%s/binaries/azure-acr-credential-provider-linux-amd64-v%s.tar.gz", cfg.KubernetesVersion, cfg.KubernetesVersion)
-			cfg.KubeletConfig.KubeletFlags["--image-credential-provider-config"] = "/var/lib/kubelet/credential-provider-config.yaml"
-			cfg.KubeletConfig.KubeletFlags["--image-credential-provider-bin-dir"] = "/var/lib/kubelet/credential-provider"
-		},
+		Cluster:                ClusterAzureNetworkIsolated,
+		VHD:                    config.VHDUbuntu2204Gen2Containerd,
+		BootstrapConfigMutator: configureNetworkIsolatedUbuntuNBC,
+		AKSNodeConfigMutator:   configureNetworkIsolatedUbuntuANC,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return ValidateDirectoryContent(ctx, s, "/opt/azure", []string{"outbound-check-skipped"})
 		},
 	},
 })
+
+func configureNetworkIsolatedUbuntuNBC(cluster *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
+	nbc.OutboundType = datamodel.OutboundTypeBlock
+	nbc.ContainerService.Properties.SecurityProfile = &datamodel.SecurityProfile{
+		PrivateEgress: &datamodel.PrivateEgress{
+			Enabled:                 true,
+			ContainerRegistryServer: config.PrivateACRNameNotAnon(*cluster.Model.Location) + ".azurecr.io/aks-managed-repository",
+		},
+	}
+	orchestrator := nbc.ContainerService.Properties.OrchestratorProfile
+	orchestrator.KubernetesConfig.UseManagedIdentity = true
+	nbc.AgentPoolProfile.KubernetesConfig.UseManagedIdentity = true
+	nbc.K8sComponents.LinuxCredentialProviderURL = configureUbuntuACRCredentials(nbc.KubeletConfig, orchestrator.OrchestratorVersion)
+}
+
+func configureNetworkIsolatedUbuntuANC(cluster *Cluster, cfg *aksnodeconfigv1.Configuration) {
+	cfg.OutboundCommand = ""
+	cfg.BootstrapProfileContainerRegistryServer = config.PrivateACRNameNotAnon(*cluster.Model.Location) + ".azurecr.io/aks-managed-repository"
+	cfg.AuthConfig.UseManagedIdentityExtension = true
+	cfg.KubeBinaryConfig.LinuxCredentialProviderUrl = configureUbuntuACRCredentials(cfg.KubeletConfig.KubeletFlags, cfg.KubernetesVersion)
+}
+
+func configureUbuntuACRCredentials(flags map[string]string, version string) string {
+	flags["--image-credential-provider-config"] = "/var/lib/kubelet/credential-provider-config.yaml"
+	flags["--image-credential-provider-bin-dir"] = "/var/lib/kubelet/credential-provider"
+	return fmt.Sprintf("https://packages.aks.azure.com/cloud-provider-azure/v%s/binaries/azure-acr-credential-provider-linux-amd64-v%s.tar.gz", version, version)
+}
 
 // Ubuntu2204_HTTPSProxy_PrivateDNS validates that node provisioning succeeds when
 // HTTPS_PROXY is set and the API server FQDN resolves via a private DNS zone.

@@ -14,6 +14,51 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
+func TestFullyManagedGPUNetworkIsolatedScenario(t *testing.T) {
+	var matches []*Scenario
+	for _, s := range List() {
+		if s.Name == "Ubuntu2404_FullyManagedGPU_NetworkIsolated" {
+			matches = append(matches, s)
+		}
+	}
+	require.Len(t, matches, 1)
+	s := freshScenario(matches[0])
+	tags := s.EffectiveTags()
+	require.True(t, tags.GPU && tags.NetworkIsolated && tags.NonAnonymousACR)
+	require.False(t, s.SkipDefaultValidation)
+	require.NotNil(t, s.Validator)
+
+	original := config.Config.DisableScriptless
+	config.Config.DisableScriptless = false
+	t.Cleanup(func() { config.Config.DisableScriptless = original })
+	cluster := nodeConfigTestCluster("1.36.5")
+	s.Runtime = &ScenarioRuntime{Cluster: cluster, EnableScriptlessNBCCSECmd: true}
+	nbc, err := getBaseNBC(t.Context(), cluster, s.VHD)
+	require.NoError(t, err)
+	require.NoError(t, prepareNodeConfiguration(t.Context(), s, nbc))
+	require.True(t, nbc.EnableScriptlessAKSNodeConfig)
+	cfg := s.Runtime.AKSNodeConfig
+	require.Equal(t, "Standard_NC4as_T4_v3", nbc.AgentPoolProfile.VMSize)
+	require.Equal(t, nbc.AgentPoolProfile.VMSize, cfg.VmSize)
+	require.True(t, nbc.EnableManagedGPU && nbc.EnableGPUDevicePluginIfNeeded)
+	require.True(t, cfg.GpuConfig.EnableManagedGpu && cfg.GpuConfig.GpuDevicePlugin)
+	require.Equal(t, datamodel.OutboundTypeBlock, nbc.OutboundType)
+	require.Empty(t, cfg.OutboundCommand)
+	registry := config.PrivateACRNameNotAnon(*cluster.Model.Location) + ".azurecr.io/aks-managed-repository"
+	egress := nbc.ContainerService.Properties.SecurityProfile.PrivateEgress
+	require.True(t, egress.Enabled)
+	require.Equal(t, registry, egress.ContainerRegistryServer)
+	require.Equal(t, registry, cfg.BootstrapProfileContainerRegistryServer)
+	require.True(t, nbc.AgentPoolProfile.KubernetesConfig.UseManagedIdentity)
+	require.True(t, cfg.AuthConfig.UseManagedIdentityExtension)
+	require.NotEmpty(t, cfg.KubeBinaryConfig.LinuxCredentialProviderUrl)
+	require.Equal(t, nbc.K8sComponents.LinuxCredentialProviderURL, cfg.KubeBinaryConfig.LinuxCredentialProviderUrl)
+	for _, flag := range []string{"--image-credential-provider-config", "--image-credential-provider-bin-dir"} {
+		require.NotEmpty(t, nbc.KubeletConfig[flag])
+		require.Equal(t, nbc.KubeletConfig[flag], cfg.KubeletConfig.KubeletFlags[flag])
+	}
+}
+
 func TestNC96A100ManagedGPUScenario(t *testing.T) {
 	var matches []*Scenario
 	for _, s := range List() {

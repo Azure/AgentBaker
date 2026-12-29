@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	aksnodeconfigv1 "github.com/Azure/agentbaker/aks-node-controller/pkg/gen/aksnodeconfig/v1"
@@ -309,6 +310,52 @@ var _ = Register(newUbuntuNvidiaDevicePluginScenario(
 	"Standard_NV6ads_A10_v5",
 	true,
 ))
+
+var _ = Register(networkIsolatedManagedGPUScenario())
+
+func networkIsolatedManagedGPUScenario() *Scenario {
+	s := newUbuntuNvidiaDevicePluginScenario(
+		"Ubuntu2404_FullyManagedGPU_NetworkIsolated",
+		"Tests a managed T4 GPU workload, DCGM exporter and NPD recovery with private ACR and public MCR blocked",
+		ClusterAzureNetworkIsolated,
+		config.VHDUbuntu2404Gen2Containerd,
+		"r2404",
+		"Standard_NC4as_T4_v3",
+		false,
+	)
+	s.Tags.NetworkIsolated = true
+	s.Tags.NonAnonymousACR = true
+
+	gpuNBC, gpuANC := s.BootstrapConfigMutator, s.AKSNodeConfigMutator
+	s.BootstrapConfigMutator = func(cluster *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
+		gpuNBC(cluster, nbc)
+		configureNetworkIsolatedUbuntuNBC(cluster, nbc)
+	}
+	s.AKSNodeConfigMutator = func(cluster *Cluster, cfg *aksnodeconfigv1.Configuration) {
+		gpuANC(cluster, cfg)
+		configureNetworkIsolatedUbuntuANC(cluster, cfg)
+	}
+
+	validateGPU := s.Validator
+	s.Validator = func(ctx context.Context, s *Scenario) error {
+		if err := ValidateFileExists(ctx, s, "/opt/azure/outbound-check-skipped"); err != nil {
+			return err
+		}
+		// Pin the resolved address so a DNS timeout cannot masquerade as blocked egress.
+		const probe = `read -r ip _ < <(getent ahostsv4 mcr.microsoft.com) || exit 1
+curl -q --ipv4 --noproxy '*' --resolve "mcr.microsoft.com:443:$ip" --connect-timeout 5 --max-time 10 \
+  --silent --show-error --output /dev/null --write-out '%{time_connect}' https://mcr.microsoft.com/v2/`
+		result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, probe, 28, "direct public MCR connection must time out")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(result.stdout) != "0.000000" {
+			return fmt.Errorf("public MCR connection succeeded before timeout (time_connect=%s)", result.stdout)
+		}
+		return validateGPU(ctx, s)
+	}
+	return s
+}
 
 var _ = Register(newUbuntuNvidiaDevicePluginScenario(
 	"Ubuntu2604Minimal_NvidiaDevicePluginRunning",

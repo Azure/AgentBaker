@@ -81,6 +81,18 @@ the running daemon with `ctr plugins list`. They require a healthy CRI plugin
 and reject both the containerd 1.x and 2.x restart plugins. This checks that
 the plugin is disabled in the running daemon, not just in its config file.
 
+### Network-isolated managed GPU
+
+`Ubuntu2404_FullyManagedGPU_NetworkIsolated` uses a T4 with the VHD-cached CUDA
+driver and the cluster region's authenticated ACR mirror. It requires a direct
+connection to public MCR to time out after DNS succeeds, then checks the managed
+device plugin, a GPU pod, DCGM exporter metrics and NPD recovery. To run it
+without treating a capacity shortage as a skip:
+
+```bash
+./e2e-local.sh --location westus3 --skip-capacity-errors=false Ubuntu2404_FullyManagedGPU_NetworkIsolated
+```
+
 ### PIS GPU coverage
 
 `Ubuntu2404_ManagedGPU_VHDCaching` and `AzureLinuxV3_ManagedGPU_VHDCaching`
