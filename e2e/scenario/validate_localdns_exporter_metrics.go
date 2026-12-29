@@ -32,7 +32,7 @@ func ValidateLocalDNSExporterMetrics(ctx context.Context, s *Scenario) error {
 	logging.Logf(ctx, "node %q has label %q — proceeding with full exporter validation", s.Runtime.VM.KubeName, exporterLabelKey)
 
 	command := "sudo /bin/bash <<'LOCALDNS_EXPORTER_VALIDATION'\n" +
-		localdns.ExporterMetricsScript() + "\nLOCALDNS_EXPORTER_VALIDATION\n"
+		restartCounterSkipVar() + localdns.ExporterMetricsScript() + "\nLOCALDNS_EXPORTER_VALIDATION\n"
 	result, err := execScriptOnVm(ctx, s, s.Runtime.VM, command)
 	if err != nil {
 		return fmt.Errorf("failed to run localdns exporter metrics validation script: %w", err)
