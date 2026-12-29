@@ -33,20 +33,22 @@ class BashSpawn(pexpect.spawn):
     def expect(self, pattern, *args, **kwargs):
         # util-linux login closes its stdio and calls vhangup() before reopening
         # the tty, so the pty master can report EOF while login is still alive.
-        deadline = time.monotonic() + TRANSIENT_EOF_GRACE_SECONDS
-        retried = False
+        deadline = None
         while True:
             try:
                 return super().expect(pattern, *args, **kwargs)
             except pexpect.EOF:
-                if not self.isalive() or time.monotonic() >= deadline:
+                if not self.isalive():
                     raise
-                if not retried:
+                # While EOF is flagged, close() would wait until login exits.
+                self.flag_eof = False
+                if deadline is None:
                     print("\n-----Transient EOF while child is alive; retrying")
-                    retried = True
+                    deadline = time.monotonic() + TRANSIENT_EOF_GRACE_SECONDS
+                elif time.monotonic() >= deadline:
+                    raise
                 if self.before:
                     self.buffer = self.before + self.buffer
-                self.flag_eof = False
                 time.sleep(0.05)
 
     def expect_login_prompt(self, user):
