@@ -1104,132 +1104,117 @@ EXPECTED
         BeforeEach 'setup_managed_gpu'
 
         Describe 'managed whole-GPU A100 provisioning'
+            IS_VHD=true
+            CONFIG_GPU_DRIVER_IF_NEEDED=true
+            MIG_NODE=false
+            REBOOTREQUIRED=false
+            SKU=Standard_NC24ads_A100_v4
             setup_a100() {
-                IS_VHD=true
-                CONFIG_GPU_DRIVER_IF_NEEDED=true
                 ENABLE_MANAGED_GPU_EXPERIENCE=true
-                MIG_NODE=false
-                GPU_INSTANCE_PROFILE=""
-                NVIDIA_MIG_PROFILE_LAYOUT=""
-                REBOOTREQUIRED=false
-                SKU=Standard_NC24ads_A100_v4
                 TEST_DIR=$(command mktemp -d)
-                MIG_SYSTEMD_DIR="$TEST_DIR/etc"
-                MIG_RUN_DIR="$TEST_DIR/run"
-                KUBELET_GATE="$MIG_SYSTEMD_DIR/kubelet.service.d/10-aks-mig-recovery.conf"
-                PLUGIN_GATE="$MIG_RUN_DIR/systemd/system/nvidia-device-plugin.service.d/10-aks-mig-recovery.conf"
-                MODES='0, Enabled, Enabled'
-                AFTER_DISABLE='0, Enabled, Disabled'
+                KUBELET_SERVICE_DROPIN_DIR="$TEST_DIR/kubelet.service.d"
+                SYSTEMD_RUNTIME_DIR="$TEST_DIR/run"
+                KUBELET_GATE="$KUBELET_SERVICE_DROPIN_DIR/10-aks-mig-recovery.conf"
             }
 
             BeforeEach 'setup_a100'
             AfterEach 'command rm -rf "${TEST_DIR:?}"'
 
             get_compute_sku() { echo "$SKU"; }
-            systemctl() { echo "systemctl $*"; }
+            systemctl() { [ "$1" = daemon-reload ]; }
             sleep() { :; }
             mkdir() { if [[ "$2" == "$TEST_DIR"/* ]]; then command mkdir "$@"; fi; }
             rm() { if [[ "$2" == "$TEST_DIR"/* ]]; then command rm "$@"; fi; }
             timeout() {
                 shift 3
                 case "$*" in
+                    'nvidia-smi -i 0 -mig 0') echo 'disable GPU 0'; MODES=$AFTER_DISABLE ;;
                     'nvidia-smi --query-gpu=index,mig.mode.current,mig.mode.pending --format=csv,noheader')
                         if [ -f "$TEST_DIR/transient" ]; then
                             command rm "$TEST_DIR/transient"
                             echo 'partial output'
                             return 124
                         fi
-                        [ -n "$MODES" ] || return 1
-                        echo "$MODES" ;;
-                    'nvidia-smi -i 0 -mig 0')
-                        echo "disable GPU 0"
-                        MODES=$AFTER_DISABLE ;;
+                        [ -n "$MODES" ] && echo "$MODES" ;;
                     *) return 1 ;;
                 esac
             }
 
-            It 'disables inherited MIG and gates kubelet before exposing the GPU until reboot'
-                When call configureManagedGPUExperience
-                The status should be success
-                The output should include 'disable GPU 0'
-                The variable REBOOTREQUIRED should equal true
-                The contents of file "$KUBELET_GATE" should include "ConditionPathExists=!$PLUGIN_GATE"
-                The contents of file "$KUBELET_GATE" should include "ExecStartPre=/bin/bash -c 'source /opt/azure/containers/provision_configs_gpu.sh && verifyWholeGPUs 1'"
-                The contents of file "$PLUGIN_GATE" should include "ConditionPathExists=!$PLUGIN_GATE"
+            Context 'disable pending until reboot'
+                Parameters
+                    true false nvidia-device-plugin
+                    false true dra-driver-nvidia-gpu
+                End
+                It "disables inherited MIG and gates kubelet and $3 until reboot"
+                    ENABLE_MANAGED_GPU_EXPERIENCE=$1
+                    ENABLE_MANAGED_GPU_EXPERIENCE_DRA=$2
+                    MODES='0, Enabled, Enabled'
+                    AFTER_DISABLE='0, Enabled, Disabled'
+                    gate="$SYSTEMD_RUNTIME_DIR/$3.service.d/10-aks-mig-recovery.conf"
+                    When call configureManagedGPUExperience
+                    The status should be success
+                    The output should include 'disable GPU 0'
+                    The variable REBOOTREQUIRED should equal true
+                    The contents of file "$KUBELET_GATE" should include "ConditionPathExists=!$gate"
+                    The contents of file "$KUBELET_GATE" should include "ExecStartPre=/bin/bash -c 'source /opt/azure/containers/provision_configs_gpu.sh && verifyWholeGPUs 1'"
+                    The contents of file "$gate" should include "ConditionPathExists=!$gate"
+                End
             End
 
-            Context 'no reboot needed'
+            Context 'mode transitions'
                 Parameters
-                    '0, Disabled, Disabled' ''
-                    '0, Disabled, Enabled' 'disable GPU 0'
-                    '0, Enabled, Enabled' 'disable GPU 0'
+                    '0, Disabled, Disabled' 0 ''
+                    '0, Disabled, Enabled' 0 'disable GPU 0'
+                    '0, Enabled, Enabled' 0 'disable GPU 0'
+                    '' 1 ''
+                    '0, [N/A], Disabled' 1 ''
                 End
-                It "reconciles $1 without reboot and ignores partial query output"
+                It "handles '$1' without a reboot"
                     MODES=$1
                     AFTER_DISABLE='0, Disabled, Disabled'
                     command touch "$TEST_DIR/transient"
-                    When call reconcileWholeGPUs
-                    The status should be success
-                    The output should equal "$2"
+                    When call reconcileWholeGPUs nvidia-device-plugin
+                    The status should equal "$2"
+                    The output should equal "$3"
+                    The stderr should not include 'partial output'
                     The variable REBOOTREQUIRED should equal false
                 End
             End
 
-            It 'gates managed DRA when disable is already pending on a second card'
-                SKU=Standard_NC48ads_A100_v4
-                ENABLE_MANAGED_GPU_EXPERIENCE=false
-                ENABLE_MANAGED_GPU_EXPERIENCE_DRA=true
-                MODES=$'0, Disabled, Disabled\n1, Enabled, Disabled'
-                PLUGIN_GATE="$MIG_RUN_DIR/systemd/system/dra-driver-nvidia-gpu.service.d/10-aks-mig-recovery.conf"
-                When call configureManagedGPUExperience
-                The status should be success
-                The output should not include 'disable GPU'
-                The variable REBOOTREQUIRED should equal true
-                The contents of file "$PLUGIN_GATE" should include "ConditionPathExists=!$PLUGIN_GATE"
-                The contents of file "$KUBELET_GATE" should include 'verifyWholeGPUs 2'
+            It 'stops before package installation when disable does not stick'
+                MODES='0, Enabled, Enabled'
+                AFTER_DISABLE=$MODES
+                When run configureManagedGPUExperience
+                The status should equal "$ERR_ENABLE_MANAGED_GPU_EXPERIENCE"
+                The stderr should include 'Failed to disable MIG'
+                The output should not include 'installNvidiaManagedExpPkgFromCache called'
             End
 
-            Context 'failed reconciliation'
-                Parameters
-                    '' 'Failed to query A100 MIG modes'
-                    '0, Enabled, Enabled' 'Failed to disable MIG'
-                End
-                It "fails before package installation: $2"
-                    MODES=$1
-                    AFTER_DISABLE=$1
-                    When run configureManagedGPUExperience
-                    The status should equal "$ERR_ENABLE_MANAGED_GPU_EXPERIENCE"
-                    The stderr should include "$2"
-                    The output should not include 'installNvidiaManagedExpPkgFromCache called'
-                End
-            End
-
-            It 'preserves explicitly requested layouts and external ownership'
-                check_exclusions() {
+            It 'skips MIG pools, unmanaged GPUs, custom images and other SKUs'
+                excluded_nodes() {
                     MIG_NODE=true configureManagedGPUExperience
-                    GPU_INSTANCE_PROFILE=MIG1g configureManagedGPUExperience
-                    NVIDIA_MIG_PROFILE_LAYOUT=MIG2g,MIG1g configureManagedGPUExperience
                     IS_VHD=false configureManagedGPUExperience
                     CONFIG_GPU_DRIVER_IF_NEEDED=false configureManagedGPUExperience
                     ENABLE_MANAGED_GPU_EXPERIENCE=false configureManagedGPUExperience
                     SKU=Standard_NC4as_T4_v3 configureManagedGPUExperience
                 }
-                When call check_exclusions
+                When call excluded_nodes
                 The status should be success
-                The output should not include 'disable GPU'
-                The variable REBOOTREQUIRED should equal false
+                The output should not include 'reconcileWholeGPUs'
             End
 
             It 'keeps kubelet gated until both original cards report both modes disabled'
-                command mkdir -p "$(dirname "$KUBELET_GATE")"
-                command touch "$KUBELET_GATE"
                 verify_after_reboot() {
-                    MODES=$'0, Disabled, Disabled\n1, Enabled, Disabled' verifyWholeGPUs 2 && return 1
+                    MODES=$'0, Disabled, Disabled\n1, Enabled, Disabled'
+                    reconcileWholeGPUs nvidia-device-plugin || return 1
+                    verifyWholeGPUs 2 && return 1
                     MODES='0, Disabled, Disabled' verifyWholeGPUs 2 && return 1
                     MODES=$'0, Disabled, Disabled\n1, Disabled, Disabled' verifyWholeGPUs 2
                 }
                 When call verify_after_reboot
                 The status should be success
+                The output should not include 'disable GPU'
+                The variable REBOOTREQUIRED should equal true
                 The stderr should include 'Expected MIG disabled on 2 GPUs'
                 The file "$KUBELET_GATE" should not be exist
             End

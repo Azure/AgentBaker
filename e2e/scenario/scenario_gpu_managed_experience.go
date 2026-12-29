@@ -337,20 +337,15 @@ PY`, expected)
 func newUbuntuNvidiaDevicePluginScenario(name, description string, cluster func(context.Context, ClusterRequest) (*Cluster, error),
 	vhd *config.Image, osVersion, vmSize string, isGRIDDriver bool) *Scenario {
 	isA100 := vmSize == "Standard_NC24ads_A100_v4"
-	var rebootWait time.Duration
-	if isA100 {
-		rebootWait = 5 * time.Minute
-	}
-	return &Scenario{
+	scenario := &Scenario{
 		Name:        name,
 		Description: description,
 		Tags: Tags{
 			GPU: true,
 		},
 		Config: Config{
-			Cluster:               cluster,
-			VHD:                   vhd,
-			WaitForSSHAfterReboot: rebootWait,
+			Cluster: cluster,
+			VHD:     vhd,
 			BootstrapConfigMutator: func(_ *Cluster, nbc *datamodel.NodeBootstrappingConfiguration) {
 				nbc.AgentPoolProfile.VMSize = vmSize
 				nbc.ConfigGPUDriverIfNeeded = true
@@ -444,6 +439,10 @@ func newUbuntuNvidiaDevicePluginScenario(name, description string, cluster func(
 			},
 		},
 	}
+	if isA100 {
+		scenario.WaitForSSHAfterReboot = 5 * time.Minute
+	}
+	return scenario
 }
 
 var _ = Register(&Scenario{
