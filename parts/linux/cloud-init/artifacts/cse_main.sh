@@ -692,20 +692,9 @@ function nodePrep {
 
     logs_to_events "AKS.CSE.enableAndStartCgroupTelemetry" enableAndStartCgroupTelemetry
 
-    if $REBOOTREQUIRED && [ "${MIG_NODE}" = true ]; then
-        echo 'reboot required, rebooting node in 1 minute'
-        /bin/bash -c "shutdown -r 1 &"
+    # A recovery reboot must not opt a whole-GPU node out of unattended upgrades.
+    if ! $REBOOTREQUIRED || [ "${MIG_NODE}" != true ]; then
         if [ "$OS" = "$UBUNTU_OS_NAME" ]; then
-            if [ "${SKIP_WAAGENT_HOLD}" = "true" ]; then
-                echo "Skipping unholding walinuxagent"
-            else
-                # logs_to_events should not be run on & commands
-                holdWALinuxAgent unhold &
-            fi
-        fi
-    else
-        if [ "$OS" = "$UBUNTU_OS_NAME" ]; then
-            # logs_to_events should not be run on & commands
             if [ "${ENABLE_UNATTENDED_UPGRADES}" = "true" ]; then
                 UU_CONFIG_DIR="/etc/apt/apt.conf.d/99periodic"
                 mkdir -p "$(dirname "${UU_CONFIG_DIR}")"
@@ -720,12 +709,6 @@ function nodePrep {
                     systemctl restart --no-block apt-daily.timer apt-daily-upgrade.timer
                     systemctl restart --no-block apt-daily.service
                 fi
-
-            fi
-            if [ "${SKIP_WAAGENT_HOLD}" = "true" ]; then
-                echo "Skipping unholding walinuxagent"
-            else
-                holdWALinuxAgent unhold &
             fi
         elif isMarinerOrAzureLinux "$OS"; then
             if [ "${ENABLE_UNATTENDED_UPGRADES}" = "true" ]; then
@@ -754,12 +737,13 @@ function nodePrep {
                 fi
             fi
         fi
-        # Whole-GPU recovery keeps the normal update policy, but must not
-        # start an upgrade before the reboot that releases the kubelet gate.
-        if $REBOOTREQUIRED; then
-            echo 'MIG disable pending, rebooting node in 1 minute'
-            shutdown -r 1 || exit "$ERR_ENABLE_MANAGED_GPU_EXPERIENCE"
-        fi
+    fi
+    if [ "$OS" = "$UBUNTU_OS_NAME" ] && [ "${SKIP_WAAGENT_HOLD}" != true ]; then
+        holdWALinuxAgent unhold &
+    fi
+    if $REBOOTREQUIRED; then
+        echo 'reboot required, rebooting node in 1 minute'
+        shutdown -r 1 || exit "$ERR_ENABLE_MANAGED_GPU_EXPERIENCE"
     fi
 }
 

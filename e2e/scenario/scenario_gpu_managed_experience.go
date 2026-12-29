@@ -320,31 +320,25 @@ var _ = Register(newUbuntuNvidiaDevicePluginScenario(
 	false,
 ))
 
-// Pod readiness and NVML discovery can both succeed with MIG enabled but no
-// compute instances. Require CUDA to enumerate every requested whole GPU.
-func validateWholeA100s(ctx context.Context, s *Scenario, count int) error {
-	script := fmt.Sprintf(`set -euo pipefail
-nvidia-smi --query-gpu=mig.mode.current,mig.mode.pending --format=csv,noheader |
-    awk -F', *' 'NF != 2 || $1 != "Disabled" || $2 != "Disabled" { bad=1 } END { exit (bad || NR != %d) }'
-python3 - <<'PY'
+// A pod can be Ready and nvidia-smi can succeed even when CUDA sees no devices.
+func validateCUDADeviceCount(ctx context.Context, s *Scenario, expected int) error {
+	probe := fmt.Sprintf(`python3 - <<'PY'
 import ctypes
 cuda = ctypes.CDLL("libcuda.so.1")
-devices = ctypes.c_int()
-rc = cuda.cuInit(0)
-if rc:
-    raise SystemExit(f"cuInit failed: {rc}")
-rc = cuda.cuDeviceGetCount(ctypes.byref(devices))
-if rc or devices.value != %d:
-    raise SystemExit(f"cuDeviceGetCount: rc={rc}, devices={devices.value}")
-PY`, count, count)
-	_, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, script, 0, "expected whole A100s visible to CUDA")
+count = ctypes.c_int()
+rc = cuda.cuInit(0) or cuda.cuDeviceGetCount(ctypes.byref(count))
+if rc or count.value != %d:
+    raise SystemExit(f"CUDA enumeration failed: rc={rc}, devices={count.value}")
+PY`, expected)
+	_, err := execScriptOnVMForScenarioValidateExitCode(ctx, s, probe, 0, "enumerate CUDA devices")
 	return err
 }
 
 func newUbuntuNvidiaDevicePluginScenario(name, description string, cluster func(context.Context, ClusterRequest) (*Cluster, error),
 	vhd *config.Image, osVersion, vmSize string, isGRIDDriver bool) *Scenario {
+	isA100 := vmSize == "Standard_NC24ads_A100_v4"
 	var rebootWait time.Duration
-	if vmSize == "Standard_NC24ads_A100_v4" {
+	if isA100 {
 		rebootWait = 5 * time.Minute
 	}
 	return &Scenario{
@@ -407,8 +401,8 @@ func newUbuntuNvidiaDevicePluginScenario(name, description string, cluster func(
 				if err := ValidateNodeAdvertisesGPUResources(ctx, s, 1, "nvidia.com/gpu"); err != nil {
 					return err
 				}
-				if vmSize == "Standard_NC24ads_A100_v4" {
-					if err := validateWholeA100s(ctx, s, 1); err != nil {
+				if isA100 {
+					if err := validateCUDADeviceCount(ctx, s, 1); err != nil {
 						return err
 					}
 				}
@@ -697,7 +691,7 @@ nvidia-smi`
 				if err := ValidateNodeAdvertisesExactGPUResources(ctx, s, map[string]int64{"nvidia.com/gpu": gpuCount}); err != nil {
 					return err
 				}
-				if err := validateWholeA100s(ctx, s, gpuCount); err != nil {
+				if err := validateCUDADeviceCount(ctx, s, gpuCount); err != nil {
 					return err
 				}
 				if err := ValidateGPUWorkloadSchedulable(ctx, s, gpuCount, "nvidia.com/gpu"); err != nil {

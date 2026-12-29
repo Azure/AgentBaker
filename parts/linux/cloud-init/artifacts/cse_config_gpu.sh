@@ -396,16 +396,17 @@ setupAmdAma() {
     fi
 }
 
-# A100 retains MIG mode across VM assignments, but not its instances. A successful
-# nvidia-smi (or even -mig 0) does not mean CUDA can use the whole card yet.
-wholeGPUStates() {
+# A100 retains MIG mode across VM assignments, but not its instances.
+readMIGModes() {
     local states attempt
-    # This also runs outside CSE from kubelet's pre-start check. Never mix
-    # partial output from a timed-out query into a subsequent successful read.
+    # Also used before kubelet starts, when CSE retry helpers aren't loaded.
     for attempt in 1 2 3; do
         if states=$(timeout -k 5 15 nvidia-smi --query-gpu=index,mig.mode.current,mig.mode.pending --format=csv,noheader); then
-            printf '%s\n' "$states"
-            return 0
+            printf '%s\n' "$states" | awk -F', *' -v count="${1:-0}" '
+                NF != 3 || $1 != NR-1 || $2 !~ /^(Enabled|Disabled)$/ || $3 !~ /^(Enabled|Disabled)$/ { exit 1 }
+                { print $1, $2, $3 }
+                END { if (count && NR != count) exit 1 }'
+            return $?
         fi
         if [ "$attempt" -lt 3 ]; then sleep 1; fi
     done
@@ -414,79 +415,63 @@ wholeGPUStates() {
 }
 
 verifyWholeGPUs() {
-    local count=$1 plugin=$2 root="${MIG_SYSTEMD_DIR:-/etc/systemd/system}" states
-    local gate="$root/kubelet.service.d/10-aks-mig-recovery.conf"
+    local gate="${MIG_SYSTEMD_DIR:-/etc/systemd/system}/kubelet.service.d/10-aks-mig-recovery.conf"
+    local states
     # systemd can retain the pre-start command until its next daemon-reload.
     [ -f "$gate" ] || return 0
-    states=$(wholeGPUStates) || return 1
-    printf '%s\n' "$states" | awk -F', *' -v expected="$count" '
-        NF != 3 || $1 != NR-1 || $2 != "Disabled" || $3 != "Disabled" { bad=1 }
-        END { exit (bad || NR != expected) }' || {
-        echo "Expected MIG disabled on $count GPUs after reboot, got: $states" >&2
+    states=$(readMIGModes "$1") || return 1
+    if grep -q Enabled <<< "$states"; then
+        echo "Expected MIG disabled on $1 GPUs after reboot, got: $states" >&2
         return 1
-    }
-    rm -f "$root/$plugin.service.d/10-aks-mig-recovery.conf" "$gate"
+    fi
+    rm -f "$gate"
 }
 
 gateWholeGPUReboot() {
-    local count=$1 unit dir root="${MIG_SYSTEMD_DIR:-/etc/systemd/system}"
-    local marker="${MIG_RUN_DIR:-/run}/aks-mig-reboot-required"
+    local kubelet="${MIG_SYSTEMD_DIR:-/etc/systemd/system}/kubelet.service.d"
+    local run="${MIG_RUN_DIR:-/run}"
     local plugin=nvidia-device-plugin
     if [ "${ENABLE_MANAGED_GPU_EXPERIENCE_DRA}" = true ]; then
         plugin=dra-driver-nvidia-gpu
     fi
-    # Other services can pull in kubelet. Skip both units for this boot even
-    # when started indirectly, then verify all cards before first registration.
-    mkdir -p "$(dirname "$marker")" || return 1
-    touch "$marker" || return 1
-    for unit in kubelet "$plugin"; do
-        dir="$root/$unit.service.d"
-        mkdir -p "$dir" || return 1
-        printf '[Unit]\nConditionPathExists=!%s\n' "$marker" > "$dir/10-aks-mig-recovery.conf" || return 1
-    done
-    # Remove the bootstrap check after recovery; future kubelet restarts must
-    # not depend on GPU availability or the provisioning script.
-    cat >> "$root/kubelet.service.d/10-aks-mig-recovery.conf" <<EOF || return 1
+    # The runtime drop-in is also the marker. Both units skip this boot;
+    # only the kubelet verification survives the reboot.
+    local marker="$run/systemd/system/$plugin.service.d/10-aks-mig-recovery.conf"
+    mkdir -p "$kubelet" "$(dirname "$marker")" || return 1
+    printf '[Unit]\nConditionPathExists=!%s\n' "$marker" > "$marker" || return 1
+    cat > "$kubelet/10-aks-mig-recovery.conf" <<EOF || return 1
+[Unit]
+ConditionPathExists=!$marker
 [Service]
-ExecStartPre=/bin/bash -c 'source /opt/azure/containers/provision_configs_gpu.sh && verifyWholeGPUs $count $plugin'
+ExecStartPre=/bin/bash -c 'source /opt/azure/containers/provision_configs_gpu.sh && verifyWholeGPUs $1'
 EOF
     systemctl daemon-reload || return 1
     REBOOTREQUIRED=true
 }
 
 reconcileWholeGPUs() {
-    local sku states index current pending count=0 change=false
+    local sku states index current pending count=0
     sku=$(get_compute_sku) || return 1
     case "${sku,,}" in
         standard_nc*ads_a100_v4|standard_nd*_a100_v4|standard_nd96asr_v4|standard_nd96ams_v4) ;;
         *) return 0 ;;
     esac
 
-    states=$(wholeGPUStates) || return 1
-    while IFS=', ' read -r index current pending; do
-        [ "$index" = "$count" ] || return 1
+    states=$(readMIGModes) || return 1
+    grep -q Enabled <<< "$states" || return 0
+    while read -r index current pending; do
         count=$((count + 1))
-        case "$current:$pending" in
-            Disabled:Disabled) continue ;;
-            Enabled:Disabled) ;;
-            Enabled:Enabled|Disabled:Enabled)
-                timeout -k 5 30 nvidia-smi -i "$index" -mig 0 || return 1
-                ;;
-            *) echo "Unexpected A100 MIG state: $current/$pending"; return 1 ;;
-        esac
-        change=true
+        [ "$pending" = Enabled ] || continue
+        timeout -k 5 30 nvidia-smi -i "$index" -mig 0 || return 1
     done <<< "$states"
-    if [ "$change" = true ]; then
-        states=$(wholeGPUStates) || return 1
-        printf '%s\n' "$states" | awk -F', *' -v expected="$count" '
-            NF != 3 || $1 != NR-1 || $2 !~ /^(Disabled|Enabled)$/ || $3 != "Disabled" { bad=1 }
-            END { exit (bad || NR != expected) }' || {
-            echo "Failed to disable MIG on $count A100 GPUs, got: $states" >&2
-            return 1
-        }
-        if grep -q Enabled <<< "$states"; then
-            logs_to_events "AKS.CSE.gateWholeGPUReboot" gateWholeGPUReboot "$count" || return 1
-        fi
+
+    states=$(readMIGModes "$count") || return 1
+    if grep -q 'Enabled$' <<< "$states"; then
+        echo "Failed to disable MIG on $count A100 GPUs, got: $states" >&2
+        return 1
+    fi
+    if grep -q Enabled <<< "$states"; then
+        logs_to_events "AKS.CSE.gateWholeGPUReboot" gateWholeGPUReboot "$count" || return 1
     fi
 }
 
