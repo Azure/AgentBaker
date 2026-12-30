@@ -38,7 +38,7 @@ func newACLIPEAuditScenario(arm64 bool) *Scenario {
 	}
 	return &Scenario{
 		Name:        name,
-		Description: "Boot an ACL node with IPE audit enabled; verify policy, signed /usr, EROFS and audit behavior for base and writable executables",
+		Description: "Boot an ACL node with IPE audit enabled; verify policy, signed /usr, EROFS and audit behavior for base, kubelet sysext and writable executables",
 		Config: Config{
 			Cluster:                      ClusterKubenet,
 			VHD:                          image,
@@ -95,14 +95,13 @@ func validateACLIPEAudit(ctx context.Context, s *Scenario) error {
 	return err
 }
 
-// Baseline ACL nodes must keep overlayfs when the IPE profile is not requested.
-// Read the running daemon's config, including imports and plugin defaults.
-func validateACLDefaultSnapshotter(ctx context.Context, s *Scenario) error {
+// Containerd can fall back to overlayfs even when IPE is active.
+func validateACLIPEBaseline(ctx context.Context, s *Scenario) error {
 	result, err := execScriptOnVMForScenarioValidateExitCode(ctx, s,
 		"sudo bash -s <<'ACL_OVERLAYFS_VALIDATION'\n"+aclDefaultSnapshotterScript+"\nACL_OVERLAYFS_VALIDATION\n",
-		0, "ACL default snapshotter validation failed")
+		0, "ACL IPE baseline validation failed")
 	if result != nil {
-		logging.Logf(ctx, "ACL default snapshotter:\n%s", result.String())
+		logging.Logf(ctx, "ACL IPE baseline:\n%s", result.String())
 	}
 	return err
 }

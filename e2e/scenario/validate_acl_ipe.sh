@@ -1,9 +1,8 @@
 #!/bin/bash
 # IPE (Integrity Policy Enforcement) checks executable code against a kernel policy.
 # ACL's policy should trust the signed /usr filesystem, but not writable storage.
-# Audit mode logs DENY decisions without blocking them: both probes must succeed,
-# while only the writable copy should produce a denial. Successful execution
-# alone would not prove that IPE is working.
+# Audit mode permits all three probes but must log DENY for the unsigned
+# kubelet extension and the writable copy, not for the signed base executable.
 set -euo pipefail
 
 ipe_fail() {
@@ -73,15 +72,15 @@ ipe_check_containerd() {
 
 # Reads audit records from stdin and prints matching denials.
 # Returns 0 if a denial is found, 1 if none is found, and another status on error.
-# Finding a denial is required for the writable probe, but fails the /usr probe.
+# Path-specific probes require a denial; the signed base must have none.
 ipe_denial() {
     local pid="$1" path="${2:-}"
-    [[ "$pid" =~ ^[1-9][0-9]*$ && ( -z "$path" || "$path" == /var/tmp/acl-ipe-* ) ]] || {
+    [[ "$pid" =~ ^[1-9][0-9]*$ && ( -z "$path" || "$path" == /var/tmp/acl-ipe-* || "$path" == /usr/bin/kubelet ) ]] || {
         ipe_fail "invalid probe PID or path"
         return 2
     }
-    # For the writable probe, match its exact path and the exec hook (BPRM_CHECK).
-    # For /usr, include all execution denials for that PID, including libraries.
+    # Match the executable, not a dependency. For the signed base (no path),
+    # include all execution denials for that PID, including libraries.
     awk -v pid="$pid" -v path="$path" '{
         same_pid = $0 ~ ("(^|[[:space:]])pid=" pid "([[:space:]]|$)")
         same_path = (path == "" || index($0, "path=\"" path "\""))
@@ -219,10 +218,15 @@ SIGNED_PROBE
 }
 
 ipe_check_execution() {
-    local boot_id="$1" probe="$2" options usr_pid probe_pid
+    local boot_id="$1" probe="$2" options usr_pid probe_pid kubelet_pid
+    local kubelet=/usr/bin/kubelet
     local audit_cursor kernel_cursor driver_cursor logs attempt
     options=$(findmnt -rn -o OPTIONS -T "$probe")
     [[ ",$options," != *,noexec,* ]] || ipe_fail "probe storage is noexec"
+    [[ -f /etc/extensions/kubelet.raw && /opt/bin/kubelet -ef "$kubelet" ]] ||
+        ipe_fail "expected AgentBaker's kubelet sysext, not a standalone kubelet"
+    systemd-sysext status --json=short | jq -e 'any(.[]; .hierarchy == "/usr" and (.extensions | index("kubelet") != null))' >/dev/null ||
+        ipe_fail "kubelet sysext is not active on /usr"
 
     audit_cursor=$(ipe_journal_cursor "$boot_id" audit)
     kernel_cursor=$(ipe_journal_cursor "$boot_id" kernel)
@@ -233,23 +237,34 @@ ipe_check_execution() {
     usr_pid=$(ipe_run_signed_probe "$probe") || ipe_fail "signed /usr probe setup or execution failed"
     [[ "$usr_pid" =~ ^[1-9][0-9]*$ ]] || ipe_fail "invalid signed probe PID: '$usr_pid'"
     printf 'Base executable exited 0: pid=%s path=/usr/bin/true\n' "$usr_pid"
+
+    # Run on the normal merged /usr. The kubelet sysext is a raw filesystem
+    # without a signed dm-verity mapping, unlike the base /usr device.
+    (exec "$kubelet" --version) &
+    kubelet_pid=$!
+    wait "$kubelet_pid" || ipe_fail "kubelet --version failed in audit mode"
+    printf 'Kubelet probe exited 0: pid=%s path=%s\n' "$kubelet_pid" "$kubelet"
+
     (exec -a /usr/bin/true "$probe") &
     probe_pid=$!
     wait "$probe_pid" || ipe_fail "writable execution was blocked in audit mode"
     printf 'Writable probe exited 0: pid=%s path=%s\n' "$probe_pid" "$probe"
 
-    # The writable denial proves logging worked. Wait for it before judging /usr.
+    # Wait for both independent denials before judging the signed base.
     for ((attempt=0; attempt<15; attempt++)); do
         logs=$(ipe_collect_audit_logs "$boot_id" "$audit_cursor" "$kernel_cursor" "$driver_cursor")
-        if ipe_denial "$probe_pid" "$probe" <<< "$logs"; then break; fi
+        if ipe_denial "$probe_pid" "$probe" <<< "$logs" >/dev/null &&
+            ipe_denial "$kubelet_pid" "$kubelet" <<< "$logs" >/dev/null; then
+            break
+        fi
         sleep 1
     done
-    ipe_denial "$probe_pid" "$probe" <<< "$logs" || ipe_fail "missing fresh IPE denial for the writable probe"
 
     # Allow delayed records from the earlier /usr execution to arrive.
     sleep 2
     logs=$(ipe_collect_audit_logs "$boot_id" "$audit_cursor" "$kernel_cursor" "$driver_cursor")
-    ipe_denial "$probe_pid" "$probe" <<< "$logs" || ipe_fail "probe record disappeared"
+    ipe_denial "$probe_pid" "$probe" <<< "$logs" || ipe_fail "missing fresh IPE denial for the writable probe"
+    ipe_denial "$kubelet_pid" "$kubelet" <<< "$logs" || ipe_fail "missing fresh IPE denial for kubelet --version"
     ipe_check_usr_audit "$usr_pid" <<< "$logs" || ipe_fail "/usr execution audit check failed"
     printf 'No IPE denial for the base executable or its dependencies: pid=%s path=/usr/bin/true\n' "$usr_pid"
 }
@@ -286,7 +301,7 @@ ipe_check_signed_usr
 echo "Checking EROFS runtime configuration"
 ipe_check_erofs_runtime
 
-echo "Checking base and writable execution"
+echo "Checking base, kubelet sysext and writable execution"
 probe=$(mktemp /var/tmp/acl-ipe-audit.XXXXXX)
 ipe_check_execution "$boot_id" "$probe"
 

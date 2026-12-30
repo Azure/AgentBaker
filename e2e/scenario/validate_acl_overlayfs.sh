@@ -1,11 +1,28 @@
 #!/bin/bash
-# Ordinary ACL nodes should keep overlayfs when the IPE profile is not requested.
-# Inspect the running daemon's effective config, not a potentially unused file.
+# Ordinary ACL nodes must keep IPE inactive and use overlayfs.
 set -euo pipefail
 
 fail() {
-    printf 'ACL snapshotter validation failed: %s\n' "$*" >&2
+    printf 'ACL baseline validation failed: %s\n' "$*" >&2
     exit 1
+}
+
+acl_check_ipe_inactive() {
+    local policies="$1" cmdline="$2" policy active
+    # The initrd loads (but must not activate) the policy when the UKI provides
+    # its hash. Older images without that boot token need not have a policy.
+    if [[ "$cmdline" =~ (^|[[:space:]])acl\.ipe\.policy_sha256= ]]; then
+        [[ -r "$policies/acl_ipe_boot_policy/active" ]] ||
+            fail "boot advertised IPE but acl_ipe_boot_policy/active is missing or unreadable"
+    fi
+    if [[ -d "$policies" && ( ! -r "$policies" || ! -x "$policies" ) ]]; then
+        fail "cannot enumerate $policies"
+    fi
+    for policy in "$policies"/* "$policies"/.[!.]* "$policies"/..?*; do
+        [[ -d "$policy" ]] || continue
+        active=$(cat "$policy/active") || fail "cannot read $policy/active"
+        [[ "$active" == 0 ]] || fail "expected inactive IPE policy ${policy##*/}, got active=$active"
+    done
 }
 
 acl_check_overlayfs_config() {
@@ -28,10 +45,16 @@ acl_check_overlayfs_config() {
     '
 }
 
-# Unit tests source the predicate without inspecting a live daemon.
+# Unit tests source the predicates without inspecting a live node.
 if [[ -n "${BASH_SOURCE[0]:-}" && "${BASH_SOURCE[0]}" != "$0" ]]; then
     return 0
 fi
+
+findmnt -n -t securityfs --mountpoint /sys/kernel/security >/dev/null ||
+    fail "cannot inspect IPE state without securityfs"
+cmdline=$(cat /proc/cmdline) || fail "cannot read the boot command line"
+acl_check_ipe_inactive /sys/kernel/security/ipe/policies "$cmdline"
+echo "No active IPE policy on the untagged node"
 
 systemctl is-active --quiet containerd || fail "containerd is not active"
 pid=$(systemctl show containerd --property=MainPID --value) || fail "cannot read containerd MainPID"

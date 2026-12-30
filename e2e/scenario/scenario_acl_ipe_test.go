@@ -166,6 +166,19 @@ func TestIPEAuditEvidenceCorrelation(t *testing.T) {
 	}
 }
 
+func TestIPEAuditKubeletDenial(t *testing.T) {
+	const event = `type=1420 pid=456 path="/usr/bin/kubelet" ipe_op=EXECUTE ipe_hook=BPRM_CHECK enforcing=0 rule="DEFAULT op=EXECUTE action=DENY"`
+	const check = `ipe_denial 456 /usr/bin/kubelet <<< "$EVENT"`
+	require.NoError(t, runACLScriptHelper(t, aclIPEAuditScript, check, "EVENT="+event))
+	for _, unrelated := range []string{
+		strings.Replace(event, "pid=456", "pid=4567", 1),
+		strings.Replace(event, "/usr/bin/kubelet", "/var/tmp/acl-ipe-audit.control", 1),
+		strings.Replace(event, "BPRM_CHECK", "MMAP", 1),
+	} {
+		require.Error(t, runACLScriptHelper(t, aclIPEAuditScript, check, "EVENT="+unrelated))
+	}
+}
+
 func TestIPEAuditUsrExecution(t *testing.T) {
 	// A denial for a shared library is also a failure of the /usr execution path,
 	// even when the executable itself has no denial record.

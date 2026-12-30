@@ -363,12 +363,17 @@ hash, containerd's EROFS configuration, and the snapshotter recorded for the
 running test pod. In a private mount namespace, the validator runs `/usr/bin/true`
 from the verified device, mounting it read-only above any system extensions if
 needed. It must run without IPE denials.
-Its copy in writable storage must also run, but produce a matching audit denial.
-Audit mode logs violations without blocking execution.
+On the node's normal merged `/usr`, the validator runs `kubelet --version`
+from the active kubelet system extension. The extension has no signed dm-verity
+mapping. Both kubelet and the writable copy of `true` must run successfully
+and produce separate IPE execution denials matching their PIDs and paths.
 
 The existing `ACL` and `ACL_ARM64` scenarios also check that containerd's
 configured default and the test pod's actual snapshotter are both overlayfs
-when the IPE profile is not requested.
+when the IPE profile is not requested. They independently check that no IPE
+policy is active. If the kernel command line advertises `acl.ipe.policy_sha256`,
+`acl_ipe_boot_policy` must be loaded with `active=0`. Older images without
+that token need not have a loaded policy.
 
 ## ACL COSI Validation
 
