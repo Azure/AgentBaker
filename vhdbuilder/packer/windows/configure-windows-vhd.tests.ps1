@@ -308,6 +308,50 @@ Describe 'Invoke-PackageDownload' {
     }
 }
 
+Describe 'Install-AksNodeControllerOnVHD' {
+    BeforeAll {
+        function global:icacls.exe {}
+        $originalToolsDir = $global:aksToolsDir
+        $originalUrl = $env:AksNodeControllerURL
+        $originalHash = $env:AksNodeControllerSHA256
+    }
+
+    AfterAll {
+        $ExecutionContext.SessionState.InvokeProvider.Item.Remove("Function:\icacls.exe", $false)
+        $global:aksToolsDir = $originalToolsDir
+        $env:AksNodeControllerURL = $originalUrl
+        $env:AksNodeControllerSHA256 = $originalHash
+    }
+
+    BeforeEach {
+        $global:aksToolsDir = Join-Path $TestDrive (New-Guid).Guid
+        $env:AksNodeControllerURL = 'https://test.blob.core.windows.net/vhd-build-temp/anc.exe'
+        $env:AksNodeControllerSHA256 = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+        Mock icacls.exe { $global:LASTEXITCODE = 0 }
+        Mock Download-FileWithAzCopy { [IO.File]::WriteAllText($Dest, 'abc') }
+    }
+
+    It 'installs a verified download using only managed identity' {
+        Install-AksNodeControllerOnVHD
+        Should -Invoke Download-FileWithAzCopy -Times 1 -ParameterFilter {
+            $URL -eq $env:AksNodeControllerURL -and $RequireMSILogin
+        }
+        Get-Content (Join-Path $global:aksToolsDir 'aks-node-controller.exe') | Should -Be 'abc'
+    }
+
+    It 'does not install a modified download' {
+        $env:AksNodeControllerSHA256 = '0' * 64
+        { Install-AksNodeControllerOnVHD } | Should -Throw '*SHA-256 does not match*'
+        Join-Path $global:aksToolsDir 'aks-node-controller.exe' | Should -Not -Exist
+    }
+
+    It 'fails before download if the build agent did not supply a digest' {
+        $env:AksNodeControllerSHA256 = ''
+        { Install-AksNodeControllerOnVHD } | Should -Throw '*AksNodeControllerSHA256*'
+        Should -Invoke Download-FileWithAzCopy -Times 0
+    }
+}
+
 Describe 'Get-ContainerImages with base image overrides' {
     BeforeEach {
         $script:originalCoreUrl = $env:WindowsServerCoreImageURL

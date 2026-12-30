@@ -14,6 +14,53 @@ BeforeAll {
     Invoke-Expression $content
 }
 
+Describe 'Assert-AksNodeControllerArtifact' {
+    BeforeAll {
+        if (-not (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue)) {
+            function Get-AuthenticodeSignature { [CmdletBinding()] param($LiteralPath) }
+        }
+        $binary = Join-Path $TestDrive 'aks-node-controller.exe'
+        Set-Content $binary 'signed bytes'
+        $digest = (Get-FileHash $binary -Algorithm SHA256).Hash
+    }
+
+    It 'accepts <Status> for signing pipeline <PipelineId>' -ForEach @(
+        @{ PipelineId = '491013'; Status = 'Valid' }
+        @{ PipelineId = '491023'; Status = 'NotTrusted' }
+        @{ PipelineId = '491023'; Status = 'UnknownError' }
+    ) {
+        $script:signatureStatus = $Status
+        Mock Get-AuthenticodeSignature { @{ Status = $script:signatureStatus; SignatureType = 'Authenticode'; SignerCertificate = $true } }
+        Assert-AksNodeControllerArtifact $binary $digest $PipelineId
+        Should -Invoke Get-AuthenticodeSignature -Times 1 -Exactly -ParameterFilter { $LiteralPath -eq $binary }
+    }
+
+    It 'rejects changed test bytes before checking the signature' {
+        Mock Get-AuthenticodeSignature { throw 'Unexpected signature check' }
+        { Assert-AksNodeControllerArtifact $binary ('0' * 64) '491023' } | Should -Throw '*SHA-256*'
+        Should -Invoke Get-AuthenticodeSignature -Times 0 -Exactly
+    }
+
+    It 'rejects a catalog signature instead of an embedded signature' {
+        Mock Get-AuthenticodeSignature { @{ Status = 'Valid'; SignatureType = 'Catalog'; SignerCertificate = $true } }
+        { Assert-AksNodeControllerArtifact $binary $digest '491013' } | Should -Throw '*signature*'
+    }
+
+    It 'rejects <Status> for signing pipeline <PipelineId> even with a matching hash' -ForEach @(
+        @{ PipelineId = '491013'; Status = 'NotTrusted' }
+        @{ PipelineId = '491013'; Status = 'UnknownError' }
+        @{ PipelineId = '491013'; Status = 'NotSigned' }
+        @{ PipelineId = '491023'; Status = 'NotSigned' }
+        @{ PipelineId = '491023'; Status = 'HashMismatch' }
+    ) {
+        $script:signatureStatus = $Status
+        Mock Get-AuthenticodeSignature {
+            @{ Status = $script:signatureStatus; SignatureType = 'Authenticode'; SignerCertificate = $script:signatureStatus -ne 'NotSigned' }
+        }
+        { Assert-AksNodeControllerArtifact $binary $digest $PipelineId } | Should -Throw '*signature*'
+    }
+}
+
 Describe 'Test-PowerShellScriptSignatures' {
     BeforeAll {
         if (-not (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue)) {
