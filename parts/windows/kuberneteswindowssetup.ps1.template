@@ -501,6 +501,32 @@ function BasePrep {
     Logs-To-Event -TaskName "AKS.WindowsCSE.BasePrep" -TaskMessage "BasePrep completed successfully"
 }
 
+# Creates the node configuration paths with explicit permissions before they are written. Out-File
+# truncates an existing file, so it keeps them. The pki permissions are inherited by new files.
+function Initialize-NodeCredentialPaths {
+    param(
+        [Parameter(Mandatory = $true)][string] $KubeDir,
+        [Parameter(Mandatory = $true)][string[]] $FileNames
+    )
+
+    $fileSecurity=New-Object System.Security.AccessControl.FileSecurity
+    $fileSecurity.SetSecurityDescriptorSddlForm("D:P(A;;FA;;;SY)(A;;FA;;;BA)", "Access")
+    foreach ($fileName in $FileNames) {
+        $path=[io.path]::Combine($KubeDir, $fileName)
+        if (Test-Path -LiteralPath $path) {
+            Remove-Item -LiteralPath $path -Force -ErrorAction Stop
+        }
+        [io.file]::Create($path, 4096, "None", $fileSecurity).Dispose()
+    }
+
+    $pkiDir=[io.path]::Combine($KubeDir, "pki")
+    $pkiSecurity=New-Object System.Security.AccessControl.DirectorySecurity
+    $pkiSecurity.SetSecurityDescriptorSddlForm("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", "Access")
+    [void][io.directory]::CreateDirectory($pkiDir, $pkiSecurity)
+    # CreateDirectory ignores the ACL when the directory already exists.
+    [io.directory]::SetAccessControl($pkiDir, $pkiSecurity)
+}
+
 # ====== NODE PREP: CLUSTER INTEGRATION ======
 # All operations that should only run when connecting to the actual cluster
 function NodePrep {
@@ -518,6 +544,12 @@ function NodePrep {
     # PIS/VHD-cached nodes, so anything written there is baked with stale
     # bake-time values. Both are only consumed in NodePrep, so write them from
     # live values on every provision before their consumers run below.
+    $credentialFiles=@("config", "azure.json")
+    if ($global:TLSBootstrapToken) {
+        $credentialFiles+="bootstrap-config"
+    }
+    Initialize-NodeCredentialPaths -KubeDir $global:KubeDir -FileNames $credentialFiles
+
     if ($global:TLSBootstrapToken) {
         Write-BootstrapKubeConfig -CACertificate $global:CACertificate `
             -KubeDir $global:KubeDir `
