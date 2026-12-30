@@ -7,7 +7,7 @@ SECURITY_PATCH_REPO_DIR="/etc/yum.repos.d"
 : "${KUBECONFIG:=/var/lib/kubelet/kubeconfig}"
 : "${KUBECTL:=/opt/bin/kubectl --kubeconfig ${KUBECONFIG}}"
 KUBELET_EXECUTABLE="/opt/bin/kubelet"
-SECURITY_PATCH_TMP_DIR="/tmp/security-patch"
+: "${SECURITY_PATCH_WORK_ROOT:=/var/lib/aks/security-patch}"
 CLUSTER_CA_CERT="/etc/kubernetes/certs/ca.crt"
 
 knead_emit_security_patch_event() {
@@ -21,6 +21,38 @@ knead_emit_security_patch_event() {
 
 knead_emit_security_patch_failure_event() {
     knead_emit_security_patch_event Failed "reason=$1" Error
+}
+
+# Creates a fresh, private (0700) file or directory under SECURITY_PATCH_WORK_ROOT
+# and prints its path. Usage: security_patch_mktemp file|dir <prefix>
+security_patch_mktemp() {
+    local kind="$1"
+    local prefix="$2"
+    (umask 077 && mkdir -p "${SECURITY_PATCH_WORK_ROOT}") || return 1
+    chmod 0700 "${SECURITY_PATCH_WORK_ROOT}" || return 1
+    if [ "${kind}" = "dir" ]; then
+        (umask 077 && mktemp -d "${SECURITY_PATCH_WORK_ROOT}/${prefix}.XXXXXXXX")
+    else
+        (umask 077 && mktemp "${SECURITY_PATCH_WORK_ROOT}/${prefix}.XXXXXXXX")
+    fi
+}
+
+# Verifies that the RPM is signed by a key already imported into the rpm database
+# (the image ships the Microsoft RPM signing key); no keys are imported here.
+# rpmkeys exits 0 for unsigned packages whose digests match, so also require
+# the signature check to be reported explicitly.
+verify_rpm_signature() {
+    local rpm_path="$1"
+    local checksig_output
+    if ! checksig_output=$(rpmkeys --checksig -- "${rpm_path}" 2>&1); then
+        echo "rpm signature verification failed: ${checksig_output}"
+        return 1
+    fi
+    if ! printf '%s\n' "${checksig_output}" | grep -q "signatures OK"; then
+        echo "rpm is not signed by a trusted key: ${checksig_output}"
+        return 1
+    fi
+    echo "${checksig_output}"
 }
 
 reconcileDualKernelBoot() {
@@ -58,7 +90,11 @@ reconcileDualKernelBoot() {
 dnf_update() {
     local selected_golden_timestamp="${1:-${golden_timestamp:-}}"
     retries=10
-    dnf_update_output=/tmp/dnf-update.out
+    local dnf_update_output
+    if ! dnf_update_output=$(security_patch_mktemp file dnf-update); then
+        echo "failed to create dnf update log file"
+        return 1
+    fi
     versionID=$(grep '^VERSION_ID=' "${OS_RELEASE_FILE}" | cut -d'=' -f2 | tr -d '"')
     local should_reconcile_dual_kernel=false
     if [ "${versionID}" = "3.0" ]; then
@@ -90,10 +126,12 @@ dnf_update() {
         fi
 
         if [ "$i" -eq "$retries" ]; then
+        rm -f "$dnf_update_output"
         return 1
         else sleep 5
         fi
     done
+    rm -f "$dnf_update_output"
     if $should_reconcile_dual_kernel; then
         reconcileDualKernelBoot || return 1
     fi
@@ -105,25 +143,31 @@ tdnf_download() {
     repo=$2
     download_dir=$3
     retries=5
-    dnf_download_output=/tmp/dnf-update.out
+    local dnf_download_output
+    if ! dnf_download_output=$(security_patch_mktemp file tdnf-download); then
+        echo "failed to create tdnf download log file"
+        return 1
+    fi
     for i in $(seq 1 $retries); do
         # Try install first; if the package is already installed with the same version,
         # tdnf install will say "already installed" and skip the download, so we fall back to reinstall.
-        tdnf install --repo "$repo" "$package_name" -y --downloadonly --downloaddir "$download_dir" 2>&1 | tee $dnf_download_output
-        if grep -qi "already installed" $dnf_download_output; then
+        tdnf install --repo "$repo" "$package_name" -y --downloadonly --downloaddir "$download_dir" 2>&1 | tee "$dnf_download_output"
+        if grep -qi "already installed" "$dnf_download_output"; then
             echo "package already installed, falling back to tdnf reinstall"
-            tdnf reinstall --repo "$repo" "$package_name" -y --downloadonly --downloaddir "$download_dir" 2>&1 | tee $dnf_download_output
+            tdnf reinstall --repo "$repo" "$package_name" -y --downloadonly --downloaddir "$download_dir" 2>&1 | tee "$dnf_download_output"
         fi
-        if ! grep -E "^([WE]:.*)|([eE]rr.*)$" $dnf_download_output; then
-            cat $dnf_download_output && break
+        if ! grep -E "^([WE]:.*)|([eE]rr.*)$" "$dnf_download_output"; then
+            cat "$dnf_download_output" && break
         fi
-        cat $dnf_download_output
+        cat "$dnf_download_output"
 
         if [ "$i" -eq "$retries" ]; then
+        rm -f "$dnf_download_output"
         return 1
         else sleep 5
         fi
     done
+    rm -f "$dnf_download_output"
     echo Executed tdnf download "$package_name" -y "$i" times
 }
 
@@ -222,30 +266,73 @@ kubelet_update() {
         return 0
     fi
 
-    rm -rf ${SECURITY_PATCH_TMP_DIR} && mkdir -p ${SECURITY_PATCH_TMP_DIR}
+    local work_dir
+    if ! work_dir=$(security_patch_mktemp dir kubelet); then
+        echo "failed to create kubelet update work directory"
+        return 1
+    fi
+    KUBELET_UPDATE_KEEP_WORK_DIR=false
+    local update_status=0
+    install_kubelet_package "${work_dir}" "${target_kubelet_version}" "${current_kubelet_version}" || update_status=$?
+    if [ "${KUBELET_UPDATE_KEEP_WORK_DIR}" = "true" ]; then
+        echo "keeping ${work_dir} because it holds the only kubelet backup"
+    else
+        rm -rf "${work_dir}"
+    fi
+    return ${update_status}
+}
+
+# Downloads, verifies and installs the target kubelet. work_dir must be a fresh
+# private directory created by security_patch_mktemp; the caller removes it.
+install_kubelet_package() {
+    local work_dir="$1"
+    local target_kubelet_version="$2"
+    local current_kubelet_version="$3"
+    local package_name rpm_path
+    local -a rpm_files
 
     if [ "${custom_patching}" = "true" ]; then
         package_name=$(basename "${kubelet_url}")
-        curl_output=$(curl --max-time 300 -fsSL -o "${SECURITY_PATCH_TMP_DIR}/${package_name}" "${kubelet_url_with_token}" 2>&1)
+        case "${package_name}" in
+            ""|.|..|*/*) echo "invalid kubelet package name: ${package_name}"; return 1 ;;
+        esac
+        curl_output=$(curl --max-time 300 -fsSL -o "${work_dir}/${package_name}" "${kubelet_url_with_token}" 2>&1)
         curl_exit_code=$?
         if [ "${curl_exit_code}" -ne 0 ]; then
             echo "failed to download kubelet package from custom patching service: $(redact_token "${curl_output}")" >&2
             return 1
         fi
     else
-        tdnf_download "kubelet-${target_kubelet_version}" azurelinux-official-cloud-native "${SECURITY_PATCH_TMP_DIR}"
+        if ! tdnf_download "kubelet-${target_kubelet_version}" azurelinux-official-cloud-native "${work_dir}"; then
+            echo "failed to download kubelet package"
+            return 1
+        fi
     fi
 
-    rpm2cpio ${SECURITY_PATCH_TMP_DIR}/*kubelet*.rpm | cpio -idmv -D ${SECURITY_PATCH_TMP_DIR}
-    target_kubelet_path="${SECURITY_PATCH_TMP_DIR}/usr/bin/kubelet"
-    if [ ! -f ${target_kubelet_path} ]; then
+    mapfile -t rpm_files < <(find "${work_dir}" -maxdepth 1 -type f -name '*kubelet*.rpm')
+    if [ "${#rpm_files[@]}" -ne 1 ]; then
+        echo "expected exactly one kubelet package in ${work_dir}, found ${#rpm_files[@]}"
+        return 1
+    fi
+    rpm_path="${rpm_files[0]}"
+    if ! verify_rpm_signature "${rpm_path}"; then
+        knead_emit_security_patch_failure_event KubeletPackageSignatureInvalid
+        return 1
+    fi
+
+    if ! rpm2cpio "${rpm_path}" | cpio -idmv --no-absolute-filenames -D "${work_dir}"; then
+        echo "failed to extract kubelet package"
+        return 1
+    fi
+    local target_kubelet_path="${work_dir}/usr/bin/kubelet"
+    if [ ! -f "${target_kubelet_path}" ] || [ -L "${target_kubelet_path}" ]; then
         echo "kubelet binary not found in the downloaded package"
         return 1
     fi
-    chmod +x ${target_kubelet_path}
+    chmod +x "${target_kubelet_path}"
 
-    target_kubelet_sha256=$(sha256sum ${target_kubelet_path} | awk '{print $1}')
-    current_kubelet_sha256=$(sha256sum ${KUBELET_EXECUTABLE}| awk '{print $1}')
+    target_kubelet_sha256=$(sha256sum "${target_kubelet_path}" | awk '{print $1}')
+    current_kubelet_sha256=$(sha256sum "${KUBELET_EXECUTABLE}" | awk '{print $1}')
     if [ "${target_kubelet_sha256}" = "${current_kubelet_sha256}" ]; then
         echo "kubelet binary is the same, no need to update"
         return 0
@@ -253,7 +340,7 @@ kubelet_update() {
     echo "updating kubelet from ${current_kubelet_version} (sha256: ${current_kubelet_sha256}) to version ${target_kubelet_version} (sha256: ${target_kubelet_sha256})"
     echo "current kubelet raw version: $(${KUBELET_EXECUTABLE} --version=raw)"
     echo "target kubelet raw version: $(${target_kubelet_path} --version=raw)"
-    local kubelet_backup="${SECURITY_PATCH_TMP_DIR}/kubelet.backup"
+    local kubelet_backup="${work_dir}/kubelet.backup"
     if ! cp --preserve=mode,ownership,timestamps "${KUBELET_EXECUTABLE}" "${kubelet_backup}"; then
         echo "failed to back up kubelet executable"
         return 1
@@ -269,13 +356,14 @@ kubelet_update() {
         if ! mv "${kubelet_backup}" "${KUBELET_EXECUTABLE}" || ! systemctl restart kubelet.service; then
             echo "failed to restore previous kubelet"
             knead_emit_security_patch_failure_event KubeletRestoreFailed
+            if [ -f "${kubelet_backup}" ]; then
+                KUBELET_UPDATE_KEEP_WORK_DIR=true
+            fi
         fi
         return 1
     fi
     rm -f "${kubelet_backup}"
     echo "kubelet update completed successfully"
-
-    rm -rf ${SECURITY_PATCH_TMP_DIR}
 }
 
 apply_updates() {
