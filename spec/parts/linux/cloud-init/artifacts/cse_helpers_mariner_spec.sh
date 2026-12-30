@@ -184,3 +184,54 @@ Describe 'Mariner and OSGuard cache retry scope'
         End
     End
 End
+
+Describe 'cse_helpers_mariner.sh'
+    Include "./parts/linux/cloud-init/artifacts/mariner/cse_helpers_mariner.sh"
+
+    Describe 'dnf_download'
+        download_dir="$PWD/spec/tmp/dnf-download"
+
+        cleanup() {
+            rm -rf "$download_dir"
+        }
+        AfterEach 'cleanup'
+
+        dnf() {
+            echo "dnf $*"
+        }
+        dnf_makecache() {
+            echo "dnf_makecache"
+        }
+        sleep() {
+            return 0
+        }
+
+        It 'passes --downloaddir to dnf download on Azure Linux 3'
+            OS_VERSION="3.0"
+            When call dnf_download 3 1 600 "$download_dir" kubelet-1.37.0-1.azl3
+            The line 1 of output should equal "dnf download --resolve --downloaddir=$download_dir kubelet-1.37.0-1.azl3"
+            The output should not include "--destdir"
+            The status should be success
+        End
+
+        It 'passes --destdir to dnf download on Azure Linux 4, whose dnf5 rejects --downloaddir'
+            OS_VERSION="4.0"
+            When call dnf_download 3 1 600 "$download_dir" kubelet-1.37.0-25.azl4
+            The line 1 of output should equal "dnf download --resolve --destdir=$download_dir kubelet-1.37.0-25.azl4"
+            The output should not include "--downloaddir"
+            The status should be success
+        End
+
+        It 'refreshes the cache between attempts and fails after the last one'
+            OS_VERSION="4.0"
+            dnf() {
+                echo "dnf $*"
+                return 2
+            }
+            When call dnf_download 3 1 600 "$download_dir" kubelet-1.37.0-25.azl4
+            The status should be failure
+            The lines of output should equal 5
+            The line 2 of output should equal "dnf_makecache"
+        End
+    End
+End
