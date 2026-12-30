@@ -524,6 +524,48 @@ function Save-ContainerdComponentPackages {
   return $packages
 }
 
+# Installs one staged file. CSE can re-run on a node where the installed binaries are still in use, and
+# Windows doesn't allow overwriting those. Unchanged files are skipped, and an in-use file is renamed
+# aside first, which Windows does allow for a running executable.
+function Install-ContainerdFile {
+  Param(
+    [Parameter(Mandatory = $true)][string]
+    $Source,
+    [Parameter(Mandatory = $true)][string]
+    $Destination
+  )
+
+  if (Test-Path -LiteralPath $Destination -PathType Leaf) {
+    $sourceHash = (Get-FileHash -LiteralPath $Source -ErrorAction Stop).Hash
+    # An unreadable destination has no hash, so it is treated as changed.
+    if ((Get-FileHash -LiteralPath $Destination -ErrorAction SilentlyContinue).Hash -eq $sourceHash) {
+      Write-Log "$Destination is already up to date"
+      return
+    }
+  }
+
+  try {
+    Copy-Item -LiteralPath $Source -Destination $Destination -Force -ErrorAction Stop
+    return
+  } catch {
+    Write-Log "Failed to copy $Source to $Destination, renaming the existing file and retrying. Error: $_"
+  }
+
+  $renamed = "$Destination.$([guid]::NewGuid().ToString('N')).old"
+  try {
+    if (Test-Path -LiteralPath $Destination) {
+      Move-Item -LiteralPath $Destination -Destination $renamed -Force -ErrorAction Stop
+    }
+    Copy-Item -LiteralPath $Source -Destination $Destination -Force -ErrorAction Stop
+  } catch {
+    $installError = $_
+    if (Test-Path -LiteralPath $renamed) {
+      Move-Item -LiteralPath $renamed -Destination $Destination -Force -ErrorAction SilentlyContinue
+    }
+    Set-ExitCode -ExitCode $global:WINDOWS_CSE_ERROR_EXTRACT_ZIP -ErrorMessage "Failed to install $Destination, the existing file may be in use. Error: $installError"
+  }
+}
+
 # Installs containerd from local DALEC hcsshim, moby-containerd and kubernetes-cri-tools Windows ZIPs.
 # Each ZIP has its files at the root, so extracting all three gives the same flat layout as the
 # combined containerd package, except crictl.yaml, which is written here.
@@ -546,8 +588,20 @@ function Install-ContainerdFromLocalPackages {
   }
 
   Create-Directory -FullPath $global:ContainerdInstallLocation -DirectoryUsage "storing containerd"
+  # Remove files renamed aside by an earlier run. Any that are still in use are left for the next run.
+  Get-ChildItem -LiteralPath $global:ContainerdInstallLocation -Filter "*.old" -File -ErrorAction SilentlyContinue |
+    Remove-Item -Force -ErrorAction SilentlyContinue
+
   foreach ($package in $Packages) {
-    AKS-Expand-Archive -Path $package -DestinationPath $global:ContainerdInstallLocation
+    $stagingDirectory = [Io.path]::Combine($ENV:TEMP, "containerd-extract-" + [guid]::NewGuid().ToString("N"))
+    try {
+      AKS-Expand-Archive -Path $package -DestinationPath $stagingDirectory
+      foreach ($file in Get-ChildItem -LiteralPath $stagingDirectory -File -Force -ErrorAction Stop) {
+        Install-ContainerdFile -Source $file.FullName -Destination ([Io.path]::Combine($global:ContainerdInstallLocation, $file.Name))
+      }
+    } finally {
+      Remove-Item -LiteralPath $stagingDirectory -Recurse -Force -ErrorAction SilentlyContinue
+    }
   }
 
   $crictlConfig = "runtime-endpoint: npipe://\\.\pipe\containerd-containerd`nimage-endpoint: npipe://\\.\pipe\containerd-containerd`ntimeout: 0`ndebug: false`n"
