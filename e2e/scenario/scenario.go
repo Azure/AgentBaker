@@ -2530,7 +2530,7 @@ var _ = Register(&Scenario{
 			if err != nil {
 				return err
 			}
-			return ValidateSecondaryNICDualStack(ctx, s, nicName)
+			return errors.Join(ValidateSecondaryNICDualStack(ctx, s, nicName), ValidateIPv6ProbeRules(ctx, s))
 		},
 	},
 })
@@ -3947,7 +3947,7 @@ var _ = Register(&Scenario{
 			if err != nil {
 				return err
 			}
-			return ValidateSecondaryNICDualStack(ctx, s, nicName)
+			return errors.Join(ValidateSecondaryNICDualStack(ctx, s, nicName), ValidateIPv6ProbeRules(ctx, s))
 		},
 	},
 })
@@ -3998,7 +3998,7 @@ var _ = Register(&Scenario{
 			if err != nil {
 				return err
 			}
-			return ValidateSecondaryNICDualStack(ctx, s, nicName)
+			return errors.Join(ValidateSecondaryNICDualStack(ctx, s, nicName), ValidateIPv6ProbeRules(ctx, s))
 		},
 	},
 })
@@ -4048,7 +4048,7 @@ var _ = Register(&Scenario{
 			if err != nil {
 				return err
 			}
-			return ValidateSecondaryNICDualStack(ctx, s, nicName)
+			return errors.Join(ValidateSecondaryNICDualStack(ctx, s, nicName), ValidateIPv6ProbeRules(ctx, s))
 		},
 	},
 })
