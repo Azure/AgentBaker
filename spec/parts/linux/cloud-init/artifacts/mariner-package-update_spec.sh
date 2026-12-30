@@ -46,6 +46,7 @@ EOF
         KNEAD_EVENTS_LOGGING_DIR="${TEST_DIR}/events"
         OS_RELEASE_FILE="${TEST_DIR}/os-release"
         SECURITY_PATCH_REPO_DIR="${TEST_DIR}"
+        SECURITY_PATCH_WORK_ROOT="${TEST_DIR}/work"
         KUBECONFIG="${TEST_DIR}/kubeconfig"
         touch "${KUBECONFIG}"
         KUBECTL="kubectl"
@@ -119,6 +120,20 @@ EOF
             The status should be failure
             The output should include 'package manager stopped'
             The output should not include 'Executed dnf update'
+        End
+
+        find_work_files() {
+            find "${TEST_DIR}/work" -mindepth 1 2>/dev/null
+        }
+
+        It 'writes the update log to a private file and removes it afterwards'
+            golden_timestamp='20260815T000000Z'
+
+            When call dnf_update
+            The status should be success
+            The output should include 'tdnf mock called with args: --snapshottime 1786752000 update'
+            The output should include 'Executed dnf update'
+            The result of function find_work_files should equal ''
         End
 
         It 'dispatches a generic securityPatch profile on Azure Linux 3'
@@ -1164,9 +1179,8 @@ EOF
             export mock_patching_version="$patching_version"
             local status_code="${2:-200}"
             export mock_status_code="$status_code"
-            export download_dir="/tmp/security-patch"
-
             Mock curl
+                download_dir=$(echo "$@" | grep -oP -- '-o \K[^ ]+' | xargs -r dirname)
                 if [[ "$@" == *"/metadata/attested/document"* ]]; then
                     echo '{"signature":"mock-signature"}'
                 elif [[ "$@" == *"/v1/packages"* ]]; then
@@ -1238,6 +1252,13 @@ KUBELET_EOF
             echo "cpio mock called with args: $@"
         End
 
+        Mock rpmkeys
+            echo "rpmkeys mock called with args: $@"
+            if [[ "$*" == *"--checksig"* ]]; then
+                echo "${@: -1}: digests signatures OK"
+            fi
+        End
+
         Describe 'on Mariner 2.0'
             BeforeEach 'setup_mariner2'
 
@@ -1254,6 +1275,14 @@ KUBELET_EOF
         Describe 'on AzureLinux 3.0'
             BeforeEach 'setup_azurelinux3'
 
+            list_work_dirs() {
+                find "${TEST_DIR}/work" -mindepth 1 2>/dev/null
+            }
+
+            work_root_mode() {
+                stat -c '%a' "${TEST_DIR}/work"
+            }
+
             run_generic_kubelet_update() {
                 read_generic_config() {
                     printf '%s' '{"components":[{"name":"securityPatch","nodeConfig":"{\"agentPools\":{\"ap1\":{\"goldenTimestamp\":\"20261007T000000Z\",\"kubeletVersion\":\"1.29.11\"}}}"}]}'
@@ -1266,7 +1295,6 @@ KUBELET_EOF
             It 'reports failure without checkpointing when the custom-patching read fails'
                 setup_kubelet_executable "1.29.10"
                 LIVE_PATCHING_STATE_FILE="${TEST_DIR}/state/current.json"
-                SECURITY_PATCH_TMP_DIR="${TEST_DIR}/download"
                 Mock kubectl
                     if [[ "$*" == *"live-patching-custom-patching"* ]]; then
                         echo 'API unavailable' >&2
@@ -1290,7 +1318,6 @@ KUBELET_EOF
             It 'reports failure without restarting or checkpointing when replacement fails'
                 setup_kubelet_executable "1.29.10"
                 LIVE_PATCHING_STATE_FILE="${TEST_DIR}/state/current.json"
-                SECURITY_PATCH_TMP_DIR="${TEST_DIR}/download"
                 export KUBELET_EXECUTABLE
                 Mock kubectl
                     if [[ "$*" == *"live-patching-custom-patching"* ]]; then
@@ -1550,6 +1577,115 @@ KUBELET_EOF
                 The output should include "to version 1.29.11"
                 The output should include "systemctl mock called with args: restart kubelet.service"
                 The output should include "kubelet update completed successfully"
+            End
+
+            It 'stages the package in a fresh private directory and ignores a pre-created /tmp/security-patch'
+                setup_kubelet_executable "1.29.10"
+                setup_target_kubelet_version "1.29.11" ""
+                mkdir -p "${TEST_DIR}/shared-tmp/security-patch"
+                touch "${TEST_DIR}/shared-tmp/security-patch/kubelet-attacker.rpm"
+
+                When run kubelet_update
+                The status should be success
+                The output should include "tdnf mock: downloading kubelet-1.29.11 to ${TEST_DIR}/work/kubelet."
+                The output should include "rpmkeys mock called with args: --checksig -- ${TEST_DIR}/work/kubelet."
+                The output should not include "rpmkeys mock called with args: --import"
+                The output should include "cpio mock called with args: -idmv --no-absolute-filenames -D ${TEST_DIR}/work/kubelet."
+                The output should include "kubelet update completed successfully"
+                The path "${TEST_DIR}/shared-tmp/security-patch/kubelet-attacker.rpm" should be file
+                The result of function list_work_dirs should equal ""
+            End
+
+            It 'creates the work root with mode 0700'
+                setup_kubelet_executable "1.29.10"
+                setup_target_kubelet_version "1.29.11" ""
+
+                When run kubelet_update
+                The status should be success
+                The output should include "kubelet update completed successfully"
+                The result of function work_root_mode should equal "700"
+            End
+
+            It 'refuses to install an unsigned kubelet package'
+                setup_kubelet_executable "1.29.10"
+                setup_target_kubelet_version "1.29.11" ""
+                Mock rpmkeys
+                    [[ "$*" == *"--checksig"* ]] && echo "${@: -1}: digests OK"
+                    exit 0
+                End
+
+                When run kubelet_update
+                The status should be failure
+                The output should include "rpm is not signed by a trusted key"
+                The output should not include "cpio mock called"
+                The output should not include "systemctl mock called"
+                The contents of file "${KUBELET_EXECUTABLE}" should include "Kubernetes v1.29.10"
+                The result of function list_work_dirs should equal ""
+            End
+
+            It 'refuses to install a kubelet package whose signature check fails'
+                setup_kubelet_executable "1.29.10"
+                setup_target_kubelet_version "1.29.11" ""
+                Mock rpmkeys
+                    [[ "$*" == *"--checksig"* ]] && { echo "${@: -1}: SIGNATURES NOT OK"; exit 1; }
+                    exit 0
+                End
+
+                When run kubelet_update
+                The status should be failure
+                The output should include "rpm signature verification failed"
+                The output should not include "systemctl mock called"
+                The contents of file "${KUBELET_EXECUTABLE}" should include "Kubernetes v1.29.10"
+            End
+
+            It 'refuses a kubelet package signed by a key that is not imported'
+                setup_kubelet_executable "1.29.10"
+                setup_target_kubelet_version "1.29.11" ""
+                Mock rpmkeys
+                    [[ "$*" == *"--import"* ]] && { echo "unexpected key import"; exit 1; }
+                    echo "${@: -1}: digests SIGNATURES NOT OK"
+                    echo "    Header V4 RSA/SHA256 Signature, key ID 3135ce90: NOKEY"
+                    exit 1
+                End
+
+                When run kubelet_update
+                The status should be failure
+                The output should include "rpm signature verification failed"
+                The output should include "NOKEY"
+                The output should not include "unexpected key import"
+                The output should not include "systemctl mock called"
+                The contents of file "${KUBELET_EXECUTABLE}" should include "Kubernetes v1.29.10"
+            End
+
+            It 'fails when the download leaves more than one kubelet package'
+                setup_kubelet_executable "1.29.10"
+                setup_target_kubelet_version "1.29.11" ""
+                Mock tdnf
+                    download_dir=$(echo "$@" | grep -oP -- '--downloaddir \K[^ ]+')
+                    touch "$download_dir/kubelet-1.29.11.x86_64.rpm" "$download_dir/kubelet-extra.x86_64.rpm"
+                End
+
+                When run kubelet_update
+                The status should be failure
+                The output should include "expected exactly one kubelet package"
+                The output should not include "systemctl mock called"
+            End
+
+            It 'fails without extracting when the kubelet download fails'
+                setup_kubelet_executable "1.29.10"
+                setup_target_kubelet_version "1.29.11" ""
+                Mock tdnf
+                    echo "Error: repo unavailable"
+                End
+                Mock sleep
+                    :
+                End
+
+                When run kubelet_update
+                The status should be failure
+                The output should include "failed to download kubelet package"
+                The output should not include "rpm2cpio mock"
+                The result of function list_work_dirs should equal ""
             End
         End
     End

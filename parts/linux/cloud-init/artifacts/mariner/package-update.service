@@ -6,6 +6,7 @@ Type=oneshot
 ExecStart=/opt/azure/containers/mariner-package-update.sh
 
 TimeoutStartSec=60min
+PrivateTmp=yes
 
 KillMode=control-group
 KillSignal=SIGTERM
