@@ -15,7 +15,7 @@ set -euo pipefail
 #   ./update_windows_base_versions.sh [--dry-run]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SETTINGS_FILE="${SCRIPT_DIR}/windows_settings.json"
+SETTINGS_FILE="${SCRIPT_DIR}/../../vhdbuilder/packer/windows/windows_settings.json"
 DEFAULT_PUBLISHER="MicrosoftWindowsServer"
 DEFAULT_OFFER="WindowsServer"
 DRY_RUN=false

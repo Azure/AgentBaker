@@ -393,36 +393,5 @@ function Retry-Command {
     }
 }
 
-function Install-Containerd {
-    $containerdFileName = [IO.Path]::GetFileName($global:defaultContainerdPackageUrl)
-    $dest = [IO.Path]::Combine("c:\akse-cache\containerd\", $containerdFileName)
-
-    $installDir = "c:\program files\containerd"
-    if (!(Test-Path $installDir)) {
-        New-Item -ItemType Directory $installDir -Force | Out-Null
-    }
-    if ($containerdFilename.endswith(".zip")) {
-        Expand-Archive -path $dest -DestinationPath $installDir -Force
-    }
-    else {
-        tar -xzf $dest -C $installDir
-        mv -Force $installDir\bin\* $installDir
-        Remove-Item -Path $installDir\bin -Force -Recurse
-    }
-
-    $newPaths = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::Machine) + ";$installDir"
-    [Environment]::SetEnvironmentVariable("Path", $newPaths, [EnvironmentVariableTarget]::Machine)
-    $env:Path += ";$installDir"
-
-    $containerdConfigPath = [Io.Path]::Combine($installDir, "config.toml")
-    # enabling discard_unpacked_layers allows GC to remove layers from the content store after
-    # successfully unpacking these layers to the snapshotter to reduce the disk space caching Windows containerd images
-    (containerd config default)  | % { $_ -replace "discard_unpacked_layers = false", "discard_unpacked_layers = true" }  | Out-File  -FilePath $containerdConfigPath -Encoding ascii
-
-    Get-Content $containerdConfigPath
-
-    Start-Job -Name containerd -ScriptBlock { containerd.exe }
-}
-
 Test-CompareFiles
 Test-ValidateAllSignature

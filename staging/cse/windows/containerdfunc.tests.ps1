@@ -455,17 +455,17 @@ Describe "Containerd Functions Tests" {
         Mock tar -MockWith { $global:LASTEXITCODE = 0 }
       }
 
-      It "Should install the newest cached <Line> packages instead of <Package> from <BaseUrl>" -ForEach @(
-        @{ BaseUrl = "https://packages.aks.azure.com/containerd/windows/"; Package = "v1.7.20-azure.1"; Line = "1.7"; Containerd = "moby-containerd_1.7.36-10_amd64.zip" }
-        @{ BaseUrl = "https://packages.aks.azure.com/containerd/windows/"; Package = "v2.0.4-azure.1"; Line = "2.0"; Containerd = "moby-containerd_2.0.14-6_amd64.zip" }
-        @{ BaseUrl = "https://aksteleportusnat.blob.core.eaglex.ic.gov/aksteleportusnat/upstream/containerd/windows/"; Package = "v1.7.20-azure.1"; Line = "1.7"; Containerd = "moby-containerd_1.7.36-10_amd64.zip" }
+      It "Should install the newest cached packages instead of <Package> from <BaseUrl>" -ForEach @(
+        @{ BaseUrl = "https://packages.aks.azure.com/containerd/windows/"; Package = "v1.7.20-azure.1" }
+        @{ BaseUrl = "https://packages.aks.azure.com/containerd/windows/"; Package = "v2.0.4-azure.1" }
+        @{ BaseUrl = "https://aksteleportusnat.blob.core.eaglex.ic.gov/aksteleportusnat/upstream/containerd/windows/"; Package = "v1.7.20-azure.1" }
       ) {
         $containerdUrl = "$BaseUrl$Package/binaries/containerd-$Package-windows-amd64.tar.gz"
         Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
 
         $expected = @(
           [Io.path]::Combine($script:packageDir, "hcsshim", "hcsshim_0.15.0-1_amd64.zip"),
-          [Io.path]::Combine($script:packageDir, "moby-containerd", $Containerd),
+          [Io.path]::Combine($script:packageDir, "moby-containerd", "moby-containerd_2.3.7-6_amd64.zip"),
           [Io.path]::Combine($script:packageDir, "kubernetes-cri-tools", "kubernetes-cri-tools_1.37.0-8_amd64.zip")
         )
         Assert-MockCalled -CommandName 'Install-ContainerdFromLocalPackages' -Exactly -Times 1 -ParameterFilter {
@@ -511,19 +511,11 @@ Describe "Containerd Functions Tests" {
 
       It "Should install the requested package when a cached <Name> package is missing" -ForEach @(
         @{ Name = "hcsshim" }
+        @{ Name = "moby-containerd" }
         @{ Name = "kubernetes-cri-tools" }
       ) {
         # Remove-Item is mocked for Install-Containerd, so delete the fixture directly.
         [System.IO.Directory]::Delete((Join-Path $script:packageDir $Name), $true)
-        $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"
-        Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
-
-        Assert-MockCalled -CommandName 'Install-ContainerdFromLocalPackages' -Exactly -Times 0
-        Assert-MockCalled -CommandName 'DownloadFileOverHttp' -Exactly -Times 1 -ParameterFilter { $Url -eq $containerdUrl }
-      }
-
-      It "Should install the requested package when no cached package matches the containerd line" {
-        Get-ChildItem -LiteralPath (Join-Path $script:packageDir "moby-containerd") -Filter "moby-containerd_2.0.*" | ForEach-Object { [System.IO.File]::Delete($_.FullName) }
         $containerdUrl = "https://packages.aks.azure.com/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"
         Install-Containerd -ContainerdUrl $containerdUrl -CNIBinDir "cniBin" -CNIConfDir "cniConf" -KubeDir "kubeDir"
 

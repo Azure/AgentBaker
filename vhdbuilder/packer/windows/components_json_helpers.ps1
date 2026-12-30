@@ -388,15 +388,24 @@ function GetOCIArtifactsFromComponentsJson {
     return $output
 }
 
-function GetDefaultContainerDFromComponentsJson {
+function GetDefaultContainerdComponentPackagesFromComponentsJson {
     Param(
         [Parameter(Mandatory = $true)][Object]
         $componentsJsonContent
     )
 
+    # Returns the hcsshim, moby-containerd and kubernetes-cri-tools Dalec package URLs, in that order, using the
+    # first listed version of each. These are the packages CSE installs from the cache on the built VHD.
     $packages = GetPackagesFromComponentsJson($componentsJsonContent)
-    $containerDPackages = $packages["c:\akse-cache\containerd\"]
-    return $containerDPackages[0]
+    $urls = @()
+    foreach ($name in @("hcsshim", "moby-containerd", "kubernetes-cri-tools")) {
+        $packageUrls = @($packages["c:\akse-cache\containerd-packages\$name\"] | Where-Object { -not [string]::IsNullOrEmpty($_) })
+        if ($packageUrls.Count -eq 0) {
+            throw "components.json has no Windows $name Dalec package"
+        }
+        $urls += $packageUrls[0]
+    }
+    return $urls
 }
 
 

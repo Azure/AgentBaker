@@ -398,24 +398,23 @@ function Install-Containerd {
   Complete-ContainerdInstallation -CNIBinDir $CNIBinDir -CNIConfDir $CNIConfDir -KubeDir $KubeDir
 }
 
-# Combined containerd packages that RP requests by default, mapped to their containerd line. A node
-# asked for one of these installs the newest DALEC packages cached on the VHD for that line instead.
+# Combined containerd packages that RP requests by default. A node asked for one of these installs the
+# newest DALEC packages cached on the VHD instead, whatever containerd line the stock package was on, so
+# every Windows version and Kubernetes version gets the same containerd and a matching hcsshim.
 # Any other combined package, such as a rollback or hotfix set through the windows-containerd-versions
 # toggle, is installed as requested, so pointing that toggle elsewhere opts nodes out of DALEC.
 # Packages are matched by the path under each cloud's containerd base URL, so a custom URL that
 # reuses a stock file name is still installed as requested.
-$global:DalecReplaceableContainerdPackages = @{
-  "/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz" = "1.7"
-  "/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"  = "2.0"
-}
+$global:DalecReplaceableContainerdPackages = @(
+  "/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz",
+  "/containerd/windows/v2.0.4-azure.1/binaries/containerd-v2.0.4-azure.1-windows-amd64.tar.gz"
+)
 
-# Returns the newest cached DALEC ZIP for a package, optionally limited to one major.minor line.
+# Returns the newest cached DALEC ZIP for a package.
 function Select-NewestCachedDalecPackage {
   Param(
     [Parameter(Mandatory = $true)][string]
-    $Name,
-    [Parameter(Mandatory = $false)][string]
-    $Line = ""
+    $Name
   )
 
   $directory = [Io.path]::Combine($global:CacheDir, "containerd-packages", $Name)
@@ -431,9 +430,6 @@ function Select-NewestCachedDalecPackage {
       continue
     }
     $version = [version]$match.Groups['version'].Value
-    if ($Line -and "$($version.Major).$($version.Minor)" -ne $Line) {
-      continue
-    }
     $revision = [int]$match.Groups['revision'].Value
     if ($null -eq $selected -or $version -gt $selected.Version -or ($version -eq $selected.Version -and $revision -gt $selected.Revision)) {
       $selected = [pscustomobject]@{ Version = $version; Revision = $revision; Path = $file.FullName }
@@ -455,13 +451,13 @@ function Get-CachedContainerdComponentPackages {
 
   $packageUrl = $ContainerdUrl.Split('?')[0]
   $fileName = [IO.Path]::GetFileName($packageUrl)
-  $line = $null
-  foreach ($stockPath in $global:DalecReplaceableContainerdPackages.Keys) {
+  $isStock = $false
+  foreach ($stockPath in $global:DalecReplaceableContainerdPackages) {
     if ($packageUrl.EndsWith($stockPath, [StringComparison]::OrdinalIgnoreCase)) {
-      $line = $global:DalecReplaceableContainerdPackages[$stockPath]
+      $isStock = $true
     }
   }
-  if ([string]::IsNullOrEmpty($line)) {
+  if (-not $isStock) {
     Write-Log "Containerd package $fileName has no DALEC replacement; installing it as requested"
     return $null
   }
@@ -472,11 +468,11 @@ function Get-CachedContainerdComponentPackages {
 
   $packages = @(
     (Select-NewestCachedDalecPackage -Name "hcsshim"),
-    (Select-NewestCachedDalecPackage -Name "moby-containerd" -Line $line),
+    (Select-NewestCachedDalecPackage -Name "moby-containerd"),
     (Select-NewestCachedDalecPackage -Name "kubernetes-cri-tools")
   )
   if ($packages -contains $null) {
-    Write-Log "Cached DALEC packages for containerd $line are incomplete ($($packages -join ', ')); installing $fileName"
+    Write-Log "Cached DALEC packages are incomplete ($($packages -join ', ')); installing $fileName"
     return $null
   }
   return $packages

@@ -1024,6 +1024,56 @@ Describe 'GetWindowsExporterPackageUrlFromComponentsJson' {
     }
 }
 
+Describe 'GetDefaultContainerdComponentPackagesFromComponentsJson' {
+    BeforeEach {
+        $testString = '{
+  "Packages": [
+    {
+      "name": "windows moby-containerd dalec",
+      "windowsDownloadLocation": "c:\\akse-cache\\containerd-packages\\moby-containerd\\",
+      "downloadURIs": { "windows": { "default": {
+        "versionsV2": [ { "latestVersion": "2.3.8-2" }, { "latestVersion": "1.7.36-8" } ],
+        "downloadURL": "https://example.com/moby-containerd_${version}_amd64.zip"
+      } } }
+    },
+    {
+      "name": "windows hcsshim dalec",
+      "windowsDownloadLocation": "c:\\akse-cache\\containerd-packages\\hcsshim\\",
+      "downloadURIs": { "windows": { "default": {
+        "versionsV2": [ { "latestVersion": "0.15.0-1" } ],
+        "downloadURL": "https://example.com/hcsshim_${version}_amd64.zip"
+      } } }
+    },
+    {
+      "name": "windows kubernetes-cri-tools dalec",
+      "windowsDownloadLocation": "c:\\akse-cache\\containerd-packages\\kubernetes-cri-tools\\",
+      "downloadURIs": { "windows": { "default": {
+        "versionsV2": [ { "latestVersion": "1.37.0-9" } ],
+        "downloadURL": "https://example.com/kubernetes-cri-tools_${version}_amd64.zip"
+      } } }
+    }
+  ]
+}'
+        $componentsJson = echo $testString | ConvertFrom-Json
+        $windowsSku = "2022-containerd"
+    }
+
+    It 'returns the first listed hcsshim, moby-containerd and kubernetes-cri-tools packages in install order' {
+        GetDefaultContainerdComponentPackagesFromComponentsJson $componentsJson | Should -Be @(
+            "https://example.com/hcsshim_0.15.0-1_amd64.zip",
+            "https://example.com/moby-containerd_2.3.8-2_amd64.zip",
+            "https://example.com/kubernetes-cri-tools_1.37.0-9_amd64.zip"
+        )
+    }
+
+    It 'throws when a package is missing' {
+        $componentsJson.Packages = @($componentsJson.Packages[0], $componentsJson.Packages[1])
+
+        { GetDefaultContainerdComponentPackagesFromComponentsJson $componentsJson } |
+            Should -Throw "*has no Windows kubernetes-cri-tools Dalec package*"
+    }
+}
+
 Describe 'GetAzCopyDownloadUrlsFromComponentsJson' {
     BeforeEach {
         $testString = '{
@@ -1640,30 +1690,6 @@ Describe 'Tests of components-test.json ' {
         $packages["c:\akse-cache\containerd\"] | Should -Contain "https://acs-mirror.azureedge.net/containerd/windows/v1.7.17-azure.1/binaries/containerd-v1.7.17-azure.1-windows-amd64.tar.gz"
         $packages["c:\akse-cache\containerd\"] | Should -Contain "https://acs-mirror.azureedge.net/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz"
         $packages["c:\akse-cache\containerd\"] | Should -Not -Contain "https://acs-mirror.azureedge.net/containerd/windows/v1.6.35-azure.1/binaries/containerd-v1.6.35-azure.1-windows-amd64.tar.gz"
-    }
-
-    it 'has the right default containerd for ws2022' {
-        $windowsSku = "2022-containerd"
-
-        $containerDUrl = GetDefaultContainerDFromComponentsJson $componentsJson
-
-        $containerDUrl | Should -Be "https://acs-mirror.azureedge.net/containerd/windows/v1.6.35-azure.1/binaries/containerd-v1.6.35-azure.1-windows-amd64.tar.gz"
-    }
-
-    it 'has the right default containerd for ws23H2' {
-        $windowsSku = "23H2"
-
-        $containerDUrl = GetDefaultContainerDFromComponentsJson $componentsJson
-
-        $containerDUrl | Should -Be "https://acs-mirror.azureedge.net/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz"
-    }
-
-    it 'has the right default containerd for ws2025' {
-        $windowsSku = "2025"
-
-        $containerDUrl = GetDefaultContainerDFromComponentsJson $componentsJson
-
-        $containerDUrl | Should -Be "https://acs-mirror.azureedge.net/containerd/windows/v1.7.20-azure.1/binaries/containerd-v1.7.20-azure.1-windows-amd64.tar.gz"
     }
 
     it 'can get the right OCI artifacts with latest and previous versions' {
