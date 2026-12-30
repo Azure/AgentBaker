@@ -33,6 +33,7 @@ import (
 	"github.com/Azure/agentbaker/aks-node-controller/pkg/nodeconfigutils"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -976,6 +977,37 @@ func TestACLArtifactStreamingContainerdConfig(t *testing.T) {
 				if !strings.Contains(config, expected) {
 					t.Errorf("expected rendered config to contain %q:\n%s", expected, config)
 				}
+			}
+		})
+	}
+}
+
+func TestImageSignatureVerificationContainerdConfig(t *testing.T) {
+	const verifierPlugin = `[plugins."io.containerd.image-verifier.v1.bindir"]`
+	tests := []struct {
+		name              string
+		containerdVersion string
+		noGPU             bool
+		enabled           bool
+		wantPlugin        bool
+	}{
+		{name: "containerd v2 enabled", containerdVersion: "2.0.0", enabled: true, wantPlugin: true},
+		{name: "containerd v2 no GPU enabled", containerdVersion: "2.0.0", noGPU: true, enabled: true, wantPlugin: true},
+		{name: "containerd v2 disabled", containerdVersion: "2.0.0"},
+		{name: "containerd v1 enabled is ignored", containerdVersion: "1.7.22", enabled: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config, err := containerdConfigFromAKSNodeConfig(&aksnodeconfigv1.Configuration{
+				EnableImageSignatureVerification: tt.enabled,
+			}, tt.noGPU, tt.containerdVersion)
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.wantPlugin, strings.Contains(config, verifierPlugin), config)
+			if tt.wantPlugin {
+				assert.Contains(t, config, `bin_dir = "/opt/containerd/image-verifier/bin"`)
+				assert.Contains(t, config, `per_verifier_timeout = "30s"`)
 			}
 		})
 	}

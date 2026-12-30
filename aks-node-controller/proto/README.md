@@ -50,6 +50,7 @@ This table is describing the all the `AKSNodeConfig` Fields converted to .go fil
 | `BootstrapProfileContainerRegistryServer` | `string` | Bootstrap profile container registry server URI                                                                                                                                                                                                                          | `BOOTSTRAP_PROFILE_CONTAINER_REGISTRY_SERVER` |
 | `IMDSRestrictionConfig` | `IMDSRestrictionConfig` | IMDS restriction configuration                                                                                                                                                                                                                                           | `ENABLE_IMDS_RESTRICTION`, `INSERT_IMDS_RESTRICTION_RULE_TO_MANGLE_TABLE`|
 | `EnableKmpp` | `bool` | Specifies whether the KMPP key isolation service is enabled on the node and reachable through /var/run/kmpp/dbus. Azure Linux 3.0 only. | `ENABLE_KMPP` |
+| `EnableImageSignatureVerification` | `bool` | Specifies whether containerd verifies Microsoft Notary signatures on first-party MCR images before storing them. Requires containerd 2.x. | `ENABLE_IMAGE_SIGNATURE_VERIFICATION` |
 
 
 Removed old environment variables from cse_cmd.sh:

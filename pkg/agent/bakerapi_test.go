@@ -180,6 +180,22 @@ var _ = Describe("AgentBaker API implementation tests", func() {
 				}
 			}
 		})
+		It("adds the containerd image verifier plugin to v2 configs only when enabled", func() {
+			const verifierPlugin = `[plugins."io.containerd.image-verifier.v1.bindir"]`
+			render := func(tmpl ContainerdConfigTemplate) string {
+				rendered, err := containerdConfigFromTemplate(config, config.AgentPoolProfile, tmpl)
+				Expect(err).NotTo(HaveOccurred())
+				decoded, err := base64.StdEncoding.DecodeString(rendered)
+				Expect(err).NotTo(HaveOccurred())
+				return string(decoded)
+			}
+			for _, tmpl := range []ContainerdConfigTemplate{containerdV2ConfigTemplate, containerdV2NoGPUConfigTemplate} {
+				config.EnableImageSignatureVerification = false
+				Expect(render(tmpl)).NotTo(ContainSubstring(verifierPlugin))
+				config.EnableImageSignatureVerification = true
+				Expect(render(tmpl)).To(ContainSubstring(verifierPlugin))
+			}
+		})
 		It("should reject invalid Phase 3 input without returning bootstrapping artifacts", func() {
 			agentBaker, err := NewAgentBaker()
 			Expect(err).NotTo(HaveOccurred())

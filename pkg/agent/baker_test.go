@@ -1074,6 +1074,15 @@ var _ = Describe("getLinuxNodeCSECommand", func() {
 		Expect(vars).To(HaveKeyWithValue("ENABLE_KMPP", "true"))
 	})
 
+	It("should set ENABLE_IMAGE_SIGNATURE_VERIFICATION from the bootstrap config", func() {
+		vars := decodeCSEVars(templateGenerator.getLinuxNodeCSECommand(baseConfig))
+		Expect(vars).To(HaveKeyWithValue("ENABLE_IMAGE_SIGNATURE_VERIFICATION", "false"))
+
+		baseConfig.EnableImageSignatureVerification = true
+		vars = decodeCSEVars(templateGenerator.getLinuxNodeCSECommand(baseConfig))
+		Expect(vars).To(HaveKeyWithValue("ENABLE_IMAGE_SIGNATURE_VERIFICATION", "true"))
+	})
+
 	It("should handle custom CA trust certificates", func() {
 		baseConfig.CustomCATrustConfig = &datamodel.CustomCATrustConfig{
 			CustomCATrustCerts: []string{"cert1", "cert2"},

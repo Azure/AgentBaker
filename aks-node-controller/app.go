@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
+	"github.com/Azure/agentbaker/aks-node-controller/internal/imageverifier"
 	"github.com/Azure/agentbaker/aks-node-controller/parser"
 	"github.com/Azure/agentbaker/aks-node-controller/pkg/gpu"
 	"github.com/Azure/agentbaker/aks-node-controller/pkg/nodeconfigutils"
@@ -107,6 +108,11 @@ type App struct {
 	// grpcDialContext overrides how the gRPC LPS client dials, letting tests point the client at
 	// an in-process (bufconn) server. When nil, the real TLS dial to the apiserver front is used.
 	grpcDialContext func(ctx context.Context, target string) (net.Conn, error)
+	// verifyImage overrides the signature-based image verifier used by verify-image, for testing.
+	verifyImage func(ctx context.Context, name, digest string) (imageverifier.Decision, error)
+	// stdout overrides where verify-image writes its verdict, for testing. containerd reads the
+	// verifier's stdout as the judgement reason.
+	stdout io.Writer
 }
 
 // provision.json values are emitted as strings by the shell jq invocation.
@@ -219,6 +225,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 					return a.runCheckHotfixCommand(ctx)
 				},
 			},
+			a.verifyImageCommand(),
 		},
 	}
 

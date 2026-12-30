@@ -180,6 +180,8 @@ ERR_START_CGROUP_TELEMETRY=248 # Error enabling and starting cgroup telemetry se
 ERR_KMPP_START_FAIL=249 # Could not start KMPP, expose its D-Bus socket, or reach it over that socket
 # -----------------------------------------------------------------------------
 
+ERR_IMAGE_SIGNATURE_VERIFICATION_CONFIG=250 # Image signature verification was requested but containerd on this node cannot enforce it
+
 # This probably wasn't launched via a login shell, so ensure the PATH is correct.
 [ -f /etc/profile.d/path.sh ] && . /etc/profile.d/path.sh
 

@@ -67,6 +67,11 @@ root = "{{.KubeletConfig.GetContainerDataDir}}"{{- end}}
   {{- end}}
 [metrics]
   address = "0.0.0.0:10257"
+{{- if .GetEnableImageSignatureVerification }}
+[plugins."io.containerd.image-verifier.v1.bindir"]
+  bin_dir = "/opt/containerd/image-verifier/bin"
+  per_verifier_timeout = "30s"
+{{- end}}
 {{- if .GetEnableArtifactStreaming }}
 [proxy_plugins]
   [proxy_plugins.overlaybd]

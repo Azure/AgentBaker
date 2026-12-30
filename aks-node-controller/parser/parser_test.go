@@ -585,6 +585,19 @@ func TestBuildCSECmd_SetsEnableKmpp(t *testing.T) {
 	}
 }
 
+func TestBuildCSECmd_SetsEnableImageSignatureVerification(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			cfg := &aksnodeconfigv1.Configuration{EnableImageSignatureVerification: enabled}
+			cmd, err := BuildCSECmd(context.TODO(), cfg, nil)
+			require.NoError(t, err)
+
+			vars := environToMap(cmd.Env)
+			assert.Equal(t, fmt.Sprintf("%t", enabled), vars["ENABLE_IMAGE_SIGNATURE_VERIFICATION"])
+		})
+	}
+}
+
 func TestBuildCSECmd_StreamingConnectionIdleTimeout_VersionGated(t *testing.T) {
 	testCases := []struct {
 		name           string
