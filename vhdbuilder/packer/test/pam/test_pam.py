@@ -3,9 +3,14 @@ import pwd
 import random
 import string
 import sys
+import time
 
 import pexpect
 import pytest
+
+
+PROMPT_TIMEOUT_SECONDS = 5
+TRANSIENT_EOF_GRACE_SECONDS = 5
 
 
 class BashSpawn(pexpect.spawn):
@@ -15,22 +20,53 @@ class BashSpawn(pexpect.spawn):
     def __init(self, command, args=[]):
         super().__init__(command, args, logfile=sys.stdout, timeout=1)
 
+    def isalive(self):
+        # ptyprocess uses a blocking waitpid() once EOF is flagged, which would
+        # hang until login exits after the transient EOF described in expect().
+        flag_eof = self.flag_eof
+        self.flag_eof = False
+        try:
+            return super().isalive()
+        finally:
+            self.flag_eof = flag_eof
+
+    def expect(self, pattern, *args, **kwargs):
+        # util-linux login closes its stdio and calls vhangup() before reopening
+        # the tty, so the pty master can report EOF while login is still alive.
+        deadline = None
+        while True:
+            try:
+                return super().expect(pattern, *args, **kwargs)
+            except pexpect.EOF:
+                if not self.isalive():
+                    raise
+                # While EOF is flagged, close() would wait until login exits.
+                self.flag_eof = False
+                if deadline is None:
+                    print("\n-----Transient EOF while child is alive; retrying")
+                    deadline = time.monotonic() + TRANSIENT_EOF_GRACE_SECONDS
+                elif time.monotonic() >= deadline:
+                    raise
+                if self.before:
+                    self.buffer = self.before + self.buffer
+                time.sleep(0.05)
+
     def expect_login_prompt(self, user):
         print("\n-----Expecting login prompt")
-        self.expect([r"[Ll]ogin: "], timeout=1)
+        self.expect([r"[Ll]ogin: "], timeout=PROMPT_TIMEOUT_SECONDS)
         print("\n-----Sending username")
         self.sendline(user)
 
     def expect_password_prompt(self, pw):
         print("\n-----Expecting password prompt")
-        self.expect([r"[Pp]assword: "], timeout=1)
+        self.expect([r"[Pp]assword: "], timeout=PROMPT_TIMEOUT_SECONDS)
         print("\n-----Sending password")
         self.waitnoecho()
         self.sendline(pw)
 
     def expect_bash_prompt(self):
         print("\n-----Expecting bash prompt")
-        self.expect([r"\$ "], timeout=1)
+        self.expect([r"\$ "], timeout=PROMPT_TIMEOUT_SECONDS)
         print("\n-----Found bash prompt")
 
 
@@ -280,7 +316,7 @@ def change_password(user, new_pw):
     print(f"\n=== Changing password for {user.name} to {new_pw}")
     result = False
     child = BashSpawn(f"sudo login {user.name}", encoding='utf-8',
-                      logfile=sys.stdout, timeout=1)
+                      logfile=sys.stdout, timeout=PROMPT_TIMEOUT_SECONDS)
     try:
         child.expect_password_prompt(user.pw)
         child.expect([r"\$"])
@@ -373,7 +409,7 @@ def change_password_w_retries(user, bad_pw):
                 print("\n-----Password unchanged!!")
                 done = True
 
-        child.expect([r"\$ ", pexpect.EOF], timeout=1)
+        child.expect([r"\$ ", pexpect.EOF], timeout=PROMPT_TIMEOUT_SECONDS)
 
     except Exception as e:
         print("\n-----Unexpected error while attempting to change password: "
