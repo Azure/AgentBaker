@@ -24,6 +24,7 @@ function Write-Log ($message) {
 $env:WindowsSKU = $windowsSKU
 
 . c:\k\windows-vhd-configuration.ps1
+. c:\k\containerd_helpers.ps1
 
 function Write-ErrorWithTimestamp($Message) {
     $msg = $message | Timestamp
@@ -432,11 +433,35 @@ function Test-PatchInstalled {
     }
 }
 
+# A running job only means containerd.exe was launched. Its pipe can take much longer to appear on the first
+# boot of a new VHD, so wait until ctr can connect.
+function Wait-ContainerdReady {
+    Param(
+        [int]$TimeoutSeconds = 120,
+        [int]$DelaySeconds = 5
+    )
+
+    $stopwatch = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        $probe = Test-ContainerdReady
+        if ($probe.Ready) {
+            return
+        }
+
+        $job = Get-Job -Name containerd
+        if ($job.State -ne 'Running' -or $stopwatch.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+            throw "containerd was not ready after $([int]$stopwatch.Elapsed.TotalSeconds) seconds. Job state: $($job.State). Last probe: $($probe.Output). Job output: $(Receive-ContainerdJobOutput -Job $job)"
+        }
+        Start-Sleep -Seconds $DelaySeconds
+    }
+}
+
 function Test-ImagesPulled {
     Write-Output "Test-ImagesPulled."
     $targetImagesToPull = $imagesToPull
 
     Start-Job-To-Expected-State -JobName containerd -ScriptBlock { containerd.exe }
+    Wait-ContainerdReady
     # NOTE:
     # 1. listing images with -q set is expected to return only image names/references, but in practise
     #    we got additional digest info. The following command works as a workaround to return only image names instad.

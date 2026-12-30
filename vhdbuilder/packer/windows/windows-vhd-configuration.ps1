@@ -81,11 +81,9 @@ if (-not ($validSKU -contains $windowsSKU))
 }
 
 # Different from other packages which are downloaded/cached and used later only during CSE, windows containerd is installed
-# during building the Windows VHD to cache container images.
-# We use the latest containerd package to start containerd then cache images, and the latest one is expected to be
-# specified by AKS PR for most of the cases. BUT as long as there's a new unpacked image version, we should keep the
-# versions synced.
-$global:defaultContainerdPackageUrl = GetDefaultContainerDFromComponentsJson $componentsJson
+# during building the Windows VHD to cache container images. It is installed from the same Dalec packages that CSE installs
+# from the VHD cache, so the images are cached by the containerd version that nodes run.
+$global:defaultContainerdComponentPackageUrls = GetDefaultContainerdComponentPackagesFromComponentsJson $componentsJson
 $global:orasVersion = GetWindowsPackageVersionFromComponentsJson $componentsJson "oras"
 $global:windowsExporterPackageUrl = GetWindowsExporterPackageUrlFromComponentsJson $componentsJson
 

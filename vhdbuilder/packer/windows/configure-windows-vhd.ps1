@@ -678,32 +678,24 @@ function Install-ContainerD
 {
     # installing containerd during VHD building is to cache container images into the VHD,
     # and the containerd to managed customer containers after provisioning the vm is not necessary
-    # the one used here, considering containerd version/package is configurable, and the first one
-    # is expected to override the later one
-    Write-Log "Getting containerD binaries from $global:defaultContainerdPackageUrl"
-
+    # the one used here. The Dalec moby-containerd package only has containerd.exe and ctr.exe, so
+    # hcsshim and kubernetes-cri-tools are installed too, and crictl.yaml is written as CSE does.
     $installDir = "c:\program files\containerd"
     Write-Log "Installing containerd to $installDir"
     New-Item -ItemType Directory $installDir -Force | Out-Null
 
-    $containerdFilename = [IO.Path]::GetFileName($global:defaultContainerdPackageUrl)
-    $containerdTmpDest = [IO.Path]::Combine($installDir, $containerdFilename)
-    Invoke-PackageDownload -URL $global:defaultContainerdPackageUrl -Dest $containerdTmpDest
-    # The released containerd package format is either zip or tar.gz
-    if ( $containerdFilename.endswith(".zip"))
+    foreach ($packageUrl in $global:defaultContainerdComponentPackageUrls)
     {
-        Expand-Archive -path $containerdTmpDest -DestinationPath $installDir -Force
+        Write-Log "Getting containerD binaries from $packageUrl"
+        $packageFilename = [IO.Path]::GetFileName($packageUrl)
+        $packageTmpDest = [IO.Path]::Combine($installDir, $packageFilename)
+        Invoke-PackageDownload -URL $packageUrl -Dest $packageTmpDest
+        Expand-Archive -path $packageTmpDest -DestinationPath $installDir -Force
+        Remove-Item -Path $packageTmpDest | Out-Null
     }
-    else
-    {
-        tar -xzf $containerdTmpDest -C $installDir
-        if ($LASTEXITCODE -ne 0) {
-            throw "Failed to extract the '$containerdTmpDest' archive."
-        }
-        mv -Force $installDir\bin\* $installDir
-        Remove-Item -Path $installDir\bin -Force -Recurse
-    }
-    Remove-Item -Path $containerdTmpDest | Out-Null
+
+    $crictlConfig = "runtime-endpoint: npipe://\\.\pipe\containerd-containerd`nimage-endpoint: npipe://\\.\pipe\containerd-containerd`ntimeout: 0`ndebug: false`n"
+    [System.IO.File]::WriteAllText([IO.Path]::Combine($installDir, "crictl.yaml"), $crictlConfig)
 
     $newPaths = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::Machine) + ";$installDir"
     [Environment]::SetEnvironmentVariable("Path", $newPaths, [EnvironmentVariableTarget]::Machine)
