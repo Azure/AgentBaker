@@ -1717,6 +1717,9 @@ func getContainerServiceFuncMap(config *datamodel.NodeBootstrappingConfiguration
 		"EnableKMPP": func() bool {
 			return config.EnableKMPP
 		},
+		"IsImageSignatureVerificationEnabled": func() bool {
+			return config.EnableImageSignatureVerification
+		},
 		"ShouldEnableLocalDNS": func() bool {
 			return profile.ShouldEnableLocalDNS()
 		},
@@ -2236,6 +2239,11 @@ root = "{{GetDataDir}}"{{- end}}
   {{- end}}
 [metrics]
   address = "0.0.0.0:10257"
+{{- if IsImageSignatureVerificationEnabled }}
+[plugins."io.containerd.image-verifier.v1.bindir"]
+  bin_dir = "/opt/containerd/image-verifier/bin"
+  per_verifier_timeout = "30s"
+{{- end}}
 {{- if IsArtifactStreamingEnabled }}
 [proxy_plugins]
   [proxy_plugins.overlaybd]
@@ -2327,6 +2335,11 @@ root = "{{GetDataDir}}"{{- end}}
   {{- end}}
 [metrics]
   address = "0.0.0.0:10257"
+{{- if IsImageSignatureVerificationEnabled }}
+[plugins."io.containerd.image-verifier.v1.bindir"]
+  bin_dir = "/opt/containerd/image-verifier/bin"
+  per_verifier_timeout = "30s"
+{{- end}}
 {{- if IsArtifactStreamingEnabled }}
 [proxy_plugins]
   [proxy_plugins.overlaybd]

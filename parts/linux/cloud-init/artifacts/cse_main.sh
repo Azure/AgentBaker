@@ -317,6 +317,9 @@ function basePrep {
     # containerd should not be configured until cni has been configured first
     logs_to_events "AKS.CSE.ensureContainerd" ensureContainerd
 
+    # Must follow ensureContainerd (it checks the written config) and precede any CRI image pull.
+    logs_to_events "AKS.CSE.configureImageSignatureVerification" configureImageSignatureVerification || exit $?
+
     if [ -n "${MESSAGE_OF_THE_DAY}" ]; then
         if isMarinerOrAzureLinux "$OS" && [ -f /etc/dnf/automatic.conf ]; then
           sed -i "s/emit_via = motd/emit_via = stdio/g" /etc/dnf/automatic.conf

@@ -1298,6 +1298,73 @@ PubkeyAuthentication no"
             The path "${CLIENT_KEY_PATH}" should not be exist
         End
     End
+    Describe 'configureImageSignatureVerification'
+        setup_image_verifier() {
+            IV_TEST_DIR="$(mktemp -d)"
+            IMAGE_VERIFIER_BIN_DIR="${IV_TEST_DIR}/image-verifier/bin"
+            IMAGE_VERIFIER_ANC_BIN="${IV_TEST_DIR}/aks-node-controller"
+            IMAGE_VERIFIER_CONTAINERD_CONFIG="${IV_TEST_DIR}/config.toml"
+            IV_WRAPPER="${IMAGE_VERIFIER_BIN_DIR}/aks-image-signature-verifier"
+            # Stand-in for aks-node-controller that echoes the arguments it receives.
+            printf '#!/bin/sh\necho "$@"\n' > "${IMAGE_VERIFIER_ANC_BIN}"
+            chmod 0755 "${IMAGE_VERIFIER_ANC_BIN}"
+            printf '[plugins."io.containerd.image-verifier.v1.bindir"]\n  bin_dir = "/opt/containerd/image-verifier/bin"\n' > "${IMAGE_VERIFIER_CONTAINERD_CONFIG}"
+            ENABLE_IMAGE_SIGNATURE_VERIFICATION="true"
+            ARTIFACT_STREAMING_ENABLED="false"
+        }
+        cleanup_image_verifier() {
+            rm -rf "${IV_TEST_DIR}"
+            unset IV_TEST_DIR IMAGE_VERIFIER_BIN_DIR IMAGE_VERIFIER_ANC_BIN IMAGE_VERIFIER_CONTAINERD_CONFIG IV_WRAPPER \
+                ENABLE_IMAGE_SIGNATURE_VERIFICATION ARTIFACT_STREAMING_ENABLED
+        }
+        run_wrapper() {
+            "${IV_WRAPPER}" -name "mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.9.4" -digest "sha256:abc" -stdin-media-type "application/vnd.oci.descriptor.v1+json"
+        }
+
+        BeforeEach 'setup_image_verifier'
+        AfterEach 'cleanup_image_verifier'
+
+        It 'installs a wrapper that passes containerd arguments to aks-node-controller verify-image'
+            When call configureImageSignatureVerification
+            The status should be success
+            The path "${IV_WRAPPER}" should be executable
+            The result of function run_wrapper should equal "verify-image -name mcr.microsoft.com/oss/v2/kubernetes/coredns:v1.9.4 -digest sha256:abc -stdin-media-type application/vnd.oci.descriptor.v1+json"
+        End
+
+        It 'removes a previously installed wrapper when disabled'
+            ENABLE_IMAGE_SIGNATURE_VERIFICATION="false"
+            mkdir -p "${IMAGE_VERIFIER_BIN_DIR}"
+            touch "${IV_WRAPPER}"
+            When call configureImageSignatureVerification
+            The status should be success
+            The path "${IV_WRAPPER}" should not be exist
+        End
+
+        It 'fails when artifact streaming would bypass image verifiers'
+            ARTIFACT_STREAMING_ENABLED="true"
+            When call configureImageSignatureVerification
+            The status should equal 250
+            The output should include "incompatible with artifact streaming"
+            The path "${IV_WRAPPER}" should not be exist
+        End
+
+        It 'fails when the containerd config does not enable the image verifier plugin'
+            printf 'version = 2\n[plugins."io.containerd.grpc.v1.cri"]\n' > "${IMAGE_VERIFIER_CONTAINERD_CONFIG}"
+            When call configureImageSignatureVerification
+            The status should equal 250
+            The output should include "requires the containerd 2.x image verifier config"
+            The path "${IV_WRAPPER}" should not be exist
+        End
+
+        It 'fails when aks-node-controller is missing from the VHD'
+            rm -f "${IMAGE_VERIFIER_ANC_BIN}"
+            When call configureImageSignatureVerification
+            The status should equal 250
+            The output should include "missing from this VHD"
+            The path "${IV_WRAPPER}" should not be exist
+        End
+    End
+
     Describe 'configureKMPP'
         setup_kmpp() {
             KMPP_TEST_DIR="$(mktemp -d)"

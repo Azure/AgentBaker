@@ -759,6 +759,45 @@ configureNodeProblemDetector() {
 # Drop-ins move them to system-kmpp.slice, a child of system.slice, with the RPM's limits.
 # kmpp.slice is masked so that any unit still pointing at it fails to start instead of
 # silently running outside the system-reserved budget.
+# configureImageSignatureVerification makes containerd require a Microsoft Notary signature on
+# first-party MCR images. containerd's bindir verifier runs every executable in its bin_dir before
+# storing an image, so the wrapper is only installed when the feature is requested.
+configureImageSignatureVerification() {
+    local bin_dir="${IMAGE_VERIFIER_BIN_DIR:-/opt/containerd/image-verifier/bin}"
+    local wrapper="${bin_dir}/aks-image-signature-verifier"
+    local anc_bin="${IMAGE_VERIFIER_ANC_BIN:-/opt/azure/containers/aks-node-controller}"
+    local containerd_config="${IMAGE_VERIFIER_CONTAINERD_CONFIG:-/etc/containerd/config.toml}"
+
+    if [ "${ENABLE_IMAGE_SIGNATURE_VERIFICATION}" != "true" ]; then
+        rm -f "${wrapper}"
+        return 0
+    fi
+
+    # Every check below guards against verification being silently skipped, which would leave the
+    # node trusting first-party images on TLS alone.
+    if [ "${ARTIFACT_STREAMING_ENABLED}" = "true" ]; then
+        echo "image signature verification is incompatible with artifact streaming: containerd falls back to local pulls, which skip image verifiers"
+        return "$ERR_IMAGE_SIGNATURE_VERIFICATION_CONFIG"
+    fi
+    # Only the containerd 2.x config templates enable the verifier plugin; containerd 1.x, Kata, and
+    # pre-existing NVIDIA configs do not run verifiers on CRI pulls.
+    if ! grep -q 'io.containerd.image-verifier.v1.bindir' "${containerd_config}" 2>/dev/null; then
+        echo "image signature verification requires the containerd 2.x image verifier config, which ${containerd_config} does not contain"
+        return "$ERR_IMAGE_SIGNATURE_VERIFICATION_CONFIG"
+    fi
+    if [ ! -x "${anc_bin}" ]; then
+        echo "image signature verification requires ${anc_bin}, which is missing from this VHD"
+        return "$ERR_IMAGE_SIGNATURE_VERIFICATION_CONFIG"
+    fi
+
+    mkdir -p "${bin_dir}" || return "$ERR_IMAGE_SIGNATURE_VERIFICATION_CONFIG"
+    cat > "${wrapper}" <<EOF || return "$ERR_IMAGE_SIGNATURE_VERIFICATION_CONFIG"
+#!/bin/sh
+exec ${anc_bin} verify-image "\$@"
+EOF
+    chmod 0755 "${wrapper}" || return "$ERR_IMAGE_SIGNATURE_VERIFICATION_CONFIG"
+}
+
 configureKMPP() {
     local unit_dir="${KMPP_UNIT_DIR:-/usr/lib/systemd/system}"
     local etc_dir="${KMPP_SYSTEMD_ETC_DIR:-/etc/systemd/system}"

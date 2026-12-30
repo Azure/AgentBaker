@@ -1809,6 +1809,10 @@ type NodeBootstrappingConfiguration struct {
 	// EnableKMPP enables the KMPP key isolation service on the node and exposes it through /var/run/kmpp/dbus.
 	// Set by RP when the Azure Key Vault Secrets Store addon runs in KMPP mode. Azure Linux 3.0 only.
 	EnableKMPP bool
+	// EnableImageSignatureVerification makes containerd require a Microsoft Notary signature on
+	// first-party MCR images before storing them, independently of the node's TLS trust store.
+	// Requires containerd 2.x.
+	EnableImageSignatureVerification bool
 	// EnabledFeatures is a generic set of feature toggles delivered to the node as KEY=VALUE
 	// lines in enabled_features.sh, which the aks-node-controller wrapper reads and exports as
 	// environment variables (e.g. "ENABLE_PROVISIONING_HOTFIX" -> "true") to gate provisioning

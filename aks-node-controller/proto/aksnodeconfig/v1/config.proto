@@ -183,4 +183,8 @@ message Configuration {
   // Indicates whether the node should be provisioned using only custom data.
   // When true, the node will not rely on CSE for reporting provisioning status.
   bool custom_data_only_provisioning = 47;
+
+  // Specifies whether containerd must verify Microsoft Notary signatures on first-party MCR images
+  // before storing them, independently of the node's TLS trust store. Requires containerd 2.x.
+  bool enable_image_signature_verification = 48;
 }
