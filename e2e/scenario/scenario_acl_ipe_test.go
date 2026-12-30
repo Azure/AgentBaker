@@ -1,6 +1,7 @@
 package scenario
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // Exercise the script's predicates with synthetic state and logs, without a VM
@@ -97,6 +99,26 @@ func TestACLDefaultSnapshotterConfig(t *testing.T) {
 			require.Equal(t, tc.ok, err == nil)
 		})
 	}
+}
+
+func TestACLWorkloadSnapshotter(t *testing.T) {
+	pod := &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{
+		{Name: "mariner", ContainerID: "containerd://workload-id"},
+	}}}
+	inspect := func(id string) (string, error) {
+		require.Equal(t, "workload-id", id)
+		return "overlayfs", nil
+	}
+	require.NoError(t, checkPodSnapshotter(pod, "overlayfs", inspect))
+	require.ErrorContains(t, checkPodSnapshotter(pod, "erofs", inspect), `used snapshotter "overlayfs", want "erofs"`)
+	unavailable := errors.New("container no longer exists")
+	require.ErrorIs(t, checkPodSnapshotter(pod, "erofs", func(string) (string, error) {
+		return "", unavailable
+	}), unavailable)
+	pod.Status.ContainerStatuses[0].ContainerID = ""
+	require.ErrorContains(t, checkPodSnapshotter(pod, "overlayfs", inspect), "invalid containerd ID")
+	pod.Status.ContainerStatuses = nil
+	require.ErrorContains(t, checkPodSnapshotter(pod, "overlayfs", inspect), "no workload container status")
 }
 
 func TestIPEAuditRuntimeRequiresEROFS(t *testing.T) {
@@ -190,6 +212,10 @@ ipe_collect_audit_logs boot audit-start kernel-start driver-start
 		ok                      bool
 	}{
 		{"empty driver window", "", "0", true},
+		{"unrelated service suppression", "Suppressed 25 messages from example.service", "0", true},
+		{"audit service suppression", "Suppressed 25 messages from auditd.service", "0", false},
+		{"unattributed kernel suppression", "Suppressed 25 messages (kernel backlog)", "0", false},
+		{"service noise and lost kernel records", "Suppressed 25 messages from example.service\nMissed 7 kernel messages", "0", false},
 		{"lost kernel records", "Missed 7 kernel messages", "0", false},
 		{"suppressed records", "Suppressed 25 messages", "0", false},
 		{"unreadable driver", "", "1", false},
