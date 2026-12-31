@@ -245,7 +245,6 @@ func TestProbeEndpointsCDNAliasAndProxies(t *testing.T) {
 		{"bad proxy cert", "https://alice:" + secretEsc + "@" + badProxy.Listener.Addr().String(), "proxy_connect_error", nil},
 		{"bad origin cert", "https://alice:" + secretEsc + "@" + badOriginProxy.Listener.Addr().String(), "tls_error", nil},
 		{"non-200 CONNECT", "http://alice:" + secretEsc + "@" + strings.TrimPrefix(rejectProxy.URL, "http://"), "proxy_connect_error", nil},
-		{"proxy timeout", "http://alice:" + secretEsc + "@127.0.0.1:8080", "proxy_connect_error", func(context.Context, string, string) (net.Conn, error) { return nil, context.DeadlineExceeded }},
 		{"proxy DNS error", "http://alice:" + secretEsc + "@proxy.invalid:8080", "proxy_connect_error", func(context.Context, string, string) (net.Conn, error) {
 			return nil, &net.DNSError{Err: "no such host"}
 		}},
@@ -256,6 +255,33 @@ func TestProbeEndpointsCDNAliasAndProxies(t *testing.T) {
 		assert.NotContains(t, r.blocked[0], secretDec)
 		assert.NotContains(t, r.blocked[0], secretEsc)
 		assert.NotContains(t, r.blocked[0], "secret-banner")
+	}
+}
+
+func TestProbeClassifiesSilentlyDroppedTraffic(t *testing.T) {
+	silentTCP, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = silentTCP.Close() })
+	silentDNS, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = silentDNS.Close() })
+
+	originalResolver := net.DefaultResolver
+	t.Cleanup(func() { net.DefaultResolver = originalResolver })
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{Resolver: originalResolver}).DialContext(ctx, "udp", silentDNS.LocalAddr().String())
+	}}
+
+	for _, tc := range []struct{ name, proxyURL, wantClass string }{
+		{"proxy dial blocks", "http://alice:TOPSECRET@proxy.example.com:8080", "proxy_connect_error"},
+		{"proxy TLS handshake blocks", "https://alice:TOPSECRET@" + silentTCP.Addr().String(), "proxy_connect_error"},
+		{"direct DNS lookup blocks", "", "dns_timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := (&prober{probeTimeout: 150 * time.Millisecond, proxy: httpproxy.Config{HTTPSProxy: tc.proxyURL}}).
+				run(t.Context(), endpointPlan{urls: []string{"https://" + mcrPublicHost}})
+			assert.Equal(t, []string{"https://" + mcrPublicHost + ": " + tc.wantClass}, res.blocked)
+		})
 	}
 }
 

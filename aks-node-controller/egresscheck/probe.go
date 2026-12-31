@@ -156,8 +156,9 @@ func (p *prober) roundTrip(ctx context.Context, proxyFn func(*http.Request) (*ur
 	if hostHeader != "" {
 		req.Host = hostHeader
 	}
+	connectPhaseTimeout := max(to*4/5, time.Nanosecond)
 	tr := common.NewBaseTransport(common.HTTPTransportOptions{
-		DialTimeout: to, TLSHandshakeTimeout: to, ResponseHeaderTimeout: to,
+		DialTimeout: connectPhaseTimeout, TLSHandshakeTimeout: connectPhaseTimeout, ResponseHeaderTimeout: to,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: p.rootCAs, ServerName: hostHeader},
 	})
 	tr.Proxy, tr.DisableKeepAlives = proxyFn, true
