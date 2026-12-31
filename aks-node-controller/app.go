@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Azure/agentbaker/aks-node-controller/config"
+	"github.com/Azure/agentbaker/aks-node-controller/egresscheck"
 	"github.com/Azure/agentbaker/aks-node-controller/generalize"
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
 	"github.com/Azure/agentbaker/aks-node-controller/internal/localdns"
@@ -108,6 +109,8 @@ type App struct {
 	// grpcDialContext overrides how the gRPC LPS client dials, letting tests point the client at
 	// an in-process (bufconn) server. When nil, the real TLS dial to the apiserver front is used.
 	grpcDialContext func(ctx context.Context, target string) (net.Conn, error)
+	// runEgressCheck overrides egresscheck execution in runProvisionCommand tests.
+	runEgressCheck func(ctx context.Context, check *egresscheck.Check)
 	// Cloud initialization overrides keep init-cloud and certificate refresh tests independent of the host.
 	initializeNativeCloud    func(context.Context, cloudInitConfig) error
 	refreshCloudCertificates func(context.Context, string) error
@@ -359,6 +362,10 @@ func (a *App) localDNSSources() localdns.Sources {
 func (a *App) runProvisionCommand(ctx context.Context, flags ProvisionFlags, dryRun bool) error {
 	slog.Info("aks-node-controller started", "task", "Provision")
 
+	var egressCheck *egresscheck.Check
+	if !dryRun {
+		egressCheck = egresscheck.Prepare(flags.ProvisionConfig, osCfg.ProvisionCompleteFilePath)
+	}
 	startTime := time.Now()
 	a.eventLogger.LogEvent("Provision", "Starting", helpers.EventLevelInformational, startTime, startTime)
 	provisionResult, err := a.runProvision(ctx, flags, dryRun)
@@ -371,6 +378,15 @@ func (a *App) runProvisionCommand(ctx context.Context, flags ProvisionFlags, dry
 	} else {
 		a.eventLogger.LogEvent("Provision", "Completed", helpers.EventLevelInformational, startTime, endTime)
 		slog.Info("aks-node-controller finished successfully.")
+	}
+	// Run the optional egress check after reporting the result so it cannot block VM
+	// provisioning. provision-wait waits for provision.complete, not for ANC to exit.
+	if egressCheck != nil && provisionResult.ExitCode != "240" {
+		if a.runEgressCheck != nil {
+			a.runEgressCheck(ctx, egressCheck)
+		} else {
+			egressCheck.Run(ctx, a.eventLogger)
+		}
 	}
 	return err
 }

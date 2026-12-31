@@ -7,9 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -17,6 +15,7 @@ import (
 	"github.com/Azure/agentbaker/aks-node-controller/common"
 	"github.com/Azure/agentbaker/aks-node-controller/config"
 	"github.com/Azure/agentbaker/aks-node-controller/helpers"
+	"github.com/Azure/agentbaker/aks-node-controller/imds"
 	"github.com/Azure/agentbaker/aks-node-controller/pkg/nodeconfigutils"
 )
 
@@ -48,21 +47,8 @@ const (
 	// Envoy forwards the matched ALPN stream to the LPS backend internally; the client only ever
 	// dials the apiserver front here.
 	lpsAPIServerPort = "443"
-
-	// imdsAttestedDocURL returns the IMDS attested-data document, whose signature is used as
-	// the LPS Authorization token. IMDS is reachable pre-kubelet (the same primitive Secure
-	// TLS Bootstrap uses), so this works before any kube credential exists.
-	imdsAttestedDocURL = "http://169.254.169.254/metadata/attested/document?api-version=2025-04-07"
-
-	// imdsInstanceComputeURL returns the IMDS compute metadata, whose resourceId is sent to the
-	// LPS as a lookup hint. It is unsigned: the LPS trusts it only after confirming the VM it
-	// names carries the vmId from the signed attested document.
-	imdsInstanceComputeURL = "http://169.254.169.254/metadata/instance/compute?api-version=2025-04-07&format=json"
 )
 
-// Timeout tuning for the IMDS and LPS fetches. The generic transport/retry mechanics live in
-// the common package (common.NewBaseTransport + common.RetryStringFetch); these constants are
-// the domain-specific budgets this command layers on top.
 const (
 	// lpsFetchTimeout bounds the whole LPS gRPC round-trip (cold connect + RPC, no retry). It is a
 	// balance, not merely "tight": too short misses a hotfix from a slow-but-reachable LPS (we fall
@@ -72,19 +58,6 @@ const (
 	// with durationMs near this budget. Revisit with real traffic (private-cluster fronts may be
 	// slower).
 	lpsFetchTimeout = 3 * time.Second // overall gRPC round-trip (cold connect + RPC)
-
-	// IMDS timeouts. IMDS is a link-local endpoint (169.254.169.254) that is normally
-	// near-instant, so these are tighter than the LPS knobs. imdsFetchTimeout bounds a single
-	// attempt.
-	imdsDialTimeout = 1 * time.Second
-	// imdsTLSHandshakeTimeout is inert in practice: IMDS is a plain-HTTP endpoint
-	// (http://169.254.169.254), so the transport never enters the TLS handshake path and this
-	// timer is never armed. It is kept nonzero only so the shared transport builder stays
-	// uniform across the LPS (HTTPS) and IMDS callers, and to remain defensive if IMDS is ever
-	// pointed at an HTTPS endpoint.
-	imdsTLSHandshakeTimeout   = 1 * time.Second
-	imdsResponseHeaderTimeout = 1 * time.Second
-	imdsFetchTimeout          = 2 * time.Second
 
 	// imdsMaxAttempts is the total number of IMDS attempts (1 initial + retries). IMDS is
 	// local and usually reliable, so a single quick retry is enough to smooth a one-off blip
@@ -364,24 +337,9 @@ func (a *App) attestedToken(ctx context.Context) (string, error) {
 // fetchIMDSAttestedToken queries IMDS for the attested-data document and returns its
 // signature, the same primitive Secure TLS Bootstrap and the custom-patching flow use. IMDS
 // is local and usually reliable, so it makes up to imdsMaxAttempts attempts (one quick retry)
-// to smooth a one-off blip; each attempt is independently bounded by imdsFetchTimeout.
+// to smooth a one-off blip.
 func fetchIMDSAttestedToken(ctx context.Context) (string, error) {
-	return common.RetryStringFetch(ctx, imdsMaxAttempts, fetchIMDSAttestedTokenOnce)
-}
-
-// fetchIMDSAttestedTokenOnce performs a single IMDS attested-document GET and returns the
-// document signature.
-func fetchIMDSAttestedTokenOnce(ctx context.Context) (string, error) {
-	var doc struct {
-		Signature string `json:"signature"`
-	}
-	if err := getIMDSJSON(ctx, imdsAttestedDocURL, &doc); err != nil {
-		return "", err
-	}
-	if doc.Signature == "" {
-		return "", fmt.Errorf("imds attested document had empty signature")
-	}
-	return doc.Signature, nil
+	return common.RetryStringFetch(ctx, imdsMaxAttempts, imds.Client{}.GetAttestedSignature)
 }
 
 // vmResourceID returns this VM's ARM resource ID, sent to the LPS so it can look the VM up
@@ -400,57 +358,17 @@ func fetchIMDSVMResourceID(ctx context.Context) (string, error) {
 	return common.RetryStringFetch(ctx, imdsMaxAttempts, fetchIMDSVMResourceIDOnce)
 }
 
-// fetchIMDSVMResourceIDOnce performs a single IMDS compute-metadata GET and returns the
-// resourceId.
+// The unsigned resource ID is only a lookup hint. LPS verifies the VM ID against the
+// signed attested document.
 func fetchIMDSVMResourceIDOnce(ctx context.Context) (string, error) {
-	var compute struct {
-		ResourceID string `json:"resourceId"`
-	}
-	if err := getIMDSJSON(ctx, imdsInstanceComputeURL, &compute); err != nil {
+	compute, err := imds.Client{}.GetCompute(ctx)
+	if err != nil {
 		return "", err
 	}
 	if compute.ResourceID == "" {
 		return "", fmt.Errorf("imds compute metadata had empty resourceId")
 	}
 	return compute.ResourceID, nil
-}
-
-// getIMDSJSON performs a single IMDS GET, bounded by imdsFetchTimeout, and decodes the JSON
-// response into out.
-func getIMDSJSON(ctx context.Context, url string, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, imdsFetchTimeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Metadata", "true")
-
-	// IMDS (169.254.169.254) is a link-local endpoint that must never be routed through an
-	// HTTP(S) proxy. The shared base transport disables proxying (unlike the default client,
-	// which honors HTTP(S)_PROXY env vars), matching the shell implementation.
-	imdsClient := &http.Client{
-		Timeout: imdsFetchTimeout,
-		Transport: common.NewBaseTransport(common.HTTPTransportOptions{
-			DialTimeout:           imdsDialTimeout,
-			TLSHandshakeTimeout:   imdsTLSHandshakeTimeout,
-			ResponseHeaderTimeout: imdsResponseHeaderTimeout,
-		}),
-	}
-	resp, err := imdsClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("imds returned status %d", resp.StatusCode)
-	}
-	return json.Unmarshal(body, out)
 }
 
 // parseHotfixConfig extracts the hotfix pointer from an LPS response body. The body is the
