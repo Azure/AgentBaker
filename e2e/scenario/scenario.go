@@ -34,7 +34,7 @@ var _ = Register(&Scenario{
 			cfg.VmSize = "Standard_D2pds_V5"
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
-			return nil
+			return ValidateKubenetHairpin(ctx, s)
 		},
 		VMConfigMutator: func(vmss *armcompute.VirtualMachineScaleSet) {
 			vmss.SKU.Name = to.Ptr("Standard_D2pds_V5")
@@ -80,6 +80,7 @@ var _ = Register(&Scenario{
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
+				ValidateKubenetHairpin(ctx, s),
 				ValidateFileHasContent(ctx, s, "/etc/os-release", "ID=azurelinux"),
 				ValidateFileHasContent(ctx, s, "/etc/os-release", "VARIANT_ID=azurecontainerlinux"),
 				ValidateFileDoesNotExist(ctx, s, "/etc/extensions/artifact-streaming.raw"),
@@ -992,6 +993,7 @@ var _ = Register(&Scenario{
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
+				ValidateKubenetHairpin(ctx, s),
 				ValidateSSHServiceEnabled(ctx, s),
 				ValidateFIPSProvider(ctx, s),
 			)
@@ -2326,6 +2328,7 @@ var _ = Register(&Scenario{
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
+				ValidateKubenetHairpin(ctx, s),
 				ValidateContainerdConfigDump(ctx, s),
 				ValidateContainerRuntimePlugins(ctx, s),
 				ValidateSSHServiceEnabled(ctx, s),
@@ -2346,6 +2349,7 @@ var _ = Register(&Scenario{
 		VHD:     config.VHDUbuntu2604MinimalGen2Containerd,
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
+				ValidateKubenetHairpin(ctx, s),
 				ValidateContainerdConfigDump(ctx, s),
 				ValidateContainerRuntimePlugins(ctx, s),
 				ValidateSSHServiceEnabled(ctx, s),
@@ -3531,6 +3535,7 @@ var _ = Register(&Scenario{
 		},
 		Validator: func(ctx context.Context, s *Scenario) error {
 			return errors.Join(
+				ValidateKubenetHairpin(ctx, s),
 				ValidateSSHServiceEnabled(ctx, s),
 			)
 		},

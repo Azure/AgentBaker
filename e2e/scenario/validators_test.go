@@ -3,9 +3,11 @@ package scenario
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"testing"
 
 	"github.com/Azure/agentbaker/e2e/config"
+	"github.com/Azure/agentbaker/pkg/agent/datamodel"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/stretchr/testify/require"
 	resourcev1 "k8s.io/api/resource/v1"
@@ -74,6 +76,89 @@ func TestIsKnownCVMInitrdFailure(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			s := &Scenario{Tags: Tags{CVM: tt.cvm}, Config: Config{VHD: tt.vhd}}
 			require.Equal(t, tt.want, isKnownCVMInitrdFailure(s, tt.unit, tt.messages))
+		})
+	}
+}
+
+func TestValidateKubenetHairpinProducer(t *testing.T) {
+	tests := []struct {
+		name               string
+		anc                bool
+		nbcCommand         bool
+		disableCompilation bool
+		networkIsolated    bool
+		candidateImage     bool
+		want               bool
+	}{
+		{name: "source NBC on default image", disableCompilation: true, want: true},
+		{name: "compiled ANC on default image", anc: true, want: true},
+		{name: "compiled NBC command on default image", nbcCommand: true, want: true},
+		{name: "prebuilt ANC on default image", anc: true, disableCompilation: true},
+		{name: "prebuilt NBC command on default image", nbcCommand: true, disableCompilation: true},
+		{name: "network-isolated prebuilt ANC on default image", anc: true, networkIsolated: true},
+		{name: "prebuilt ANC on selected build image", anc: true, disableCompilation: true, candidateImage: true, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			original := config.Config
+			config.Config = config.DefaultConfiguration()
+			t.Cleanup(func() { config.Config = original })
+			config.Config.DisableScriptLessCompilation = tt.disableCompilation
+			if tt.candidateImage {
+				config.Config.SIGVersionTagName = "buildId"
+				config.Config.SIGVersionTagValue = "candidate"
+			}
+			s := &Scenario{
+				Config: Config{VHD: config.VHDUbuntu2404Gen2Containerd},
+				Tags:   Tags{NetworkIsolated: tt.networkIsolated},
+				Runtime: &ScenarioRuntime{
+					NBC: &datamodel.NodeBootstrappingConfiguration{
+						EnableScriptlessAKSNodeConfig: tt.anc,
+						EnableScriptlessNBCCSECmd:     tt.nbcCommand,
+					},
+				},
+			}
+			require.Equal(t, tt.want, shouldValidateKubenetHairpin(s))
+		})
+	}
+}
+
+func TestValidateKubenetHairpinState(t *testing.T) {
+	const valid = `{
+		"cni": [{"bridge": "cbr0", "promiscMode": false, "hairpinMode": true}],
+		"bridge": [{"ifname": "cbr0", "flags": ["UP"]}],
+		"ports": [{"ifname": "veth0", "hairpin": true}],
+		"filter": "Bridge table: filter\n\nBridge chain: OUTPUT, entries: 0, policy: ACCEPT\n"
+	}`
+	tests := []struct {
+		name    string
+		old     string
+		new     string
+		wantErr string
+	}{
+		{"native hairpin configuration", "", "", ""},
+		{"promiscuous CNI", `"promiscMode": false`, `"promiscMode": true`, "expected CNI hairpinMode"},
+		{"missing CNI mode", `"promiscMode": false`, `"promiscMode": null`, "expected CNI hairpinMode"},
+		{"CNI hairpin disabled", `"hairpinMode": true`, `"hairpinMode": false`, "expected CNI hairpinMode"},
+		{"promiscuous kernel bridge", `["UP"]`, `["UP", "PROMISC"]`, "non-promiscuous"},
+		{"bridge down", `["UP"]`, `[]`, "cbr0 up"},
+		{"no live ports", `[{"ifname": "veth0", "hairpin": true}]`, `[]`, "live kubenet bridge port"},
+		{"kernel hairpin disabled", `"hairpin": true`, `"hairpin": false`, "hairpin forwarding"},
+		{"missing kernel hairpin", `"hairpin": true`, `"hairpin": null`, "hairpin forwarding"},
+		{"obsolete dedup chain", "Bridge chain: OUTPUT,", "Bridge chain: AKS-DEDUP-PROMISC,", "obsolete AKS-DEDUP-PROMISC"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := valid
+			if tt.old != "" {
+				data = strings.Replace(data, tt.old, tt.new, 1)
+			}
+			err := validateKubenetHairpinState(data)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.wantErr)
+			}
 		})
 	}
 }
