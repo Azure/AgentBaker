@@ -206,6 +206,13 @@ Describe 'Install-OpenSSH' {
         Assert-MockCalled Add-WindowsCapability -Times 0 -Exactly
     }
 
+    It 'reports the OpenSSH exit code and the original error when installation fails' {
+        Mock Get-Service {}
+        Mock Add-WindowsCapability { throw 'Add-WindowsCapability failed. Error code = 0x800f0950' }
+        { Install-OpenSSH -SSHKeys @('ssh-rsa live-key') } | Should -Throw "Set-ExitCode:$($global:WINDOWS_CSE_ERROR_OPENSSH_NOT_INSTALLED):*0x800f0950*"
+        $script:sshActions | Should -HaveCount 0
+    }
+
     It 'fails when the SSH firewall rule is absent' {
         Mock Get-NetFirewallRule {}
         { Install-OpenSSH -SSHKeys @('ssh-rsa live-key') } | Should -Throw "*firewall is not configured*"
